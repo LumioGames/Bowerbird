@@ -1,6 +1,6 @@
 import * as React from 'react'
-import type { JobInfo, LibraryInfo } from '@bowerbird/schema'
-import type { ShellApi, ShellRoute } from '@bowerbird/plugin-sdk/web'
+import type { EventType, JobInfo, LibraryInfo } from '@bowerbird/schema'
+import type { AssetChangeEvent, ShellApi, ShellRoute } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { displayActor } from '../lib/actor'
 import { getLocale } from '../lib/i18n'
@@ -8,7 +8,7 @@ import { onLibraryEvent } from '../lib/events'
 import { toast } from '../overlays/toast'
 import { confirm } from '../overlays/dialogs'
 import { pickAsset } from '../shell/picker'
-import { createFileSource, pluginStorage } from './registry'
+import { createFileSource, pluginStorage, type PluginRegistry } from './registry'
 import { libPath } from '../shell/runtime'
 
 /** Public detail tab names (plugin-sdk ShellRoute) → the detail page's own ids; short ids pass through. */
@@ -32,9 +32,36 @@ export function routePath(lib: string, r: ShellRoute): string {
   }
 }
 
-/** Build the ShellApi plugins read through `useShell()`. */
-export function useShellApiValue(lib: string, info: LibraryInfo | undefined, theme: 'dark' | 'light', go: (path: string) => void): ShellApi {
-  return React.useMemo<ShellApi>(() => ({
+/**
+ * An event of the library's stream as the asset change a plugin subscribes to (ADR-075 §9): created with its path,
+ * updated with the fields that changed (`content` when the file changed on disk), removed. Anything else: null.
+ */
+export function assetChangeOf(type: EventType, data: unknown): AssetChangeEvent | null {
+  const d = (data ?? {}) as { id?: unknown; path?: unknown; fields?: unknown }
+  if (typeof d.id !== 'string') return null
+  switch (type) {
+    case 'asset.created': return { kind: 'created', id: d.id, path: typeof d.path === 'string' ? d.path : '' }
+    case 'asset.updated': return { kind: 'updated', id: d.id, fields: Array.isArray(d.fields) ? d.fields.map(String) : [] }
+    case 'asset.removed': return { kind: 'removed', id: d.id }
+    default: return null
+  }
+}
+
+export interface ShellApiInput {
+  lib: string
+  info: LibraryInfo | undefined
+  theme: 'dark' | 'light'
+  go: (path: string) => void
+  /** The loaded web plugins, read when asked (the value stays the same object while plugins load). */
+  registry: () => Pick<PluginRegistry, 'lookdev'>
+  /** Stand-ins for the overlays (the render page has none). */
+  overrides?: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset'>>
+}
+
+/** The ShellApi value (no React): the shell frame and the render page build theirs from it. */
+export function createShellApi(o: ShellApiInput): ShellApi {
+  const { lib, info, theme, go } = o
+  return {
     library: {
       id: info?.id ?? lib,
       name: info?.name ?? lib,
@@ -47,11 +74,21 @@ export function useShellApiValue(lib: string, info: LibraryInfo | undefined, the
     theme,
     get locale() { return getLocale() },
     storage: pluginStorage('shell'),
-    toast,
-    confirm,
+    toast: o.overrides?.toast ?? toast,
+    confirm: o.overrides?.confirm ?? confirm,
     navigate: route => go(routePath(lib, route)),
-    pickAsset: o => pickAsset(o ?? {}),
+    pickAsset: o.overrides?.pickAsset ?? (x => pickAsset(x ?? {})),
     fileSource: (asset, versionHash) => createFileSource(lib, asset, versionHash),
-    onJob: (handler: (job: JobInfo) => void) => onLibraryEvent((type, data) => { if (type === 'job.updated') handler(data as JobInfo) })
-  }), [lib, info, theme, go])
+    onJob: (handler: (job: JobInfo) => void) => onLibraryEvent((type, data) => { if (type === 'job.updated') handler(data as JobInfo) }),
+    onAssetChange: handler => onLibraryEvent((type, data) => { const c = assetChangeOf(type, data); if (c) handler(c) }),
+    lookdevContributions: () => (o.registry().lookdev ?? []).map(x => ({ plugin: x.plugin, contribution: x.contribution }))
+  }
+}
+
+/** Build the ShellApi plugins read through `useShell()`. */
+export function useShellApiValue(lib: string, info: LibraryInfo | undefined, theme: 'dark' | 'light', go: (path: string) => void, registry?: Pick<PluginRegistry, 'lookdev'>): ShellApi {
+  // plugins load after the frame mounts: read them through a ref, so the ShellApi object does not change when they arrive
+  const reg = React.useRef(registry)
+  reg.current = registry
+  return React.useMemo<ShellApi>(() => createShellApi({ lib, info, theme, go, registry: () => reg.current ?? {} }), [lib, info, theme, go])
 }

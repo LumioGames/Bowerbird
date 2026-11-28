@@ -686,7 +686,7 @@ const zh: Record<string, string> = {
   'err.code.not_found': '找不到要操作的对象', 'err.code.not_local': '这个操作只能在运行 Bowerbird 的那台电脑上执行',
   'err.code.validation_failed': '请求内容不合法', 'err.code.conflict': '和现有的内容冲突', 'err.code.referenced': '还有其他资产依赖它',
   'err.code.cycle': '这样会形成循环', 'err.code.unsupported': '这个功能不支持', 'err.code.read_only': '资产库现在是只读的',
-  'err.code.forbidden': '没有权限，或请求来源不被允许', 'err.code.range_not_satisfiable': '请求的范围超出了文件', 'err.code.internal': '服务出错了',
+  'err.code.forbidden': '没有权限，或请求来源不被允许', 'err.code.range_not_satisfiable': '请求的范围超出了文件', 'err.code.internal': '服务出错了', 'err.code.unavailable': '这台电脑上用不了', 'err.code.render_failed': '出图失败',
   /* dates (ADR-061): month names and the order of month, day and time per language */
   'fmt.month.1': '1 月', 'fmt.month.2': '2 月', 'fmt.month.3': '3 月', 'fmt.month.4': '4 月', 'fmt.month.5': '5 月', 'fmt.month.6': '6 月', 'fmt.month.7': '7 月', 'fmt.month.8': '8 月', 'fmt.month.9': '9 月', 'fmt.month.10': '10 月', 'fmt.month.11': '11 月', 'fmt.month.12': '12 月',
   'fmt.dateTime': '{month} {d} 日 {time}', 'fmt.date': '{month} {d} 日', 'fmt.dayTime': '{d} 日 {time}',

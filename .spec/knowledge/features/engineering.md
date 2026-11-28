@@ -37,7 +37,7 @@ Bowerbird 用 TypeScript 写成，服务端、网页、插件、命令行共用�
 | 样式 | Tailwind 4 | 设计系统的变量照用；插件用 `@tailwindcss/cli` 编译自己用到的工具类 |
 | 图标与提示条 | lucide-react、sonner | |
 | 3D 渲染 | three.js 0.180 | 只在 3D 模型插件里，打进插件的网页模块 |
-| 命令行 | commander 14 | |
+| 命令行 | commander 14 | `bb render` 用 playwright-core 1.57 启动并控制这台电脑上已有的浏览器，不带浏览器（ADR-077） |
 | MCP | 官方 TypeScript SDK | |
 | 包管理 | pnpm 10 工作区 | 单代码库多包 |
 | 测试 | Vitest 3（jsdom、Testing Library）、Playwright | 单元与集成、浏览器端 |
@@ -54,7 +54,7 @@ bowerbird/
 │   ├── plugin-sdk/        插件接口类型、基础组件与主题变量、测试工具
 │   ├── plugin-build/      插件构建工具 bowerbird-plugin-build（插件作者的开发依赖，不随使用者安装）
 │   ├── web/               网页外壳（私有包，只以构建产物发布）
-│   ├── cli/               命令行 bb：本地命令，以及按能力表生成的其余命令
+│   ├── cli/               命令行 bb：本地命令，以及按能力表生成的其余命令；bb render 找浏览器、开出图页
 │   ├── mcp/               能力表（命令行与 MCP 共用）、找服务、MCP 服务
 │   └── bowerbird/         发布到 npm 的主包：命令 bb，带内置插件与构建好的外壳
 ├── plugins/
@@ -84,7 +84,7 @@ bowerbird/
 | `plugin-build` | `plugin-sdk`（读主题与共享模块列表）、构建工具 | 只在构建时使用，任何包都不在运行时依赖它 |
 | `server` | `core`、`schema` | `web` 的源码、任何具体插件 |
 | `web` | `schema`、`plugin-sdk` | `core`、`server` |
-| `cli` | `server`、`core`、`mcp`、`schema` | `web` 的源码 |
+| `cli` | `server`、`core`、`mcp`、`schema`；运行时还依赖 `playwright-core`（`bb render`） | `web` 的源码 |
 | `mcp` | `schema` | `core`；只通过 HTTP API 访问 |
 | 各插件 | `plugin-sdk`、`schema`；构建时 `plugin-build` | `core`、`server`、`web`、其他插件 |
 
@@ -132,6 +132,7 @@ bowerbird/
   - 端口 7420，健康检查请求 `/api/v1/health`；
   - 默认命令 `serve /library --host 0.0.0.0 --port 7420`。
 - **不带浏览器**：主包与镜像里都不带浏览器，服务端不渲染。需要渲染的缩略图由打开页面的浏览器生成后交回服务保存。
+- `bb render`（ADR-077）用这台电脑上已有的浏览器出一张图：命令行包依赖 `playwright-core`（只是控制浏览器的库，不下载浏览器），浏览器怎么找见 [`api-and-agent.md`](api-and-agent.md) 的能力表。镜像里没有浏览器，在容器里用 `bb render` 要自己装一个，或用 `BOWERBIRD_BROWSER` 指定。
 - **使用文档**：`docs/usage.md` 写安装、启动、多个资产库、局域网与安全、命令行、MCP、HTTP 接口、Docker 部署；`docs/plugin-development.md` 写插件开发。
 - 桌面应用与手机应用不在第一期。
 
@@ -165,7 +166,7 @@ bowerbird/
 ### 进程与锁
 
 - 读写资产库的可以是服务，也可以是一条命令（ADR-069）。服务没开时，命令自己打开资产库，读写完就退出。
-- 命令自己打开资产库时：先等启动扫描完成；处理管线不运行，缩略图等留给下次服务；在本进程的 `127.0.0.1` 随机端口起一个只供这条命令用的服务，命令照样经 HTTP API 读写，做完就关。
+- 命令自己打开资产库时：先等启动扫描完成；处理管线不运行，缩略图等留给下次服务；在本进程的 `127.0.0.1` 随机端口起一个只供这条命令用的服务，命令照样经 HTTP API 读写，做完就关。这个服务和 `bb serve` 一样托管构建好的外壳，`bb render` 要打开它的出图页。
 - 命令怎么找服务、要用哪个资产库，见 [`api-and-agent.md`](api-and-agent.md)「命令怎么连到资产库」。
 - 同一个资产库同一时刻只有一个进程在写，用锁 `libraries/<库>/writer.lock` 保证（ADR-074）：
   - 锁里记进程号；
@@ -274,5 +275,5 @@ bowerbird/
 
 - 包与模块对应的功能设计：[`overview.md`](overview.md) 的模块地图。
 - 插件开发包的接口：[`plugin-system.md`](plugin-system.md)。
-- 决策：ADR-002、ADR-003、ADR-010、ADR-016、ADR-021、ADR-022、ADR-024、ADR-025、ADR-026、ADR-028、ADR-030、ADR-031、ADR-049、ADR-050、ADR-051、ADR-052、ADR-066、ADR-069、ADR-071、ADR-074。
+- 决策：ADR-002、ADR-003、ADR-010、ADR-016、ADR-021、ADR-022、ADR-024、ADR-025、ADR-026、ADR-028、ADR-030、ADR-031、ADR-049、ADR-050、ADR-051、ADR-052、ADR-066、ADR-069、ADR-071、ADR-074、ADR-077。
 - 已有答案的原待解决项：SQLite 绑定见 ADR-031；内置环境在代码里生成、不带 HDRI 文件，见 ADR-056；样例素材全部由脚本生成。

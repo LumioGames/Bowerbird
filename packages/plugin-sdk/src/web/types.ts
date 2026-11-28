@@ -76,6 +76,11 @@ export interface RenderOptions {
   /** Format-specific parameters, passed through from `bb render --param` / MCP `params`. */
   params: Record<string, unknown>
   signal?: AbortSignal
+  /**
+   * The shell's services for this library (`render` is a plain function, outside any `useShell()`): library settings
+   * through `api`, `lookdevContributions()`, `fileSource` for other assets. The render page always passes it.
+   */
+  shell?: ShellApi
 }
 
 /* ───────────── LookDev contributions (ADR-075 §8) ───────────── */

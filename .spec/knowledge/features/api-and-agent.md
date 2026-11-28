@@ -82,6 +82,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `read_only` | 403 | 资产库由更新版本的 Bowerbird 写过，只能只读打开 |
 | `forbidden` | 403 | 主机头或来源头不被允许，或访问控制插件拒绝；状态可以由插件改为别的值（例如 401） |
 | `range_not_satisfiable` | 416 | 范围请求超出文件 |
+| `unavailable` | 503 | 这台电脑上缺了要用的东西：`bb render` 找不到浏览器，或服务没有托管构建好的外壳（ADR-077） |
+| `render_failed` | 422 | `bb render` 时格式插件的 `render` 抛错或没给出图片；说明是插件自己的那一句（哪个文件、哪个字段或哪一行） |
 | `internal` | 500 | 未预期的错误 |
 
 ### 端点
@@ -413,6 +415,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `tag` | `refs`、`add`、`remove` | 加上或去掉标签 | 有 |
 | `retarget` | `from`、`to`、`types`、`apply` | 把指向一个资产的关系全部换成指向另一个资产；不带 `apply` 只预览 | 有 |
 | `export` | `refs`、`to`、`withDeps`、`flat` | 文件在哪：同一台电脑上给本地路径，否则给下载地址；给了 `to` 时导出到目录 | 有 |
+| `render` | `ref`、`size`（`宽x高` 或一个数，默认 1024×1024）、`out`（只有命令行）、`param`（只有命令行，`名=值`）、`params` | 用这台电脑上的无界面浏览器按查看器的同一套代码出一张 PNG（ADR-077）；只读，不登记、不改缩略图 | 有 |
 | `health` | `type`、`level`、`ref` | 列出完整性问题 | 有 |
 | `resolve` | `ids` 或 `type`、`action`、`params` | 对问题执行一种处理：逐条，或对一类问题全部 | 无 |
 | `changes` | `by`（默认当前的执行者）、`since`、`folder` | 某个执行者最后修改过信息的资产，以及要提交的文件：资产文件与它的元数据文件（ADR-072） | 有 |
@@ -432,6 +435,14 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - `get` 的概览图用 MCP 的图片内容类型返回，只有 MCP 能显示；还没有渲染时只返回文字部分，并用一句话说明原因。
 - `export`：导出时，同一台电脑上由服务直接写到目录；不在同一台电脑上时，先取导出计划，再逐个下载写到本机目录（ADR-050）。连同依赖导出模型时，贴图等按 `slot` 的名字写出。
 - `retarget` 这个批量更换只给命令行与 Agent，界面上不出现。
+- `render`（ADR-077）：
+  - 照上一节连到资产库，打开那个服务托管的外壳的出图页 `/render`；命令自己起的服务也托管外壳。没有构建好的外壳时报 `unavailable` 并说明。
+  - 找浏览器的顺序：`BOWERBIRD_BROWSER` 给的路径（给了却不存在就报错，不再往下找）；装着的 Chrome、Edge、Chromium（macOS、Linux、Windows 的常见安装位置）；Playwright 下载过的 Chromium（`PLAYWRIGHT_BROWSERS_PATH` 或它的默认缓存目录）。都没有时报 `unavailable: 这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定`。
+  - 无界面方式打开，像素比 1，sRGB；显卡给不出 WebGL 时才换成软件渲染（SwiftShader）。同样的参数在同一台电脑上得到同样的图。
+  - `params` 原样交给格式插件；模型插件认的见 [`builtin-plugins.md`](builtin-plugins.md)。
+  - 命令行写到 `out`，没给时写到当前目录的 `<资产名>-<view>.png`（没有 `view` 参数时是 `<资产名>-render.png`），打印写到的路径；MCP 用图片内容类型交回。
+  - 格式插件没有出图函数时报 `unsupported`；出图函数抛错时报 `render_failed`，说明是插件自己的那一句，退出码 1，不出图。
+  - 命令自己打开资产库时管线不运行：还没被服务识别过格式的新文件出不了图（报 `unsupported`），先开一次服务。
 - `changes`：按最后修改者与修改时间查。`by` 只写 `agent` 时匹配所有 Agent；`since` 是 ISO 时间或 `when:` 的取值。没有元数据文件的资产不在其中。
 - 失败时的文字为 `错误：<错误码>: <说明>`；MCP 同时标为出错。
 
@@ -445,7 +456,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 **MCP**
 
-- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十四个工具，没有资源与提示词。
+- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十五个工具，没有资源与提示词。
 - Agent 的名字看 `--name` 或 `BOWERBIRD_AGENT`，没有时记 `agent:unnamed`。
 - 每一次调用都像一条命令一样连接资产库，见下一节。
 
@@ -507,6 +518,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `BOWERBIRD_AGENT` | `bb mcp` 的 Agent 名字，不带前缀；`--name` 优先 | 记 `agent:unnamed` |
 | `BOWERBIRD_HOME` | 本机数据目录 | `~/.bowerbird` |
 | `BOWERBIRD_LOG_LEVEL` | 日志最低级别 | `info` |
+| `BOWERBIRD_BROWSER` | `bb render` 用的浏览器可执行文件的路径（ADR-077） | 不设：按 `render` 的顺序找装着的 Chrome、Edge、Chromium，再找 Playwright 下载过的 Chromium |
+| `BOWERBIRD_RENDER_TIMEOUT` | `bb render` 一张图最多等多少秒 | `120` |
 
 ### 标签治理
 
@@ -564,4 +577,4 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 关系与出处的语义：[`data-model.md`](data-model.md)。
 - 复制与删除的行为：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 创建方式、动作、访问控制与插件自己的接口：[`plugin-system.md`](plugin-system.md)。
-- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074。
+- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077。

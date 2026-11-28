@@ -7,6 +7,7 @@
  * Failures retry three times with growing delays, then stay `failed` and raise a pipeline-failed issue. Create jobs
  * run a creator plugin; its outputs go through the kernel's registration and share one batch of provenance (ADR-070).
  */
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type Database from 'better-sqlite3'
@@ -20,7 +21,8 @@ import type { Action, AssetFile, AssetInfo, CreateRequest, JobContext, ProbeResu
 import {
   CoreError, type CallContext, type CreatorEntry, type LoadedFormat, type Pipeline, type PipelineOptions, type StoredThumb
 } from '../contracts.js'
-import { CacheStore, cacheKey, directCacheIo, extFor, type CacheIo, type KeyOwner } from './cache.js'
+import { CacheStore, cacheKey, directCacheIo, extFor, renderInputsLine, type CacheIo, type KeyOwner, type ResolvedRenderInput } from './cache.js'
+import { hashFile } from '../library/hash.js'
 import type { LibraryPluginsExtras } from '../plugins/library-plugins.js'
 import { onProvidersCleared } from '../query/refeed.js'
 import { JOB_LIST_INDEXES, PIPELINE_DDL, PRIORITY, stageIndex, stageOrderSql, toJobInfo, type JobRow } from './jobs.js'
@@ -166,6 +168,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   let wakeTimer: NodeJS.Timeout | null = null
   let cleanTimer: NodeJS.Timeout | null = null
   let offScan: (() => void) | null = null
+  let offInputEvents: (() => void) | null = null
   /** Enqueued work not yet written to the jobs table (written in chunks by the pump). */
   let pending: Enqueued[] = []
   /** Stage tallies of `pending`, so overview() never has to write the backlog first. */
@@ -404,6 +407,213 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     try { return !!fn() } catch (e) { log.warn(`${label} appliesTo threw`, { error: errMessage(e) }); return false }
   }
 
+  /* ───────────── render inputs (ADR-075 §11) ───────────── */
+
+  /** A browser-rendered format whose server part reports what else its renders read. */
+  const reportsInputs = (f: LoadedFormat | null): f is LoadedFormat & { handler: NonNullable<LoadedFormat['handler']> } =>
+    !!f && f.contribution.thumbnail === 'browser' && typeof f.handler?.renderInputs === 'function'
+
+  /** Files outside the index (ignored ones) are hashed from disk; remembered by size and time so a re-check is cheap. */
+  const diskPrints = new Map<string, { size: number; mtimeMs: number; fp: string }>()
+  const normPath = (p: string): string => p.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '')
+
+  /** Content fingerprint of a library file: the index's hash, else the file's own on disk; null when there is none. */
+  async function fingerprintOf(rel: string): Promise<string | null> {
+    const hash = prep('SELECT hash FROM assets WHERE path = ? AND missing = 0').pluck().get(rel) as string | undefined
+    if (hash) return hash
+    const root = path.resolve(library.paths.root)
+    const abs = path.resolve(root, ...rel.split('/'))
+    if (!rel || abs === root || !abs.startsWith(root + path.sep)) return null
+    try {
+      const st = await fs.promises.stat(abs)
+      if (!st.isFile()) return null
+      const known = diskPrints.get(abs)
+      if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) return known.fp
+      const fp = await hashFile(abs)
+      diskPrints.set(abs, { size: st.size, mtimeMs: st.mtimeMs, fp })
+      return fp
+    } catch { return null }
+  }
+
+  /** Remember what an asset's renders read (written only when it changed). */
+  function rememberInputs(assetId: string, pluginId: string, line: string | undefined, files: Array<{ path: string; fp: string }>): void {
+    const was = prep('SELECT plugin, line FROM render_inputs WHERE asset_id = ?').get(assetId) as { plugin: string; line: string | null } | undefined
+    const paths = prep('SELECT path, fp FROM render_input_paths WHERE asset_id = ? ORDER BY path').all(assetId) as Array<{ path: string; fp: string }>
+    const want = [...new Map(files.map(x => [x.path, x])).values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    const same = !!was && was.plugin === pluginId && was.line === (line ?? null) && paths.length === want.length && paths.every((r, i) => r.path === want[i]!.path && r.fp === want[i]!.fp)
+    if (!same) {
+      db.transaction(() => {
+        prep('INSERT INTO render_inputs (asset_id, plugin, line) VALUES (?, ?, ?) ON CONFLICT(asset_id) DO UPDATE SET plugin = excluded.plugin, line = excluded.line').run(assetId, pluginId, line ?? null)
+        prep('DELETE FROM render_input_paths WHERE asset_id = ?').run(assetId)
+        for (const x of want) prep('INSERT INTO render_input_paths (path, asset_id, fp) VALUES (?, ?, ?)').run(x.path, assetId, x.fp)
+      })()
+    }
+    prep('INSERT OR IGNORE INTO render_settings (plugin, json) VALUES (?, ?)').run(pluginId, settingsJson(pluginId))
+  }
+
+  function forgetInputs(assetId: string): void {
+    prep('DELETE FROM render_inputs WHERE asset_id = ?').run(assetId)
+    prep('DELETE FROM render_input_paths WHERE asset_id = ?').run(assetId)
+  }
+
+  /** What an asset's browser renders read now: the key's line and the files behind it. */
+  interface RenderInputsNow { pluginId: string; line: string | undefined; files: Array<{ path: string; fp: string }> }
+
+  /**
+   * The render inputs of an asset's browser renders now: the format plugin's `renderInputs`, files turned into their
+   * fingerprints. Null for formats that report none — their keys are the ones they always had.
+   */
+  async function renderInputsNow(a: AssetRow, f: LoadedFormat | null): Promise<RenderInputsNow | null> {
+    if (!reportsInputs(f)) return null
+    const af = await file(a.id)
+    if (!af) return null
+    const h = f.handler
+    const list = await plugins.invoke(f.pluginId, 'renderInputs', () => h.renderInputs!(af))
+    const resolved: ResolvedRenderInput[] = []
+    const files: Array<{ path: string; fp: string }> = []
+    for (const x of Array.isArray(list) ? list : []) {
+      const o = (x ?? {}) as { path?: unknown; value?: unknown }
+      if (typeof o.path === 'string') {
+        const p = normPath(o.path)
+        const fp = await fingerprintOf(p)
+        resolved.push({ path: p, fingerprint: fp })
+        files.push({ path: p, fp: fp ?? 'missing' })
+      } else if (o.value !== undefined) {
+        resolved.push({ value: typeof o.value === 'string' ? o.value : JSON.stringify(o.value) })
+      }
+    }
+    return { pluginId: f.pluginId, line: renderInputsLine(resolved), files }
+  }
+
+  /**
+   * Remember the inputs a stored render was made with (it is in the cache under that key now): a later change of one
+   * of those files or of the settings is then noticed against them.
+   */
+  function keepInputs(assetId: string, ri: RenderInputsNow | null): void {
+    if (ri) rememberInputs(assetId, ri.pluginId, ri.line, ri.files)
+  }
+
+  /** A plugin's library settings as JSON, and as last seen (for the plugins that report render inputs). */
+  const settingsJson = (pluginId: string): string => JSON.stringify(library.libraryJson()?.settings?.plugins?.[pluginId] ?? {})
+  function noteSettings(pluginId: string): void {
+    const json = settingsJson(pluginId)
+    const was = prep('SELECT json FROM render_settings WHERE plugin = ?').pluck().get(pluginId) as string | undefined
+    if (was !== json) prep('INSERT INTO render_settings (plugin, json) VALUES (?, ?) ON CONFLICT(plugin) DO UPDATE SET json = excluded.json').run(pluginId, json)
+  }
+
+  /** The rendered pictures of an asset: the thumbnail and the summary picture, where they are stored. */
+  const RENDERED: ReadonlyArray<readonly [PipelineStage, ThumbVariant]> = [['thumbnail', 'thumb'], ['summary', 'turnaround']]
+
+  /**
+   * Work out the keys again for these assets; where a stored render has another key than the one they have now,
+   * render again — lazily: a page picks the task up as for any changed content (ADR-025). A render not made yet is
+   * waiting already and gets the current key when it is made.
+   */
+  async function recheckInputs(ids: Iterable<string>, why: string): Promise<void> {
+    let n = 0
+    let requeued = 0
+    for (const id of ids) {
+      if (stopped) return
+      const a = assetRow(id)
+      const f = a && !a.missing ? loadedFormat(a) : null
+      if (!a || !reportsInputs(f)) { if (!a) forgetInputs(id); continue }
+      let ri: RenderInputsNow | null
+      try { ri = await renderInputsNow(a, f) } catch (e) { log.warn('render inputs failed', { asset: id, error: errMessage(e) }); continue }
+      const base = { hash: a.hash, refs: await deps.referencedHashes(id), plugin: f.pluginId, version: f.pluginVersion, inputs: ri?.line }
+      const stale = RENDERED.some(([stage, variant]) => {
+        const row = cache.row(id, stage, variant)
+        return !!row && row.key !== cacheKey({ ...base, stage, variant })
+      })
+      if (stale) {
+        addPending([{ id, stages: ['thumbnail', 'summary'], priority: PRIORITY.recent }])
+        requeued++
+      }
+      // checked against these now (the new render reads the same, or a later check sees what changed after)
+      keepInputs(id, ri)
+      if (++n % 200 === 0) await new Promise(res => setImmediate(res))
+    }
+    if (requeued) { log.info('render inputs changed: rendering again', { why, assets: requeued }); schedulePump() }
+  }
+
+  /** Assets that named a library file as a render input whose content changed since (or that appeared, or went away). */
+  async function changedInputFiles(): Promise<Set<string>> {
+    const rows = prep(`SELECT p.path, p.fp, a.hash FROM (SELECT DISTINCT path, fp FROM render_input_paths) p
+        LEFT JOIN assets a ON a.path = p.path AND a.missing = 0`).all() as Array<{ path: string; fp: string; hash: string | null }>
+    const onDisk = new Map<string, string>()
+    const ids = new Set<string>()
+    for (const r of rows) {
+      let fp = r.hash
+      if (!fp) {
+        if (!onDisk.has(r.path)) onDisk.set(r.path, (await fingerprintOf(r.path)) ?? 'missing')
+        fp = onDisk.get(r.path)!
+      }
+      if (fp === r.fp) continue
+      for (const id of prep('SELECT asset_id FROM render_input_paths WHERE path = ? AND fp = ?').pluck().all(r.path, r.fp) as string[]) ids.add(id)
+    }
+    return ids
+  }
+
+  /** Plugins reporting render inputs whose library settings differ from the ones last seen. */
+  function changedSettings(): string[] {
+    const out: string[] = []
+    for (const pid of prep('SELECT DISTINCT plugin FROM render_inputs').pluck().all() as string[]) {
+      const was = prep('SELECT json FROM render_settings WHERE plugin = ?').pluck().get(pid) as string | undefined
+      if (was !== settingsJson(pid)) out.push(pid)
+    }
+    return out
+  }
+
+  /**
+   * Re-check, shortly after a file event or a settings change (and at start, for what changed while nobody watched):
+   * the assets whose input files changed and those of plugins whose settings changed.
+   */
+  let inputsTimer: NodeJS.Timeout | null = null
+  let inputsRunning: Promise<void> | null = null
+  let inputsAgain = false
+  let inputsWhy = new Set<string>()
+  let inputsSettle: (() => void) | null = null
+  const hasInputs = (): boolean => !!prep('SELECT 1 FROM render_inputs LIMIT 1').get()
+  function scheduleInputsCheck(why: string, delayMs = 300): void {
+    if (stopped || !hasInputs()) return
+    inputsWhy.add(why)
+    if (inputsTimer) return
+    if (inputsRunning) { inputsAgain = true; return }
+    // idle() waits for the check, as for any other background work that may queue jobs
+    let settle!: () => void
+    track(new Promise<void>(r => { settle = r }))
+    inputsSettle = settle
+    inputsTimer = setTimeout(() => {
+      inputsTimer = null
+      inputsSettle = null
+      const reasons = [...inputsWhy].join(',')
+      inputsWhy = new Set()
+      const run = (async () => {
+        try {
+          const ids = await changedInputFiles()
+          const settingsChanged = changedSettings()
+          for (const pid of settingsChanged) for (const id of prep('SELECT asset_id FROM render_inputs WHERE plugin = ?').pluck().all(pid) as string[]) ids.add(id)
+          if (ids.size) await recheckInputs(ids, reasons)
+          if (!stopped) for (const pid of settingsChanged) noteSettings(pid)
+        } catch (e) { log.warn('render input check failed', { error: errMessage(e) }) }
+      })()
+      inputsRunning = run
+      void run.finally(() => {
+        inputsRunning = null
+        if (inputsAgain) { inputsAgain = false; scheduleInputsCheck('again', 0) }
+        settle()
+      })
+    }, delayMs)
+    inputsTimer.unref?.()
+  }
+  /** Events that may change an input file or a setting. */
+  const INPUT_FIELDS = new Set(['content', 'path', 'missing'])
+  function onLibraryEvent(type: string, data: unknown): void {
+    const d = (data ?? {}) as { fields?: string[] }
+    if (type === 'asset.created' || type === 'asset.removed') scheduleInputsCheck(type)
+    else if (type === 'asset.updated' && d.fields?.some(x => INPUT_FIELDS.has(x))) scheduleInputsCheck(type)
+    else if (type === 'library.updated' && d.fields?.some(x => x === 'settings.plugins' || x === 'settings' || x === 'plugins')) scheduleInputsCheck('settings')
+  }
+
   /** Cached variants for the current key of (asset, stage); registers files synced from elsewhere. */
   function cached(assetId: string, base: Omit<Parameters<typeof cacheKey>[0], 'variant'>, variants: readonly string[]): Partial<Record<ThumbVariant, StoredThumb>> {
     const found: Partial<Record<ThumbVariant, StoredThumb>> = {}
@@ -471,9 +681,12 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
           return { status: 'skipped', plugin: fmtPlugin }
         }
         const refs = await deps.referencedHashes(assetId)
-        const base = { hash: a.hash, refs, plugin: f.pluginId, version: f.pluginVersion, stage }
+        // browser renders may read more than the file and its slots (a LookDev, a setting): one more key line
+        const ri = f.contribution.thumbnail === 'browser' ? await renderInputsNow(a, f) : null
+        const base = { hash: a.hash, refs, plugin: f.pluginId, version: f.pluginVersion, stage, inputs: ri?.line }
         const hit = cached(assetId, base, f.contribution.thumbnail === 'browser' ? RENDER_PARTS.filter(v => v !== 'turnaround') : THUMB_VARIANTS)
         if (hit.thumb) {
+          keepInputs(assetId, ri)
           cache.retain(assetId, 'thumbnail', Object.keys(hit))
           await deps.applyThumbnails(assetId, hit, a.aspect)
           return { status: 'skipped', plugin: fmtPlugin, refs }
@@ -515,8 +728,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
           } else cached(assetId, base, ['text'])
         }
         if (browser) {
-          const hit = cached(assetId, base, RENDER_PARTS)
+          const ri = await renderInputsNow(a, f)
+          const hit = cached(assetId, { ...base, inputs: ri?.line }, RENDER_PARTS)
           if (Object.keys(hit).length === 0) return { status: 'waiting-renderer', plugin: fmtPlugin, refs }
+          keepInputs(assetId, ri)
         }
         return { status: 'done', plugin: fmtPlugin, refs }
       }
@@ -717,6 +932,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   function forgetNow(assetId: string): void {
     deleteJobs("DELETE FROM jobs INDEXED BY jobs_asset WHERE kind = 'process' AND asset_id = ? AND status != 'running'", assetId)
     prep('DELETE FROM pipeline_stages WHERE asset_id = ?').run(assetId)
+    forgetInputs(assetId)
   }
 
   /* ───────────── stale work after restarts and plugin changes ───────────── */
@@ -794,12 +1010,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     for (const r of prep("SELECT asset_id, variant FROM cache_files WHERE stage = 'derive'").all() as Array<{ asset_id: string; variant: string }>) {
       derived.set(r.asset_id, [...(derived.get(r.asset_id) ?? []), r.variant])
     }
+    // the render-input line last worked out (browser renders of formats that report inputs, ADR-075 §11)
+    const lines = new Map(prep('SELECT asset_id, line FROM render_inputs WHERE line IS NOT NULL').all().map(r => [(r as { asset_id: string }).asset_id, (r as { line: string }).line]))
     const check = (assetId: string, base: Omit<Parameters<typeof cacheKey>[0], 'variant' | 'stage'>): void => {
-      const tryKey = (stage: PipelineStage, variant: string): void => {
-        const key = cacheKey({ ...base, stage, variant })
+      const tryKey = (stage: PipelineStage, variant: string, inputs?: string): void => {
+        const key = cacheKey({ ...base, stage, variant, inputs })
         if (wanted.has(key)) out.set(key, { assetId, stage, variant })
       }
-      for (const v of THUMB_VARIANTS) { tryKey('thumbnail', v); tryKey('summary', v) }
+      const line = lines.get(assetId)
+      for (const v of THUMB_VARIANTS) { tryKey('thumbnail', v, line); tryKey('summary', v, line) }
       tryKey('summary', 'text')
       for (const v of derived.get(assetId) ?? []) tryKey('derive', v)
     }
@@ -831,6 +1050,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   function onPluginsChanged(change: { started: string[]; stopped: string[] }): void {
     log.info('plugins changed: looking for work to redo', { started: change.started, stopped: change.stopped })
     try { findStale() } catch (e) { log.warn('stale scan failed', { error: errMessage(e) }) }
+    scheduleInputsCheck('plugins')
     schedulePump()
   }
   const offPlugins = extras.onChange?.(onPluginsChanged) ?? (() => {})
@@ -1001,12 +1221,32 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   /** The plugin (id@version) a render is made for: part of its cache key. */
   const renderPlugin = (a: AssetRow): string => { const f = loadedFormat(a); return `${f?.pluginId ?? a.plugin ?? 'unknown'}@${f?.pluginVersion ?? '0.0.0'}` }
 
+  /** A render that failed (in the browser, or the plugin could not say what it reads): retry later, or fail. */
+  async function failRender(row: JobRow, a: AssetRow, error: string, retryable: boolean): Promise<void> {
+    const stage = row.stage as PipelineStage
+    const attempts = row.attempts + 1
+    if (retryable && attempts <= MAX_RETRIES) {
+      // Retry automatically, with growing intervals, like any other stage (P2-15).
+      const delay = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)] ?? 0
+      update(row.id, { attempts, error, retryable: 1, run_after: Date.now() + delay, params_json: null })
+      const wake = setTimeout(() => emitJob(row.id), delay + 1)
+      wake.unref?.()
+      log.info('render failed; will retry', { job: row.id, attempt: attempts, delayMs: delay, error })
+      return
+    }
+    update(row.id, { status: 'failed', attempts, error, retryable: retryable ? 1 : 0, run_after: 0, params_json: null })
+    await raiseFailure(a.id, stage, error)
+    if (stage === 'thumbnail') await safe('setThumbState', () => setThumbState(a, 'failed'))
+    emitJob(row.id)
+  }
+
   /** A render that is already in the cache for the current key (synced from another machine): use it, no browser. */
   async function completeFromCache(job: JobRow, a: AssetRow, refs: string[]): Promise<boolean> {
     const f = loadedFormat(a)
     if (!f) return false
     const stage = job.stage as PipelineStage
-    const base = { hash: a.hash, refs, plugin: f.pluginId, version: f.pluginVersion, stage }
+    const ri = await renderInputsNow(a, f)
+    const base = { hash: a.hash, refs, plugin: f.pluginId, version: f.pluginVersion, stage, inputs: ri?.line }
     const plugin = `${f.pluginId}@${f.pluginVersion}`
     if (stage === 'thumbnail') {
       const hit = cached(a.id, base, RENDER_PARTS.filter(v => v !== 'turnaround'))
@@ -1017,6 +1257,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const hit = cached(a.id, base, RENDER_PARTS)
       if (Object.keys(hit).length === 0) return false
     }
+    keepInputs(a.id, ri)
     update(job.id, { status: 'skipped', run_after: 0, params_json: null, plugin })
     recordState(a.id, stage, a.hash, refs, plugin)
     emitJob(job.id)
@@ -1066,6 +1307,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       rebuildCounters()
       try { findStale() } catch (e) { log.error('stale scan failed', { error: errMessage(e) }) }
       track(findStaleReferences().catch(e => log.warn('reference check failed', { error: errMessage(e) })))
+      // render inputs: files changed and settings changed while nobody watched, then whatever changes from now on
+      offInputEvents?.()
+      offInputEvents = events.on(library.id, onLibraryEvent)
+      scheduleInputsCheck('start', 0)
       if (cleanInterval > 0) {
         const clean = (): void => { void cleanWith(DAY).catch(e => log.warn('cache cleanup failed', { error: errMessage(e) })) }
         cleanTimer = setInterval(clean, cleanInterval)
@@ -1091,6 +1336,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (completionTimer) { clearTimeout(completionTimer); completionTimer = null }
       offScan?.()
       offScan = null
+      offInputEvents?.()
+      offInputEvents = null
+      if (inputsTimer) { clearTimeout(inputsTimer); inputsTimer = null; inputsSettle?.(); inputsSettle = null }
       offPlugins()
       offCleared()
       for (const c of creates.values()) c.ctl.abort()
@@ -1271,8 +1519,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const a = assetRow(row.asset_id!)
         if (!a) { deleteJobs('DELETE FROM jobs WHERE id = ?', row.id); continue }
         const refs = await deps.referencedHashes(a.id)
+        let inputs: string | undefined
+        try { inputs = (await renderInputsNow(a, loadedFormat(a)))?.line } catch (e) {
+          // the plugin could not say what the render reads: a failed attempt, retried like a browser-side failure
+          await failRender(row, a, errMessage(e), true)
+          continue
+        }
         if (await completeFromCache(row, a, refs)) continue
-        update(row.id, { params_json: JSON.stringify({ lease: { hash: a.hash, refs: refsKey(refs), plugin: renderPlugin(a) } }) })
+        update(row.id, { params_json: JSON.stringify({ lease: { hash: a.hash, refs: refsKey(refs), plugin: renderPlugin(a), inputs: inputs ?? '' } }) })
         const detail = await deps.assetDetail(row.asset_id!)
         if (!detail) { deleteJobs('DELETE FROM jobs WHERE id = ?', row.id); continue }
         const f = loadedFormat(a)
@@ -1294,11 +1548,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const pluginId = f?.pluginId ?? a.plugin ?? 'unknown'
       const version = f?.pluginVersion ?? '0.0.0'
       const refs = await deps.referencedHashes(a.id)
-      let lease: { hash?: string; refs?: string; plugin?: string | null } | undefined
+      let lease: { hash?: string; refs?: string; plugin?: string | null; inputs?: string } | undefined
       try { lease = (JSON.parse(row.params_json ?? '{}') as { lease?: typeof lease }).lease } catch { lease = undefined }
       if (!lease) { log.info('render result dropped: no lease (task handed out again)', { job: jobId }); return }
-      if (lease.hash !== a.hash || lease.refs !== refsKey(refs) || lease.plugin !== renderPlugin(a)) {
-        // The content, its references or the plugin changed after the task was handed out: never store this render
+      let ri: RenderInputsNow | null = null
+      try { ri = await renderInputsNow(a, f) } catch { ri = null }
+      const inputs = ri ? ri.line : (lease.inputs || undefined)
+      if (lease.hash !== a.hash || lease.refs !== refsKey(refs) || lease.plugin !== renderPlugin(a) || (lease.inputs ?? '') !== (inputs ?? '')) {
+        // The content, its references, the plugin or the render inputs changed after the task was handed out: never store this render
         // under the new content's key; render again (P2-8).
         update(jobId, { params_json: null, run_after: 0 })
         addPending([{ id: a.id, stages: [stage], priority: PRIORITY.recent }])
@@ -1306,31 +1563,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         log.info('render result dropped: content changed since the task was handed out', { job: jobId, asset: a.id })
         return
       }
-      if (fields.error) {
-        const retryable = fields.retryable !== false
-        const attempts = row.attempts + 1
-        if (retryable && attempts <= MAX_RETRIES) {
-          // Retry automatically, with growing intervals, like any other stage (P2-15).
-          const delay = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)] ?? 0
-          update(jobId, { attempts, error: fields.error, retryable: 1, run_after: Date.now() + delay, params_json: null })
-          const wake = setTimeout(() => emitJob(jobId), delay + 1)
-          wake.unref?.()
-          log.info('render failed; will retry', { job: jobId, attempt: attempts, delayMs: delay, error: fields.error })
-          return
-        }
-        update(jobId, { status: 'failed', attempts, error: fields.error, retryable: retryable ? 1 : 0, run_after: 0, params_json: null })
-        await raiseFailure(a.id, stage, fields.error)
-        if (stage === 'thumbnail') await safe('setThumbState', () => setThumbState(a, 'failed'))
-        emitJob(jobId)
-        return
-      }
+      if (fields.error) { await failRender(row, a, fields.error, fields.retryable !== false); return }
       const stored: Partial<Record<ThumbVariant, StoredThumb>> = {}
       const thumbStage: string[] = []
       for (const [variant, data] of Object.entries(parts) as Array<[ThumbVariant, Uint8Array | undefined]>) {
         if (!data || !data.byteLength || !(THUMB_VARIANTS as readonly string[]).includes(variant)) continue
         // The four-angle sheet is the agent summary image: it lives in the summary stage whichever task delivered it.
         const target: PipelineStage = stage === 'thumbnail' && variant !== 'turnaround' ? 'thumbnail' : 'summary'
-        stored[variant] = await cache.write(a.id, target, variant, cacheKey({ hash: a.hash, refs, plugin: pluginId, version, stage: target, variant }), extFor(variant), data)
+        stored[variant] = await cache.write(a.id, target, variant, cacheKey({ hash: a.hash, refs, plugin: pluginId, version, stage: target, variant, inputs }), extFor(variant), data)
         if (target === 'thumbnail') thumbStage.push(variant)
       }
       const plugin = `${pluginId}@${version}`
@@ -1343,6 +1583,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         addPending([{ id: a.id, stages: ['validate'], priority: PRIORITY.recent }])
         schedulePump()
       }
+      keepInputs(a.id, ri)
       update(jobId, { status: 'done', error: null, plugin, run_after: 0, params_json: null })
       recordState(a.id, stage, a.hash, refs, plugin)
       if (row.error) await clearFailure(a.id, stage, row.error)

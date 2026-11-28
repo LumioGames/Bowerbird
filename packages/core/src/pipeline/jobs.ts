@@ -38,6 +38,26 @@ CREATE TABLE IF NOT EXISTS pipeline_stages (
   at       TEXT NOT NULL,
   PRIMARY KEY (asset_id, stage)
 );
+-- Render inputs (ADR-075 §11): the line last worked out for a browser-rendered asset whose format reports inputs, and
+-- the library files it named with their fingerprints then; a change of one of them re-checks that asset's key.
+CREATE TABLE IF NOT EXISTS render_inputs (
+  asset_id TEXT PRIMARY KEY,
+  plugin   TEXT NOT NULL,
+  line     TEXT
+);
+CREATE INDEX IF NOT EXISTS render_inputs_plugin ON render_inputs(plugin);
+CREATE TABLE IF NOT EXISTS render_input_paths (
+  path     TEXT NOT NULL,
+  asset_id TEXT NOT NULL,
+  fp       TEXT NOT NULL,
+  PRIMARY KEY (path, asset_id)
+);
+CREATE INDEX IF NOT EXISTS render_input_paths_asset ON render_input_paths(asset_id);
+-- Each such plugin's library settings as last seen, so a change made while no server ran is noticed at start.
+CREATE TABLE IF NOT EXISTS render_settings (
+  plugin TEXT PRIMARY KEY,
+  json   TEXT NOT NULL
+);
 `
 
 /**

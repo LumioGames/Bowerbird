@@ -50,7 +50,23 @@ export interface CapContext {
   /** Where relative local paths start. */
   cwd: string
   surface: 'cli' | 'mcp'
+  /** Renders one picture in a headless browser on this computer (`render`, ADR-077); supplied by the command line. */
+  renderer?: Renderer
 }
+
+/** What `render` asks the renderer for: the shell's render page of one asset, on the connected server. */
+export interface RenderRequest {
+  baseUrl: string
+  library: string
+  id: string
+  width: number
+  height: number
+  /** Passed through to the format plugin's `render` as they are. */
+  params: Record<string, unknown>
+}
+
+/** Runs the render page in a browser and answers the PNG; throws `unavailable` / `unsupported` / `render_failed`. */
+export type Renderer = (req: RenderRequest) => Promise<Uint8Array>
 
 export interface CapResult {
   text: string
@@ -211,6 +227,34 @@ async function fetchImage(ctx: CapContext, url: string): Promise<{ data: string;
 function batchOf(files: string[], provenance: ProvenanceInput): string {
   const h = createHash('sha256').update(JSON.stringify([[...files].map(f => path.basename(f)).sort(), provenance.method, provenance.tool ?? '', provenance.prompt ?? '', provenance.params ?? {}])).digest('hex')
   return `bat_${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`
+}
+
+/** `WxH` (also `W×H`, `W*H`) or one number for a square; at least 1, at most 8192 a side. */
+export function parseSize(v: string | undefined): { width: number; height: number } {
+  if (v === undefined || v === '') return { width: 1024, height: 1024 }
+  const m = /^\s*(\d+)\s*(?:[x×X*]\s*(\d+))?\s*$/.exec(v)
+  const w = m ? Number(m[1]) : NaN
+  const h = m ? Number(m[2] ?? m[1]) : NaN
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > 8192 || h > 8192) {
+    throw new BowerbirdApiError(400, 'validation_failed', `尺寸要写成 宽x高 或一个数（1 到 8192）：${v}`)
+  }
+  return { width: w, height: h }
+}
+
+/** Width and height of a PNG (its IHDR), or null when the bytes are not a PNG. */
+export function pngSize(data: Uint8Array): { width: number; height: number } | null {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (data.length < 24 || sig.some((b, i) => data[i] !== b)) return null
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  return { width: dv.getUint32(16), height: dv.getUint32(20) }
+}
+
+/** Default file of `bb render`: `<asset stem>-<view param or render>.png` (the name made safe for a file name). */
+export function renderFileName(assetName: string, params: Record<string, unknown>): string {
+  const ext = path.extname(assetName)
+  const stem = (ext && ext !== assetName ? assetName.slice(0, -ext.length) : assetName) || 'render'
+  const view = typeof params.view === 'string' && params.view.trim() ? params.view.trim() : 'render'
+  return `${stem}-${view}.png`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
 }
 
 /* ───────────── the capabilities ───────────── */
@@ -447,6 +491,36 @@ export const CAPABILITIES: Capability[] = [
         out.push(entry)
       }
       return { text: lines.join('\n'), data: out }
+    }
+  },
+  {
+    name: 'render', title: '出图',
+    summary: '用这台电脑上的无界面浏览器，按查看器的同一套代码给一个资产出一张 PNG（只读，不登记、不改缩略图）。params 交给格式插件，模型插件认 lookdev、view（front | three-quarter | side | back | top）、projection、clip、time、channel、background',
+    args: [
+      { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
+      { name: 'size', kind: 'string', description: '尺寸：宽x高，或一个数（正方形）；默认 1024x1024' },
+      { name: 'out', kind: 'string', only: 'cli', description: '写到哪个文件（默认当前目录的 <资产名>-<view>.png）' },
+      { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复，例如 view=front' },
+      { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象），例如 {"view":"front","lookdev":"builtin:studio"}' }
+    ],
+    async run(ctx, a) {
+      const { width, height } = parseSize(str(a.size))
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      const lib = await ctx.library()
+      const id = await ref(ctx, lib, String(a.ref))
+      const asset = await ctx.client.assets.get(lib, id)
+      if (!ctx.renderer) throw new BowerbirdApiError(503, 'unavailable', '这里不能出图：没有接上这台电脑的浏览器')
+      const png = await ctx.renderer({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params })
+      const size = pngSize(png)
+      if (!size) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)
+      const data = { id, name: asset.name, width: size.width, height: size.height, bytes: png.byteLength, params }
+      if (ctx.surface === 'mcp') {
+        return { text: `已出图 ${size.width}×${size.height}：${asset.name}`, data, images: [{ data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }] }
+      }
+      const file = str(a.out) ? absLocal(ctx, str(a.out)!) : path.join(ctx.cwd, renderFileName(asset.name, params))
+      await fs.promises.mkdir(path.dirname(file), { recursive: true })
+      await fs.promises.writeFile(file, png)
+      return { text: file, data: { ...data, path: file } }
     }
   },
   {

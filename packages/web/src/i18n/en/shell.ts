@@ -201,7 +201,7 @@ const en: Record<string, string> = {
   'err.code.not_found': 'Not found', 'err.code.not_local': 'This only works on the computer running Bowerbird',
   'err.code.validation_failed': 'The request was not valid', 'err.code.conflict': 'This conflicts with what is already there', 'err.code.referenced': 'Other assets still depend on it',
   'err.code.cycle': 'That would make a loop', 'err.code.unsupported': 'Not supported', 'err.code.read_only': 'The library is read-only now',
-  'err.code.forbidden': 'Not allowed, or the request came from a place that is not allowed', 'err.code.range_not_satisfiable': 'The requested range is outside the file', 'err.code.internal': 'The server ran into an error',
+  'err.code.forbidden': 'Not allowed, or the request came from a place that is not allowed', 'err.code.range_not_satisfiable': 'The requested range is outside the file', 'err.code.internal': 'The server ran into an error', 'err.code.unavailable': 'Not available on this computer', 'err.code.render_failed': 'The picture could not be made',
   /* dates (ADR-061): month names and the order of month, day and time per language */
   'fmt.month.1': 'Jan', 'fmt.month.2': 'Feb', 'fmt.month.3': 'Mar', 'fmt.month.4': 'Apr', 'fmt.month.5': 'May', 'fmt.month.6': 'Jun', 'fmt.month.7': 'Jul', 'fmt.month.8': 'Aug', 'fmt.month.9': 'Sep', 'fmt.month.10': 'Oct', 'fmt.month.11': 'Nov', 'fmt.month.12': 'Dec',
   'fmt.dateTime': '{month} {d} {time}', 'fmt.date': '{month} {d}', 'fmt.dayTime': '{d}, {time}',

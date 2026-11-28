@@ -27,6 +27,10 @@ export const ERROR_CODES = {
   forbidden: 403,
   /** Range request outside the file. */
   range_not_satisfiable: 416,
+  /** Something this computer lacks (a browser, the built shell) for a request that needs it (ADR-077). */
+  unavailable: 503,
+  /** A format plugin's `render` threw or gave no picture (`bb render`, ADR-077); the message is the plugin's. */
+  render_failed: 422,
   internal: 500
 } as const
 export type ErrorCode = keyof typeof ERROR_CODES

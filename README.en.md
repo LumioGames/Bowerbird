@@ -68,7 +68,7 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
    ```bash
    claude mcp add bowerbird -- bb mcp --name <your-name> --library <library name>
    ```
-   Other clients are covered in the [usage guide](docs/usage.md#mcp给-agent-用). The tools come from the same definitions as the `bb` commands: `bb_search`, `bb_get`, `bb_trace`, `bb_add`, `bb_apply` and nine more.
+   Other clients are covered in the [usage guide](docs/usage.md#mcp给-agent-用). The tools come from the same definitions as the `bb` commands: `bb_search`, `bb_get`, `bb_trace`, `bb_add`, `bb_apply` and ten more.
 7. **Register in bulk**: write what each file should have as a JSONL manifest, one item per line; run `bb apply manifest.jsonl --dry-run` to see what would change, then without `--dry-run` to write it. Running the same manifest again writes nothing.
 8. **Don't**: don't add `--host 0.0.0.0` to open the server to the LAN unless the user asks for it (Bowerbird has no login). When registering AI output, pass `--source` (made from it) or `--reference` (only looked at it, e.g. a screenshot that gets retaken) and `--prompt`, so lineage and provenance are complete. MCP has no delete tool; deleting is left to people in the browser. When done, `bb changes --by agent:<your-name>` lists the assets you changed and the files to commit.
 
@@ -117,7 +117,7 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 | Feature | Details |
 |---------|---------|
 | HTTP API | `/api/v1`, multiple libraries, one error model; SSE event stream for changes |
-| MCP | Fourteen tools: search, get, trace, add, apply, tag, retarget, export, health, changes, rescan, create, action, vocabulary; none deletes |
+| MCP | Fifteen tools: search, get, trace, add, apply, tag, retarget, export, render, health, changes, rescan, create, action, vocabulary; none deletes |
 | CLI | `bb search / get / trace / add / apply / tag / retarget / export / health / resolve / changes / rescan / rm / untrack / create / action / vocabulary`, generated from the same definitions as MCP, plus `init / serve / plugin / mcp`; all with `--json`; work without a running server |
 | Audit trail | Every write records its actor; agent searches can be limited to approved assets |
 | Wanted-state writes | Say what an asset should have and only the difference is written: one manifest for a batch, `--dry-run` to preview, safe to re-run |

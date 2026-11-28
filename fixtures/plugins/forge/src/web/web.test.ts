@@ -18,7 +18,8 @@ function shell(locale: ShellApi['locale'] = 'zh-CN'): ShellApi {
     actor: 'user:mo', theme: 'dark', locale,
     storage: { get: () => undefined, set: () => {} },
     toast: () => {}, confirm: async () => true, navigate: () => {}, pickAsset: async () => null,
-    fileSource: () => { throw new Error('not used') }, onJob: () => () => {}
+    fileSource: () => { throw new Error('not used') }, onJob: () => () => {},
+    onAssetChange: () => () => {}, lookdevContributions: () => []
   }
 }
 const render = (el: React.ReactElement, s = shell()) => renderToStaticMarkup(React.createElement(ShellContext.Provider, { value: s }, el))

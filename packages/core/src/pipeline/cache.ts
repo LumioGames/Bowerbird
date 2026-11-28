@@ -1,8 +1,10 @@
 /**
  * Content-addressed cache (pipeline-and-cache.md「缓存」, ADR-008/025):
- *   key  = sha256(content hash + referenced assets' hashes + plugin id@version + stage parameter version)
+ *   key  = sha256(content hash + referenced assets' hashes + plugin id@version + stage parameter version
+ *                 [+ render inputs, browser-rendered thumbnails and summary pictures only, ADR-075 §11])
  *   path = cache/<stage>/<key[0:2]>/<key>.<ext>
- * Files are written once and never modified; a change of content, references or plugin version gives a new key.
+ * Files are written once and never modified; a change of content, references, plugin version or render inputs gives a
+ * new key. A format without render inputs keeps exactly the key it had before they existed.
  * `cache_files` records which files belong to current assets; cleanup removes the rest.
  */
 import { createHash } from 'node:crypto'
@@ -25,13 +27,28 @@ export interface KeyInput {
   stage: PipelineStage
   /** Output variant within the stage (thumb, preview, text, a derivative name…). */
   variant: string
+  /** The render-input line (`renderInputsLine`); absent or empty = no line, the key is the one without inputs. */
+  inputs?: string | undefined
 }
 
 export function cacheKey(i: KeyInput): string {
   const refs = [...i.refs].sort().join(',')
-  return createHash('sha256')
-    .update([i.hash, refs, `${i.plugin}@${i.version}`, `${i.stage}:${i.variant}@${STAGE_PARAM_VERSION[i.stage]}`].join('\n'))
-    .digest('hex')
+  const lines = [i.hash, refs, `${i.plugin}@${i.version}`, `${i.stage}:${i.variant}@${STAGE_PARAM_VERSION[i.stage]}`]
+  if (i.inputs) lines.push(i.inputs)
+  return createHash('sha256').update(lines.join('\n')).digest('hex')
+}
+
+/** One render input with what the key takes of it: a library file's content fingerprint, or a plain value. */
+export type ResolvedRenderInput = { path: string; fingerprint: string | null } | { value: string }
+
+/**
+ * The cache key's render-input line (ADR-075 §11): the inputs sorted, a file as `path:<path>=<fingerprint>` (`missing`
+ * when there is no such file), a value as `value:<v>`, written as one JSON array. No inputs → undefined (no line).
+ */
+export function renderInputsLine(inputs: readonly ResolvedRenderInput[]): string | undefined {
+  if (!inputs.length) return undefined
+  const entries = inputs.map(x => ('path' in x ? `path:${x.path}=${x.fingerprint ?? 'missing'}` : `value:${x.value}`))
+  return `inputs:${JSON.stringify([...new Set(entries)].sort())}`
 }
 
 const MIME_EXT: Record<string, string> = {

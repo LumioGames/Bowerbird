@@ -686,7 +686,7 @@ const ko: Record<string, string> = {
   'err.code.not_found': '작업할 대상을 찾을 수 없어요', 'err.code.not_local': '이 작업은 Bowerbird가 실행 중인 컴퓨터에서만 할 수 있어요',
   'err.code.validation_failed': '요청 내용이 올바르지 않아요', 'err.code.conflict': '기존 내용과 충돌해요', 'err.code.referenced': '다른 에셋이 아직 이 에셋에 의존해요',
   'err.code.cycle': '이렇게 하면 순환이 생겨요', 'err.code.unsupported': '지원하지 않는 기능이에요', 'err.code.read_only': '지금은 라이브러리가 읽기 전용이에요',
-  'err.code.forbidden': '권한이 없거나, 허용되지 않은 곳에서 온 요청이에요', 'err.code.range_not_satisfiable': '요청한 범위가 파일을 벗어나요', 'err.code.internal': '서버에 오류가 생겼어요',
+  'err.code.forbidden': '권한이 없거나, 허용되지 않은 곳에서 온 요청이에요', 'err.code.range_not_satisfiable': '요청한 범위가 파일을 벗어나요', 'err.code.internal': '서버에 오류가 생겼어요', 'err.code.unavailable': '이 컴퓨터에서는 쓸 수 없어요', 'err.code.render_failed': '이미지를 만들지 못했어요',
   /* dates (ADR-061): month names and the order of month, day and time per language */
   'fmt.month.1': '1월', 'fmt.month.2': '2월', 'fmt.month.3': '3월', 'fmt.month.4': '4월', 'fmt.month.5': '5월', 'fmt.month.6': '6월', 'fmt.month.7': '7월', 'fmt.month.8': '8월', 'fmt.month.9': '9월', 'fmt.month.10': '10월', 'fmt.month.11': '11월', 'fmt.month.12': '12월',
   'fmt.dateTime': '{month} {d}일 {time}', 'fmt.date': '{month} {d}일', 'fmt.dayTime': '{d}일 {time}',

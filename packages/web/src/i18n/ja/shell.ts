@@ -686,7 +686,7 @@ const ja: Record<string, string> = {
   'err.code.not_found': '対象が見つかりません', 'err.code.not_local': 'この操作は Bowerbird を実行しているコンピュータでのみ行えます',
   'err.code.validation_failed': 'リクエストの内容が正しくありません', 'err.code.conflict': '既存の内容と競合しています', 'err.code.referenced': '他のアセットがまだこれに依存しています',
   'err.code.cycle': '循環が生じます', 'err.code.unsupported': 'この機能はサポートされていません', 'err.code.read_only': 'ライブラリは現在読み取り専用です',
-  'err.code.forbidden': '権限がないか、リクエスト元が許可されていません', 'err.code.range_not_satisfiable': '要求された範囲がファイルの外です', 'err.code.internal': 'サーバーでエラーが発生しました',
+  'err.code.forbidden': '権限がないか、リクエスト元が許可されていません', 'err.code.range_not_satisfiable': '要求された範囲がファイルの外です', 'err.code.internal': 'サーバーでエラーが発生しました', 'err.code.unavailable': 'このコンピューターでは使えません', 'err.code.render_failed': '画像を作れませんでした',
   /* dates (ADR-061): month names and the order of month, day and time per language */
   'fmt.month.1': '1月', 'fmt.month.2': '2月', 'fmt.month.3': '3月', 'fmt.month.4': '4月', 'fmt.month.5': '5月', 'fmt.month.6': '6月', 'fmt.month.7': '7月', 'fmt.month.8': '8月', 'fmt.month.9': '9月', 'fmt.month.10': '10月', 'fmt.month.11': '11月', 'fmt.month.12': '12月',
   'fmt.dateTime': '{month}{d}日 {time}', 'fmt.date': '{month}{d}日', 'fmt.dayTime': '{d}日 {time}',

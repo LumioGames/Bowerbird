@@ -147,6 +147,7 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
 | `bb tag <GUID 或路径…> [--add 标签] [--remove 标签]` | 增删标签 |
 | `bb retarget --from <资产> --to <资产> [--types] [--apply]` | 把指向一个资产的关系全部换成指向另一个；不带 `--apply` 只预览 |
 | `bb export <GUID 或路径…> [--to <目录>] [--with-deps] [--flat]` | 文件在哪，或导出到目录 |
+| `bb render <GUID 或路径> [--size 宽x高] [--out 文件] [--param 名=值] [--params JSON]` | 用这台电脑上的浏览器给资产出一张 PNG，和查看器看到的一样 |
 | `bb health [--type] [--level] [--ref]` | 列出完整性问题 |
 | `bb resolve [问题标识…] [--type] --action <处理方式>` | 处理问题，例如 `--type stale-upstream --action acknowledge` 把「上游已更新」全部标为已复核 |
 | `bb changes [--by 执行者] [--since 时间] [--folder]` | 某个执行者最后改过的资产，以及要提交的文件 |
@@ -197,6 +198,27 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
 - **导出**：与服务在同一台电脑上时由服务直接复制到目录；在其他电脑上时逐个下载，包式资产（作为一个资产的文件夹）逐个下载包里的文件。`--with-deps` 把模型引用的贴图等依赖一起带出，并按模型文件里写的名字写出，离开 Bowerbird 后模型仍能找到它们。
 - **插件命令**直接操作这台电脑上安装的插件，不需要服务在运行；正在运行的服务重启后生效。
 
+### 出图：`bb render`
+
+给一个资产出一张 PNG，用的是查看器的同一套代码，所以和网页上看到的一样。适合 Agent 自己检查：例如把模型按项目的 LookDev 渲一张，和原画、四视图对照。
+
+```bash
+bb render props/chest/chest.glb --size 1024x1024 --param view=front --param lookdev=looks/day.lookdev.json
+# 写到 ./chest-front.png，并打印这个路径
+bb render props/chest/chest.glb --size 512 --params '{"view":"three-quarter","background":"transparent"}' --out shots/chest.png
+```
+
+- `--size`：`宽x高`，或一个数表示正方形；默认 1024×1024。像素比固定为 1，同样的参数在同一台电脑上得到同样的图。
+- `--out`：写到哪个文件；不给时写到当前目录的 `<资产名>-<view>.png`（没给 `view` 时是 `<资产名>-render.png`）。
+- `--param 名=值`（可重复）与 `--params JSON`：原样交给格式插件。3D 模型插件认 `lookdev`、`view`（`front`、`three-quarter`、`side`、`back`、`top`）、`projection`（`ortho`、`persp`）、`clip`、`time`、`channel`、`background`（`lookdev`、`transparent`）。
+- 只读：不登记、不改缩略图。要把图存成资产，再用 `bb add` 登记并写上出处。
+- **要有浏览器**：Bowerbird 不带浏览器，用这台电脑上已有的。找的顺序是 `BOWERBIRD_BROWSER` 给的路径，装着的 Chrome、Edge、Chromium，再是 Playwright 下载过的 Chromium。都没有时报 `unavailable: 这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定`。
+- **要有构建好的网页外壳**：出图页是外壳的一页，服务（`bb serve`，或命令自己起的服务）托管着外壳才能出图；从源码运行时先 `pnpm build`。
+- 一张图最多等 120 秒，可以用 `BOWERBIRD_RENDER_TIMEOUT`（秒）改。
+- 格式插件不支持出图时报 `unsupported`；读不出、编译不过时报 `render_failed`，后面是插件说的哪个文件、哪个字段或哪一行，退出码 1，不出图。
+- 没开服务时命令自己打开资产库，但不识别新文件的格式：刚放进来、还没被服务处理过的文件先开一次服务。
+- MCP 的 `bb_render` 参数是 `ref`、`size`、`params`，把图用图片内容交回。
+
 ## MCP（给 Agent 用）
 
 `bb mcp` 以标准输入输出提供 MCP 服务。每次调用都像一条命令那样找服务：有打开了这个资产库的服务就用它，没有就自己打开资产库。所以不需要先开 `bb serve`。
@@ -205,7 +227,7 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
 - `--library <名称>`：MCP 客户端启动它时，工作目录不一定在资产库文件夹里，建议写上。
 - `--server` 或 `BOWERBIRD_URL`：只在要用另一台电脑上的服务时写。
 
-十四个工具，与同名命令出自同一份定义：`bb_search`（搜索）、`bb_get`（详情，可带概览图）、`bb_trace`（追溯）、`bb_add`（登记，含来源、参考、出处与四视图格子）、`bb_apply`（按想要的结果写入一批资产，`dryRun` 先看）、`bb_tag`（增删标签）、`bb_retarget`（批量更换关系的对方，先预览后执行）、`bb_export`（取文件路径或下载地址，可连同依赖导出到目录）、`bb_health`（完整性问题）、`bb_changes`（我改了什么）、`bb_rescan`（扫描）、`bb_create`（创建方式与发起创建）、`bb_action`（插件动作）、`bb_vocabulary`（词表）。**没有删除、移出资产库和处理问题的工具**，这些请在网页或命令行里做。
+十五个工具，与同名命令出自同一份定义：`bb_search`（搜索）、`bb_get`（详情，可带概览图）、`bb_trace`（追溯）、`bb_add`（登记，含来源、参考、出处与四视图格子）、`bb_apply`（按想要的结果写入一批资产，`dryRun` 先看）、`bb_tag`（增删标签）、`bb_retarget`（批量更换关系的对方，先预览后执行）、`bb_export`（取文件路径或下载地址，可连同依赖导出到目录）、`bb_render`（用这台电脑上的浏览器出一张图，见「出图」）、`bb_health`（完整性问题）、`bb_changes`（我改了什么）、`bb_rescan`（扫描）、`bb_create`（创建方式与发起创建）、`bb_action`（插件动作）、`bb_vocabulary`（词表）。**没有删除、移出资产库和处理问题的工具**，这些请在网页或命令行里做。
 
 每条搜索结果都带物料阶段、校验状态与问题标记。资产库设置「Agent 搜索范围」改为「只返回已通过和免审的」后，Agent 没有指定校验条件的搜索只返回这两类。
 

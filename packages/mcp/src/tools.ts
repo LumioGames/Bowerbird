@@ -6,7 +6,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { createApiClient, type ApiClient } from '@bowerbird/schema'
-import { CAPABILITIES, inputSchema, type CapContext } from './capabilities.js'
+import { CAPABILITIES, inputSchema, type CapContext, type Renderer } from './capabilities.js'
 import { connect, libraryRootOf, type Connection } from './connect.js'
 import { errorText, resolveLibrary } from './resolve.js'
 
@@ -29,6 +29,8 @@ export interface McpOptions {
   fetch?: typeof fetch
   /** Where relative local paths start (default the process's working directory). */
   cwd?: string
+  /** Renders `bb_render` pictures in a browser on this computer (supplied by the command line, ADR-077). */
+  renderer?: Renderer
 }
 
 /** `agent:<name>`; non-ASCII names are percent-encoded for the header (the server decodes them). */
@@ -46,13 +48,14 @@ export function encodeActorHeader(actor: string): string {
 }
 
 /** A capability context for one call on one connection. */
-export function capContext(o: { baseUrl: string; actor?: string; library?: string; fetch?: typeof fetch; cwd?: string; surface: 'cli' | 'mcp' }): CapContext & { client: ApiClient } {
+export function capContext(o: { baseUrl: string; actor?: string; library?: string; fetch?: typeof fetch; cwd?: string; surface: 'cli' | 'mcp'; renderer?: Renderer }): CapContext & { client: ApiClient } {
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const actorHeader = o.actor ? encodeActorHeader(o.actor) : undefined
   const client = createApiClient({ baseUrl: o.baseUrl, actor: actorHeader, fetch: f })
   let lib: Promise<string> | null = null
   return {
     client, baseUrl: o.baseUrl, fetch: f, actorHeader, actor: o.actor, cwd: o.cwd ?? process.cwd(), surface: o.surface,
+    ...(o.renderer ? { renderer: o.renderer } : {}),
     library: () => { lib ??= resolveLibrary(client, o.library).catch(e => { lib = null; throw e }); return lib }
   }
 }
@@ -75,7 +78,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           want: { ...(opts.library ? { library: opts.library } : {}), ...(root ? { root } : {}) }
         })
         const library = conn.library ?? opts.library
-        const ctx = capContext({ baseUrl: conn.baseUrl, actor, ...(library ? { library } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}), surface: 'mcp' })
+        const ctx = capContext({ baseUrl: conn.baseUrl, actor, ...(library ? { library } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.renderer ? { renderer: opts.renderer } : {}), surface: 'mcp' })
         const r = await cap.run(ctx, args ?? {})
         const content: CallToolResult['content'] = [{ type: 'text', text: r.text }]
         for (const img of r.images ?? []) content.push({ type: 'image', data: img.data, mimeType: img.mimeType })

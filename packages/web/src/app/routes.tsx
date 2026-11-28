@@ -10,6 +10,8 @@ import { BrowsePage } from '../browse/BrowsePage'
  */
 export const router = createBrowserRouter([
   { path: '/', element: <RootRedirect /> },
+  // the headless page of `bb render` (ADR-077): no shell frame around it
+  { path: '/render', lazy: () => import('../render/RenderPage').then(m => ({ Component: m.RenderPage })) },
   {
     path: '/libraries/:lib',
     element: <ShellLayout />,

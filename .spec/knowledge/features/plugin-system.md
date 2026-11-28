@@ -209,7 +209,11 @@ export interface FormatHandler {
   thumbnail?(asset: AssetFile): Promise<ThumbnailSet>
   /** 服务端生成 Agent 摘要的文字部分 */
   summarize?(asset: AssetFile): Promise<SummaryText>
+  /** 浏览器渲染的缩略图与摘要图除了文件和它的位置之外还读了什么：资产库里的文件（按路径）与普通的值（例如一项设置） */
+  renderInputs?(asset: AssetFile): Promise<RenderInput[]>
 }
+
+export type RenderInput = { path: string } | { value: string }
 
 export interface ProbeResult {
   tech: Record<string, number | string | boolean>   // 技术信息
@@ -226,6 +230,11 @@ export interface ProbeResult {
 `references` 里的名字只表示「文件里有这样一个位置」，不表示引用的是谁。外部贴图名、`.bin` 文件名，以及打包在文件内的贴图的名字，都按位置名交给内核。位置对应哪个资产，由内核记在元数据文件里带 `slot` 的引用关系上，并以它为准：第一次读到时按文件名自动配上，之后重新提取不覆盖。还没有元数据文件的资产，配对只记在索引里（ADR-074）。`embedded` 里的名字照常配对，没配上时不算「引用的文件未找到」，因为文件里带着自己的一份。规则见 [`pipeline-and-cache.md`](pipeline-and-cache.md)。
 
 浏览器渲染的格式在网页部分实现渲染函数（见下文「网页接口」）。渲染失败时可以抛出带 `retryable` 的错误：`false` 表示重试也没用（例如浏览器解不了这种编码），任务立即失败；不带时按可重试处理（ADR-052）。
+
+`renderInputs`（ADR-075 §11）只对浏览器渲染的格式有用，例如模型插件报出缩略图用的 LookDev 文件、它用到的着色文件与贴图，以及 `thumbnailLookdev`、`lookdev` 两项设置的值：
+- 内核把文件换成内容指纹，和值一起写进缓存键的一行（格式见 [`pipeline-and-cache.md`](pipeline-and-cache.md)「缓存」）。
+- 内核记下哪些资产读了哪些文件；这些文件新建、改了、删了，或这个插件的资产库设置改了，就重算那些资产的这一行，变了就重新排队懒渲染（ADR-025）。
+- 没有这个函数的格式，键和以前一样。
 
 **搜索**
 
@@ -459,6 +468,8 @@ export interface Route {
 export interface WebPlugin {
   formats?: Record<string, FormatView>
   ui?: UiContributions
+  /** 给模型查看器的 LookDev 预设与部件（ADR-075 §8），见下文 */
+  lookdev?: LookdevContribution
   /** 按校验器标识：把服务端写下的检查项名称与说明按界面语言说出来；没有或返回 null 时显示原文 */
   validators?: Record<string, { label?(check: CheckView, locale: Locale): string | null; message?(check: CheckView, locale: Locale): string | null }>
 }
@@ -476,6 +487,11 @@ export interface FormatView {
   renderThumbnail?(asset: AssetDetail, source: FileSource): Promise<RenderedSet>
   /** 渲染工作者调用，返回 Agent 摘要图 */
   renderSummary?(asset: AssetDetail, source: FileSource): Promise<Blob>
+  /**
+   * `bb render` 的出图页调用（ADR-077）：按 width × height（像素比 1）出一张 PNG，params 是这个格式自己的参数，
+   * shell 是外壳的接口（这里不在 React 组件里，用不了 useShell）。读不出、编译不过时抛出说清哪个文件、哪个字段或哪一行的错，不回退
+   */
+  render?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }): Promise<Blob>
   /** 对比页信息表里显示哪些技术信息，按顺序，带显示名 */
   techLabels?: Record<string, string>
   /** 检查器「技术信息」的行，代替每个键一行，例如「贴图 · 3 张 · 最大 1024」；对比页信息表仍按键列出（要算差值） */
@@ -508,6 +524,17 @@ export interface UiContributions {
 - 选中的资产符合某个创建方式的输入时，这个创建方式也出现在右键菜单里，例如选中四视图时出现「生成模型」。
 - 右键菜单里其余的插件项来自动作（`register.action`），按 `appliesTo` 决定是否出现，排在「移入回收站」之前；带参数的动作名以「…」结尾，点击后显示与创建方式同一套的参数表单。
 - 需要自己界面的创建方式用 `pages` 登记页面，外壳打开这个页面，不显示表单。
+
+**出图页**（ADR-077）：外壳的 `/render?library=&id=&width=&height=&params=` 没有外壳的界面，只加载资产库启用的网页插件、找到资产的格式视图、调用 `render`，把结果放在 `window.__bowerbirdRender` 上交给 `bb render`。格式没有 `render` 时答「不支持」；`render` 抛出的错误原样带回它的说明。
+
+**LookDev 预设与部件**（ADR-075 §8）：`lookdev` 里可以有：
+- `presets`：一份或多份预设，格式同资产库里的 `*.lookdev.json`，名字是 `<插件标识>:<name>`；文件经 `fetchFile` 按文件里写的路径读；
+- `shading`、`post`、`background`：三类部件，各是一段 GLSL（函数名、输入字段、颜色空间、参数默认值），着色部件还可以声明再画几遍（例如只画背面、顶点沿法线外推的描边），后期步骤可以有多遍；LookDev 文件里写 `<插件标识>:<键>` 选用。
+- 不交出 three.js 对象：插件之间不共用 three.js 实例（ADR-030）。
+
+**外壳的接口**（`ShellApi`）里与此相关的两项：
+- `onAssetChange(handler)`：订阅这个资产库的资产变化，转发外壳已有的事件流——新建（带路径）、更新（带改了哪些字段，文件内容改了是 `content`）、移走；返回取消订阅的函数。查看器用它在 LookDev、着色文件、贴图改了之后重新读。
+- `lookdevContributions()`：启用的网页插件带来的 LookDev，按插件顺序，每项带它来自哪个插件。
 
 **界面组件**用 React 编写。外壳经 `@bowerbird/plugin-sdk` 向插件提供自己在用的那一套：shadcn/ui 的基础组件（按钮、菜单、对话框、弹出面板、表单、表格等）、Magic UI 的动效，以及主题变量（颜色、间距、圆角、动效时长）；样式用 Tailwind。插件与外壳共用这一套，插件界面与外壳风格一致，键盘操作与焦点管理由基础组件处理。插件的报错、提示与操作结果用外壳的通用提示条显示；插件还拿到外壳的接口（`ShellApi`），用来调接口、打开页面、弹提示条。
 
@@ -569,4 +596,4 @@ export interface UiContributions {
 - 内置插件的具体行为：[`builtin-plugins.md`](builtin-plugins.md)。
 - 外壳的插槽：[`web-shell.md`](web-shell.md)。
 - 创建方式与插件管理的接口：[`api-and-agent.md`](api-and-agent.md)。
-- 决策：ADR-003、ADR-010、ADR-012、ADR-016、ADR-018、ADR-019、ADR-020、ADR-021、ADR-022、ADR-023、ADR-024、ADR-028、ADR-030、ADR-031、ADR-042、ADR-044、ADR-049、ADR-052、ADR-056、ADR-068、ADR-070、ADR-071、ADR-074。
+- 决策：ADR-003、ADR-010、ADR-012、ADR-016、ADR-018、ADR-019、ADR-020、ADR-021、ADR-022、ADR-023、ADR-024、ADR-028、ADR-030、ADR-031、ADR-042、ADR-044、ADR-049、ADR-052、ADR-056、ADR-068、ADR-070、ADR-071、ADR-074、ADR-075、ADR-077。

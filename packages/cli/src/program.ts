@@ -1,7 +1,7 @@
 /**
  * bb — the local commands (init, serve, plugin, mcp) and one command per capability of the shared table
- * (@bowerbird/mcp capabilities.ts, ADR-071): search, get, trace, add, apply, tag, retarget, export, health, resolve,
- * changes, rescan, rm, untrack, create, action, vocabulary. Every command takes `--json`.
+ * (@bowerbird/mcp capabilities.ts, ADR-071): search, get, trace, add, apply, tag, retarget, export, render, health,
+ * resolve, changes, rescan, rm, untrack, create, action, vocabulary. Every command takes `--json`.
  * A capability talks to the server named by `--server` / BOWERBIRD_URL; else to a server running on this machine;
  * else it opens the library itself for the length of the command (ADR-069).
  */
@@ -12,9 +12,10 @@ import { BowerbirdApiError, DEFAULT_HOST, DEFAULT_PORT, type PluginInfo } from '
 import type { Hub, HubOptions } from '@bowerbird/core'
 import type { RunningServer, ServerOptions } from '@bowerbird/server'
 import {
-  CAPABILITIES, capContext, connect, errorText, libraryRootOf, writeServerFile, type ArgSpec, type Capability, type Connection, type McpOptions
+  CAPABILITIES, capContext, connect, errorText, libraryRootOf, writeServerFile, type ArgSpec, type Capability, type Connection, type McpOptions, type Renderer
 } from '@bowerbird/mcp'
 import { bowerbirdHome, locateAssets, type Located } from './locate.js'
+import { createBrowserRenderer } from './render.js'
 
 export interface CliIO {
   out(text: string): void
@@ -33,6 +34,8 @@ export interface CliIO {
   defaultUrl?: string | null
   /** Called with the running server (tests close it). */
   onServe?: (s: { server: RunningServer; hub: Hub; forget: () => void }) => void
+  /** `render` pictures (default: a headless browser found on this computer, ADR-077); tests pass their own. */
+  renderer?: Renderer
 }
 
 interface Globals { json?: boolean; server?: string; library?: string }
@@ -64,6 +67,7 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
   let localTurn: Promise<void> = Promise.resolve()
   const locate = () => (io.locate ?? locateAssets)()
   const home = () => bowerbirdHome(io.env)
+  const renderer = (): Renderer => io.renderer ?? createBrowserRenderer({ env: io.env, ...(io.fetch ? { fetch: io.fetch } : {}) })
   const defaultUrl = () => (io.defaultUrl === undefined ? `http://${DEFAULT_HOST}:${DEFAULT_PORT}` : io.defaultUrl)
   const hubFor = async (extra: Partial<HubOptions> = {}) => {
     const { pluginsDir } = locate()
@@ -100,7 +104,9 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
         const id = await pickLibrary(hub, g.library, io.cwd)
         const svc = await hub.library(id)
         await svc.ready?.()
-        const server = await io.startServer({ hub, host: '127.0.0.1', port: 0, defaultLibrary: id, print: () => undefined })
+        // it hosts the built shell like `bb serve` does: `bb render` opens the shell's render page (ADR-077)
+        const webDir = locate().webDir
+        const server = await io.startServer({ hub, host: '127.0.0.1', port: 0, defaultLibrary: id, ...(webDir ? { webDir } : {}), print: () => undefined })
         // the library is named on every call: a list of libraries would open every library of this machine
         return { baseUrl: server.url, local: true, library: id, close: async () => { await server.close().catch(() => undefined); await hub.close() } }
       } catch (e) {
@@ -205,7 +211,7 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
     try {
       // the id the server knows (a --library given by name is resolved by connect / pickLibrary)
       const library = conn.library ?? g.library
-      const ctx = capContext({ baseUrl: conn.baseUrl, actor: actor(), ...(library ? { library } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), cwd: io.cwd, surface: 'cli' })
+      const ctx = capContext({ baseUrl: conn.baseUrl, actor: actor(), ...(library ? { library } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), cwd: io.cwd, surface: 'cli', renderer: renderer() })
       const r = await cap.run(ctx, args)
       print(cmd, r.data, r.text)
       if (r.failed) state.exitCode = 1
@@ -269,7 +275,8 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
         // The raw name: the MCP server prefixes and encodes it once (agentActor).
         actor: opts.name ?? io.env.BOWERBIRD_AGENT ?? '',
         ...(io.fetch ? { fetch: io.fetch } : {}),
-        cwd: io.cwd
+        cwd: io.cwd,
+        renderer: renderer()
       })
     })
 

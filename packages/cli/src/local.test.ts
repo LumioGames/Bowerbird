@@ -116,3 +116,27 @@ describe('no server running (ADR-069)', () => {
     expect(fs.existsSync(path.join(srvHome, 'server.json'))).toBe(false)
   }, 60_000)
 })
+
+describe('bb render without a server (ADR-077)', () => {
+  it('the command’s own server hosts the built shell, so the render page is there', async () => {
+    const lib = path.join(tmp, 'R')
+    fs.mkdirSync(lib, { recursive: true })
+    fs.writeFileSync(path.join(lib, 'x.png'), 'x')
+    expect((await bb(['init', '.'], lib)).code).toBe(0)
+    const web = path.join(tmp, 'web')
+    fs.mkdirSync(path.join(web, 'assets'), { recursive: true })
+    fs.writeFileSync(path.join(web, 'index.html'), '<!doctype html><div id="root"></div><script type="module" src="/assets/index.js"></script>')
+    let page: string | null = null
+    const r = await bb(['render', 'x.png', '--size', '16'], lib, {
+      locate: () => ({ pluginsDir: null, webDir: web }),
+      renderer: async req => {
+        const res = await fetch(new URL('/render', req.baseUrl), { headers: { accept: 'text/html' } })
+        page = res.ok ? await res.text() : null
+        throw new Error('stop here')
+      }
+    })
+    expect(r.code).toBe(1)
+    expect(r.err).toBe('错误：stop here')
+    expect(page).toContain('/assets/index.js')
+  }, 60_000)
+})

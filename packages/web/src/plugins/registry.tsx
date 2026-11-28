@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { AssetDetail, PluginInfo } from '@bowerbird/schema'
-import { ShellContext, type FileSource, type FormatView, type ShellApi, type UiContributions, type ValidatorView, type WebPlugin } from '@bowerbird/plugin-sdk/web'
+import { ShellContext, type FileSource, type FormatView, type LookdevContribution, type ShellApi, type UiContributions, type ValidatorView, type WebPlugin } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { textOf } from './text'
 
@@ -22,6 +22,8 @@ export interface PluginRegistry {
   ui: { [K in keyof UiContributions]-?: Array<NonNullable<UiContributions[K]>[number] & { pluginId: string }> }
   /** Plugins whose web module failed to load, with why. */
   failed?: Array<{ id: string; reason: string }>
+  /** LookDev presets and parts, in plugin order, with the plugin each came from (ADR-075 §8). */
+  lookdev?: Array<{ plugin: string; contribution: LookdevContribution }>
 }
 
 const EMPTY_UI: PluginRegistry['ui'] = { inspectorSections: [], detailTabs: [], toolbarItems: [], sidebarSections: [], pages: [], settingsPages: [] }
@@ -49,8 +51,10 @@ export function mergeRegistry(loaded: readonly LoadedWebPlugin[], ready = true, 
   const formats = new Map<string, { pluginId: string; view: FormatView }>()
   const validators = new Map<string, { pluginId: string; view: ValidatorView }>()
   const ui: PluginRegistry['ui'] = { inspectorSections: [], detailTabs: [], toolbarItems: [], sidebarSections: [], pages: [], settingsPages: [] }
+  const lookdev: NonNullable<PluginRegistry['lookdev']> = []
   for (const p of loaded) {
     const pid = p.info.id
+    if (p.module.lookdev) lookdev.push({ plugin: pid, contribution: p.module.lookdev })
     for (const [fmt, view] of Object.entries(p.module.formats ?? {})) if (!formats.has(fmt)) formats.set(fmt, { pluginId: pid, view })
     for (const [id, view] of Object.entries(p.module.validators ?? {})) if (!validators.has(id)) validators.set(id, { pluginId: pid, view })
     const u = p.module.ui ?? {}
@@ -64,29 +68,35 @@ export function mergeRegistry(loaded: readonly LoadedWebPlugin[], ready = true, 
       }
     }
   }
-  return { plugins: [...loaded], ready, formatView: f => formats.get(f) ?? null, validatorView: v => validators.get(v) ?? null, ui, failed }
+  return { plugins: [...loaded], ready, formatView: f => formats.get(f) ?? null, validatorView: v => validators.get(v) ?? null, ui, failed, lookdev }
 }
 
 export type PluginLoader = (info: PluginInfo) => Promise<LoadedWebPlugin>
 
+/** The enabled plugins with a web part (the ones whose modules the shell loads). */
+export function webPluginsOf(plugins: readonly PluginInfo[]): PluginInfo[] { return plugins.filter(p => p.status === 'enabled' && p.hasWeb) }
+
+/** Load the enabled plugins' web modules and merge them; a module that fails is listed in `failed`, the rest load. */
+export async function loadRegistry(plugins: readonly PluginInfo[], loader: PluginLoader = loadWebPlugin): Promise<PluginRegistry> {
+  const wanted = webPluginsOf(plugins)
+  const results = await Promise.allSettled(wanted.map(p => loader(p)))
+  const ok: LoadedWebPlugin[] = []
+  const failed: Array<{ id: string; reason: string }> = []
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') ok.push(r.value)
+    else { failed.push({ id: wanted[i]!.id, reason: String((r.reason as Error)?.message ?? r.reason) }); console.warn(`[bowerbird] plugin ${wanted[i]!.id} web module failed to load`, r.reason) }
+  })
+  return mergeRegistry(ok, true, failed)
+}
+
 /** Loads the enabled plugins' web modules once the plugin list is known; failures are isolated per plugin. */
 export function PluginRegistryProvider({ plugins, loader = loadWebPlugin, children }: { plugins: PluginInfo[] | undefined; loader?: PluginLoader; children: React.ReactNode }) {
   const [reg, setReg] = React.useState<PluginRegistry>(() => mergeRegistry([], false))
-  const key = (plugins ?? []).filter(p => p.status === 'enabled' && p.hasWeb).map(p => `${p.id}@${p.version ?? ''}`).join(',')
+  const key = webPluginsOf(plugins ?? []).map(p => `${p.id}@${p.version ?? ''}`).join(',')
   React.useEffect(() => {
     if (!plugins) return
     let alive = true
-    const wanted = plugins.filter(p => p.status === 'enabled' && p.hasWeb)
-    void Promise.allSettled(wanted.map(p => loader(p))).then(results => {
-      if (!alive) return
-      const ok: LoadedWebPlugin[] = []
-      const failed: Array<{ id: string; reason: string }> = []
-      results.forEach((r, i) => {
-        if (r.status === 'fulfilled') ok.push(r.value)
-        else { failed.push({ id: wanted[i]!.id, reason: String((r.reason as Error)?.message ?? r.reason) }); console.warn(`[bowerbird] plugin ${wanted[i]!.id} web module failed to load`, r.reason) }
-      })
-      setReg(mergeRegistry(ok, true, failed))
-    })
+    void loadRegistry(plugins, loader).then(r => { if (alive) setReg(r) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])

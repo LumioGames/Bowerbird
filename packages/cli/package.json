@@ -36,7 +36,8 @@
     "@bowerbird/mcp": "workspace:*",
     "@bowerbird/schema": "workspace:*",
     "@bowerbird/server": "workspace:*",
-    "commander": "14.0.3"
+    "commander": "14.0.3",
+    "playwright-core": "1.57.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2"

@@ -91,7 +91,7 @@ function Frame({ lib }: { lib: string }) {
   useRenderWorker(lib, registry)
   const theme = useResolvedTheme()
   const go = React.useCallback((path: string) => navigate(path), [navigate])
-  const shellApi = useShellApiValue(lib, info.data, theme, go)
+  const shellApi = useShellApiValue(lib, info.data, theme, go, registry)
   const prefs = usePrefs()
   const [toolbarEl, setToolbarEl] = React.useState<HTMLElement | null>(null)
   const [pageEl, setPageEl] = React.useState<HTMLElement | null>(null)

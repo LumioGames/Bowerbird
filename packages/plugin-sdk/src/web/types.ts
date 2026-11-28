@@ -68,6 +68,75 @@ export interface GridCellProps {
   thumbnail: string | null
 }
 
+/** What `FormatView.render` is asked for (ADR-077). */
+export interface RenderOptions {
+  /** Output size in pixels (pixel ratio 1). */
+  width: number
+  height: number
+  /** Format-specific parameters, passed through from `bb render --param` / MCP `params`. */
+  params: Record<string, unknown>
+  signal?: AbortSignal
+}
+
+/* ───────────── LookDev contributions (ADR-075 §8) ───────────── */
+
+/**
+ * A LookDev preset a plugin brings: the same JSON as a library `*.lookdev.json` (`doc`), shown in the model viewer's
+ * list once the plugin is installed, as `<plugin id>:<name>`. Files the document names (shaders, textures, HDRs, LUTs)
+ * are read through `fetchFile`, with the path as written in the document.
+ */
+export interface LookdevPresetDef {
+  /** Unique within the plugin; the preset's id is `<plugin id>:<name>`. */
+  name: string
+  /** Shown in the list; defaults to `doc.name`. */
+  title?: string
+  doc: unknown
+  fetchFile?(path: string, signal?: AbortSignal): Promise<Blob>
+}
+
+/** GLSL a part runs, the same contract as a library shader file (ADR-075 §5, §6). */
+export interface LookdevGlslDef {
+  /** GLSL source; declares its own uniforms. */
+  glsl: string
+  /** Function to call. */
+  entry: string
+  /** Fields passed to `entry`, in order (surface fields for shading, post fields for post steps, view fields for backgrounds). */
+  inputs: string[]
+  space: 'linear' | 'gamma'
+  /** Parameters (uniform names) with their defaults; a LookDev document may override them. */
+  params?: Record<string, unknown>
+}
+
+/**
+ * An extra pass a shading part draws after the main one (e.g. an outline: back faces only, vertices pushed out
+ * along the normal). Declarative, so parts need no three.js object (plugins do not share one, ADR-030).
+ */
+export interface LookdevExtraPass {
+  /** Which faces: front, back or both. */
+  side: 'front' | 'back' | 'double'
+  /** World-space push along the vertex normal, as a param name or a number (metres). */
+  extrude?: string | number
+  /** Fragment colour for this pass. */
+  shader: LookdevGlslDef
+}
+
+export interface LookdevShadingPart extends LookdevGlslDef { passes?: LookdevExtraPass[] }
+
+/** A post step: one or more full-screen passes; each reads the previous step (`source`) or an earlier pass (`pass:<n>`). */
+export interface LookdevPostPart {
+  passes: Array<LookdevGlslDef & { scale?: number; reads?: string[] }>
+}
+
+export type LookdevBackgroundPart = LookdevGlslDef
+
+/** Everything a web plugin adds to LookDev; parts are named `<plugin id>:<key>` in LookDev documents. */
+export interface LookdevContribution {
+  presets?: LookdevPresetDef[]
+  shading?: Record<string, LookdevShadingPart>
+  post?: Record<string, LookdevPostPart>
+  background?: Record<string, LookdevBackgroundPart>
+}
+
 /** Browser-rendered thumbnail set returned to the server (ADR-025). */
 export interface RenderedSet {
   thumb?: Blob
@@ -91,6 +160,12 @@ export interface FormatView {
   compareModes?(left: AssetDetail, right: AssetDetail): CompareModeSupport[] | null
   GridCell?: ComponentType<GridCellProps>
   renderThumbnail?(asset: AssetDetail, source: FileSource): Promise<RenderedSet>
+  /**
+   * One picture on request (`bb render`, ADR-077): the same code as the viewer, run in a headless browser.
+   * `params` are this format's own (the model plugin: lookdev, view, projection, clip, time, channel, background).
+   * Returns a PNG. Throw with a sentence naming what is wrong (a field, a file, a line); nothing falls back.
+   */
+  render?(asset: AssetDetail, source: FileSource, options: RenderOptions): Promise<Blob>
   renderSummary?(asset: AssetDetail, source: FileSource): Promise<Blob>
   /** Tech keys to show in the compare table, in order, with display labels. */
   techLabels?: Record<string, string>
@@ -180,6 +255,8 @@ export interface WebPlugin {
   /** Keyed by validator id from the manifest (`contributes.validators[].id`, the `validator` of a `CheckView`). */
   validators?: Record<string, ValidatorView>
   ui?: UiContributions
+  /** LookDev presets and parts for the model viewer (ADR-075 §8). */
+  lookdev?: LookdevContribution
 }
 
 export function defineWebPlugin(plugin: WebPlugin): WebPlugin { return plugin }
@@ -236,4 +313,16 @@ export interface ShellApi {
   fileSource(asset: AssetDetail, versionHash?: string | null): FileSource
   /** Subscribe to job updates (creation progress). */
   onJob(handler: (job: JobInfo) => void): () => void
+  /**
+   * Subscribe to asset changes in this library, from the shell's event stream: e.g. a viewer reloads the files it
+   * read when one of them changes on disk (`kind: 'updated'` with `fields` containing `content`, ADR-075 §9).
+   */
+  onAssetChange(handler: (change: AssetChangeEvent) => void): () => void
+  /** LookDev contributions of the enabled web plugins, with the plugin id each came from (ADR-075 §8). */
+  lookdevContributions(): Array<{ plugin: string; contribution: LookdevContribution }>
 }
+
+export type AssetChangeEvent =
+  | { kind: 'created'; id: string; path: string }
+  | { kind: 'updated'; id: string; fields: string[] }
+  | { kind: 'removed'; id: string }

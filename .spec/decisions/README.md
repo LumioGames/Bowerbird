@@ -55,7 +55,7 @@
 | [ADR-022](ADR-022-3d-formats-phase-one.md) | 3D 第一期 GLB、glTF、FBX 全做，OBJ 不支持；读不出的功能点击时提示 | Accepted |
 | [ADR-023](ADR-023-open-lan-and-auth-by-plugin.md) | 第一期不做访问限制；登录以后由插件提供，内核留出识别身份的扩展点 | Accepted |
 | [ADR-024](ADR-024-no-change-history-in-kernel.md) | 内核不记改动历史；历史以后由插件提供，内核留出改动通知的扩展点 | Accepted |
-| [ADR-025](ADR-025-lazy-thumbnails-no-headless-render.md) | 需要渲染的缩略图懒加载，服务器不渲染；缩略图随资产库同步 | Accepted |
+| [ADR-025](ADR-025-lazy-thumbnails-no-headless-render.md) | 需要渲染的缩略图懒加载，服务器不渲染；缩略图随资产库同步 | Accepted（一句被 ADR-077 取代） |
 | [ADR-026](ADR-026-multiple-libraries.md) | 一个资产库是一个根文件夹，可以有多个并切换；接口地址带上是哪个库 | Accepted |
 | [ADR-027](ADR-027-asset-origin-record.md) | 资产记下产出它的生产记录（origin） | Superseded（被 ADR-070 取代） |
 | [ADR-028](ADR-028-plugin-data-dir.md) | 插件上下文提供本机的插件数据目录与临时目录；关键词搜索的全文索引放在插件自己的数据库里 | 提议 |
@@ -105,3 +105,7 @@
 | [ADR-072](ADR-072-no-undo-list-by-last-modifier.md) | 内核不做撤销；「我这次改了什么」按最后修改者与时间查 | Accepted |
 | [ADR-073](ADR-073-builtin-reference-relation.md) | 内置关系增加「参考」，对方变了不提醒 | Accepted |
 | [ADR-074](ADR-074-implementation-details-067-073.md) | ADR-067 至 ADR-073 的实现细则 | 提议 |
+| [ADR-075](ADR-075-library-looks-and-custom-shaders.md) | 模型查看器按 LookDev 出画面：内置一套默认 PBR，资产库文件与插件都能自定义 | Accepted |
+| [ADR-076](ADR-076-shader-files-run-in-webgl.md) | 资产库里的着色文件可以在查看器的 WebGL 里运行 | Accepted |
+| [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
+| [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |

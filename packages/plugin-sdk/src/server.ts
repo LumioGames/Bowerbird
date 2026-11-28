@@ -206,7 +206,16 @@ export interface FormatHandler {
   /** Server thumbnails; browser-rendered formats do not implement this. */
   thumbnail?(asset: AssetFile): Promise<ThumbnailSet>
   summarize?(asset: AssetFile): Promise<SummaryText>
+  /**
+   * What else a browser-rendered thumbnail or summary picture of this asset depends on, besides the file and its
+   * slots (ADR-075 §11): library files (by path; the kernel takes their fingerprints) and plain values (e.g. a
+   * setting). They become one more line of the cache key; the kernel remembers the paths and, when one of those
+   * files changes or this plugin's library settings change, works out the key again and re-queues the render.
+   */
+  renderInputs?(asset: AssetFile): Promise<RenderInput[]>
 }
+
+export type RenderInput = { path: string } | { value: string }
 
 /* ───────────── search ───────────── */
 

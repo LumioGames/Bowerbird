@@ -200,7 +200,8 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
         await browser.close()
         browser = await launch(SOFTWARE_GL)
       }
-      const context = await browser.newContext({ viewport: { width: req.width, height: req.height }, deviceScaleFactor: 1, colorScheme: 'dark' })
+      // the shell's CSP forbids eval; the controller's own checks of the page must still run (they never reach the page's scripts)
+      const context = await browser.newContext({ viewport: { width: req.width, height: req.height }, deviceScaleFactor: 1, colorScheme: 'dark', bypassCSP: true, locale: 'zh-CN' })
       const page = await context.newPage()
       const pageErrors: string[] = []
       page.on('pageerror', e => { pageErrors.push(e.message) })

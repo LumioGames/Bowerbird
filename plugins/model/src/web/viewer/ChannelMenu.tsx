@@ -19,12 +19,14 @@ function Check({ on }: { on: boolean }) {
   return <span className="inline-grid w-4 shrink-0 place-items-center">{on && <Icon name="check" size={14} />}</span>
 }
 
-export function ChannelMenu({ value, caps, onPick, children, align = 'start' }: {
+export function ChannelMenu({ value, caps, onPick, children, align = 'start', looks }: {
   value: string
   caps: ModelCaps
   onPick(key: string): void
   children: React.ReactElement
   align?: 'start' | 'center' | 'end'
+  /** LookDev presets a full render can use instead of the viewer's (wipe sides and strips, ADR-075 §9). */
+  looks?: Array<{ id: string; title: string }>
 }) {
   const [open, setOpen] = React.useState(false)
   const unsupported = useUnsupportedToast()
@@ -45,9 +47,28 @@ export function ChannelMenu({ value, caps, onPick, children, align = 'start' }: 
     )
   })
 
+  const at = value.indexOf('@')
+  const lookOn = at >= 0 ? value.slice(at + 1) : null
   const item = (base: ChannelBase) => {
     const name = channelLabel(base, tr)
     const on = cur.base === base
+    if (base === 'full' && looks?.length) {
+      return (
+        <DropdownMenuSub key={base}>
+          <DropdownMenuSubTrigger onClick={() => choose('full')}>
+            <Check on={on} />{name}
+            {on && lookOn && <span className="ml-auto max-w-32 truncate pl-3 text-xs text-ink-3">{looks.find(l => l.id === lookOn)?.title ?? lookOn}</span>}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
+            <DropdownMenuItem onSelect={() => choose('full')}><Check on={on && !lookOn} />{tr('ld.viewerLook')}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {looks.map(l => (
+              <DropdownMenuItem key={l.id} onSelect={() => choose('full@' + l.id)}><Check on={on && lookOn === l.id} />{l.title}</DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )
+    }
     if (base === 'vcol') {
       if (caps.vcolSets === 0) {
         return (

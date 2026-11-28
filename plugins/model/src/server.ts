@@ -1,21 +1,26 @@
 /**
  * bowerbird.model — server part: GLB, glTF and FBX identification, technical information, slot names
  * (ADR-018), the agent summary text, and the one built-in check — model size against the design object (ADR-020).
- * Thumbnails are rendered in the browser (ADR-025), so there is no `thumbnail()` here.
+ * Thumbnails are rendered in the browser (ADR-025), so there is no `thumbnail()` here; `renderInputs` names the
+ * LookDev files they depend on (ADR-075 §11).
  * Uses only @bowerbird/plugin-sdk and @bowerbird/schema (engineering.md hard rule 2).
  */
 import { defineServerPlugin, type AssetFile, type CheckResult, type FormatHandler, type Validator } from '@bowerbird/plugin-sdk'
 import { matchBuffer, matchModel } from './server/match.js'
 import { kindOf, probeResult, readModel, summaryText } from './server/probe.js'
 import { compareSize, sizeFromTech, sizeMessage, SIZE_CHECK, SIZE_TOLERANCE, type Size3 } from './shared/size.js'
+import { renderInputs } from './server/render-inputs.js'
 
 export const SIZE_RULE = SIZE_CHECK
 
-const model: FormatHandler = {
-  id: 'model',
-  async match(file) { return matchModel(file) },
-  async probe(asset) { return probeResult(await readModel(asset)) },
-  async summarize(asset) { return { text: summaryText(await readModel(asset), asset.name) } }
+function modelHandler(ctx: Parameters<typeof renderInputs>[0]): FormatHandler {
+  return {
+    id: 'model',
+    async match(file) { return matchModel(file) },
+    async probe(asset) { return probeResult(await readModel(asset)) },
+    async summarize(asset) { return { text: summaryText(await readModel(asset), asset.name) } },
+    renderInputs: () => renderInputs(ctx)
+  }
 }
 
 const buffer: FormatHandler = {
@@ -61,7 +66,7 @@ const sizeCheck: Validator = {
 
 export default defineServerPlugin({
   activate(ctx) {
-    ctx.register.format(model)
+    ctx.register.format(modelHandler(ctx))
     ctx.register.format(buffer)
     ctx.register.validator(sizeCheck)
   }

@@ -230,6 +230,7 @@ export default defineWebPlugin({
 | `GridCell` | 自定义网格单元（`hover.active` 与横向位置 `hover.x` 由外壳给出）；不提供时显示缩略图 |
 | `renderThumbnail` | 浏览器渲染工作者调用，返回 `RenderedSet`（WebP Blob 与 `aspect`） |
 | `renderSummary` | 浏览器渲染 Agent 摘要的概览图 |
+| `render(asset, source, options)` | `bb render` 在无界面浏览器里调用（ADR-077）：按 `options.width`、`height` 和格式自己的 `params` 出一张 PNG；`options.shell` 是外壳服务。参数不对、读不出时抛出说明原因的一句话 |
 | `techLabels` | 对比页技术信息表里显示哪些 `tech` 键、叫什么 |
 | `formatBadge(badge, locale)` | 把服务端写下的角标换成外壳当前的语言（见下文「多种语言」） |
 | `intro(locale)` | 网格里第一次出现这一类文件时，外壳用小手指指着它，气泡里写格式名和这一句话：打开后能做什么，例如「能看通道、分屏，还能和四视图对照。」。一句话就够；不提供或返回 `null` 时这一类不提示 |
@@ -244,6 +245,41 @@ throw err
 **外壳的服务**：`useShell()` 给出 `api`（类型化的 HTTP 客户端）、`library`、`actor`、`toast()`、`confirm()`、`navigate()`、`pickAsset()`、`fileSource()`、`storage` 等。报错、提示、操作结果一律用 `toast`；某个功能在当前文件上读不出信息时，按钮照常显示，点击时提示「这个格式不支持」（`useUnsupportedToast()`，ADR-022）。
 
 **多种语言**：见下一节。
+
+### LookDev 预设与部件
+
+模型查看器按 LookDev 预设出画面（[LookDev](lookdev.md)，ADR-075）。网页插件可以在 `lookdev` 里带两样东西：
+
+```ts
+export default defineWebPlugin({
+  lookdev: {
+    // 预设：装上插件就出现在查看器的列表里，名字是「插件标识:name」；格式同资产库里的 *.lookdev.json
+    presets: [{
+      name: 'toon-day',
+      title: '卡通 · 白天',
+      doc: { bowerbird: 'lookdev', version: 1, name: '卡通 · 白天', space: 'linear', /* … */
+        shading: { default: { shader: { part: 'acme.toon:toon' } } } },
+      // 预设里写到的文件（HDR、贴图、着色文件）从这里读；以 / 开头的路径从资产库读
+      fetchFile: async path => fetch(new URL(path, import.meta.url)).then(r => r.blob())
+    }],
+    // 部件：LookDev 文件里写「插件标识:键」选用
+    shading: {
+      toon: {
+        glsl: TOON_GLSL, entry: 'toonShade', inputs: ['baseColor', 'normal', 'shadow'], space: 'linear',
+        params: { toonRamp: '#808080' },
+        // 再画一遍：只画背面、顶点沿法线外推 outlineWidth 米，就是描边
+        passes: [{ side: 'back', extrude: 'outlineWidth', shader: { glsl: OUTLINE_GLSL, entry: 'outline', inputs: [], space: 'linear' } }]
+      }
+    },
+    post: { /* 后期步骤：passes 依次画全屏，每遍读上一步（或 reads: ['pass:0']），可以缩小（scale） */ },
+    background: { /* 背景：字段 viewDir、uv、resolution */ }
+  }
+})
+```
+
+- 部件用 GLSL 字符串加声明来描述，不交出 three.js 对象：插件之间不共用 three.js 实例（ADR-030）。
+- GLSL 的规矩与资产库里的着色文件相同：函数名、按顺序要的字段、颜色空间；自己声明 uniform，`params` 给默认值，LookDev 文件可以盖过。
+- 内置的着色方式和后期步骤也走这条路。
 
 **不依赖外部地址**：外壳页面有内容安全策略，只允许本服务、`data:` 与 `blob:`。插件网页部分不要从外部加载脚本、样式、字体或图片；文档插件对 Markdown 里的外链图片只显示占位与地址，不去加载。
 
@@ -368,7 +404,7 @@ await runSearchProviderContract(plugin.ctx.registered.searchProviders[0]!, { sho
 ## 信任模型
 
 - 插件的服务端部分运行在服务进程里，拥有与服务相同的文件与网络权限；网页部分运行在外壳页面里。**没有沙箱。**只安装来源可信的插件。
-- 插件安装在运行服务的那台电脑上，不随资产库分发；打开别人的资产库不会执行任何代码。
+- 插件安装在运行服务的那台电脑上，不随资产库分发；打开别人的资产库不会运行来自资产库的程序代码。资产库里的 LookDev 着色文件只在查看器的 WebGL 里运行，读不到文件、网络和页面（ADR-076）。
 - 第一期没有访问控制：打开局域网访问后，局域网里任何人都能在那台电脑上安装插件，也就是运行任何程序。
 - 插件出错不会拖垮服务：内核单独拦截每一次调用，把对应任务标为失败；查看器被错误边界包住，崩溃时显示错误信息与「下载原文件」。
 - 网页原型类内容（HTML 文档）要在 `sandbox="allow-scripts"`、**不带** `allow-same-origin` 的框架里运行，让它拿不到外壳页面和 Bowerbird 的接口（ADR-043）；文档插件就是这样做的。

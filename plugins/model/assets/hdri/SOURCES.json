@@ -1,0 +1,12 @@
+{
+  "license": "CC0 1.0",
+  "note": "1K equirectangular .hdr from Poly Haven, unchanged (ADR-078). The plugin's build copies them to dist/hdri/.",
+  "files": {
+    "studio.hdr": "https://polyhaven.com/a/studio_small_09",
+    "interior.hdr": "https://polyhaven.com/a/lebombo",
+    "outdoor.hdr": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky",
+    "overcast.hdr": "https://polyhaven.com/a/kloofendal_overcast_puresky",
+    "sunset.hdr": "https://polyhaven.com/a/venice_sunset",
+    "night.hdr": "https://polyhaven.com/a/dikhololo_night"
+  }
+}

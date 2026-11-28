@@ -1,0 +1,212 @@
+/**
+ * LookDev documents (ADR-075): the check names the field that is wrong, rules match by file / path / tag /
+ * material, coordinates and units convert into three.js space, thumbnails drop the screen-wide steps, and the
+ * server names the files a thumbnail depends on.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { checkLookdev, parseLookdev, referencedFiles, resolvePath, LookdevError, PRESET_VALUES, SURFACE_FIELDS } from '../shared/lookdev/format'
+import { azElFromDir, dirFromAzEl, fromThreeDir, globMatch, matches, toThreeDir, toThreePos, blenderPowerToIntensity } from '../shared/lookdev/space'
+import { builtinDoc, builtinJson, BUILTIN_IDS, forThumbnail, legacyEnvironment, settingToId } from '../shared/lookdev/builtin'
+import { renderInputs } from '../server/render-inputs'
+
+const base = { bowerbird: 'lookdev', version: 1, name: 't' }
+
+function fails(doc: unknown): LookdevError {
+  try { checkLookdev(doc) } catch (e) { if (e instanceof LookdevError) return e; throw e }
+  throw new Error('accepted')
+}
+
+/** The ClearwaterDays day look, migrated as the user docs show (docs/lookdev.md). */
+const clearwater = {
+  ...base,
+  name: '澄湖 · 白天晴天',
+  space: 'gamma',
+  coordinates: 'gltf',
+  lights: [
+    { id: 'sky', type: 'hemisphere', sky: '#FFFBF2', ground: '#BCC79E', strength: 0.74 },
+    { id: 'sun', type: 'sun', color: '#FFEFD2', strength: 1.15, direction: [0.42, -1, -0.3] }
+  ],
+  shading: {
+    default: {
+      shader: { file: 'cw-look.glsl', entry: 'cwShade', inputs: ['baseColor', 'normal', 'viewDir'], space: 'gamma' },
+      params: {
+        cwHemiSky: { from: 'sky.sky' }, cwHemiGround: { from: 'sky.ground' }, cwHemiI: { from: 'sky.strength' },
+        cwSunColor: { from: 'sun.color' }, cwSunI: { from: 'sun.strength' }, cwSunDir: { from: 'sun.direction' },
+        cwDiffuse: [0.92, 0.92, 0.948], cwEmissive: 0.18, cwSpecular: 0.08, cwSpecPower: 24
+      }
+    },
+    rules: [{ match: { file: 'boat*' }, params: { cwDiffuse: [1, 1, 1.03], cwEmissive: 0.22 } }]
+  },
+  post: {
+    preset: 'babylon',
+    values: {
+      samples: 4, bloomEnabled: true, bloomThreshold: 0.99, bloomWeight: 0.32, bloomKernel: 64, bloomScale: 0.5,
+      exposure: 1.1, contrast: 1.04, toneMappingEnabled: false,
+      vignetteEnabled: true, vignetteWeight: 0.7, vignetteStretch: 0.5, vignetteColor: '#0D383D', vignetteCameraFov: 0.6,
+      colorCurvesEnabled: true, globalSaturation: 10, sharpenEnabled: true, edgeAmount: 0.18
+    }
+  },
+  background: { type: 'shader', shader: { file: 'cw-sky.glsl', entry: 'cwSky', inputs: ['viewDir'], space: 'gamma' } }
+}
+
+describe('checking a document', () => {
+  it('accepts the migrated ClearwaterDays look and fills defaults', () => {
+    const d = checkLookdev(clearwater)
+    expect(d.space).toBe('gamma')
+    expect(d.lights.map(l => l.id)).toEqual(['sky', 'sun'])
+    expect(d.lights[1]).toMatchObject({ enabled: true, follow: 'world', shadow: false })
+    expect('preset' in d.post && d.post.values.bloomThreshold).toBe(0.99)
+    expect('preset' in d.post && d.post.values.fxaaEnabled).toBe(PRESET_VALUES.babylon.fxaaEnabled!.def)
+    expect(referencedFiles(d).sort()).toEqual(['cw-look.glsl', 'cw-sky.glsl'])
+  })
+
+  it('names the field that is wrong, and why', () => {
+    expect(fails({ ...base, bowerbird: 'look' })).toMatchObject({ field: 'bowerbird', code: 'notLookdev' })
+    expect(fails({ ...base, version: 2 })).toMatchObject({ field: 'version', code: 'version' })
+    expect(fails({ ...base, colour: 1 })).toMatchObject({ field: 'colour', code: 'unknownField' })
+    expect(fails({ ...base, lights: [{ id: 'a', type: 'sun' }] })).toMatchObject({ field: 'lights[0].direction', code: 'required' })
+    expect(fails({ ...base, lights: [{ id: 'a', type: 'sun', direction: [0, -1] }] })).toMatchObject({ field: 'lights[0].direction', code: 'type' })
+    expect(fails({ ...base, lights: [{ id: 'a', type: 'sun', direction: [0, -1, 0], color: 'red' }] })).toMatchObject({ field: 'lights[0].color', code: 'type' })
+    expect(fails({ ...base, lights: [{ id: 'a', type: 'laser' }] })).toMatchObject({ field: 'lights[0].type', code: 'enum' })
+    expect(fails({ ...base, lights: [{ id: 'a', type: 'hemisphere', sky: '#FFFFFF', ground: '#000000' }, { id: 'a', type: 'hemisphere', sky: '#FFFFFF', ground: '#000000' }] }))
+      .toMatchObject({ field: 'lights[1].id', code: 'duplicateId' })
+    expect(fails({ ...base, post: { steps: [{ type: 'exposure', ev: 99 }] } })).toMatchObject({ field: 'post.steps[0].ev', code: 'range' })
+    expect(fails({ ...base, post: { steps: [{ type: 'glow' }] } })).toMatchObject({ field: 'post.steps[0].type', code: 'enum' })
+    expect(fails({ ...base, post: { preset: 'babylon', values: { bloomThreshhold: 1 } } })).toMatchObject({ field: 'post.values.bloomThreshhold', code: 'unknownField' })
+    expect(fails({ ...base, shading: { rules: [{ match: {} }] } })).toMatchObject({ field: 'shading.rules[0].match', code: 'required' })
+    expect(fails({ ...base, shading: { default: { shader: { file: 'a.glsl', entry: 'f', inputs: ['albedo'] } } } })).toMatchObject({ field: 'shading.default.shader.inputs[0]', code: 'enum' })
+  })
+
+  it('checks light bindings against the lights of the document', () => {
+    const doc = structuredClone(clearwater)
+    doc.shading.default.params.cwSunDir = { from: 'moon.direction' }
+    expect(fails(doc)).toMatchObject({ field: 'shading.default.params.cwSunDir.from', code: 'unknownLight' })
+    doc.shading.default.params.cwSunDir = { from: 'sky.direction' }
+    expect(fails(doc)).toMatchObject({ code: 'unknownLightField' })
+  })
+
+  it('refuses tone mapping and built-in PBR in a gamma LookDev', () => {
+    expect(fails({ ...base, space: 'gamma', shading: { default: { shader: 'unlit' } }, post: { steps: [{ type: 'tonemap', mode: 'aces' }] } })).toMatchObject({ field: 'post.steps[0].mode', code: 'enum' })
+    expect(fails({ ...base, space: 'gamma' })).toMatchObject({ field: 'shading.default.shader', code: 'enum' })
+  })
+
+  it('reports text that is not JSON', () => {
+    expect(() => parseLookdev('{ "bowerbird": ')).toThrow(LookdevError)
+  })
+
+  it('has six built-in presets in the same format', () => {
+    for (const id of BUILTIN_IDS) {
+      const d = builtinDoc(id, id)
+      expect(d.space).toBe('linear')
+      expect(d.lights[0]).toMatchObject({ type: 'environment', hdr: `builtin:${id}` })
+      expect(referencedFiles(d)).toEqual([])
+    }
+    expect(builtinJson('studio', 'x').post).toEqual({ steps: [{ type: 'antialias', samples: 4 }, { type: 'exposure', ev: 0 }, { type: 'tonemap', mode: 'aces' }] })
+  })
+})
+
+describe('paths, settings', () => {
+  it('resolves paths against the document, `/` from the library root', () => {
+    expect(resolvePath('art/look/day.lookdev.json', 'cw.glsl')).toBe('art/look/cw.glsl')
+    expect(resolvePath('art/look/day.lookdev.json', '../hdr/sky.hdr')).toBe('art/hdr/sky.hdr')
+    expect(resolvePath('art/look/day.lookdev.json', '/env/a.hdr')).toBe('env/a.hdr')
+  })
+  it('turns a setting into a preset id; the old environment names are the built-ins', () => {
+    expect(settingToId('')).toBe('builtin:studio')
+    expect(settingToId('looks/day.lookdev.json')).toBe('lib:looks/day.lookdev.json')
+    expect(settingToId('builtin:night')).toBe('builtin:night')
+    expect(settingToId('acme:toon')).toBe('acme:toon')
+    expect(legacyEnvironment('sunset')).toBe('builtin:sunset')
+    expect(legacyEnvironment('asset:1')).toBeNull()
+  })
+})
+
+describe('matching rules', () => {
+  const t = { file: 'boat-lv4.glb', path: 'props/boats/boat-lv4.glb', tags: ['船', 'Prop'], material: 'Hull_Wood' }
+  it('globs with * and ? only, whole string, any case', () => {
+    expect(globMatch('boat*', 'Boat-lv4.glb')).toBe(true)
+    expect(globMatch('boat?lv4.glb', 'boat-lv4.glb')).toBe(true)
+    expect(globMatch('boat', 'boat-lv4.glb')).toBe(false)
+    expect(globMatch('a.b', 'axb')).toBe(false)
+  })
+  it('needs every condition given; a path without wildcards is a folder', () => {
+    expect(matches({ file: 'boat*' }, t)).toBe(true)
+    expect(matches({ path: 'props/boats' }, t)).toBe(true)
+    expect(matches({ path: 'props/boat' }, t)).toBe(false)
+    expect(matches({ path: 'props/*/boat-*.glb' }, t)).toBe(true)
+    expect(matches({ tag: 'prop' }, t)).toBe(true)
+    expect(matches({ material: 'hull_*' }, t)).toBe(true)
+    expect(matches({ file: 'boat*', material: 'Sail*' }, t)).toBe(false)
+  })
+})
+
+describe('coordinates and units', () => {
+  it('converts directions and positions into three.js space', () => {
+    expect(toThreeDir([0, 0, 1], 'blender')).toEqual([0, 1, -0])
+    expect(toThreeDir([0, 1, 0], 'blender')).toEqual([0, 0, -1])
+    expect(toThreeDir([0.42, -1, -0.3], 'babylon')).toEqual([0.42, -1, 0.3])
+    expect(toThreeDir([1, 0, 0], 'unreal')).toEqual([0, 0, -1])
+    expect(toThreePos([100, 200, 300], 'unreal')).toEqual([2, 3, -1])
+    for (const c of ['blender', 'gltf', 'unity', 'babylon', 'unreal'] as const) {
+      expect(fromThreeDir(toThreeDir([0.3, -0.5, 0.8], c), c).map(v => +v.toFixed(6))).toEqual([0.3, -0.5, 0.8])
+    }
+  })
+  it('a point light in watts is radiant intensity P / 4π', () => {
+    expect(blenderPowerToIntensity(4 * Math.PI)).toBeCloseTo(1)
+  })
+  it('the dial and the direction agree', () => {
+    const { az, el } = azElFromDir(dirFromAzEl(40, 42))
+    expect(az).toBeCloseTo(40)
+    expect(el).toBeCloseTo(42)
+  })
+})
+
+describe('thumbnails (ADR-075 §11)', () => {
+  it('drop the background and the screen-wide steps', () => {
+    const t = forThumbnail(clearwater)
+    expect(t.background).toEqual({ type: 'transparent' })
+    expect((t.post as { values: Record<string, unknown> }).values).toMatchObject({ bloomEnabled: false, sharpenEnabled: false, vignetteEnabled: false, exposure: 1.1 })
+    const s = forThumbnail({ ...base, post: { steps: [{ type: 'bloom' }, { type: 'exposure', ev: 1 }, { type: 'vignette' }, { type: 'tonemap' }] } })
+    expect((s.post as { steps: Array<{ type: string }> }).steps.map(x => x.type)).toEqual(['exposure', 'tonemap'])
+    expect(() => checkLookdev(t)).not.toThrow()
+  })
+
+  it('depend on the default LookDev and its files only when the setting is on', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-lookdev-'))
+    fs.writeFileSync(path.join(dir, 'day.lookdev.json'), JSON.stringify({ ...clearwater, shading: { ...clearwater.shading, default: { ...clearwater.shading.default, params: { ...clearwater.shading.default.params, cwRamp: { texture: '../tex/ramp.png' } } } } }))
+    const files: Record<string, string> = { 'look/day.lookdev.json': path.join(dir, 'day.lookdev.json') }
+    const settings = (v: Record<string, unknown>) => ({ get: <T,>(k: string) => v[k] as T, all: () => v })
+    const library = {
+      getByPath: async (p: string) => (files[p] ? { id: p } : null),
+      filePath: async (id: string) => files[id] ?? null
+    } as never
+    expect(await renderInputs({ settings: settings({}), library })).toEqual([])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true }), library })).toEqual([{ value: 'thumbnailLookdev:builtin:studio' }])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library })).toEqual([
+      { value: 'thumbnailLookdev:lib:look/day.lookdev.json' },
+      { path: 'look/day.lookdev.json' },
+      { path: 'look/cw-look.glsl' },
+      { path: 'tex/ramp.png' },
+      { path: 'look/cw-sky.glsl' }
+    ])
+  })
+})
+
+describe('the published JSON Schema (lookdev.schema.json)', () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '../../lookdev.schema.json'), 'utf8'))
+  const consts = (list: Array<{ properties: { type: { const: string } } }>) => list.map(x => x.properties.type.const)
+  it('lists the same lights, post steps and backgrounds as the checker', () => {
+    expect(consts(schema.properties.lights.items.oneOf)).toEqual(['environment', 'hemisphere', 'sun', 'point', 'spot'])
+    expect(consts(schema.properties.post.oneOf[0].properties.steps.items.oneOf)).toEqual(['antialias', 'bloom', 'exposure', 'tonemap', 'color', 'lut', 'vignette', 'sharpen', 'shader', 'part'])
+    expect(consts(schema.properties.background.oneOf)).toEqual(['environment', 'color', 'transparent', 'shader'])
+    expect(schema.properties.post.oneOf[1].properties.preset.enum).toEqual(Object.keys(PRESET_VALUES))
+    expect(Object.keys(schema.properties)).toEqual(['bowerbird', 'version', 'name', 'space', 'coordinates', 'lights', 'shading', 'post', 'background'])
+  })
+  it('names the same surface fields a shading function can ask for', () => {
+    const shader = schema.properties.shading.properties.default.properties.shader.oneOf[1]
+    expect(shader.properties.inputs.items.enum).toEqual(Object.keys(SURFACE_FIELDS))
+  })
+})

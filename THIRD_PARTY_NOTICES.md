@@ -36,6 +36,17 @@ Bowerbird 的许可（[LICENSE](LICENSE)：PolyForm Shield 1.0.0 加 LumioGames 
 | [uc.micro](https://www.npmjs.com/package/uc.micro) | 文档插件的网页模块（`bowerbird` 包 `plugins/doc/dist/web.js`） | 2.1.0 | MIT，Copyright Mathias Bynens <https://mathiasbynens.be/> |
 | [zod](https://www.npmjs.com/package/zod) | 网页外壳（`bowerbird` 包 `web/`） | 4.6.7 | MIT，Copyright (c) 2025 Colin McDonnell |
 
+## 打包在发布包里的图片资源
+
+| 资源 | 位置 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `studio.hdr` | 3D 模型插件的内置 LookDev 环境图（`bowerbird` 包 `plugins/model/dist/hdri/`，ADR-078） | [Poly Haven](https://polyhaven.com/a/studio_small_09) | CC0 1.0，不要求署名 |
+| `interior.hdr` | 3D 模型插件的内置 LookDev 环境图（`bowerbird` 包 `plugins/model/dist/hdri/`，ADR-078） | [Poly Haven](https://polyhaven.com/a/lebombo) | CC0 1.0，不要求署名 |
+| `outdoor.hdr` | 3D 模型插件的内置 LookDev 环境图（`bowerbird` 包 `plugins/model/dist/hdri/`，ADR-078） | [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | CC0 1.0，不要求署名 |
+| `overcast.hdr` | 3D 模型插件的内置 LookDev 环境图（`bowerbird` 包 `plugins/model/dist/hdri/`，ADR-078） | [Poly Haven](https://polyhaven.com/a/kloofendal_overcast_puresky) | CC0 1.0，不要求署名 |
+| `sunset.hdr` | 3D 模型插件的内置 LookDev 环境图（`bowerbird` 包 `plugins/model/dist/hdri/`，ADR-078） | [Poly Haven](https://polyhaven.com/a/venice_sunset) | CC0 1.0，不要求署名 |
+| `night.hdr` | 3D 模型插件的内置 LookDev 环境图（`bowerbird` 包 `plugins/model/dist/hdri/`，ADR-078） | [Poly Haven](https://polyhaven.com/a/dikhololo_night) | CC0 1.0，不要求署名 |
+
 ## 改写进源码的
 
 | 组件 | 位置 | 许可与署名 |

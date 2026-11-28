@@ -1,6 +1,7 @@
 /**
  * bowerbird.model — web part: the 3D viewer, the grid cell with its hover turntable, the browser-rendered
- * thumbnail and summary picture (ADR-025), and the compare views for model · model and model · image.
+ * thumbnail and summary picture (ADR-025), `bb render` (ADR-077), and the compare views for model · model and
+ * model · image — all drawn with LookDev presets (ADR-075).
  */
 import { defineWebPlugin, type FormatView } from '@bowerbird/plugin-sdk/web'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -9,6 +10,7 @@ import { ModelGridCell } from './GridCell'
 import { ModelCompareView } from './compare/CompareView'
 import { compareModes } from './lib/compare-modes'
 import { renderSummary, renderThumbnail } from './thumbnail'
+import { renderModel } from './render'
 import { inLocale, t, type T } from './i18n'
 import { modelBadge, sizeCheckView } from './lib/check'
 import { SIZE_CHECK } from '../shared/size'
@@ -54,6 +56,7 @@ export const modelFormat: FormatView = {
   GridCell: ModelGridCell,
   renderThumbnail,
   renderSummary,
+  render: renderModel,
   get techLabels() { return techLabels() },
   formatBadge: (badge, locale) => modelBadge(badge, inLocale(locale)),
   techRows: (asset, locale) => modelTechRows(asset, inLocale(locale)),

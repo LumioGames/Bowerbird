@@ -1,0 +1,1005 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/LumioGames/Bowerbird/plugins/model/lookdev.schema.json",
+  "title": "Bowerbird LookDev preset (*.lookdev.json), version 1",
+  "description": "ADR-075. The model plugin checks every field and names the one that is wrong; engine preset values are listed in docs/lookdev.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bowerbird",
+    "version",
+    "name"
+  ],
+  "properties": {
+    "bowerbird": {
+      "const": "lookdev"
+    },
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "space": {
+      "enum": [
+        "linear",
+        "gamma"
+      ],
+      "default": "linear"
+    },
+    "coordinates": {
+      "enum": [
+        "blender",
+        "gltf",
+        "unity",
+        "babylon",
+        "unreal"
+      ],
+      "default": "blender"
+    },
+    "lights": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "hdr"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "follow": {
+                "enum": [
+                  "world",
+                  "camera"
+                ],
+                "default": "world"
+              },
+              "type": {
+                "const": "environment"
+              },
+              "hdr": {
+                "type": "string",
+                "description": "builtin:<name> or a library path"
+              },
+              "strength": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1
+              },
+              "rotation": {
+                "type": "number",
+                "default": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "sky",
+              "ground"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "follow": {
+                "enum": [
+                  "world",
+                  "camera"
+                ],
+                "default": "world"
+              },
+              "type": {
+                "const": "hemisphere"
+              },
+              "sky": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "ground": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "strength": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "direction"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "follow": {
+                "enum": [
+                  "world",
+                  "camera"
+                ],
+                "default": "world"
+              },
+              "type": {
+                "const": "sun"
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "strength": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1
+              },
+              "direction": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "shadow": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "position"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "follow": {
+                "enum": [
+                  "world",
+                  "camera"
+                ],
+                "default": "world"
+              },
+              "type": {
+                "const": "point"
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "power": {
+                "type": "number",
+                "minimum": 0,
+                "default": 100
+              },
+              "position": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 0
+              },
+              "shadow": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "position",
+              "direction"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true
+              },
+              "follow": {
+                "enum": [
+                  "world",
+                  "camera"
+                ],
+                "default": "world"
+              },
+              "type": {
+                "const": "spot"
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "power": {
+                "type": "number",
+                "minimum": 0
+              },
+              "position": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 0
+              },
+              "shadow": {
+                "type": "boolean"
+              },
+              "direction": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "angle": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 180
+              },
+              "blend": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "shading": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "shader": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "pbr",
+                    "unlit"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "file",
+                    "entry",
+                    "inputs"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_]\\w*$"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "baseColor",
+                          "alpha",
+                          "normal",
+                          "geometryNormal",
+                          "viewDir",
+                          "position",
+                          "uv",
+                          "uv1",
+                          "vertexColor",
+                          "roughness",
+                          "metalness",
+                          "occlusion",
+                          "emissive",
+                          "shadow"
+                        ]
+                      }
+                    },
+                    "space": {
+                      "enum": [
+                        "linear",
+                        "gamma"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "part"
+                  ],
+                  "properties": {
+                    "part": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*:[A-Za-z0-9._-]+$"
+                    }
+                  }
+                }
+              ]
+            },
+            "params": {
+              "$ref": "#/$defs/params"
+            }
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "match"
+            ],
+            "properties": {
+              "match": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "material": {
+                    "type": "string"
+                  }
+                }
+              },
+              "shader": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "pbr",
+                      "unlit"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "file",
+                      "entry",
+                      "inputs"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "entry": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_]\\w*$"
+                      },
+                      "inputs": {
+                        "type": "array",
+                        "items": {
+                          "enum": [
+                            "baseColor",
+                            "alpha",
+                            "normal",
+                            "geometryNormal",
+                            "viewDir",
+                            "position",
+                            "uv",
+                            "uv1",
+                            "vertexColor",
+                            "roughness",
+                            "metalness",
+                            "occlusion",
+                            "emissive",
+                            "shadow"
+                          ]
+                        }
+                      },
+                      "space": {
+                        "enum": [
+                          "linear",
+                          "gamma"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "part"
+                    ],
+                    "properties": {
+                      "part": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]*:[A-Za-z0-9._-]+$"
+                      }
+                    }
+                  }
+                ]
+              },
+              "params": {
+                "$ref": "#/$defs/params"
+              }
+            }
+          }
+        }
+      }
+    },
+    "post": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "steps": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "antialias"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "samples": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 16
+                      },
+                      "fxaa": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "bloom"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "threshold": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "strength": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "radius": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 512
+                      },
+                      "scale": {
+                        "type": "number",
+                        "minimum": 0.05,
+                        "maximum": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "exposure"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "ev": {
+                        "type": "number",
+                        "minimum": -10,
+                        "maximum": 10
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "tonemap"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "mode": {
+                        "enum": [
+                          "aces",
+                          "agx",
+                          "neutral",
+                          "reinhard",
+                          "none"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "color"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "contrast": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 4
+                      },
+                      "saturation": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 4
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "lut"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "strength": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "vignette"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "strength": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "radius": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "color": {
+                        "type": "string",
+                        "pattern": "^#[0-9A-Fa-f]{6}$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "sharpen"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "edge": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 4
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "shader"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "shader": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "file",
+                          "entry",
+                          "inputs"
+                        ],
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "entry": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z_]\\w*$"
+                          },
+                          "inputs": {
+                            "type": "array",
+                            "items": {
+                              "enum": [
+                                "source",
+                                "uv",
+                                "resolution",
+                                "color"
+                              ]
+                            }
+                          },
+                          "space": {
+                            "enum": [
+                              "linear",
+                              "gamma"
+                            ]
+                          }
+                        }
+                      },
+                      "params": {
+                        "$ref": "#/$defs/params"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "part"
+                      },
+                      "enabled": {
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "part": {
+                        "type": "string"
+                      },
+                      "params": {
+                        "$ref": "#/$defs/params"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "preset"
+          ],
+          "properties": {
+            "preset": {
+              "enum": [
+                "babylon",
+                "three"
+              ]
+            },
+            "values": {
+              "type": "object"
+            }
+          }
+        }
+      ]
+    },
+    "background": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "environment"
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "blur": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "strength": {
+              "type": "number",
+              "minimum": 0
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "post": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "color"
+          ],
+          "properties": {
+            "type": {
+              "const": "color"
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "post": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "transparent"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "shader"
+          ],
+          "properties": {
+            "type": {
+              "const": "shader"
+            },
+            "shader": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "file",
+                    "entry",
+                    "inputs"
+                  ],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_]\\w*$"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "viewDir",
+                          "uv",
+                          "resolution"
+                        ]
+                      }
+                    },
+                    "space": {
+                      "enum": [
+                        "linear",
+                        "gamma"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "part"
+                  ],
+                  "properties": {
+                    "part": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9._-]*:[A-Za-z0-9._-]+$"
+                    }
+                  }
+                }
+              ]
+            },
+            "params": {
+              "$ref": "#/$defs/params"
+            },
+            "post": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "param": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 4
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "texture"
+          ],
+          "properties": {
+            "texture": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from"
+          ],
+          "properties": {
+            "from": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z]+$"
+            }
+          }
+        }
+      ]
+    },
+    "params": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_]\\w*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/param"
+      }
+    }
+  }
+}

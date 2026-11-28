@@ -6,7 +6,8 @@
 import * as React from 'react'
 import * as THREE from 'three'
 import { useShell, type GridCellProps } from '@bowerbird/plugin-sdk/web'
-import { frame, prepare, renderStill, type Prepared } from './thumbnail'
+import { frame, prepare, renderStill, thumbnailLook, type Prepared } from './thumbnail'
+import { rememberShell } from './lookdev/shell'
 import { pixelRatio } from './three/hub'
 import { HOME } from './three/orbit'
 import type { ModelAnalysis } from './three/analyze'
@@ -30,7 +31,7 @@ function cached(key: string, load: () => Promise<Prepared>): Promise<Prepared> {
   while (cache.size > CACHE_SIZE) {
     const [oldKey, old] = cache.entries().next().value as [string, Promise<Prepared>]
     cache.delete(oldKey)
-    void old.then(x => x.stage.dispose()).catch(() => {})
+    void old.then(x => { x.look?.dispose(); x.stage.dispose() }).catch(() => {})
   }
   return p
 }
@@ -108,6 +109,7 @@ function spin(p: Prepared, canvas: HTMLCanvasElement, edge: number): () => void 
 export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) {
   ensureStyles()
   const shell = useShell()
+  rememberShell(shell)
   const tr = useT()
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const [spinning, setSpinning] = React.useState(false)
@@ -121,7 +123,7 @@ export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) 
         const detail = await shell.api.assets.get(shell.library.id, asset.id)
         if (ac.signal.aborted) return
         const source = shell.fileSource(detail)
-        const p = await cached(`${asset.id}:${detail.hash}`, () => prepare(source, asset.name))
+        const p = await cached(`${asset.id}:${detail.hash}`, async () => { const x = await prepare(source, asset.name); await thumbnailLook(x, detail, 'thumb'); return x })
         if (ac.signal.aborted || !canvasRef.current) return
         stop = spin(p, canvasRef.current, size)
         setSpinning(true)

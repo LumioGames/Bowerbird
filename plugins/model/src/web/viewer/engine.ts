@@ -5,29 +5,20 @@
  */
 import * as THREE from 'three'
 import type { RenderHub } from '../three/hub'
-import type { ModelStage, Region } from '../three/stage'
+import type { ModelStage, Region, StagePass } from '../three/stage'
 import { Orbit } from '../three/orbit'
 import { initialStrips } from '../lib/channels'
+import type { StageLooks } from '../lookdev/looks'
 
 export type SplitMode = 'single' | 'wipe' | 'strips'
-export type ToneMap = 'aces' | 'agx' | 'neutral' | 'none'
-export type Background = 'env' | 'color' | 'none'
 
 export interface ViewState {
   mode: SplitMode
   ch: string
   wipe: { ch: [string, string]; x: number; y: number; ang: number }
   strips: string[]
-  env: string
-  envRot: number
-  exp: number
-  tone: ToneMap
-  bg: Background
-  bgColor: string
-  light: boolean
-  az: number
-  el: number
-  shadow: boolean
+  /** The LookDev preset of the full render (ADR-075 §9); a wipe side or strip may name another (`full@<id>`). */
+  look: string
   ortho: boolean
   fov: number
   ground: boolean
@@ -45,11 +36,10 @@ export interface ViewState {
   panel: boolean
 }
 
-export function initialState(compact: boolean, env = 'studio'): ViewState {
+export function initialState(compact: boolean, look = 'builtin:studio'): ViewState {
   return {
     mode: 'single', ch: 'full', wipe: { ch: ['full', 'base'], x: 0.5, y: 0.5, ang: 0 }, strips: initialStrips('full'),
-    env, envRot: 0, exp: 0, tone: 'aces', bg: 'env', bgColor: '#2a2c31',
-    light: true, az: 40, el: 42, shadow: true, ortho: false, fov: 35,
+    look, ortho: false, fov: 35,
     ground: true, grid: false, dims: !compact, skel: false, turn: compact,
     hiddenMeshes: [], hiddenMats: [], solo: null,
     clip: 0, play: false, loop: true, speed: 1, panel: false
@@ -58,9 +48,12 @@ export function initialState(compact: boolean, env = 'studio'): ViewState {
 
 export const PANEL_W = 272
 
-const TONE: Record<ToneMap, THREE.ToneMapping> = {
-  aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping, none: THREE.NoToneMapping
+/** The LookDev a channel key names (`full@builtin:night`), else the viewer's. */
+export function lookOf(key: string, current: string): string {
+  const at = key.indexOf('@')
+  return at >= 0 ? key.slice(at + 1) : current
 }
+export function channelOnly(key: string): string { const at = key.indexOf('@'); return at >= 0 ? key.slice(0, at) : key }
 
 export interface FrameInfo { cam: THREE.Camera; W: number; H: number; pw: number; stage: ModelStage }
 
@@ -71,6 +64,8 @@ export interface EngineOptions {
   onTime?(t: number, playing: boolean): void
   /** The turntable stopped by a drag (the tool bar button follows). */
   onTurnChange?(on: boolean): void
+  /** Drawing threw (a LookDev that broke after it was built). */
+  onDrawError?(e: unknown, st: ViewState): void
 }
 
 export class ViewerEngine {
@@ -86,9 +81,8 @@ export class ViewerEngine {
   private raf = 0
   private last = 0
   private dirty = true
-  private envTex: THREE.Texture | null = null
-  private bgTex: THREE.Texture | null = null
   private turnBeforeDrag = false
+  looks: StageLooks | null = null
 
   constructor(private hub: RenderHub, private canvas: HTMLCanvasElement, initial: ViewState, private opts: EngineOptions) {
     this.st = initial
@@ -121,17 +115,21 @@ export class ViewerEngine {
     const s = this.stage
     if (!s) return
     const st = this.st
-    s.setDisplay({ light: st.light, shadow: st.shadow, az: st.az, el: st.el, ground: st.ground, grid: st.grid, box: st.dims && !this.opts.compact, skeleton: st.skel })
+    s.setDisplay({ ground: st.ground, grid: st.grid, box: st.dims && !this.opts.compact, skeleton: st.skel })
     s.vis = { hiddenMeshes: new Set(st.hiddenMeshes), hiddenMaterials: new Set(st.hiddenMats), solo: st.solo }
-    s.setEnvironment(this.envTex, st.envRot, st.bg === 'env' ? this.bgTex : null)
+    this.looks?.want(this.lookIds())
     this.dirty = true
   }
 
-  /** Environment map, and the HDR picture shown as background when the background shows the environment. */
-  setEnvironment(env: THREE.Texture | null, background: THREE.Texture | null): void {
-    this.envTex = env
-    this.bgTex = background
-    this.applyState()
+  /** The LookDev presets on screen now. */
+  lookIds(): string[] {
+    const st = this.st
+    const keys = this.opts.compact || st.mode === 'single' ? [st.ch] : st.mode === 'wipe' ? st.wipe.ch : st.strips
+    return [...new Set([st.look, ...keys.map(k => lookOf(k, st.look))])]
+  }
+
+  private passes(keys: string[]): StagePass[] {
+    return keys.map(k => ({ channel: channelOnly(k), look: this.looks?.get(lookOf(k, this.st.look)) ?? null }))
   }
 
   resize(w: number, h: number): void {
@@ -168,9 +166,9 @@ export class ViewerEngine {
     const cam = this.place(this.W, this.H, this.pw)
     const { list, region } = this.channels()
     this.hub.draw(this.canvas, wd, hd, r => {
-      r.toneMapping = TONE[this.st.tone]
-      r.toneMappingExposure = Math.pow(2, this.st.exp)
-      s.render(r, cam, list, region, wd, hd)
+      r.toneMapping = THREE.ACESFilmicToneMapping
+      r.toneMappingExposure = 1
+      try { s.render(r, cam, this.passes(list), region, wd, hd) } catch (e) { this.opts.onDrawError?.(e, this.st) }
     })
     this.opts.onFrame?.({ cam, W: this.W, H: this.H, pw: this.pw, stage: s })
   }
@@ -247,35 +245,35 @@ export class ViewerEngine {
   /* ───────────── output ───────────── */
 
   /**
-   * A square shot of the current view (出图): one channel (the current one, or 完整渲染 in a split), no size
-   * lines, grid or skeleton; ground and background only when not transparent.
+   * A square shot of the current view (出图): one channel (the current one, or 完整渲染 in a split) with the viewer's
+   * LookDev, no size lines, grid or skeleton; ground and background only when not transparent.
    */
-  capture(px: number, transparent: boolean, background: (ctx: CanvasRenderingContext2D, px: number) => void): HTMLCanvasElement {
+  capture(px: number, transparent: boolean): HTMLCanvasElement {
     const s = this.stage!
     const st = this.st
     const keep = s.getDisplay()
     s.setDisplay({ grid: false, skeleton: false, box: false, ground: keep.ground && !transparent })
-    const savedBg = this.bgTex
-    if (transparent) s.setEnvironment(this.envTex, st.envRot, null)
     const cam = this.camera()
     this.orbit!.place(cam, 1, st.fov)
     cam.clearViewOffset()
     cam.updateProjectionMatrix()
-    const ch = st.mode === 'single' ? st.ch : 'full'
+    const ch = st.mode === 'single' ? channelOnly(st.ch) : 'full'
+    const look = this.looks?.get(st.mode === 'single' ? lookOf(st.ch, st.look) : st.look) ?? null
     this.hub.draw(null, px, px, r => {
-      r.toneMapping = TONE[st.tone]
-      r.toneMappingExposure = Math.pow(2, st.exp)
-      s.render(r, cam, [ch], { kind: 'none' }, px, px)
+      r.toneMapping = THREE.ACESFilmicToneMapping
+      r.toneMappingExposure = 1
+      s.render(r, cam, [{ channel: ch, look, transparent }], { kind: 'none' }, px, px)
     })
-    const out = this.hub.snapshot(px, px, transparent ? undefined : ctx => background(ctx, px))
+    const out = this.hub.snapshot(px, px)
     s.setDisplay(keep)
-    if (transparent) s.setEnvironment(this.envTex, st.envRot, st.bg === 'env' ? savedBg : null)
     this.dirty = true
     return out
   }
 
   dispose(): void {
     this.stop()
+    this.looks?.dispose()
+    this.looks = null
     this.stage?.dispose()
     this.stage = null
   }

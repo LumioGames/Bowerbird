@@ -1,8 +1,9 @@
 /**
  * Renders made by the page's render worker (ADR-025) and the grid's hover turntable (ADR-022), with the
- * viewer's own scene code (ADR-008): a three-quarter view, framed automatically, neutral studio light.
- * `thumb` is WebP with a 512 px long edge; the summary picture is a 2 × 2 sheet of the front, side, back
- * and top views (the same views a turnaround sheet uses).
+ * viewer's own scene code (ADR-008): a three-quarter view, framed automatically, in the built-in studio
+ * LookDev — or the library's default LookDev when its `thumbnailLookdev` setting is on (ADR-075 §11).
+ * `thumb` is WebP with a 512 px long edge, no background; the summary picture is a 2 × 2 sheet of the front,
+ * side, back and top views (the same views a turnaround sheet uses), with the LookDev's background.
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -11,23 +12,53 @@ import { getHub, canvasToBlob, type RenderHub } from './three/hub'
 import { loadModel } from './three/load'
 import { analyze, type ModelAnalysis } from './three/analyze'
 import { ModelStage } from './three/stage'
-import { builtinEnvTexture } from './three/env'
+import { LookdevScene } from './lookdev/runtime'
+import { lookdevStore } from './lookdev/store'
+import { currentShell } from './lookdev/shell'
+import type { Shell } from './lookdev/catalog'
+import { checkLookdev } from '../shared/lookdev/format'
+import { forThumbnail } from '../shared/lookdev/builtin'
+import { loadSettings, modelSettings } from './settings'
 import { HOME } from './three/orbit'
 import { VIEW_DIR, VIEW_ORDER, viewExtent } from './lib/turnaround'
 import { NoWebGLError, toRenderFailure } from './failure'
 import { t } from './i18n'
 
-export interface Prepared { stage: ModelStage; info: ModelAnalysis }
+export interface Prepared { stage: ModelStage; info: ModelAnalysis; look: LookdevScene | null }
 
 export async function prepare(source: FileSource, name: string, signal?: AbortSignal): Promise<Prepared> {
-  const hub = requireHub()
+  requireHub()
   const model = await loadModel(source, name, { signal })
   const info = analyze(model)
   const stage = new ModelStage(model, info)
-  stage.setEnvironment(builtinEnvTexture(hub, 'studio'), 0, null)
-  stage.setDisplay({ light: true, shadow: false, ground: false, grid: false, box: false, skeleton: false })
+  stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
   if (model.animations.length) stage.pose(-1, 0)
-  return { stage, info }
+  return { stage, info, look: null }
+}
+
+/** Without a shell (no page component mounted yet) only built-in presets can be read. */
+const NO_SHELL = {
+  library: { id: '' },
+  api: { search: () => Promise.reject(new Error('no shell')), assets: { fileUrl: () => '' } },
+  lookdevContributions: () => []
+} as unknown as Shell
+
+/**
+ * The LookDev a thumbnail uses: the built-in studio, or the library's default when `thumbnailLookdev` is on.
+ * `thumb` drops the background and the screen-wide steps; the summary keeps the whole preset.
+ */
+export async function thumbnailLook(p: Prepared, asset: { name: string; path?: string; tags?: string[] }, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
+  const shell = currentShell()
+  if (shell) await loadSettings(shell).catch(() => null)
+  const s = modelSettings()
+  const id = shell && s.thumbnailLookdev ? s.lookdev : 'builtin:studio'
+  const base = await lookdevStore.get(shell ?? NO_SHELL, id)
+  const raw = kind === 'thumb' ? forThumbnail(base.raw) : base.raw
+  const resolved = { ...base, raw, doc: checkLookdev(raw) }
+  const look = await LookdevScene.create(requireHub(), p.stage, resolved, { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }, shell?.lookdevContributions?.() ?? [], signal)
+  p.look?.dispose()
+  p.look = look
+  return look
 }
 
 function requireHub(): RenderHub {
@@ -91,7 +122,7 @@ export function renderStill(p: Prepared, w: number, h: number, cam: THREE.Camera
   hub.draw(target, w, h, r => {
     r.toneMapping = THREE.ACESFilmicToneMapping
     r.toneMappingExposure = 1
-    p.stage.render(r, cam, ['full'], { kind: 'none' }, w, h)
+    p.stage.render(r, cam, [{ channel: 'full', look: p.look }], { kind: 'none' }, w, h)
   })
 }
 
@@ -104,6 +135,7 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource): Promise<Rend
   const p = await prepare(source, asset.name)
   try {
     const hub = requireHub()
+    await thumbnailLook(p, asset, 'thumb')
     const f = frame(p.info)
     const { w, h } = sizeFor(f.aspect)
     renderStill(p, w, h, f.camera, null)
@@ -113,6 +145,7 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource): Promise<Rend
     if (/\.fbx$/i.test(asset.name)) set.tech = p.info.tech
     return set
   } finally {
+    p.look?.dispose()
     p.stage.dispose()
   }
 }
@@ -126,6 +159,7 @@ async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> 
   const p = await prepare(source, asset.name)
   try {
     const hub = requireHub()
+    await thumbnailLook(p, asset, 'summary')
     const cell = 512
     const out = document.createElement('canvas')
     out.width = out.height = cell * 2
@@ -148,6 +182,7 @@ async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> 
     })
     return await canvasToBlob(out, 'image/webp', 0.9)
   } finally {
+    p.look?.dispose()
     p.stage.dispose()
   }
 }

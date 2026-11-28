@@ -319,6 +319,9 @@ export class ChannelMaterials {
     }
   }
 
+  /** The first vertex colour set (white where there is none) as `bbVcol`, for LookDev shading (surface field vertexColor). */
+  firstVertexColors(): void { for (const m of this.meshes) m.geometry.setAttribute('bbVcol', this.vcolAttribute(m.geometry, 0)) }
+
   /** The dark wireframe drawn over the full render (「线框叠加」). */
   applyWireOverlay(vis: Visibility = ALL_VISIBLE): void {
     const wire = this.override('wireov', () => new THREE.MeshBasicMaterial({ color: 0x0b0c0e, wireframe: true, transparent: true, opacity: 0.8, toneMapped: false }))

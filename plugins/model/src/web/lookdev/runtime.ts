@@ -1,0 +1,477 @@
+/**
+ * One LookDev on one loaded model (ADR-075): its lights in the stage's scene, a material for each of the model's
+ * materials (by the shading rules), its background, and its post chain. `render` draws the model with it into an
+ * off-screen image and runs the post; the stage then puts that image on screen (in its region, when split).
+ */
+import * as THREE from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import type { LookdevContribution } from '@bowerbird/plugin-sdk/web'
+import {
+  BACKGROUND_FIELDS, LIGHT_FIELDS, type GlslRef, type Light, type LookdevDoc, type Params, type ShaderRef, type Space
+} from '../../shared/lookdev/format'
+import { blenderPowerToIntensity, matches, normalize3, toThreeDir, toThreePos, type MatchTarget } from '../../shared/lookdev/space'
+import type { RenderHub } from '../three/hub'
+import { hdrEnvironment } from '../three/env'
+import { patchMaterial, U } from '../three/materials'
+import type { Resolved } from './catalog'
+import { buildChain, parseCube, type Chain, type Encoding, type StepFiles } from './post'
+import { surfaceMaterial, UNLIT_GLSL, type ShaderSource, type SurfaceMaterial } from './shading'
+import { bindParams, checkEntry, shaderError, uniformValue, ShaderFileError, USER_BEGIN } from './glsl'
+
+/** What the stage gives a LookDev: the model and its scene. */
+export interface StageLike {
+  scene: THREE.Scene
+  root: THREE.Object3D
+  info: { center: THREE.Vector3; radius: number }
+  meshes: Array<THREE.Mesh & { isSkinnedMesh?: boolean }>
+  originalsOf(m: THREE.Mesh): THREE.Material[]
+  /** Fill the `bbVcol` attribute with the first vertex colour set (or white) before a LookDev pass. */
+  vertexColors(): void
+}
+
+export interface AssetInfo { name: string; path: string; tags: readonly string[] }
+
+type Parts = Array<{ plugin: string; contribution: LookdevContribution }>
+
+interface Built { sm: SurfaceMaterial | null; extra: Array<{ sm: SurfaceMaterial; side: THREE.Side }> }
+
+/** Loads everything a document needs, then can draw. Throws errors that name the file, field or line. */
+export class LookdevScene {
+  readonly group = new THREE.Group()
+  private env: THREE.Texture | null = null
+  private envLight: Extract<Light, { type: 'environment' }> | null = null
+  private suns: Array<{ light: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight; def: Light }> = []
+  private built = new Map<string, Built>()
+  private perMesh = new Map<THREE.Mesh, Array<THREE.Material | null>>()
+  private extraMeshes: THREE.Mesh[] = []
+  private surfaces: SurfaceMaterial[] = []
+  private chain: Chain | null = null
+  private sceneRT: THREE.WebGLRenderTarget | null = null
+  private bg: { mat: THREE.ShaderMaterial; screen: THREE.ShaderMaterial; post: boolean; update(cam: THREE.Camera, w: number, h: number): void } | null = null
+  private quad = new FullScreenQuad()
+  private textures = new Map<string, THREE.Texture>()
+  private glsl = new Map<string, string>()
+  private luts = new Map<string, THREE.Data3DTexture>()
+  private camQuat = new THREE.Quaternion()
+  private checked = false
+  readonly doc: LookdevDoc
+  /** A sun casts a shadow (the ground is shown only then). */
+  hasShadow = false
+
+  private constructor(readonly hub: RenderHub, readonly stage: StageLike, readonly resolved: Resolved, readonly asset: AssetInfo, private parts: Parts) {
+    this.doc = resolved.doc
+    this.group.visible = false
+    this.group.name = 'lookdev:' + resolved.id
+  }
+
+  /** Read the document's files and build the scene objects. */
+  static async create(hub: RenderHub, stage: StageLike, resolved: Resolved, asset: AssetInfo, parts: Parts, signal?: AbortSignal): Promise<LookdevScene> {
+    const s = new LookdevScene(hub, stage, resolved, asset, parts)
+    try {
+      await s.load(signal)
+      s.build()
+      s.warm()
+    } catch (e) { s.dispose(); throw e }
+    return s
+  }
+
+  /* ───────────── files ───────────── */
+
+  private async load(signal?: AbortSignal): Promise<void> {
+    const d = this.doc
+    const jobs: Array<Promise<void>> = []
+    const glslRefs: GlslRef[] = []
+    const texPaths = new Set<string>()
+    const addParams = (p: Params | undefined) => { for (const v of Object.values(p ?? {})) if (v && typeof v === 'object' && !Array.isArray(v) && 'texture' in v) texPaths.add(v.texture) }
+    const addShader = (s: ShaderRef | undefined) => { if (s && typeof s === 'object' && 'file' in s) glslRefs.push(s) }
+    addShader(d.shading.default.shader); addParams(d.shading.default.params)
+    for (const r of d.shading.rules) { addShader(r.shader); addParams(r.params) }
+    if ('steps' in d.post) for (const st of d.post.steps) {
+      if (st.type === 'shader') { glslRefs.push(st.shader); addParams(st.params) }
+      if (st.type === 'part') addParams(st.params)
+      if (st.type === 'lut') jobs.push(this.resolved.fetchFile(st.file, signal).then(b => b.text()).then(t => { this.luts.set(st.file, parseCube(t, st.file)) }))
+    }
+    if (d.background.type === 'shader') { if ('file' in d.background.shader) glslRefs.push(d.background.shader); addParams(d.background.params) }
+    for (const g of glslRefs) if (!this.glsl.has(g.file)) {
+      this.glsl.set(g.file, '')
+      jobs.push(this.resolved.fetchFile(g.file, signal).then(b => b.text()).then(t => { this.glsl.set(g.file, t) }))
+    }
+    for (const p of texPaths) jobs.push(this.resolved.fileUrl(p, signal).then(u => new THREE.TextureLoader().loadAsync(u)).then(t => { t.colorSpace = THREE.NoColorSpace; this.textures.set(p, t) }))
+    const env = d.lights.find((l): l is Extract<Light, { type: 'environment' }> => l.type === 'environment' && l.enabled) ?? null
+    this.envLight = env
+    if (env) jobs.push(this.resolved.fileUrl(env.hdr, signal).then(u => hdrEnvironment(this.hub, u.startsWith('blob:') || env.hdr.startsWith('builtin:') ? u : `${u}#${this.resolved.epoch}`)).then(h => { this.env = h.env }))
+    await Promise.all(jobs)
+  }
+
+  /* ───────────── building ───────────── */
+
+  private color(hex: string, space: Space): THREE.Vector3 {
+    const c = new THREE.Color(hex) // linear
+    if (space === 'gamma') c.convertLinearToSRGB()
+    return new THREE.Vector3(c.r, c.g, c.b)
+  }
+
+  /** A light value for `{ from: "<id>.<field>" }`, in three.js space; colours in the shader's space, strengths as written. */
+  lightValue(from: string, space: Space): unknown {
+    const [id, field] = from.split('.') as [string, string]
+    const l = this.doc.lights.find(x => x.id === id)
+    if (!l || !LIGHT_FIELDS[l.type].includes(field)) return 0
+    const v = (l as unknown as Record<string, unknown>)[field]
+    if (field === 'direction') {
+      const d = new THREE.Vector3(...normalize3(toThreeDir(v as [number, number, number], this.doc.coordinates)))
+      if (l.follow === 'camera') d.applyQuaternion(this.camQuat)
+      return d.normalize()
+    }
+    if (field === 'position') {
+      const p = new THREE.Vector3(...toThreePos(v as [number, number, number], this.doc.coordinates))
+      if (l.follow === 'camera') p.sub(this.stage.info.center).applyQuaternion(this.camQuat).add(this.stage.info.center)
+      return p
+    }
+    if (typeof v === 'string') return this.color(v, space)
+    return v
+  }
+
+  private part(kind: 'shading' | 'post' | 'background', name: string): unknown {
+    const cut = name.indexOf(':')
+    const plugin = name.slice(0, cut), key = name.slice(cut + 1)
+    return this.parts.find(p => p.plugin === plugin)?.contribution[kind]?.[key] ?? null
+  }
+
+  private source(ref: GlslRef): ShaderSource {
+    return { file: ref.file, src: this.glsl.get(ref.file) ?? '', entry: ref.entry, inputs: ref.inputs, space: ref.space }
+  }
+
+  private build(): void {
+    const d = this.doc, st = this.stage
+    const { center, radius } = st.info
+    /* lights */
+    for (const l of d.lights) {
+      if (!l.enabled || l.type === 'environment') continue
+      if (l.type === 'hemisphere') { this.group.add(new THREE.HemisphereLight(new THREE.Color(l.sky), new THREE.Color(l.ground), l.strength)); continue }
+      let light: THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight
+      if (l.type === 'sun') {
+        const s = new THREE.DirectionalLight(new THREE.Color(l.color), l.strength)
+        s.shadow.camera.left = s.shadow.camera.bottom = -radius * 1.6
+        s.shadow.camera.right = s.shadow.camera.top = radius * 1.6
+        s.shadow.camera.near = radius * 0.05; s.shadow.camera.far = radius * 10
+        s.target.position.copy(center)
+        this.group.add(s.target)
+        light = s
+      } else if (l.type === 'point') {
+        light = new THREE.PointLight(new THREE.Color(l.color), blenderPowerToIntensity(l.power), 0, 2)
+      } else {
+        light = new THREE.SpotLight(new THREE.Color(l.color), blenderPowerToIntensity(l.power), 0, ((l.angle / 2) * Math.PI) / 180, l.blend, 2)
+        ;(light as THREE.SpotLight).target.position.copy(center)
+        this.group.add((light as THREE.SpotLight).target)
+      }
+      light.castShadow = l.shadow
+      if (l.shadow) {
+        light.shadow.mapSize.set(2048, 2048)
+        light.shadow.bias = -0.0005
+        light.shadow.normalBias = radius * 0.004
+        light.shadow.radius = 3
+        if (l.type === 'sun') this.hasShadow = true
+      }
+      this.group.add(light)
+      this.suns.push({ light, def: l })
+    }
+    this.place()
+    st.scene.add(this.group)
+    /* materials */
+    const ctx = { work: d.space, texture: (p: string) => this.textures.get(p)!, light: (f: string, s: Space) => this.lightValue(f, s) }
+    for (const mesh of st.meshes) {
+      const list: Array<THREE.Material | null> = []
+      for (const o of st.originalsOf(mesh)) {
+        const target: MatchTarget = { file: this.asset.name, path: this.asset.path, tags: this.asset.tags, material: o.name ?? '' }
+        const ri = d.shading.rules.findIndex(r => matches(r.match, target))
+        const rule = ri >= 0 ? d.shading.rules[ri]! : null
+        const shader = rule?.shader ?? d.shading.default.shader
+        const params = rule?.shader !== undefined && rule.shader !== d.shading.default.shader ? { ...(rule.params ?? {}) } : { ...d.shading.default.params, ...(rule?.params ?? {}) }
+        const key = o.uuid + '|' + ri
+        let b = this.built.get(key)
+        if (!b) {
+          b = this.buildFor(o, shader, params, ctx)
+          this.built.set(key, b)
+        }
+        list.push(b.sm ? b.sm.material : null)
+        for (const x of b.extra) this.addExtra(mesh, x.sm.material)
+      }
+      this.perMesh.set(mesh, list)
+    }
+    /* background and post */
+    this.bg = this.buildBackground()
+    const files: StepFiles = {
+      glsl: f => this.glsl.get(f) ?? '',
+      texture: p => this.textures.get(p)!,
+      lut: p => this.luts.get(p)!,
+      part: n => this.part('post', n) as never,
+      light: (f, s) => this.lightValue(f, s)
+    }
+    this.chain = buildChain(d, files)
+  }
+
+  private buildFor(o: THREE.Material, shader: ShaderRef, params: Params, ctx: Parameters<typeof surfaceMaterial>[3]): Built {
+    if (shader === 'pbr') return { sm: null, extra: [] }
+    let src: ShaderSource
+    let extra: Built['extra'] = []
+    if (shader === 'unlit') src = { file: 'unlit', src: UNLIT_GLSL, entry: 'bbUnlit', inputs: ['baseColor', 'alpha'], space: this.doc.space }
+    else if ('part' in shader) {
+      const p = this.part('shading', shader.part) as (LookdevContribution['shading'] extends Record<string, infer P> | undefined ? P : never) | null
+      if (!p) throw new ShaderFileError(shader.part, null, shader.part, 'entry')
+      src = { file: shader.part, src: p.glsl, entry: p.entry, inputs: p.inputs, space: p.space }
+      const merged = { ...(p.params ?? {}), ...params }
+      extra = (p.passes ?? []).map((pass, i) => {
+        const ex = typeof pass.extrude === 'string' ? Number((merged as Record<string, unknown>)[pass.extrude] ?? 0) : pass.extrude ?? 0
+        const sm = surfaceMaterial(o, { file: `${shader.part}#${i + 1}`, src: pass.shader.glsl, entry: pass.shader.entry, inputs: pass.shader.inputs, space: pass.shader.space }, { ...(pass.shader.params ?? {}) }, ctx,
+          { side: pass.side === 'back' ? THREE.BackSide : pass.side === 'double' ? THREE.DoubleSide : THREE.FrontSide, extrude: ex })
+        this.surfaces.push(sm)
+        return { sm, side: sm.material.side }
+      })
+      params = merged as Params
+    } else src = this.source(shader)
+    const sm = surfaceMaterial(o, src, params, ctx)
+    this.surfaces.push(sm)
+    return { sm, extra }
+  }
+
+  private addExtra(mesh: THREE.Mesh & { isSkinnedMesh?: boolean }, material: THREE.Material): void {
+    let m: THREE.Mesh
+    if (mesh.isSkinnedMesh) {
+      const sk = mesh as unknown as THREE.SkinnedMesh
+      const s = new THREE.SkinnedMesh(sk.geometry, material)
+      s.bind(sk.skeleton, sk.bindMatrix)
+      s.bindMode = sk.bindMode
+      m = s
+    } else m = new THREE.Mesh(mesh.geometry, material)
+    m.morphTargetInfluences = mesh.morphTargetInfluences
+    m.morphTargetDictionary = mesh.morphTargetDictionary
+    m.visible = false
+    m.renderOrder = mesh.renderOrder + 1
+    m.name = 'lookdev pass'
+    mesh.add(m)
+    this.extraMeshes.push(m)
+  }
+
+  private buildBackground(): LookdevScene['bg'] {
+    const b = this.doc.background
+    if (b.type === 'transparent') return null
+    const work = this.doc.space
+    const make = (target: 'work' | 'display'): THREE.ShaderMaterial => {
+      let body: string, head = '', uniforms: Record<string, THREE.IUniform> = {}, defines: Record<string, string | number> = {}
+      const outConv = (space: Space) => target === 'display' ? (space === 'linear' ? 'bbEncode(c)' : 'c') : space === work ? 'c' : space === 'gamma' ? 'bbDecode(c)' : 'bbEncode(c)'
+      if (b.type === 'color') {
+        const c = new THREE.Color(b.color)
+        uniforms.bbColor = { value: new THREE.Vector3(c.r, c.g, c.b) }
+        body = `vec3 c = bbColor; c = ${outConv('linear')}; gl_FragColor = vec4(c, 1.0);`
+      } else if (b.type === 'environment') {
+        const env = this.env
+        const c = new THREE.Color(b.color)
+        uniforms = { bbColor: { value: new THREE.Vector3(c.r, c.g, c.b) }, bbEnv: { value: env }, bbOpacity: { value: env ? b.opacity : 0 }, bbBlur: { value: b.blur }, bbStrength: { value: b.strength } }
+        const hgt = (env?.image as { height?: number } | undefined)?.height ?? 256
+        const maxMip = Math.log2(hgt) - 2
+        defines = { CUBEUV_TEXEL_WIDTH: 1 / (3 * Math.max(Math.pow(2, maxMip), 7 * 16)), CUBEUV_TEXEL_HEIGHT: 1 / hgt, CUBEUV_MAX_MIP: `${maxMip}.0`, ENVMAP_TYPE_CUBE_UV: 1 }
+        head = '#include <common>\n#include <cube_uv_reflection_fragment>\nuniform vec3 bbColor; uniform sampler2D bbEnv; uniform float bbOpacity; uniform float bbBlur; uniform float bbStrength;'
+        body = `vec3 e = textureCubeUV(bbEnv, bbRot * bbDir(), bbBlur).rgb * bbStrength; vec3 c = mix(bbColor, e, bbOpacity); c = ${outConv('linear')}; gl_FragColor = vec4(c, 1.0);`
+      } else {
+        const ref = b.shader
+        let src: ShaderSource
+        if ('part' in ref) {
+          const p = this.part('background', ref.part) as { glsl: string; entry: string; inputs: string[]; space: Space; params?: Params } | null
+          if (!p) throw new ShaderFileError(ref.part, null, ref.part, 'entry')
+          src = { file: ref.part, src: p.glsl, entry: p.entry, inputs: p.inputs, space: p.space }
+        } else src = this.source(ref)
+        const sig = checkEntry(src.file, src.src, src.entry, src.inputs, BACKGROUND_FIELDS)
+        for (const [name, { decl, bound }] of bindParams(src.file, src.src, b.params)) {
+          uniforms[name] = { value: bound.kind === 'texture' ? this.textures.get(bound.path) : bound.kind === 'light' ? this.lightValue(bound.from, src.space) : uniformValue(decl.type, bound.value, h => this.color(h, src.space).toArray() as [number, number, number]) }
+        }
+        const args = src.inputs.map(i => (i === 'viewDir' ? 'bbDir()' : i === 'uv' ? 'vUv' : 'bbRes'))
+        head = `${USER_BEGIN}\n${src.src}\n// ---- bowerbird lookdev: user file ends ----`
+        body = sig.ret === 'vec4'
+          ? `vec4 o = ${src.entry}(${args.join(', ')}); vec3 c = o.rgb; c = ${outConv(src.space)}; gl_FragColor = vec4(c, o.a);`
+          : `vec3 c = ${src.entry}(${args.join(', ')}); c = ${outConv(src.space)}; gl_FragColor = vec4(c, 1.0);`
+        ;(uniforms as Record<string, unknown>).__file = src.file
+      }
+      const file = (uniforms as Record<string, unknown>).__file as string | undefined
+      delete (uniforms as Record<string, unknown>).__file
+      const m = new THREE.ShaderMaterial({
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }',
+        fragmentShader: `uniform mat4 bbInvProj; uniform mat4 bbCamWorld; uniform mat3 bbRot; uniform vec2 bbRes; varying vec2 vUv;
+${head}
+vec3 bbEncode(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+vec3 bbDecode(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+vec3 bbDir() { vec4 p = bbInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); return normalize((bbCamWorld * vec4(p.xyz / p.w, 0.0)).xyz); }
+void main() { ${body} }`,
+        uniforms: { bbInvProj: { value: new THREE.Matrix4() }, bbCamWorld: { value: new THREE.Matrix4() }, bbRot: { value: new THREE.Matrix3() }, bbRes: { value: new THREE.Vector2(1, 1) }, ...uniforms },
+        defines, depthTest: false, depthWrite: false, toneMapped: false
+      })
+      ;(m as THREE.ShaderMaterial & { bbFile?: string }).bbFile = file
+      return m
+    }
+    const mat = make('work'), screen = patchMaterial(make('display'), 'region') as THREE.ShaderMaterial
+    const virt = new THREE.PerspectiveCamera(40, 1, 0.1, 10)
+    const rot = new THREE.Matrix4()
+    return {
+      mat, screen, post: b.type === 'shader' || b.type === 'environment' || b.type === 'color' ? b.post : true,
+      update: (cam, w, h) => {
+        let proj = cam as THREE.PerspectiveCamera
+        if ((cam as THREE.OrthographicCamera).isOrthographicCamera) { virt.aspect = w / h; virt.updateProjectionMatrix(); proj = virt }
+        const deg = this.envLight?.rotation ?? 0
+        rot.makeRotationY((-deg * Math.PI) / 180)
+        for (const m of [mat, screen]) {
+          m.uniforms.bbInvProj!.value.copy(proj.projectionMatrixInverse)
+          m.uniforms.bbCamWorld!.value.copy(cam.matrixWorld)
+          m.uniforms.bbRot!.value.setFromMatrix4(rot)
+          m.uniforms.bbRes!.value.set(w, h)
+        }
+      }
+    }
+  }
+
+  /* ───────────── per frame ───────────── */
+
+  /** Lights placed from their directions (following the camera when asked). */
+  private place(): void {
+    const { center, radius } = this.stage.info
+    for (const { light, def } of this.suns) {
+      if (def.type === 'sun') {
+        const d = this.lightValue(def.id + '.direction', 'linear') as THREE.Vector3
+        light.position.copy(center).addScaledVector(d, -radius * 4)
+      } else if (def.type === 'point' || def.type === 'spot') {
+        light.position.copy(this.lightValue(def.id + '.position', 'linear') as THREE.Vector3)
+        if (def.type === 'spot') {
+          const d = this.lightValue(def.id + '.direction', 'linear') as THREE.Vector3
+          ;(light as THREE.SpotLight).target.position.copy(light.position).add(d)
+        }
+      }
+    }
+  }
+
+  /** Put this LookDev's materials, lights, environment and extra passes in place. */
+  activate(on: boolean): void {
+    this.group.visible = on
+    for (const m of this.extraMeshes) m.visible = on
+    if (!on) return
+    const st = this.stage
+    st.vertexColors()
+    st.scene.environment = this.env
+    st.scene.environmentIntensity = this.envLight?.strength ?? 1
+    st.scene.environmentRotation.set(0, ((this.envLight?.rotation ?? 0) * Math.PI) / 180, 0)
+    for (const mesh of st.meshes) {
+      const list = this.perMesh.get(mesh)
+      if (!list || !mesh.visible) continue
+      const cur = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const next = cur.map((c, i) => (c.visible === false ? c : list[i] ?? c))
+      mesh.material = Array.isArray(mesh.material) ? next : next[0]!
+    }
+  }
+
+  /**
+   * Draw the model with this LookDev into an off-screen image of `w × h`, run the post, and return the image
+   * (display-encoded, premultiplied alpha). The stage has already shown or hidden meshes.
+   */
+  render(r: THREE.WebGLRenderer, cam: THREE.Camera, w: number, h: number, transparent = false, backgroundOnly = false): THREE.Texture {
+    const chain = this.chain!
+    if (this.suns.some(s => s.def.follow === 'camera') || this.surfaces.length) {
+      this.camQuat.copy((cam as THREE.Camera).quaternion)
+      this.place()
+      this.surfaces.forEach(s => s.update())
+    }
+    const half = chain.precision === 'half'
+    if (!this.sceneRT || this.sceneRT.width !== w || this.sceneRT.height !== h || this.sceneRT.samples !== chain.samples) {
+      this.sceneRT?.dispose()
+      this.sceneRT = new THREE.WebGLRenderTarget(w, h, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: chain.samples, depthBuffer: true })
+    }
+    const prevClear = new THREE.Color(); r.getClearColor(prevClear); const prevAlpha = r.getClearAlpha()
+    const prevAuto = r.autoClear
+    const regMode = U.bbRegMode.value
+    U.bbRegMode.value = 0
+    r.setRenderTarget(this.sceneRT)
+    r.setClearColor(0x000000, 0)
+    r.clear(true, true, true)
+    if (this.bg?.post && !transparent) {
+      this.bg.update(cam, w, h)
+      this.quad.material = this.bg.mat
+      this.quad.render(r)
+    }
+    r.autoClear = false
+    if (!backgroundOnly) r.render(this.stage.scene, cam)
+    r.autoClear = true
+    if (!this.checked) { this.checked = true; this.throwIfBroken(r) }
+    const out = chain.run(r, this.sceneRT.texture, w, h, (this.doc.space === 'gamma' ? 'display' : 'linear') as Encoding)
+    U.bbRegMode.value = regMode
+    r.setClearColor(prevClear, prevAlpha)
+    // the caller is drawing several passes into one picture: what it set must hold after this one
+    r.autoClear = prevAuto
+    return out.tex
+  }
+
+  /** Whether there is a background to draw (material channels show it behind the model too). */
+  get hasBackground(): boolean { return !!this.bg }
+
+  /** The background when it is not post-processed: drawn on screen (in the current region) before the image. */
+  drawScreenBackground(r: THREE.WebGLRenderer, cam: THREE.Camera, w: number, h: number): void {
+    if (!this.bg || this.bg.post) return
+    this.bg.update(cam, w, h)
+    this.quad.material = this.bg.screen
+    const auto = r.autoClear
+    r.autoClear = false
+    this.quad.render(r)
+    r.autoClear = auto
+  }
+
+  /**
+   * Draw once at a few pixels so every shader compiles now: a file that does not compile fails here, before this
+   * scene replaces a working one (ADR-075 §9).
+   */
+  private warm(): void {
+    const { center, radius } = this.stage.info
+    const cam = new THREE.PerspectiveCamera(35, 1, radius * 0.01, radius * 100)
+    cam.position.set(center.x, center.y, center.z + radius * 3)
+    cam.lookAt(center)
+    cam.updateMatrixWorld()
+    const st = this.stage
+    const saved = st.meshes.map(m => m.material)
+    const env = st.scene.environment, bg = st.scene.background
+    st.scene.background = null
+    const r = this.hub.renderer
+    try {
+      this.activate(true)
+      this.render(r, cam, 4, 4)
+      const e = this.chain?.check(r)
+      if (e) throw e
+    } finally {
+      this.activate(false)
+      st.meshes.forEach((m, i) => { m.material = saved[i]! })
+      st.scene.environment = env
+      st.scene.background = bg
+      r.setRenderTarget(null)
+    }
+  }
+
+  /** After the first draw: a shader file that did not compile, with its own line number. */
+  private throwIfBroken(r: THREE.WebGLRenderer): void {
+    for (const s of this.surfaces) { const e = shaderError(r, s.material, s.file); if (e) throw e }
+    const bgFile = (this.bg?.mat as (THREE.ShaderMaterial & { bbFile?: string }) | undefined)?.bbFile
+    if (this.bg && bgFile) {
+      this.quad.material = this.bg.mat
+      const e = shaderError(r, this.bg.mat, bgFile)
+      if (e) throw e
+    }
+  }
+
+  /** Post steps compile on their first run: check them after it. */
+  checkPost(r: THREE.WebGLRenderer): ShaderFileError | null { return this.chain?.check(r) ?? null }
+
+  dispose(): void {
+    this.group.removeFromParent()
+    for (const m of this.extraMeshes) m.removeFromParent()
+    for (const s of this.surfaces) s.material.dispose()
+    this.bg?.mat.dispose(); this.bg?.screen.dispose()
+    this.chain?.dispose()
+    this.sceneRT?.dispose()
+    this.quad.dispose()
+    for (const t of this.textures.values()) t.dispose()
+    for (const t of this.luts.values()) t.dispose()
+    for (const { light } of this.suns) light.shadow?.dispose()
+  }
+}

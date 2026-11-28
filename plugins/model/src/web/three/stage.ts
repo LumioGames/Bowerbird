@@ -1,32 +1,39 @@
 /**
  * The scene around a loaded model, shared by the viewer, thumbnails, the grid turntable and the compare views:
- * environment lighting, an adjustable key light with shadow, ground, grid, bounding box, skeleton, animation,
- * and the channel passes (single, wipe, slanted strips) drawn with the same camera.
+ * ground, grid, bounding box, skeleton, animation, and the passes (single, wipe, slanted strips) drawn with the
+ * same camera.
+ *
+ * Lighting, shading, post and background come from a LookDev (ADR-075): a full-render pass draws the model with
+ * one off screen, runs its post, and puts the picture in its region of the screen. Material and inspection
+ * channels still draw straight to the screen. Size helpers, grid and skeleton go on top, after the post.
  */
 import * as THREE from 'three'
-import { isShaded } from '../lib/channels'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { parseChannel } from '../lib/channels'
 import { ChannelMaterials, patchMaterial, U, ALL_VISIBLE, type Visibility } from './materials'
 import type { LoadedModel } from './load'
 import type { ModelAnalysis } from './analyze'
+import type { LookdevScene, StageLike } from '../lookdev/runtime'
 
 export interface StageDisplay {
-  light: boolean
-  shadow: boolean
-  /** Key light direction: azimuth around Y from +Z, elevation above the ground, degrees. */
-  az: number
-  el: number
   ground: boolean
   grid: boolean
   box: boolean
   skeleton: boolean
 }
 
-export const DEFAULT_DISPLAY: StageDisplay = { light: true, shadow: true, az: 40, el: 42, ground: true, grid: false, box: false, skeleton: false }
+export const DEFAULT_DISPLAY: StageDisplay = { ground: true, grid: false, box: false, skeleton: false }
 
 export type Region =
   | { kind: 'none' }
   | { kind: 'wipe'; x: number; y: number; angle: number }
   | { kind: 'strips' }
+
+/**
+ * One pass: a channel key and the LookDev that draws it — the full render with it, or for material and inspection
+ * channels only its background (null: not ready, left empty).
+ */
+export interface StagePass { channel: string; look: LookdevScene | null; /** No background (出图 with a transparent background, thumbnails). */ transparent?: boolean }
 
 function niceStep(v: number): number {
   const p = Math.pow(10, Math.floor(Math.log10(v)))
@@ -34,11 +41,21 @@ function niceStep(v: number): number {
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p
 }
 
-export class ModelStage {
+/** Puts a LookDev's finished picture on screen in the current region (premultiplied alpha, no conversion). */
+function compositeMaterial(): THREE.ShaderMaterial {
+  const m = new THREE.ShaderMaterial({
+    uniforms: { tSrc: { value: null } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: 'uniform sampler2D tSrc; varying vec2 vUv; void main() { gl_FragColor = texture2D(tSrc, vUv); }',
+    depthTest: false, depthWrite: false, transparent: true, premultipliedAlpha: true, blending: THREE.NormalBlending, toneMapped: false
+  })
+  return patchMaterial(m, 'region') as THREE.ShaderMaterial
+}
+
+export class ModelStage implements StageLike {
   readonly scene = new THREE.Scene()
   readonly root: THREE.Object3D
   readonly mats: ChannelMaterials
-  readonly key = new THREE.DirectionalLight(0xffffff, 1.6)
   readonly ground: THREE.Mesh
   readonly grid: THREE.GridHelper
   readonly box: THREE.Box3Helper
@@ -48,7 +65,9 @@ export class ModelStage {
   private actions: THREE.AnimationAction[] = []
   private clipIndex = -1
   private display: StageDisplay = { ...DEFAULT_DISPLAY }
-  private background: THREE.Texture | null = null
+  private quad = new FullScreenQuad()
+  private composite = compositeMaterial()
+  private depthOnly = patchMaterial(new THREE.MeshBasicMaterial({ colorWrite: false })) as THREE.MeshBasicMaterial
   vis: Visibility = ALL_VISIBLE
 
   constructor(readonly model: LoadedModel, readonly info: ModelAnalysis) {
@@ -57,20 +76,6 @@ export class ModelStage {
     this.mats = new ChannelMaterials(this.root)
     this.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true } })
     const { bounds, center, radius } = info
-
-    const key = this.key
-    key.castShadow = true
-    key.shadow.mapSize.set(2048, 2048)
-    key.shadow.bias = -0.0005
-    key.shadow.normalBias = radius * 0.004
-    key.shadow.radius = 3
-    const sc = key.shadow.camera
-    sc.left = sc.bottom = -radius * 1.6
-    sc.right = sc.top = radius * 1.6
-    sc.near = radius * 0.05
-    sc.far = radius * 10
-    key.target.position.copy(center)
-    this.scene.add(key, key.target)
 
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(radius * 24, radius * 24), patchMaterial(new THREE.ShadowMaterial({ opacity: 0.34 })))
     this.ground.rotation.x = -Math.PI / 2
@@ -108,30 +113,15 @@ export class ModelStage {
 
     this.mixer = model.animations.length ? new THREE.AnimationMixer(this.root) : null
     if (this.mixer) this.actions = model.animations.map(c => this.mixer!.clipAction(c))
-    this.setDisplay({})
   }
 
   get clips(): THREE.AnimationClip[] { return this.model.animations }
+  get meshes() { return this.mats.meshes }
+  originalsOf(m: THREE.Mesh): THREE.Material[] { return this.mats.originalsOf(m) }
+  vertexColors(): void { this.mats.firstVertexColors() }
 
-  setDisplay(d: Partial<StageDisplay>): void {
-    this.display = { ...this.display, ...d }
-    const { az, el } = this.display
-    const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180, R = this.info.radius * 4
-    const c = this.info.center
-    this.key.position.set(c.x + Math.sin(a) * Math.cos(e) * R, c.y + Math.sin(e) * R, c.z + Math.cos(a) * Math.cos(e) * R)
-    this.key.castShadow = this.display.shadow
-  }
-
+  setDisplay(d: Partial<StageDisplay>): void { this.display = { ...this.display, ...d } }
   getDisplay(): StageDisplay { return this.display }
-
-  /** Environment map, its rotation (degrees around Y), and the background picture (HDR) or none (CSS draws it). */
-  setEnvironment(env: THREE.Texture | null, rotationDeg = 0, background: THREE.Texture | null = null, intensity = 1): void {
-    this.scene.environment = env
-    this.scene.environmentRotation.set(0, (rotationDeg * Math.PI) / 180, 0)
-    this.scene.environmentIntensity = intensity
-    this.background = background
-    this.scene.backgroundRotation.set(0, (rotationDeg * Math.PI) / 180, 0)
-  }
 
   /** Select an animation clip (−1: none) and put it at time `t` seconds. */
   pose(clip: number, t: number): void {
@@ -148,50 +138,102 @@ export class ModelStage {
     this.mixer.update(0)
   }
 
-  private helpersFor(shaded: boolean, firstPass: boolean): void {
+  private helpers(on: boolean): void {
     const d = this.display
-    this.key.visible = shaded && d.light
-    this.ground.visible = shaded && d.ground && d.light && d.shadow
-    this.grid.visible = d.grid
-    this.box.visible = d.box
-    if (this.skeleton) this.skeleton.visible = d.skeleton
-    if (this.joints) this.joints.visible = d.skeleton
-    this.scene.background = firstPass ? this.background : null
+    this.grid.visible = on && d.grid
+    this.box.visible = on && d.box
+    if (this.skeleton) this.skeleton.visible = on && d.skeleton
+    if (this.joints) this.joints.visible = on && d.skeleton
   }
 
-  private pass(r: THREE.WebGLRenderer, cam: THREE.Camera, ch: string, first: boolean): void {
-    const shaded = isShaded(ch)
+  /**
+   * A full render with a LookDev: off screen with its post, then into this pass's region. `backgroundOnly` draws just
+   * its background (with the post), behind a material or inspection channel.
+   */
+  private lookPass(r: THREE.WebGLRenderer, cam: THREE.Camera, look: LookdevScene, w: number, h: number, transparent: boolean, backgroundOnly = false): void {
+    this.mats.apply('full', this.vis)
+    this.helpers(false)
+    this.ground.visible = this.display.ground && look.hasShadow
+    this.scene.background = null
+    look.activate(true)
+    let tex: THREE.Texture
+    try { tex = look.render(r, cam, w, h, transparent, backgroundOnly) } finally { look.activate(false) }
+    r.setRenderTarget(null)
+    r.autoClear = false
+    if (!transparent) look.drawScreenBackground(r, cam, w, h)
+    this.composite.uniforms.tSrc!.value = tex
+    this.quad.material = this.composite
+    this.quad.render(r)
+  }
+
+  /** Material and inspection channels: the model's own materials (or overrides) straight to the screen. */
+  private directPass(r: THREE.WebGLRenderer, cam: THREE.Camera, ch: string): void {
     this.mats.apply(ch, this.vis)
-    this.helpersFor(shaded, first)
-    r.autoClear = first
+    this.helpers(false)
+    this.ground.visible = false
+    this.scene.background = null
+    this.scene.environment = null
     r.render(this.scene, cam)
-    if (ch.split('.')[0] === 'wireover') {
-      this.mats.applyWireOverlay(this.vis)
-      this.ground.visible = false
-      this.scene.background = null
-      r.autoClear = false
-      r.render(this.scene, cam)
+  }
+
+  /** The model's depth only (for what is drawn on top: the wireframe overlay, the helpers). */
+  private depthPass(r: THREE.WebGLRenderer, cam: THREE.Camera): void {
+    this.mats.apply('full', this.vis)
+    this.helpers(false)
+    this.ground.visible = false
+    this.scene.overrideMaterial = this.depthOnly
+    r.clearDepth()
+    r.render(this.scene, cam)
+    this.scene.overrideMaterial = null
+  }
+
+  private pass(r: THREE.WebGLRenderer, cam: THREE.Camera, p: StagePass, w: number, h: number): void {
+    const base = parseChannel(p.channel).base
+    if (base === 'full' || base === 'wireover') {
+      if (p.look) this.lookPass(r, cam, p.look, w, h, !!p.transparent)
+      if (base === 'wireover') {
+        this.depthPass(r, cam)
+        this.mats.applyWireOverlay(this.vis)
+        this.ground.visible = false
+        r.render(this.scene, cam)
+      }
+    } else {
+      // the same background as the full render, so switching channels changes only the model
+      if (p.look?.hasBackground && !p.transparent) this.lookPass(r, cam, p.look, w, h, false, true)
+      this.directPass(r, cam, p.channel)
     }
   }
 
   /**
-   * Draw the channels into the current viewport (`w × h` device pixels): one channel, a wipe (two) or slanted
-   * strips (two to four). All passes share the camera; each keeps only its region of the screen.
+   * Draw the passes into the current viewport (`w × h` device pixels): one, a wipe (two) or slanted strips (two to
+   * four). All share the camera; each keeps only its region of the screen. Helpers go on top of all of them.
    */
-  render(r: THREE.WebGLRenderer, cam: THREE.Camera, channels: string[], region: Region, w: number, h: number): void {
+  render(r: THREE.WebGLRenderer, cam: THREE.Camera, passes: StagePass[], region: Region, w: number, h: number): void {
     U.bbRes.value.set(w, h)
-    if (region.kind === 'none' || channels.length < 2) {
-      U.bbRegMode.value = 0
-      this.pass(r, cam, channels[0] ?? 'full', true)
-    } else {
-      U.bbRegMode.value = region.kind === 'wipe' ? 1 : 2
-      if (region.kind === 'wipe') {
-        U.bbWipeP.value.set(region.x, region.y)
-        U.bbWipeN.value.set(Math.cos(region.angle), Math.sin(region.angle))
-      }
-      U.bbStripN.value = channels.length
-      channels.forEach((ch, i) => { U.bbRegIdx.value = i; this.pass(r, cam, ch, i === 0) })
-      U.bbRegMode.value = 0
+    r.setClearColor(0x000000, 0)
+    r.clear(true, true, true)
+    r.autoClear = false
+    const split = region.kind !== 'none' && passes.length >= 2
+    U.bbRegMode.value = split ? (region.kind === 'wipe' ? 1 : 2) : 0
+    if (split && region.kind === 'wipe') {
+      U.bbWipeP.value.set(region.x, region.y)
+      U.bbWipeN.value.set(Math.cos(region.angle), Math.sin(region.angle))
+    }
+    U.bbStripN.value = passes.length
+    const list = split ? passes : passes.slice(0, 1)
+    list.forEach((p, i) => { U.bbRegIdx.value = i; this.pass(r, cam, p, w, h) })
+    U.bbRegMode.value = 0
+    const d = this.display
+    if (d.grid || d.box || d.skeleton) {
+      this.depthPass(r, cam)
+      this.mats.restore()
+      const vis = this.root.visible
+      this.root.visible = false
+      this.ground.visible = false
+      this.helpers(true)
+      r.render(this.scene, cam)
+      this.root.visible = vis
+      this.helpers(false)
     }
     r.autoClear = true
     this.mats.restore()
@@ -201,6 +243,9 @@ export class ModelStage {
     this.mixer?.stopAllAction()
     this.mats.dispose()
     this.model.dispose()
+    this.quad.dispose()
+    this.composite.dispose()
+    this.depthOnly.dispose()
     this.ground.geometry.dispose(); (this.ground.material as THREE.Material).dispose()
     this.grid.geometry.dispose(); (this.grid.material as THREE.Material).dispose()
     this.box.geometry.dispose(); (this.box.material as THREE.Material).dispose()

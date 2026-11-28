@@ -1,26 +1,25 @@
 /**
- * 「查看选项」panel (prototype renderPanel): what is set once per session — environment, light, camera and
- * display, structure, animation — and what is only read (information, textures with size and use).
+ * 「查看选项」panel (prototype renderPanel): what is set once per session — the LookDev preset and its tuning
+ * (ADR-075 §9), camera and display, structure, animation — and what is only read (information, textures).
  */
 import * as React from 'react'
 import {
   cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useShell, useUnsupportedToast
 } from '@bowerbird/plugin-sdk/web'
 import type { AssetDetail } from '@bowerbird/schema'
-import { BUILTIN_ENVS, envGradient, envName } from '../three/env'
 import type { ModelAnalysis } from '../three/analyze'
 import type { TextureEntry } from '../three/load'
-import type { ViewState, ToneMap, Background } from './engine'
+import type { ViewState } from './engine'
 import { Icon } from '../icons'
 import { Row, Section, Seg, SliderRow, SwitchField } from './ui'
 import { fmtSize } from '../lib/measure'
 import { useT, type Key, type T } from '../i18n'
 
-export interface HdrAsset { id: string; name: string }
+export interface HdrAsset { id: string; name: string; path: string }
 
 type Patch = (p: Partial<ViewState>) => void
 
-function EnvTile({ on, label, onClick, children, title }: { on: boolean; label: string; onClick?: () => void; children: React.ReactNode; title?: string }) {
+export function EnvTile({ on, label, onClick, children, title }: { on: boolean; label: string; onClick?: () => void; children: React.ReactNode; title?: string }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick} title={title ?? label}
       className={cn('grid min-w-0 justify-items-center gap-1 text-[11px] leading-[14px]', on ? 'text-ink-1' : 'text-ink-2')}>
@@ -34,7 +33,7 @@ function EnvTile({ on, label, onClick, children, title }: { on: boolean; label: 
 const clampEl = (v: number) => Math.min(90, Math.max(4, v))
 
 /** The key light's direction: drag on the disc, or the arrow keys (← → azimuth, ↑ ↓ elevation, 5° a step). */
-function Dial({ az, el, disabled, onChange }: { az: number; el: number; disabled: boolean; onChange(az: number, el: number): void }) {
+export function Dial({ az, el, disabled, onChange }: { az: number; el: number; disabled: boolean; onChange(az: number, el: number): void }) {
   const tr = useT()
   const ref = React.useRef<HTMLDivElement>(null)
   const set = (e: { clientX: number; clientY: number }) => {
@@ -105,15 +104,15 @@ export function textureUse(t: TextureEntry, tr: T): string {
   return t.roles.length ? t.roles.map(r => tr(`role.${r}` as Key)).join(' · ') : textureName(t, tr)
 }
 
-export function Panel({ st, set, asset, analysis, textures, clips, hdrs, loadHdrs, sections, toggleSection, open }: {
+export function Panel({ st, set, asset, analysis, textures, clips, lookdev, sections, toggleSection, open }: {
   st: ViewState
   set: Patch
   asset: AssetDetail
   analysis: ModelAnalysis
   textures: TextureEntry[]
   clips: Array<{ name: string; duration: number }>
-  hdrs: HdrAsset[] | null
-  loadHdrs(): void
+  /** The「环境」section: LookDev presets and their tuning (LookdevSection). */
+  lookdev: React.ReactNode
   sections: Record<string, boolean>
   toggleSection(id: string): void
   open: boolean
@@ -121,10 +120,8 @@ export function Panel({ st, set, asset, analysis, textures, clips, hdrs, loadHdr
   const shell = useShell()
   const tr = useT()
   const unsupported = useUnsupportedToast()
-  const libEnv = st.env.startsWith('asset:') ? hdrs?.find(h => 'asset:' + h.id === st.env) ?? null : null
   const tech = analysis.tech
   const rel = (slot: string | null) => (slot ? asset.relations.outgoing.find(r => r.slot === slot && !r.broken)?.to ?? null : null)
-  const ev = (v: number) => (v >= 0 ? '+' : '') + v.toFixed(1) + ' EV'
   const vcol = analysis.caps.vcolSets
   const vcolText = vcol === 0 ? tr('none') : vcol > 1 ? tr('vcolSets', { n: vcol }) : 'R G B A'
   const yn = (v: unknown) => tr(v ? 'yes' : 'no')
@@ -147,60 +144,7 @@ export function Panel({ st, set, asset, analysis, textures, clips, hdrs, loadHdr
         'origin-top-right transition-[transform,opacity] duration-settle ease-settle',
         !open && 'pointer-events-none translate-x-6 scale-[0.98] opacity-0')}>
       <Section title={tr('secEnv')} open={sections.env ?? true} onToggle={() => toggleSection('env')}>
-        <div className="grid grid-cols-5 gap-1.5">
-          {BUILTIN_ENVS.map(e => (
-            <EnvTile key={e.id} on={st.env === e.id} label={envName(e, tr)} onClick={() => set({ env: e.id })}>
-              <span className="size-full rounded-sm" style={{ background: envGradient(e) }} />
-            </EnvTile>
-          ))}
-          <DropdownMenu modal={false} onOpenChange={o => { if (o) loadHdrs() }}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" aria-pressed={!!libEnv} title={libEnv ? libEnv.name : tr('library')}
-                className={cn('grid min-w-0 justify-items-center gap-1 text-[11px] leading-[14px]', libEnv ? 'text-ink-1' : 'text-ink-2')}>
-                <i className={cn('grid h-8 w-full place-items-center rounded-sm bg-fill-rest text-ink-1 shadow-[inset_0_0_0_1px_var(--line-hairline)]', libEnv && 'outline-2 outline-offset-2 outline-accent-ring')}>
-                  <Icon name={libEnv ? 'check' : 'folder-search'} size={12} />
-                </i>
-                <span className="max-w-full truncate">{libEnv ? libEnv.name.replace(/\.hdr$/i, '') : tr('library')}</span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-h-72 min-w-48 overflow-y-auto">
-              {hdrs === null && <DropdownMenuItem disabled>…</DropdownMenuItem>}
-              {hdrs?.length === 0 && <DropdownMenuItem disabled>{tr('noHdr')}</DropdownMenuItem>}
-              {hdrs?.map(h => (
-                <DropdownMenuItem key={h.id} onSelect={() => set({ env: 'asset:' + h.id })}>
-                  <Icon name="globe" size={14} />{h.name}{st.env === 'asset:' + h.id && <Icon name="check" size={14} className="ml-auto" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-        <SliderRow label={tr('rotate')} name={tr('rotateEnv')} value={st.envRot} min={0} max={360} format={v => `${Math.round(v)}°`} onChange={v => set({ envRot: v })} />
-        <SliderRow label={tr('exposure')} value={st.exp} min={-3} max={3} step={0.1} format={ev} onChange={v => set({ exp: Math.round(v * 10) / 10 })} />
-        <Row label={tr('tone')}>
-          <Seg<ToneMap> size="sm" label={tr('toneMapping')} value={st.tone} onChange={v => set({ tone: v })}
-            items={[{ value: 'aces', label: 'ACES' }, { value: 'agx', label: 'AgX' }, { value: 'neutral', label: tr('toneNeutral') }, { value: 'none', label: tr('none') }]} />
-        </Row>
-        <Row label={tr('background')}>
-          <Seg<Background> size="sm" label={tr('background')} value={st.bg} onChange={v => set({ bg: v })}
-            items={[{ value: 'env', label: tr('bgEnv') }, { value: 'color', label: tr('bgColor') }, { value: 'none', label: tr('bgNone') }]} />
-          {st.bg === 'color' && (
-            <label className="relative inline-grid size-[18px] place-items-center rounded-full shadow-[inset_0_0_0_1px_var(--line-control)]" style={{ background: st.bgColor }} title={tr('color')}>
-              <input type="color" value={st.bgColor} aria-label={tr('bgColorPick')} onChange={e => set({ bgColor: e.target.value })} className="absolute inset-0 size-full cursor-pointer opacity-0" />
-            </label>
-          )}
-        </Row>
-      </Section>
-
-      <Section title={tr('secLight')} open={sections.light ?? true} onToggle={() => toggleSection('light')}>
-        <Row label={tr('keyLight')}>
-          <SwitchField name={tr('keyLight')} checked={st.light} onChange={v => set({ light: v })} />
-          <span className="flex-1" />
-          <SwitchField name={tr('shadow')} label={tr('shadow')} checked={st.shadow} onChange={v => set({ shadow: v })} />
-        </Row>
-        <div className="flex min-h-[76px] items-center gap-3 text-xs text-ink-2">
-          <Dial az={st.az} el={st.el} disabled={!st.light} onChange={(az, el) => set({ az, el })} />
-          <span className="bbm-num text-[11px]">{tr('lightDirValue', { az: Math.round(st.az), el: Math.round(st.el) })}</span>
-        </div>
+        {lookdev}
       </Section>
 
       <Section title={tr('secCamera')} open={sections.cam ?? false} onToggle={() => toggleSection('cam')}>

@@ -159,6 +159,13 @@ export function render() {
     lines.push(`| ${cell(names)} | ${cell(where.join('；'))} | ${cell(versions)} | ${cell([head.license, credit].filter(Boolean).join('，'))}${missing} |`)
   }
   lines.push('')
+  lines.push('## 打包在发布包里的图片资源')
+  lines.push('')
+  lines.push('| 资源 | 位置 | 来源 | 许可 |')
+  lines.push('| --- | --- | --- | --- |')
+  const hdri = JSON.parse(fs.readFileSync(path.join(REPO, 'plugins/model/assets/hdri/SOURCES.json'), 'utf8'))
+  for (const [file, url] of Object.entries(hdri.files)) lines.push(`| \`${file}\` | 3D 模型插件的内置 LookDev 环境图（\`bowerbird\` 包 \`plugins/model/dist/hdri/\`，ADR-078） | [Poly Haven](${url}) | ${hdri.license}，不要求署名 |`)
+  lines.push('')
   lines.push('## 改写进源码的')
   lines.push('')
   lines.push('| 组件 | 位置 | 许可与署名 |')

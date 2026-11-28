@@ -15,6 +15,12 @@ import { useT } from '../i18n'
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
 /**
+ * The LookDev presets a wipe side or strip can pick for its full render (ADR-075 §9), and the chip label of a key
+ * (「完整渲染 · 夜晚」). Absent: chips show channels only.
+ */
+export const LookChoices = React.createContext<{ looks: Array<{ id: string; title: string }>; nameOf(key: string): string } | null>(null)
+
+/**
  * A channel chip on the viewport (prototype `.mv-chip`): the chip opens the channel menu. With more than two strips
  * a「移除这一路」button sits at its end — next to the chip, not inside it, so Tab reaches it — shown on hover and
  * whenever the chip or the button has keyboard focus.
@@ -23,10 +29,12 @@ const Chip = React.forwardRef<HTMLSpanElement, {
   label: string; value: string; caps: ModelCaps; onPick(key: string): void; onRemove?: () => void; style?: React.CSSProperties
 }>(function Chip({ label, value, caps, onPick, onRemove, style }, ref) {
   const tr = useT()
+  const choices = React.useContext(LookChoices)
+  if (choices) label = choices.nameOf(value)
   const shown = 'group-hover:mr-1 group-hover:w-4 group-hover:opacity-100 group-has-[:focus-visible]:mr-1 group-has-[:focus-visible]:w-4 group-has-[:focus-visible]:opacity-100'
   return (
     <span ref={ref} data-chip className={cn('group pointer-events-auto absolute top-1.5 inline-flex h-6 items-center text-xs', floatPill)} style={style}>
-      <ChannelMenu value={value} caps={caps} onPick={onPick}>
+      <ChannelMenu value={value} caps={caps} onPick={onPick} looks={choices?.looks}>
         <button type="button" className={cn('inline-flex h-full items-center gap-1 whitespace-nowrap rounded-full px-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-ring active:scale-[0.96]',
           onRemove && 'group-hover:pr-1 group-has-[:focus-visible]:pr-1')}>
           {label}

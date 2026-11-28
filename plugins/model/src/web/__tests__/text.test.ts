@@ -10,8 +10,7 @@ import { modelBadge, sizeCheckMessage, sizeCheckView } from '../lib/check'
 import plugin, { modelFormat, techLabels } from '../index'
 import { checkSize } from '../../server'
 import { probeResult, trianglesBadge } from '../../server/probe'
-import { BUILTIN_ENVS, envName } from '../three/env'
-import { environmentSetting } from '../settings'
+import { lookdevSetting } from '../settings'
 import pkgJson from '../../../package.json'
 import { compareSize, sizeMessage } from '../../shared/size'
 import type { AssetFile } from '@bowerbird/plugin-sdk'
@@ -19,7 +18,7 @@ import type { CheckView } from '@bowerbird/schema'
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const pkg = pkgJson as unknown as {
-  bowerbird: { contributes: { settings: { properties: Record<string, { enum?: string[]; enumNames?: string[]; default?: unknown }> } }; l10n: Record<string, Record<string, string>> }
+  bowerbird: { contributes: { settings: { properties: Record<string, { enum?: string[]; enumNames?: string[]; default?: unknown; scope?: string; title?: string }> } }; l10n: Record<string, Record<string, string>> }
 }
 
 describe('model UI text in every language', () => {
@@ -91,18 +90,20 @@ describe('technical information', () => {
 })
 
 describe('settings', () => {
-  it('offers the four built-in environments by name for「默认环境」, named in every language', () => {
-    const env = pkg.bowerbird.contributes.settings.properties.defaultEnvironment!
-    expect(env.enum).toEqual(BUILTIN_ENVS.map(e => e.id))
-    expect(env.default).toBe('studio')
-    expect(env.enumNames).toEqual(BUILTIN_ENVS.map(e => envName(e, inLocale('zh-CN'))))
+  it('names the library default LookDev and the thumbnail switch, translated in every language', () => {
+    const props = pkg.bowerbird.contributes.settings.properties
+    expect(props.lookdev!.default).toBe('builtin:studio')
+    expect(props.lookdev!.scope).toBe('library')
+    expect(props.thumbnailLookdev!.default).toBe(false)
     for (const loc of ['en', 'ja', 'ko'] as const) {
-      expect(env.enumNames!.map(n => pkg.bowerbird.l10n[loc]![n])).toEqual(BUILTIN_ENVS.map(e => envName(e, inLocale(loc))))
+      for (const k of ['lookdev', 'thumbnailLookdev'] as const) expect(pkg.bowerbird.l10n[loc]![props[k]!.title!], `${loc} ${k}`).toMatch(/\S/)
     }
   })
-  it('falls back to the studio for a saved environment that is not one of them', () => {
-    expect(environmentSetting('night')).toBe('night')
-    expect(environmentSetting('asset:0192f3a4')).toBe('studio')
-    expect(environmentSetting(3)).toBe('studio')
+  it('reads the old defaultEnvironment as the built-in preset of the same name (ADR-075 §2)', () => {
+    expect(lookdevSetting({ defaultEnvironment: 'night' })).toBe('builtin:night')
+    expect(lookdevSetting({ defaultEnvironment: 'asset:0192f3a4' })).toBe('builtin:studio')
+    expect(lookdevSetting({ lookdev: 'looks/day.lookdev.json', defaultEnvironment: 'night' })).toBe('lib:looks/day.lookdev.json')
+    expect(lookdevSetting({ lookdev: 'acme.looks:toon' })).toBe('acme.looks:toon')
+    expect(lookdevSetting(undefined)).toBe('builtin:studio')
   })
 })

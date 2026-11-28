@@ -109,3 +109,4 @@
 | [ADR-076](ADR-076-shader-files-run-in-webgl.md) | 资产库里的着色文件可以在查看器的 WebGL 里运行 | Accepted |
 | [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
 | [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |
+| [ADR-079](ADR-079-lookdev-implementation-details.md) | LookDev（ADR-075 至 ADR-078）的实现细则 | 提议 |

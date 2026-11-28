@@ -262,7 +262,7 @@ MyLibrary/
     "agentSearchScope": "all",      // all：返回全部并标明状态；approved：默认只返回已通过
     "trashDays": 7,                 // 回收站保留天数，1 到 3650
     "plugins": {                    // 插件随资产库走的设置
-      "bowerbird.model": { "defaultEnvironment": "studio" }
+      "bowerbird.model": { "lookdev": "art/lookdev/day.lookdev.json", "thumbnailLookdev": false }
     },
     "ignoredIssues": []             // 被忽略的问题标识
   }
@@ -273,6 +273,8 @@ MyLibrary/
 - 启用一个非内置插件时，内核把它清单里声明的后缀写进 `pluginFormats`；停用不删。
 
 **资产库不携带可执行代码**。`plugins` 只声明这个库需要哪些插件，插件本身安装在本机；插件放在资产库里时拒绝安装、不加载（ADR-012、ADR-052）。打开一个缺少插件的库时，对应格式按未知格式显示，按 `pluginFormats` 在资产上标出缺少哪个插件（ADR-044）。
+
+资产库里可以放 LookDev 预设（`*.lookdev.json`）和它用到的 GLSL 着色文件、HDR、调色表、贴图，都是普通文件。着色文件只在查看器的 WebGL 里运行，不算上面说的可执行代码（ADR-075、ADR-076）。
 
 ### 本机数据目录
 

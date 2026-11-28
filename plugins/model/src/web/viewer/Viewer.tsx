@@ -14,11 +14,10 @@ import { getHub, canvasToBlob, pixelRatio } from '../three/hub'
 import { loadModel, ModelLoadError, type LoadedModel } from '../three/load'
 import { analyze, type ModelAnalysis } from '../three/analyze'
 import { ModelStage } from '../three/stage'
-import { builtinEnv, builtinEnvTexture, envGradient, envName, hdrEnvironment, BUILTIN_ENVS } from '../three/env'
-import { ViewerEngine, initialState, PANEL_W, type ViewState, type SplitMode } from './engine'
+import { ViewerEngine, initialState, PANEL_W, channelOnly, lookOf, type ViewState, type SplitMode } from './engine'
 import { channelName, initialStrips, initialWipe, nextStrip, parseChannel, NO_CAPS } from '../lib/channels'
 import { ChannelMenu } from './ChannelMenu'
-import { WipeOverlay, StripsOverlay, Timeline, Note, LoadingRing, type TimelineHandle } from './Overlays'
+import { WipeOverlay, StripsOverlay, Timeline, Note, LoadingRing, LookChoices, type TimelineHandle } from './Overlays'
 import { Panel, type HdrAsset } from './Panel'
 import { ShotDialog } from './ShotDialog'
 import { drawGizmo, drawSize } from './frame-overlays'
@@ -28,6 +27,13 @@ import { useT } from '../i18n'
 import { IconButton, Seg } from './ui'
 import { Icon } from '../icons'
 import { loadSettings, modelSettings } from '../settings'
+import { LookdevSection } from './LookdevSection'
+import { StageLooks } from '../lookdev/looks'
+import { lookdevStore, baseOf, MODIFIED } from '../lookdev/store'
+import { assetAt, type CatalogEntry, type Resolved } from '../lookdev/catalog'
+import { describeLookdevError } from '../lookdev/errors'
+import { withHdr } from '../lookdev/tune'
+import { rememberShell } from '../lookdev/shell'
 
 type LoadState =
   | { phase: 'loading'; loaded: number; total: number | null; ring: boolean; parsing: boolean }
@@ -73,7 +79,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   trRef.current = tr
   const compact = mode === 'quicklook' || mode === 'compare'
   const [st, setSt] = React.useState<ViewState>(() => ({
-    ...initialState(compact, modelSettings().defaultEnvironment),
+    ...initialState(compact, modelSettings().lookdev),
     panel: !compact && !!shell.storage.get<boolean>(STORE_PANEL)
   }))
   const set = React.useCallback((p: Partial<ViewState>) => setSt(s => ({ ...s, ...p })), [])
@@ -83,6 +89,11 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const [reload, setReload] = React.useState(0)
   const [sections, setSections] = React.useState<Record<string, boolean>>(() => shell.storage.get(STORE_SECTIONS) ?? {})
   const [hdrs, setHdrs] = React.useState<HdrAsset[] | null>(null)
+  const [entries, setEntries] = React.useState<CatalogEntry[] | null>(null)
+  const [resolved, setResolved] = React.useState<Resolved | null>(null)
+  const [lookError, setLookError] = React.useState<{ id: string; text: string } | null>(null)
+  const [storeVersion, setStoreVersion] = React.useState(lookdevStore.version)
+  const [saving, setSaving] = React.useState(false)
   const [shotOpen, setShotOpen] = React.useState(false)
   const envTouched = React.useRef(false)
   const failedOnce = React.useRef<string | null>(null)
@@ -100,9 +111,12 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const caps = loaded?.analysis.caps ?? NO_CAPS
   const clips = React.useMemo(() => (loaded?.model.animations ?? []).map((c, i) => ({ name: c.name || tr('clipN', { n: i + 1 }), duration: c.duration })), [loaded, tr])
 
-  /* settings: the library's default environment, unless the person already picked one */
+  /* settings: the library's default LookDev, unless the person already picked one */
   React.useEffect(() => {
-    void loadSettings(shell).then(s => { if (!envTouched.current) setSt(p => ({ ...p, env: s.defaultEnvironment })); engineRef.current?.invalidate() })
+    rememberShell(shell)
+    lookdevStore.attach(shell)
+    void loadSettings(shell).then(s => { if (!envTouched.current) setSt(p => ({ ...p, look: s.lookdev })); engineRef.current?.invalidate() })
+    return lookdevStore.subscribe(() => setStoreVersion(lookdevStore.version))
   }, [shell])
 
   /* engine + loading; a new file (or a version) loads from scratch */
@@ -125,7 +139,8 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         timelineRef.current?.setTime(t)
         if (!playing && stRef.current.play) setSt(s => ({ ...s, play: false }))
       },
-      onTurnChange: on => setSt(s => (s.turn === on ? s : { ...s, turn: on }))
+      onTurnChange: on => setSt(s => (s.turn === on ? s : { ...s, turn: on })),
+      onDrawError: (e, s) => engine.looks?.failed(s.look, e)
     })
     engineRef.current = engine
     const r = viewRef.current?.getBoundingClientRect()
@@ -148,6 +163,14 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       if (ac.signal.aborted) { model.dispose(); return }
       const analysis = analyze(model)
       const stage = new ModelStage(model, analysis)
+      engine.looks = new StageLooks(hub, stage, { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, shell, {
+        onReady: () => engine.invalidate(),
+        onError: (id, e) => {
+          const text = describeLookdevError(e, trRef.current)
+          if (id === stRef.current.look) setLookError({ id, text })
+          shell.toast({ title: trRef.current('lookFailed'), description: text, kind: 'error' })
+        }
+      })
       engine.attach(stage)
       setLoaded({ model, analysis, stage })
       setLoad({ phase: 'ready' })
@@ -171,23 +194,65 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
 
   React.useEffect(() => { engineRef.current?.setState(st) }, [st])
 
-  /* environment: built-in ones at once; an HDR from the library when it has loaded */
+  /* the current preset's document, for the panel (again after an edit or a change on disk) */
   React.useEffect(() => {
-    const engine = engineRef.current, hub = getHub()
-    if (!engine || !hub || !loaded) return
-    if (st.env.startsWith('asset:')) {
-      let live = true
-      const url = shell.api.assets.fileUrl(shell.library.id, st.env.slice(6))
-      hdrEnvironment(hub, url).then(h => { if (live) engine.setEnvironment(h.env, h.background) }).catch(() => {
-        if (!live) return
-        shell.toast({ title: trRef.current('hdrFailed'), kind: 'error' })
-        set({ env: 'studio' })
-      })
-      return () => { live = false }
+    let live = true
+    lookdevStore.get(shell, st.look, tr).then(r => { if (live) { setResolved(r); setLookError(e => (e?.id === st.look ? null : e)) } }).catch(e => {
+      if (!live) return
+      setResolved(null)
+      const text = describeLookdevError(e, trRef.current)
+      setLookError({ id: st.look, text })
+    })
+    return () => { live = false }
+  }, [st.look, storeVersion, shell, tr])
+
+  const loadLists = React.useCallback(() => {
+    void lookdevStore.list(shell, trRef.current).then(setEntries).catch(() => setEntries([]))
+    if (hdrs === null) {
+      shell.api.search(shell.library.id, { filter: { format: ['unknown'] }, sort: 'name', limit: 1000 })
+        .then(r => setHdrs(r.items.filter(a => /\.hdr$/i.test(a.name)).map(a => ({ id: a.id, name: a.name, path: a.path }))))
+        .catch(() => setHdrs([]))
     }
-    engine.setEnvironment(builtinEnvTexture(hub, st.env), null)
-    return undefined
-  }, [st.env, loaded, shell, set])
+  }, [shell, hdrs])
+  React.useEffect(() => { if (!compact) loadLists() }, [storeVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* tuning: an edit makes「（已修改）」; dragging a slider sends at most one edit a frame */
+  const pendingEdit = React.useRef<{ id: string; raw: Record<string, unknown> } | null>(null)
+  const editLook = React.useCallback((raw: Record<string, unknown>) => {
+    const id = stRef.current.look
+    const first = !pendingEdit.current
+    pendingEdit.current = { id, raw }
+    if (!id.endsWith(MODIFIED)) { envTouched.current = true; setSt(s => ({ ...s, look: baseOf(id) + MODIFIED })) }
+    if (first) requestAnimationFrame(() => { const p = pendingEdit.current; pendingEdit.current = null; if (p) lookdevStore.edit(p.id, p.raw) })
+  }, [])
+  const saveLook = async () => {
+    const r = resolved
+    if (!r) return
+    const text = JSON.stringify(r.raw, null, 2) + '\n'
+    const lib = shell.library.id
+    setSaving(true)
+    try {
+      if (r.origin === 'library' && r.path) {
+        const a = await assetAt(shell, r.path, undefined, true)
+        if (!a) throw new Error(r.path)
+        await shell.api.assets.replaceContent(lib, a.id, new File([text], r.path.split('/').pop()!, { type: 'application/json' }), tr('ld.saveNote'))
+        lookdevStore.saved(r.id)
+        set({ look: 'lib:' + r.path })
+        shell.toast({ title: tr('ld.savedTo', { path: r.path }), kind: 'success' })
+      } else {
+        const stem = (r.title.replace(/[（(].*$/, '').trim() || 'lookdev').replace(/[\\/:*?"<>|]+/g, '-')
+        const res = await shell.api.assets.register(lib, { folder: 'lookdev', name: `${stem}.lookdev.json`, onConflict: 'keep-both' }, new File([text], `${stem}.lookdev.json`, { type: 'application/json' }))
+        const path = res.asset?.path
+        lookdevStore.saved(r.id)
+        if (path) set({ look: 'lib:' + path })
+        shell.toast({ title: tr('ld.savedTo', { path: path ?? 'lookdev/' }), kind: 'success' })
+      }
+    } catch (e) {
+      shell.toast({ title: tr('ld.saveFailed'), description: (e as Error).message, kind: 'error' })
+    } finally { setSaving(false) }
+  }
+  const revertLook = () => { const id = stRef.current.look; lookdevStore.revert(id); set({ look: baseOf(id) }) }
+  const useHdr = (path: string) => { if (resolved) editLook(withHdr(resolved.raw, path)) }
 
   /* viewport size */
   React.useEffect(() => {
@@ -204,19 +269,11 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
 
   const togglePanel = () => { const v = !st.panel; shell.storage.set(STORE_PANEL, v); set({ panel: v }) }
   const toggleSection = (id: string) => setSections(s => {
-    const defaults: Record<string, boolean> = { env: true, light: true, cam: false, struct: false, anim: true, info: false }
+    const defaults: Record<string, boolean> = { env: true, cam: false, struct: false, anim: true, info: false }
     const next = { ...s, [id]: !(s[id] ?? defaults[id]) }
     shell.storage.set(STORE_SECTIONS, next)
     return next
   })
-  const loadHdrs = () => {
-    if (hdrs !== null) return
-    shell.api.search(shell.library.id, { filter: { format: ['unknown'] }, sort: 'name', limit: 1000 })
-      .then(r => setHdrs(r.items.filter(a => /\.hdr$/i.test(a.name)).map(a => ({ id: a.id, name: a.name }))))
-      .catch(() => setHdrs([]))
-  }
-  React.useEffect(() => { if (st.panel) loadHdrs() /* the tile shows the chosen HDR's name */ }, [st.panel]) // eslint-disable-line react-hooks/exhaustive-deps
-
   const setMode = (m: SplitMode) => {
     if (m === st.mode) return
     const p: Partial<ViewState> = { mode: m }
@@ -226,28 +283,19 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   }
 
   /* output */
-  const background = React.useCallback((ctx: CanvasRenderingContext2D, px: number) => {
-    const s = stRef.current
-    if (s.bg === 'color') { ctx.fillStyle = s.bgColor; ctx.fillRect(0, 0, px, px); return }
-    if (s.env.startsWith('asset:') && s.bg === 'env') return
-    const e = builtinEnv(s.env) ?? BUILTIN_ENVS[0]!
-    const g = ctx.createLinearGradient(0, 0, 0, px)
-    g.addColorStop(0, e.sky[0]); g.addColorStop(1, e.sky[1])
-    ctx.fillStyle = g; ctx.fillRect(0, 0, px, px)
-  }, [])
-  const shoot = React.useCallback((px: number, transparent: boolean) => engineRef.current!.capture(px, transparent, background), [background])
+  const shoot = React.useCallback((px: number, transparent: boolean) => engineRef.current!.capture(px, transparent), [])
+  const titleOf = React.useCallback((id: string) => entries?.find(e => e.id === id)?.title ?? (resolved?.id === id ? resolved.title : id), [entries, resolved])
   const shotParams = React.useCallback(() => {
     const s = stRef.current, e = engineRef.current
     const cam = e?.camera(), target = e?.orbit?.target
     const r3 = (v: THREE.Vector3 | undefined) => (v ? [v.x, v.y, v.z].map(n => Math.round(n * 1000) / 1000) : null)
-    const builtin = builtinEnv(s.env)
-    const env = s.env.startsWith('asset:') ? hdrs?.find(h => 'asset:' + h.id === s.env)?.name ?? s.env : builtin ? envName(builtin, tr) : s.env
+    const look = s.mode === 'single' ? lookOf(s.ch, s.look) : s.look
     return {
-      channel: channelName(s.mode === 'single' ? s.ch : 'full', caps.vcolSets, tr),
+      channel: channelName(s.mode === 'single' ? channelOnly(s.ch) : 'full', caps.vcolSets, tr),
       camera: { projection: s.ortho ? 'orthographic' : 'perspective', fov: s.fov, position: r3(cam?.position), target: r3(target) },
-      environment: { name: env, rotation: s.envRot, exposure: s.exp, toneMapping: s.tone }
+      lookdev: { id: baseOf(look), name: titleOf(look), modified: look.endsWith(MODIFIED) }
     }
-  }, [caps.vcolSets, hdrs, tr])
+  }, [caps.vcolSets, tr, titleOf])
   const setThumbnail = async () => {
     const lib = shell.library.id
     try {
@@ -285,9 +333,15 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   }
 
   const pw = st.panel && !compact ? PANEL_W : 0
-  const hdrBg = st.env.startsWith('asset:')
-  const viewBg: React.CSSProperties = st.bg === 'color' ? { background: st.bgColor }
-    : st.bg === 'env' && !(hdrBg && loaded) ? { background: envGradient(builtinEnv(st.env) ?? BUILTIN_ENVS[0]!) } : {}
+  const viewBg: React.CSSProperties = { background: '#2a2c31' }
+  const lookChoices = React.useMemo(() => ({
+    looks: (entries ?? []).map(e => ({ id: e.id, title: e.title })),
+    nameOf: (key: string) => {
+      const at = key.indexOf('@')
+      const name = channelName(channelOnly(key), caps.vcolSets, tr)
+      return at >= 0 ? `${name} · ${titleOf(key.slice(at + 1))}` : name
+    }
+  }), [entries, caps.vcolSets, tr, titleOf])
   const vcolNote = st.mode === 'single' && parseChannel(st.ch).base === 'vcol' && caps.vcolSets === 0
   const missing = loaded?.model.missing ?? []
   const split = !compact && st.mode !== 'single'
@@ -314,7 +368,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       {!compact && (
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line-hairline px-2">
           {/* prototype order (model.js): channel menu, then 单视图 / 卷帘 / 多通道斜切 */}
-          <ChannelMenu value={st.ch} caps={caps} onPick={k => set({ ch: k })}>
+          <ChannelMenu value={st.ch} caps={caps} onPick={k => set({ ch: channelOnly(k) })}>
             <button type="button" title={tr('channel')} aria-hidden={split} tabIndex={split ? -1 : 0}
               className={cn('inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-1 hover:bg-fill-hover', split && 'invisible')}>
               {channelName(st.ch, caps.vcolSets, tr)}<Icon name="chevron-down" size={12} className="text-ink-2" />
@@ -343,13 +397,14 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
         </div>
       )}
-      <div ref={viewRef} className={cn('relative min-h-0 flex-1 overflow-hidden', st.bg === 'none' && 'bbm-checker', liftScale && 'bbm-lift-scale')} style={viewBg}>
+      <div ref={viewRef} className={cn('relative min-h-0 flex-1 overflow-hidden', resolved?.doc.background.type === 'transparent' && 'bbm-checker', liftScale && 'bbm-lift-scale')} style={viewBg}>
         <canvas ref={canvasRef} className={cn('absolute inset-0 block size-full cursor-grab touch-none active:cursor-grabbing', load.phase === 'ready' && 'bbm-arrive')}
           onPointerDown={onPointerDown}
           onPointerMove={e => engineRef.current?.pointerMove(e.clientX, e.clientY)}
           onPointerUp={() => engineRef.current?.pointerUp()} onPointerCancel={() => engineRef.current?.pointerUp()}
           onDoubleClick={() => engineRef.current?.frameAll()} onContextMenu={e => e.preventDefault()} />
         <div ref={dimsRef} className={cn('pointer-events-none absolute inset-0', load.phase !== 'ready' && 'hidden')} />
+        <LookChoices.Provider value={lookChoices}>
         {loaded && !compact && st.mode === 'wipe' && (
           <WipeOverlay W={size.W} H={size.H} pw={pw} wipe={st.wipe} caps={caps}
             onChange={w => setSt(s => ({ ...s, wipe: { ...s.wipe, ...w } }))}
@@ -361,6 +416,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
             onRemove={i => setSt(s => ({ ...s, strips: s.strips.filter((_, j) => j !== i) }))}
             onAdd={() => setSt(s => { const n = nextStrip(s.strips, caps) ?? 'full'; return { ...s, strips: [...s.strips, n] } })} />
         )}
+        </LookChoices.Provider>
         {loaded && !compact && clips.length > 0 && (
           <Timeline ref={timelineRef} pw={pw} clips={clips} clip={st.clip} playing={st.play} loop={st.loop}
             onPlay={() => set({ play: !st.play })} onLoop={() => set({ loop: !st.loop })} onClip={i => set({ clip: i })}
@@ -383,8 +439,12 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
             onClick={e => { const g = (e.target as Element).closest('[data-view]'); if (g) { engineRef.current?.setView(g.getAttribute('data-view')!); set({ turn: false }) } }} />
         )}
         {!compact && loaded && (
-          <Panel open={st.panel} st={st} set={p => { if (p.env) envTouched.current = true; set(p) }} asset={asset} analysis={loaded.analysis} textures={loaded.model.textures}
-            clips={clips} hdrs={hdrs} loadHdrs={loadHdrs} sections={sections} toggleSection={toggleSection} />
+          <Panel open={st.panel} st={st} set={set} asset={asset} analysis={loaded.analysis} textures={loaded.model.textures}
+            clips={clips} sections={sections} toggleSection={toggleSection}
+            lookdev={<LookdevSection current={st.look} entries={entries} hdrs={hdrs} loadLists={loadLists} resolved={resolved}
+              error={lookError?.id === st.look ? lookError.text : null} saving={saving}
+              onPick={id => { envTouched.current = true; set({ look: id }) }} onEdit={editLook} onUseHdr={useHdr}
+              onSave={() => void saveLook()} onRevert={revertLook} />} />
         )}
       </div>
       {!compact && loaded && <ShotDialog open={shotOpen} onOpenChange={setShotOpen} asset={asset} shoot={shoot} params={shotParams} />}

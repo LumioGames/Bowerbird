@@ -7,12 +7,14 @@ import * as React from 'react'
 import * as THREE from 'three'
 import type { CompareProps } from '@bowerbird/plugin-sdk/web'
 import { getHub, pixelRatio } from '../three/hub'
-import { builtinEnv, envGradient } from '../three/env'
 import { modelSettings } from '../settings'
-import { Centered, FailureNote, SideLabel, useModel, useOrbitLoop, ViewBar, VIEWS3, type ViewKey3 } from './common'
+import { Centered, FailureNote, LookPicker, SideLabel, useCompareLook, useModel, useOrbitLoop, useStageLooks, ViewBar, VIEWS3, type ViewKey3 } from './common'
 
-export function ModelCompare({ left, right, mode, split }: CompareProps) {
+export function ModelCompare({ left, right, mode, split, toolbar }: CompareProps) {
   const a = useModel(left), b = useModel(right)
+  const { look, setLook, entries } = useCompareLook()
+  const redraw = React.useRef<() => void>(() => {})
+  const la = useStageLooks(a, left, look, () => redraw.current()), lb = useStageLooks(b, right, look, () => redraw.current())
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const boxRef = React.useRef<HTMLDivElement>(null)
   const [size, setSize] = React.useState({ W: 1, H: 1 })
@@ -47,20 +49,21 @@ export function ModelCompare({ left, right, mode, split }: CompareProps) {
         const hw = Math.floor(wd / 2)
         orbit.place(cam, (W / 2) / H, 35); cam.updateProjectionMatrix()
         r.setViewport(0, 0, hw, hd); r.setScissor(0, 0, hw, hd)
-        a.p.stage.render(r, cam, ['full'], { kind: 'none' }, hw, hd)
+        a.p.stage.render(r, cam, [{ channel: 'full', look: la?.get(look) ?? null }], { kind: 'none' }, hw, hd)
         r.setViewport(hw, 0, wd - hw, hd); r.setScissor(hw, 0, wd - hw, hd)
-        b.p.stage.render(r, cam, ['full'], { kind: 'none' }, wd - hw, hd)
+        b.p.stage.render(r, cam, [{ channel: 'full', look: lb?.get(look) ?? null }], { kind: 'none' }, wd - hw, hd)
       } else {
         const x = Math.round(split * wd)
         orbit.place(cam, W / H, 35); cam.updateProjectionMatrix()
         r.setViewport(0, 0, wd, hd)
         r.setScissor(0, 0, Math.max(1, x), hd)
-        a.p.stage.render(r, cam, ['full'], { kind: 'none' }, wd, hd)
+        a.p.stage.render(r, cam, [{ channel: 'full', look: la?.get(look) ?? null }], { kind: 'none' }, wd, hd)
         r.setScissor(x, 0, Math.max(1, wd - x), hd)
-        b.p.stage.render(r, cam, ['full'], { kind: 'none' }, wd, hd)
+        b.p.stage.render(r, cam, [{ channel: 'full', look: lb?.get(look) ?? null }], { kind: 'none' }, wd, hd)
       }
     })
-  }, [size, mode, split, ortho, ready])
+  }, [size, mode, split, ortho, ready, la, lb, look])
+  redraw.current = loop.invalidate
 
   const pick = (k: ViewKey3) => {
     const o = loop.orbit.current
@@ -74,7 +77,8 @@ export function ModelCompare({ left, right, mode, split }: CompareProps) {
 
   const err = a.state === 'error' ? { error: a.error } : b.state === 'error' ? { error: b.error } : null
   return (
-    <div ref={boxRef} className="absolute inset-0 overflow-hidden" style={{ background: envGradient(builtinEnv('studio')!) }}>
+    <div ref={boxRef} className="absolute inset-0 overflow-hidden" style={{ background: '#2a2c31' }}>
+      {ready && <LookPicker value={look} entries={entries} onChange={setLook} toolbar={toolbar} />}
       <canvas ref={canvasRef} className="absolute inset-0 block size-full cursor-grab touch-none active:cursor-grabbing" {...loop.handlers}
         onPointerMove={e => { loop.handlers.onPointerMove(e); if (loop.orbit.current?.drag && view !== null && view !== 'persp') setView(null) }}
         onDoubleClick={() => pick('persp')} />

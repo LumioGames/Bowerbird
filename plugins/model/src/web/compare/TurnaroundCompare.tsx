@@ -12,9 +12,8 @@
  */
 import * as React from 'react'
 import * as THREE from 'three'
-import { cn, Dialog, DialogPortal, type CompareProps, type CompareSide } from '@bowerbird/plugin-sdk/web'
+import { cn, type CompareProps, type CompareSide } from '@bowerbird/plugin-sdk/web'
 import { getHub, pixelRatio } from '../three/hub'
-import { builtinEnv, envGradient } from '../three/env'
 import { modelSettings } from '../settings'
 import {
   aspectDeviation, axisName, cellPaper, impliedSizes, measureRaster, orthoFit, sheetViews, trimCell, VIEW_AXES, VIEW_DIR, viewLabel, VIEW_ORDER,
@@ -22,11 +21,12 @@ import {
 } from '../lib/turnaround'
 import { sizeMatches } from '../../shared/size'
 import { hasViewCells, MODEL_FORMAT } from '../lib/compare-modes'
-import { Centered, FailureNote, SideLabel, useModel, useOrbitLoop, ViewBar, VIEWS3, ZoomControl, type ViewKey3 } from './common'
+import { Centered, FailureNote, InSlot, LookPicker, SideLabel, useCompareLook, useModel, useOrbitLoop, useStageLooks, ViewBar, VIEWS3, ZoomControl, type ViewKey3 } from './common'
+import type { StageLooks } from '../lookdev/looks'
 import { Seg } from '../viewer/ui'
 import { useT } from '../i18n'
 
-const STUDIO = envGradient(builtinEnv('studio')!)
+const STUDIO = '#2a2c31'
 
 /** The picture with its natural size and, once rasterised, the drawn extent of each grid cell. */
 function useSheet(side: CompareSide, withGrid: boolean) {
@@ -73,16 +73,16 @@ function useSheet(side: CompareSide, withGrid: boolean) {
   return { img, views: sheetViews(withGrid ? side.asset.views : null, trims, tr), papers, error }
 }
 
-/** Content rendered into `container` (a portal through the SDK's dialog portal, which needs no dialog content). */
-function InSlot({ container, children }: { container: HTMLElement; children: React.ReactElement }) {
-  return <Dialog open modal={false}><DialogPortal container={container}>{children}</DialogPortal></Dialog>
-}
+
 
 export function TurnaroundCompare({ left, right, mode, split, toolbar }: CompareProps) {
   const modelFirst = left.asset.format === MODEL_FORMAT
   const M = modelFirst ? left : right, P = modelFirst ? right : left
   const withGrid = hasViewCells(P.asset.views)
   const model = useModel(M)
+  const { look, setLook, entries } = useCompareLook()
+  const [tick, setTick] = React.useState(0)
+  const looks = useStageLooks(model, M, look, () => setTick(t => t + 1))
   const sheet = useSheet(P, withGrid)
   const target = M.asset.targetSize ?? P.asset.targetSize ?? null
   const keys = VIEW_ORDER.filter(k => sheet.views?.[k])
@@ -91,20 +91,25 @@ export function TurnaroundCompare({ left, right, mode, split, toolbar }: Compare
   const tr = useT()
   if (model.state === 'error') return <div className="absolute inset-0 bg-surface-well"><Centered><FailureNote error={model.error} /></Centered></div>
   if (sheet.error) return <div className="absolute inset-0 bg-surface-well"><Centered><span role="alert">{tr('imageUnreadable')}</span></Centered></div>
+  const picker = model.state === 'ready' ? <LookPicker value={look} entries={entries} onChange={setLook} toolbar={toolbar} /> : null
+  const lk = { looks, look, tick }
   if (mode !== 'side' && withGrid) {
-    return <Overlay M={M} P={P} modelFirst={modelFirst} mode={mode === 'overlay' ? 'overlay' : 'wipe'} split={split} model={model}
-      sheet={sheet} keys={keys} view={view} setView={setView} target={target} toolbar={toolbar ?? null} />
+    return <>{picker}<Overlay M={M} P={P} modelFirst={modelFirst} mode={mode === 'overlay' ? 'overlay' : 'wipe'} split={split} model={model}
+      sheet={sheet} keys={keys} view={view} setView={setView} target={target} toolbar={toolbar ?? null} lk={lk} /></>
   }
-  return <SideBySide M={M} P={P} modelFirst={modelFirst} model={model} sheet={sheet} keys={keys} view={view} setView={setView} />
+  return <>{picker}<SideBySide M={M} P={P} modelFirst={modelFirst} model={model} sheet={sheet} keys={keys} view={view} setView={setView} lk={lk} /></>
 }
 
 /* ───────────── wipe / overlay ───────────── */
 
-function Overlay({ M, P, modelFirst, mode, split, model, sheet, keys, view, setView, target, toolbar }: {
+interface Lk { looks: StageLooks | null; look: string; tick: number }
+
+function Overlay({ M, P, modelFirst, mode, split, model, sheet, keys, view, setView, target, toolbar, lk }: {
   M: CompareSide; P: CompareSide; modelFirst: boolean; mode: 'wipe' | 'overlay'; split: number
   model: ReturnType<typeof useModel>; sheet: ReturnType<typeof useSheet>
   keys: ViewKey[]; view: ViewKey; setView(k: ViewKey): void; target: { w: number; h: number; d: number } | null
   toolbar: HTMLElement | null
+  lk: Lk
 }) {
   const tr = useT()
   const paneRef = React.useRef<HTMLDivElement>(null)
@@ -168,9 +173,10 @@ function Overlay({ M, P, modelFirst, mode, split, model, sheet, keys, view, setV
     stage.setDisplay({ ground: false })
     hub.draw(canvasRef.current, Math.round(W * dpr), Math.round(H * dpr), r => {
       r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1
-      stage.render(r, fit.cam, ['full'], { kind: 'none' }, Math.round(W * dpr), Math.round(H * dpr))
+      // on the sheet: the model alone, no background (ADR-075 §10)
+      stage.render(r, fit.cam, [{ channel: 'full', look: lk.looks?.get(lk.look) ?? null, transparent: true }], { kind: 'none' }, Math.round(W * dpr), Math.round(H * dpr))
     })
-  }, [fit, model, W, H])
+  }, [fit, model, W, H, lk.looks, lk.look, lk.tick])
 
   /* pan and zoom move the sheet and the model together */
   const zoomAt = (z2: number, px: number, py: number) => setVz(s => {
@@ -302,10 +308,11 @@ function Overlay({ M, P, modelFirst, mode, split, model, sheet, keys, view, setV
 
 /* ───────────── side by side ───────────── */
 
-function SideBySide({ M, P, modelFirst, model, sheet, keys, view, setView }: {
+function SideBySide({ M, P, modelFirst, model, sheet, keys, view, setView, lk }: {
   M: CompareSide; P: CompareSide; modelFirst: boolean
   model: ReturnType<typeof useModel>; sheet: ReturnType<typeof useSheet>
   keys: ViewKey[]; view: ViewKey; setView(k: ViewKey): void
+  lk: Lk
 }) {
   const tr = useT()
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
@@ -339,9 +346,9 @@ function SideBySide({ M, P, modelFirst, model, sheet, keys, view, setView }: {
     const wd = Math.round(msize.W * dpr), hd = Math.round(msize.H * dpr)
     hub.draw(canvasRef.current, wd, hd, r => {
       r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1
-      model.p.stage.render(r, cam, ['full'], { kind: 'none' }, wd, hd)
+      model.p.stage.render(r, cam, [{ channel: 'full', look: lk.looks?.get(lk.look) ?? null }], { kind: 'none' }, wd, hd)
     })
-  }, [msize, ortho, ready])
+  }, [msize, ortho, ready, lk.looks, lk.look, lk.tick])
 
   // the picture: fitted in its pane; a linked view zooms to its cell
   const img = sheet.img

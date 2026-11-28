@@ -1,6 +1,6 @@
 /**
  * 「另存为图片资产…」(prototype saveDialog, builtin-plugins.md「出图」): a square shot registered as a PNG with a
- * provenance of method `render` (camera, environment, channel) and a source relation to the model (role 模型) —
+ * provenance of method `render` (camera, LookDev, channel) and a source relation to the model (role 模型) —
  * used to make icons from models. The new image keeps the model's tags and design objects (prototype).
  */
 import * as React from 'react'

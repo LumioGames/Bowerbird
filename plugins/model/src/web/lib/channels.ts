@@ -36,7 +36,10 @@ export const COMP_INDEX: Record<Comp, number> = { '': -1, r: 0, g: 1, b: 2, a: 3
 
 export interface Channel { base: ChannelBase; comp: Comp; set: number }
 
+/** A key may name a LookDev preset after `@` (`full@builtin:night`, ADR-075 §9); the channel is what comes before. */
 export function parseChannel(key: string): Channel {
+  const at = key.indexOf('@')
+  if (at >= 0) key = key.slice(0, at)
   const [head = 'full', comp = ''] = key.split('.')
   const [base, set] = head.split(':')
   const b = (CHANNEL_ORDER.includes(base as ChannelBase) ? base : 'full') as ChannelBase

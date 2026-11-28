@@ -4,8 +4,15 @@
  */
 import * as React from 'react'
 import * as THREE from 'three'
-import { cn, type CompareSide } from '@bowerbird/plugin-sdk/web'
+import { cn, useShell, Dialog, DialogPortal, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, type CompareSide } from '@bowerbird/plugin-sdk/web'
 import { prepare, type Prepared } from '../thumbnail'
+import { getHub } from '../three/hub'
+import { StageLooks } from '../lookdev/looks'
+import { lookdevStore } from '../lookdev/store'
+import type { CatalogEntry } from '../lookdev/catalog'
+import { describeLookdevError } from '../lookdev/errors'
+import { rememberShell } from '../lookdev/shell'
+import { loadSettings, modelSettings } from '../settings'
 import { Orbit } from '../three/orbit'
 import { Icon } from '../icons'
 import { describeFailure } from '../failure'
@@ -25,13 +32,85 @@ export function useModel(side: CompareSide | null): LoadResult {
     prepare(side.source, side.asset.name, ac.signal).then(x => {
       if (ac.signal.aborted) { x.stage.dispose(); return }
       p = x
-      x.stage.setDisplay({ ground: true, shadow: true, light: true })
+      x.stage.setDisplay({ ground: true })
       setR({ state: 'ready', p: x })
     }).catch((e: unknown) => { if (!ac.signal.aborted) setR({ state: 'error', error: e }) })
     return () => { ac.abort(); p?.stage.dispose() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url])
   return r
+}
+
+/**
+ * The LookDev of a compare view (ADR-075 §10): the library's default until someone picks another in the top bar;
+ * the list is the viewer's (built-in, library, plugins, edited copies).
+ */
+export function useCompareLook(): { look: string; setLook(id: string): void; entries: CatalogEntry[] } {
+  const shell = useShell()
+  const [look, setLookState] = React.useState(modelSettings().lookdev)
+  const [entries, setEntries] = React.useState<CatalogEntry[]>([])
+  const touched = React.useRef(false)
+  React.useEffect(() => {
+    rememberShell(shell)
+    lookdevStore.attach(shell)
+    void loadSettings(shell).then(s => { if (!touched.current) setLookState(s.lookdev) })
+    const list = () => void lookdevStore.list(shell).then(setEntries).catch(() => setEntries([]))
+    list()
+    return lookdevStore.subscribe(list)
+  }, [shell])
+  return { look, setLook: id => { touched.current = true; setLookState(id) }, entries }
+}
+
+/** The LookDev scenes of one side's model; `onReady` redraws when one is built or rebuilt. */
+export function useStageLooks(r: LoadResult, side: CompareSide | null, look: string, onReady: () => void): StageLooks | null {
+  const shell = useShell()
+  const tr = useT()
+  const trRef = React.useRef(tr)
+  trRef.current = tr
+  const [looks, setLooks] = React.useState<StageLooks | null>(null)
+  const ready = React.useRef(onReady)
+  ready.current = onReady
+  React.useEffect(() => {
+    const hub = getHub()
+    if (r.state !== 'ready' || !hub || !side) { setLooks(null); return }
+    const l = new StageLooks(hub, r.p.stage, { name: side.asset.name, path: side.asset.path, tags: side.asset.tags ?? [] }, shell, {
+      onReady: () => ready.current(),
+      onError: (_id, e) => shell.toast({ title: trRef.current('lookFailed'), description: describeLookdevError(e, trRef.current), kind: 'error' })
+    })
+    setLooks(l)
+    return () => l.dispose()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r])
+  React.useEffect(() => { looks?.want([look]); ready.current() }, [looks, look])
+  return looks
+}
+
+/** Content rendered into `container` (a portal through the SDK's dialog portal, which needs no dialog content). */
+export function InSlot({ container, children }: { container: HTMLElement; children: React.ReactElement }) {
+  return <Dialog open modal={false}><DialogPortal container={container}>{children}</DialogPortal></Dialog>
+}
+
+/** The「LookDev」menu in the compare page's top bar (or on the stage when there is no bar). */
+export function LookPicker({ value, entries, onChange, toolbar }: { value: string; entries: CatalogEntry[]; onChange(id: string): void; toolbar?: HTMLElement | null }) {
+  const tr = useT()
+  const title = entries.find(e => e.id === value)?.title ?? value
+  const menu = (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" title={tr('ld.lookdev')} className="inline-flex h-7 max-w-56 items-center gap-1 rounded-md px-2 text-xs text-ink-1 hover:bg-fill-hover">
+          <Icon name="globe" size={12} /><span className="truncate">{title}</span><Icon name="chevron-down" size={12} className="text-ink-2" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+        {entries.map(e => (
+          <DropdownMenuItem key={e.id} onSelect={() => onChange(e.id)}>
+            <span className="inline-grid w-4 place-items-center">{e.id === value && <Icon name="check" size={14} />}</span>{e.title}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+  return toolbar ? <InSlot container={toolbar}><span data-float className="inline-flex">{menu}</span></InSlot> : <div className="absolute top-2 right-2 z-[3] rounded-md bg-material-popover shadow-popover backdrop-popover">{menu}</div>
 }
 
 /** Why a side cannot be shown (the same sentences as the viewer's). */

@@ -596,9 +596,15 @@ export class Scanner {
         }
       }
       const ignoredNow: Guid[] = []
+      // Read the candidates first: an open SQLite iterator held across an `await` leaves the connection busy, and any
+      // other statement run meanwhile (the pipeline writing its jobs) throws «This database connection is busy».
+      const candidates: Array<{ id: string; path: string }> = []
       for (const r of lightRows()) {
         if (r.missing || r.path.includes('\u0000') || r.path.startsWith(PARKED_PREFIX) || !this.inScope(r.path, scopes)) continue
         if (walked.has(r.path) || side.has(r.path) || byId.has(r.id) || missing.has(r.id)) continue
+        candidates.push({ id: r.id, path: r.path })
+      }
+      for (const r of candidates) {
         const row = store.row(r.id)
         if (!row) continue
         const there = await core.fs.stat(row.path)

@@ -1,6 +1,6 @@
 /**
- * bowerbird.doc — web part: viewer (Markdown, HTML in a sandboxed frame, JSON tree, TXT), compare view
- * (line diff side by side or merged; HTML side by side) and the text grid cell.
+ * bowerbird.doc — web part: viewer (Markdown, HTML in a sandboxed frame, JSON tree, TXT, source and config files
+ * with line numbers), compare view (line diff side by side or merged; HTML side by side) and the text grid cell.
  */
 import { inLocale, t, type Key, type T } from './i18n.js'
 import { defineWebPlugin } from '@bowerbird/plugin-sdk/web'

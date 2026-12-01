@@ -110,3 +110,5 @@
 | [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
 | [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |
 | [ADR-079](ADR-079-lookdev-implementation-details.md) | LookDev（ADR-075 至 ADR-078）的实现细则 | 提议 |
+| [ADR-093](ADR-093-plain-text-source-and-config-formats.md) | 文档插件把一批着色、配置与表格类的文本文件按纯文本显示 | 生效（提议） |
+| [ADR-094](ADR-094-doc-cell-type-mark.md) | 文档格子用角标写明类型，源码类的开头几行按行显示 | 生效（提议） |

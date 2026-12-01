@@ -3,16 +3,66 @@
  * plain text, word and line counts, excerpts. Pure.
  */
 
-export type DocKind = 'markdown' | 'html' | 'text' | 'json'
+/**
+ * How a file is shown. `source` is every source and config format read as plain text (shaders, YAML, TOML, INI, CSV,
+ * XML — ADR-093): monospace with line numbers, the text as written. (Not called `code`: the shell's icon check
+ * reads every quoted word in plugin sources that is an icon name as an icon in use.)
+ */
+export type DocKind = 'markdown' | 'html' | 'text' | 'json' | 'source'
+
+/** Highlighting family of a `source` file (web `lib/highlight.ts`); `plain` is shown without colours. */
+export type CodeLang = 'c' | 'yaml' | 'toml' | 'ini' | 'xml' | 'plain'
+
+export interface TextFormat {
+  kind: DocKind
+  /** The type mark of the grid cell (the asset's badge, ADR-094): MD, JSON, GLSL… */
+  label: string
+  /** `source` only. */
+  lang?: CodeLang
+}
+
+const code = (label: string, lang: CodeLang): TextFormat => ({ kind: 'source', label, lang })
+const GLSL = code('GLSL', 'c'), HLSL = code('HLSL', 'c'), YAML = code('YAML', 'yaml')
+
+/**
+ * Every extension this plugin reads (without the dot, lower case) — the same list as `contributes.formats` in
+ * package.json (a test compares them). Kept short on purpose (ADR-093): formats that are text in practice and that
+ * no media plugin would rather read; no general-purpose program source (.js, .py, .cs …).
+ */
+export const TEXT_FORMATS: Readonly<Record<string, TextFormat>> = {
+  md: { kind: 'markdown', label: 'MD' }, markdown: { kind: 'markdown', label: 'MD' },
+  html: { kind: 'html', label: 'HTML' }, htm: { kind: 'html', label: 'HTML' },
+  txt: { kind: 'text', label: 'TXT' },
+  json: { kind: 'json', label: 'JSON' },
+  // shaders
+  glsl: GLSL, vert: GLSL, frag: GLSL, geom: GLSL, comp: GLSL, tesc: GLSL, tese: GLSL,
+  hlsl: HLSL, hlsli: HLSL, cginc: HLSL,
+  wgsl: code('WGSL', 'c'), shader: code('SHADER', 'c'), gdshader: code('GDSHADER', 'c'),
+  // configuration and data
+  yaml: YAML, yml: YAML, toml: code('TOML', 'toml'), ini: code('INI', 'ini'), cfg: code('CFG', 'ini'),
+  csv: code('CSV', 'plain'), tsv: code('TSV', 'plain'), xml: code('XML', 'xml')
+}
+
+const BUNDLE: TextFormat = { kind: 'html', label: 'HTML' }
+
+/** What a file name says the file is (a bundle is a web prototype run from its `index.html`), or null. */
+export function formatOfName(name: string, bundle = false): TextFormat | null {
+  if (bundle) return BUNDLE
+  const dot = name.lastIndexOf('.')
+  if (dot < 0) return null
+  const ext = name.slice(dot + 1).toLowerCase()
+  return Object.hasOwn(TEXT_FORMATS, ext) ? TEXT_FORMATS[ext]! : null
+}
 
 export function kindOfName(name: string, bundle = false): DocKind | null {
-  if (bundle) return 'html'
-  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
-  if (ext === 'md' || ext === 'markdown') return 'markdown'
-  if (ext === 'html' || ext === 'htm') return 'html'
-  if (ext === 'txt') return 'text'
-  if (ext === 'json') return 'json'
-  return null
+  return formatOfName(name, bundle)?.kind ?? null
+}
+
+/** The type mark of a document: its format's, or the kind's own when the name does not say (a bundle folder). */
+export function labelOf(kind: DocKind, name: string): string {
+  const f = formatOfName(name)
+  if (f && f.kind === kind) return f.label
+  return kind === 'markdown' ? 'MD' : kind === 'html' ? 'HTML' : kind === 'json' ? 'JSON' : 'TXT'
 }
 
 /** Text from bytes: UTF-8 (BOM stripped) or UTF-16 with a BOM. */
@@ -326,9 +376,11 @@ export const OPENING_CHARS = 64 * 1024
 
 /**
  * The opening lines of the body (without the title) for the text grid cell: Markdown's prose (no headings, tables
- * or code; the plain text when there is no prose), an HTML page's visible text, TXT as written.
+ * or code; the plain text when there is no prose), an HTML page's visible text, TXT as written. Source and config
+ * files keep their lines (`codeExcerpt`).
  */
 export function excerptOf(kind: DocKind, src: string, title: string, maxChars = 160): string {
+  if (kind === 'source') return codeExcerpt(src)
   // JSON: the raw text with whitespace folded — never parsed or re-printed here.
   if (kind === 'json') return clip(src.slice(0, Math.max(maxChars * 8, 4096)).replace(/\s+/g, ' ').trim(), maxChars)
   const head = src.slice(0, OPENING_CHARS)
@@ -336,6 +388,34 @@ export function excerptOf(kind: DocKind, src: string, title: string, maxChars = 
   const lines = (prose || plainText(kind, head)).split('\n').map(l => l.trim()).filter(Boolean)
   if (lines[0] === title) lines.shift()
   return clip(joinLines(lines), maxChars)
+}
+
+/** `s` cut to `n` characters with an ellipsis, never between the two halves of a surrogate pair. */
+function clipLine(s: string, n: number): string {
+  if (s.length <= n) return s
+  let end = n - 1
+  const c = s.charCodeAt(end - 1)
+  if (c >= 0xd800 && c <= 0xdbff) end--
+  return s.slice(0, end) + '…'
+}
+
+/**
+ * The opening lines of a source or config file for its grid cell, as written: line breaks and indentation kept
+ * (tabs as two spaces), blank lines dropped, long lines cut. Only the first 8 KiB are looked at.
+ */
+export function codeExcerpt(src: string, maxLines = 8, maxCols = 48): string {
+  const HEAD = 8192
+  const lines = src.slice(0, HEAD).split(/\r\n|\n|\r/)
+  // the last line of a cut-off head may be half a line (or half a character): leave it out
+  if (src.length > HEAD && lines.length > 1) lines.pop()
+  const out: string[] = []
+  for (const raw of lines) {
+    const l = raw.replace(/\t/g, '  ').trimEnd()
+    if (!l.trim()) continue
+    out.push(clipLine(l, maxCols))
+    if (out.length >= maxLines) break
+  }
+  return out.join('\n')
 }
 
 /** Lines run together with a space, none between Chinese or Japanese text (「…容器。卡通…」, not「…容器。 卡通…」). */

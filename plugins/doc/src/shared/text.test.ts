@@ -1,7 +1,9 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  bbGuid, countLines, countWords, decodeText, excerptOf, htmlText, htmlTitle, kindOfName, looksLikeText, markdownImageRefs,
-  markdownText, markdownTitle, openingLines, parseFrontMatter, relativeRef, titleOf
+  bbGuid, codeExcerpt, countLines, countWords, decodeText, excerptOf, formatOfName, htmlText, htmlTitle, kindOfName, labelOf,
+  looksLikeText, markdownImageRefs, markdownText, markdownTitle, openingLines, parseFrontMatter, relativeRef, TEXT_FORMATS, titleOf
 } from './text.js'
 
 const MD = `---
@@ -113,5 +115,76 @@ describe('references and kinds', () => {
     expect(looksLikeText(new Uint8Array([0x89, 0x50, 0, 1]))).toBe(false)
     expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0x61]))).toBe('a')
     expect(decodeText(new Uint8Array([0xff, 0xfe, 0x61, 0]))).toBe('a')
+  })
+})
+
+describe('formats read as text (ADR-093)', () => {
+  it('the manifest declares exactly the extensions of the format table', () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8'))
+    const declared = manifest.bowerbird.contributes.formats[0].extensions as string[]
+    expect([...declared].sort()).toEqual(Object.keys(TEXT_FORMATS).map(e => '.' + e).sort())
+    expect(new Set(declared).size).toBe(declared.length)
+  })
+  it('shaders, config and data files are `source`, each with its type mark and highlighting family', () => {
+    for (const ext of ['glsl', 'vert', 'frag', 'geom', 'comp', 'tesc', 'tese']) expect(formatOfName('a.' + ext)).toEqual({ kind: 'source', label: 'GLSL', lang: 'c' })
+    for (const ext of ['hlsl', 'hlsli', 'cginc']) expect(formatOfName('a.' + ext)).toEqual({ kind: 'source', label: 'HLSL', lang: 'c' })
+    expect(formatOfName('fog.wgsl')).toEqual({ kind: 'source', label: 'WGSL', lang: 'c' })
+    expect(formatOfName('grass.shader')?.label).toBe('SHADER')
+    expect(formatOfName('dissolve.gdshader')?.label).toBe('GDSHADER')
+    expect(formatOfName('export.yaml')).toEqual({ kind: 'source', label: 'YAML', lang: 'yaml' })
+    expect(formatOfName('export.yml')?.label).toBe('YAML')
+    expect(formatOfName('build.toml')).toEqual({ kind: 'source', label: 'TOML', lang: 'toml' })
+    expect(formatOfName('settings.ini')).toEqual({ kind: 'source', label: 'INI', lang: 'ini' })
+    expect(formatOfName('engine.cfg')).toEqual({ kind: 'source', label: 'CFG', lang: 'ini' })
+    expect(formatOfName('items.csv')).toEqual({ kind: 'source', label: 'CSV', lang: 'plain' })
+    expect(formatOfName('drops.tsv')?.label).toBe('TSV')
+    expect(formatOfName('dialogue.xml')).toEqual({ kind: 'source', label: 'XML', lang: 'xml' })
+  })
+  it('goes by the last extension, whatever its case; documents keep their kinds', () => {
+    expect(kindOfName('CW-LOOK.GLSL')).toBe('source')
+    expect(kindOfName('day.lookdev.json')).toBe('json')
+    expect(kindOfName('notes.yaml.txt')).toBe('text')
+    expect(kindOfName('chest.md')).toBe('markdown')
+    expect(kindOfName('shop.htm')).toBe('html')
+    expect(kindOfName('shop_v2', true)).toBe('html')
+  })
+  it('leaves program source, style sheets and everything else alone', () => {
+    for (const name of ['app.js', 'tool.mjs', 'view.ts', 'style.css', 'cut.py', 'Player.cs', 'main.lua', 'rock.obj', 'rock.mtl', 'logo.svg', 'scene.gltf', 'run.log', 'Makefile', '.gitattributes', 'constructor', 'a.toString']) {
+      expect(formatOfName(name), name).toBeNull()
+    }
+  })
+  it('type marks: the format\'s own, or the kind\'s when the name does not say', () => {
+    expect(labelOf('markdown', 'chest.md')).toBe('MD')
+    expect(labelOf('html', 'shop.html')).toBe('HTML')
+    expect(labelOf('html', 'shop_v2')).toBe('HTML') // a bundle folder
+    expect(labelOf('text', 'changelog.txt')).toBe('TXT')
+    expect(labelOf('json', 'day.lookdev.json')).toBe('JSON')
+    expect(labelOf('source', 'cw-look.glsl')).toBe('GLSL')
+  })
+})
+
+describe('the opening lines of a source file', () => {
+  const src = '// 风格化着色\n\n\tuniform vec3 sky;   \nvoid main() {\r\n  gl_FragColor = vec4(1.0);\r\n}\n'
+  it('keeps lines and indentation, drops blank lines, turns tabs into two spaces', () => {
+    expect(codeExcerpt(src)).toBe('// 风格化着色\n  uniform vec3 sky;\nvoid main() {\n  gl_FragColor = vec4(1.0);\n}')
+    expect(excerptOf('source', src, 'look.glsl')).toBe(codeExcerpt(src))
+  })
+  it('cuts long lines and stops after a few', () => {
+    const long = 'x'.repeat(200)
+    expect(codeExcerpt(long + '\nb', 8, 10)).toBe('xxxxxxxxx…\nb')
+    expect(codeExcerpt(Array.from({ length: 50 }, (_, i) => 'line ' + i).join('\n')).split('\n')).toHaveLength(8)
+    // never half of a surrogate pair
+    expect(codeExcerpt('ab😀😀😀', 8, 4)).toBe('ab…')
+    expect(codeExcerpt('a😀😀😀', 8, 4)).toBe('a😀…')
+  })
+  it('looks only at the start of a huge file, and not at its cut-off last line', () => {
+    const big = 'first\n' + 'y'.repeat(9000) + '\nlast'
+    expect(codeExcerpt(big)).toBe('first')
+    expect(codeExcerpt('z'.repeat(20_000), 8, 12)).toBe('zzzzzzzzzzz…')
+    expect(codeExcerpt('')).toBe('')
+  })
+  it('summaries and search read the text as written', () => {
+    expect(titleOf('source', src, 'look.glsl')).toBe('look.glsl')
+    expect(openingLines('source', src, 'look.glsl', 2)).toEqual(['// 风格化着色', '\tuniform vec3 sky;'])
   })
 })

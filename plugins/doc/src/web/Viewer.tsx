@@ -1,11 +1,13 @@
 /**
  * Document viewer (builtin-plugins.md「文档」, prototype viewers.js `docViewer`): Markdown typeset or raw,
  * HTML run in a sandboxed frame with viewport presets or shown as source (bundles run from their entry file),
- * JSON as a collapsible tree or raw, TXT raw. Text is selectable; ⌘A / Ctrl+A selects the document only.
+ * JSON as a collapsible tree or raw, TXT raw, source and config files monospace with line numbers and colours
+ * (ADR-093). Text is selectable; ⌘A / Ctrl+A selects the document only.
  */
 import * as React from 'react'
 import type { ViewerProps } from '@bowerbird/plugin-sdk/web'
-import { decodeText, kindOfName } from '../shared/text.js'
+import { decodeText, formatOfName } from '../shared/text.js'
+import { CodeView } from './code.js'
 import { MarkdownView } from './markdown.js'
 import { frameLayout, HtmlFrame, JsonTree, type Viewport } from './parts.js'
 import { Grow, Num, Sep, Seg, ViewerFrame, useSize } from './kit.js'
@@ -39,7 +41,8 @@ export function entryUrl(asset: ViewerProps['asset'], source: ViewerProps['sourc
 }
 
 export function DocViewer({ asset, source, mode = 'detail' }: ViewerProps) {
-  const kind = kindOfName(asset.name, asset.bundle) ?? 'text'
+  const format = formatOfName(asset.name, asset.bundle)
+  const kind = format?.kind ?? 'text'
   const compact = mode === 'quicklook' || mode === 'compare'
   const tr = useT()
   const [view, setView] = React.useState<View>('a')
@@ -55,7 +58,7 @@ export function DocViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   }, [kind, text])
 
   const layout = frameLayout(vp, stage.w, stage.h)
-  const modes = kind === 'text' ? null : MODES[kind]
+  const modes = kind === 'text' || kind === 'source' ? null : MODES[kind]
 
   const bar = (
     <>
@@ -94,6 +97,8 @@ export function DocViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     body = <p className="p-6 text-sm text-ink-2">{tr('viewerError')}</p>
   } else if (text === null) {
     body = null
+  } else if (kind === 'source') {
+    body = <CodeView text={text} lang={format?.lang ?? 'plain'} codeRef={contentRef as React.Ref<HTMLDivElement>} />
   } else if (view === 'b' || kind === 'text') {
     body = raw(text)
   } else if (kind === 'json') {

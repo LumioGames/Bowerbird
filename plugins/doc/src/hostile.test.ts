@@ -1,6 +1,7 @@
 /**
  * Hostile documents on the server: huge files are read only up to a limit, JSON is parsed at most once and never
- * re-printed, and a bundle entry that links outside its folder is refused.
+ * re-printed, source and config files show only a few short lines, and a bundle entry that links outside its folder
+ * is refused.
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -37,6 +38,34 @@ describe('size limits', () => {
       const p = files.write(name, text)
       const r = await settleWithin(5000, () => docFormat.probe!(assetFileFor(p)))
       expect(r.ms).toBeLessThan(5000)
+    }
+  })
+})
+
+describe('source and config files (ADR-093)', () => {
+  it('reads only the start of a huge config file and shows a few lines of it', async () => {
+    const line = 'key_' + 'x'.repeat(200) + ': "value"   # comment\n'
+    const p = files.write('huge.yaml', line.repeat(Math.ceil((MAX_READ + 1024 * 1024) / line.length)))
+    expect(await docFormat.match(fileRefFor(p))).toEqual({ format: 'doc', confidence: 0.5 })
+    const r = await settleWithin(5000, () => docFormat.probe!(assetFileFor(p)))
+    expect(r.ok).toBe(true)
+    const v = (r as { value: { tech: Record<string, unknown>; text: string; analysis: { excerpt: string }; badge: string } }).value
+    expect(v.tech.truncated).toBe(true)
+    expect(v.badge).toBe('YAML')
+    expect(v.text.length).toBeLessThanOrEqual(512 * 1024)
+    const lines = v.analysis.excerpt.split('\n')
+    expect(lines).toHaveLength(8)
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(48)
+    expect((await settleWithin(5000, () => docFormat.summarize!(assetFileFor(p)))).ok).toBe(true)
+  })
+  it('settles on a file that is one very long line', async () => {
+    for (const [name, text] of [['one-line.xml', '<a b="' + 'c'.repeat(4_000_000) + '">' + '<x/>'.repeat(500_000) + '</a>'], ['one-line.csv', '1,'.repeat(3_000_000)], ['slashes.glsl', '/*'.repeat(2_000_000)], ['spaces.toml', 'a =' + ' '.repeat(4_000_000) + '1']] as const) {
+      const p = files.write(name, text)
+      const r = await settleWithin(5000, () => docFormat.probe!(assetFileFor(p)), name)
+      expect(r.ok, name).toBe(true)
+      const excerpt = (r as { value: { analysis: { excerpt: string } } }).value.analysis.excerpt
+      expect(excerpt.length, name).toBeLessThanOrEqual(48)
+      expect(excerpt.includes('\n'), name).toBe(false)
     }
   })
 })

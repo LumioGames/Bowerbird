@@ -1,7 +1,7 @@
 # ADR-021：界面用 shadcn/ui 做基础件、Magic UI 做动效，样式用 Tailwind
 
-状态：Accepted
-日期：2026-11-25
+- 状态：生效
+- 日期：2026-11-25
 
 ## 背景
 

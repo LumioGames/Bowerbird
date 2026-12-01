@@ -1,7 +1,7 @@
 # ADR-014：四视图的视图区域自动识别，不人工标注，结果进可重建索引
 
-状态：Superseded（被 [ADR-019](ADR-019-turnaround-sheet-with-grid.md) 取代）
-日期：2026-11-25
+- 状态：被 [0019](ADR-019-turnaround-sheet-with-grid.md) 取代
+- 日期：2026-11-25
 
 ## 背景
 

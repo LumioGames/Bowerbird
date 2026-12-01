@@ -1,7 +1,7 @@
 # ADR-010：TypeScript 全栈，Node.js、SQLite、React、three.js
 
-状态：Accepted
-日期：2026-11-25
+- 状态：生效
+- 日期：2026-11-25
 
 ## 背景
 

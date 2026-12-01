@@ -1,7 +1,7 @@
 # ADR-025：需要渲染的缩略图懒加载，服务器不渲染；缩略图随资产库同步
 
-状态：Accepted（「不做无人值守的渲染命令」一句被 [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) 取代）
-日期：2026-11-25
+- 状态：部分被 [0077](ADR-077-bb-render-with-local-headless-browser.md) 取代（「不做无人值守的渲染命令」一句）
+- 日期：2026-11-25
 
 ## 背景
 

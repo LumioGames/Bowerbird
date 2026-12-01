@@ -1,7 +1,7 @@
 # ADR-004：资产库采用 Unity 式目录与同名元数据文件
 
-状态：Superseded（被 [ADR-017](ADR-017-bmeta-sidecar-suffix.md) 取代）
-日期：2026-11-25
+- 状态：被 [0017](ADR-017-bmeta-sidecar-suffix.md) 取代
+- 日期：2026-11-25
 
 ## 背景
 

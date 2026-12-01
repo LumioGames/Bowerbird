@@ -1,7 +1,7 @@
 # ADR-015：目标尺寸由设计对象承载，尺寸线与各项尺寸检查都从它派生
 
-状态：Superseded（被 [ADR-020](ADR-020-manual-review-and-builtin-checks.md) 取代）
-日期：2026-11-25
+- 状态：被 [0020](ADR-020-manual-review-and-builtin-checks.md) 取代
+- 日期：2026-11-25
 
 ## 背景
 

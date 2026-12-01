@@ -89,7 +89,7 @@ bb serve ~/Art/星落
 | 图片 | PNG、JPG、WebP、GIF、SVG、AVIF；单通道查看、背景切换、取色器；四视图格子与目标尺寸 |
 | 视频与音频 | MP4、WebM、MOV，入点出点循环、倍速；WAV、MP3、OGG、FLAC，波形、框选区域循环 |
 | 3D 模型 | GLB、glTF、FBX；PBR 各通道、线框、UV 棋盘格、反面检查、卷帘与多通道分屏、透视与正交、尺寸标注、动画、出图 |
-| 文档 | Markdown、HTML、TXT、JSON；网页原型在沙箱里运行 |
+| 文档 | Markdown、HTML、TXT、JSON，着色与配置等文本文件（GLSL、HLSL、YAML、TOML、CSV、XML 等）；网页原型在沙箱里运行 |
 | 对比 | 任意两个资产或两个版本；并排、卷帘、叠加、差异，信息表逐项对照 |
 
 ### 关系与追溯

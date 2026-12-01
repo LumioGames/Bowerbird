@@ -91,7 +91,7 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 | Images | PNG, JPG, WebP, GIF, SVG, AVIF; single channels, background switch, colour picker; turnaround grid and target size |
 | Video and audio | MP4, WebM, MOV with in/out loop and speed; WAV, MP3, OGG, FLAC with waveform and region loop |
 | 3D models | GLB, glTF, FBX; PBR channels, wireframe, UV checker, back-face check, swipe and multi-channel split, perspective and orthographic, dimensions, animation, captures |
-| Documents | Markdown, HTML, TXT, JSON; web prototypes run in a sandbox |
+| Documents | Markdown, HTML, TXT, JSON, and shader / config text files (GLSL, HLSL, YAML, TOML, CSV, XML, …); web prototypes run in a sandbox |
 | Compare | Any two assets or two versions; side by side, swipe, overlay, difference, with a field-by-field info table |
 
 ### Relations and lineage

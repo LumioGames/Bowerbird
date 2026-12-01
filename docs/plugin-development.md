@@ -52,7 +52,7 @@ npm install -D @bowerbird/plugin-build typescript
     "web": "./dist/web.js",
     "contributes": {
       "formats": [
-        { "id": "spine", "displayName": "Spine", "extensions": [".skel", ".json"], "priority": 50, "thumbnail": "browser" }
+        { "id": "spine", "displayName": "Spine", "extensions": [".skel", ".json"], "priority": 100, "thumbnail": "browser" }
       ],
       "settings": {
         "type": "object",
@@ -72,6 +72,7 @@ npm install -D @bowerbird/plugin-build typescript
 - `contributes` 里出现哪个键，就表示提供哪类扩展点：`formats`、`searchProviders`、`enrichers`、`sources`、`creators`、`validators`、`templates`、`actions`、`ui`、`versionStore`、`relationTypes`、`auth`。内核只读清单决定加载什么，不扫描代码；`activate()` 里登记的实现必须和清单一一对应（契约测试会检查）。
 - `formats[].thumbnail`：`server` 表示服务端生成缩略图（实现 `thumbnail()`）；`browser` 表示由有人打开页面时的浏览器渲染（实现网页端的 `renderThumbnail`，服务端**不要**实现 `thumbnail()`）；`none` 表示不生成图片缩略图（例如文档，网格单元自己画）。
 - 多个插件都认领同一个后缀时，按 `priority` 从高到低调用各自的 `match()`，第一个认领的胜出。
+- 内置插件的优先级都是 100，不写时是 0。要读内置插件已经认领的后缀（例如 `.json`、`.csv`、`.xml`、`.yaml`），优先级写 100 或更高：等于 100 时比 `match()` 给的置信度，文档插件对纯文本读法给的是 0.5。
 - `requires.tools` 写依赖的外部命令行工具，缺失时设置页里会提示。内置插件都不依赖外部工具。
 - 可选的 `l10n`（与 `sourceLocale`）给出清单文字和登记的名字在其他界面语言里的译文，见「网页 · 多种语言」。
 

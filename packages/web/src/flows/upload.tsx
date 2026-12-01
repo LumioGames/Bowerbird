@@ -183,7 +183,8 @@ function guessFormat(name: string): string {
   if (['mp4', 'webm', 'mov', 'm4v'].includes(e)) return 'video'
   if (['wav', 'mp3', 'ogg', 'flac'].includes(e)) return 'audio'
   if (['glb', 'gltf', 'fbx'].includes(e)) return 'model'
-  if (['md', 'markdown', 'html', 'htm', 'txt', 'json'].includes(e)) return 'doc'
+  if (['md', 'markdown', 'html', 'htm', 'txt', 'json', 'glsl', 'vert', 'frag', 'geom', 'comp', 'tesc', 'tese', 'hlsl', 'hlsli', 'cginc',
+    'wgsl', 'shader', 'gdshader', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'csv', 'tsv', 'xml'].includes(e)) return 'doc'
   return 'unknown'
 }
 

@@ -282,11 +282,17 @@ export function renderFileName(assetName: string, params: Record<string, unknown
 export const CAPABILITIES: Capability[] = [
   {
     name: 'search', title: '搜索',
-    summary: '搜索资产。查询支持文本语法，例如 stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ review:approved is:issue editor:agent:me batch:<批次号> 红色宝箱',
+    summary: '搜索资产。查询支持文本语法，例如 stage:runtime format:model tag:宝箱 tris:<5000 folder:props/ name:chest_*.png review:approved is:issue editor:agent:me batch:<批次号> 红色宝箱。'
+      + '键前面加减号是排除，可以写多个，例如 -tag:废弃 -folder:explore/ -format:doc；减号对 tag stage format folder name review is by editor method 这些键有效。'
+      + 'name: 查文件名：普通文字是文件名里含有它，带 * 或 ? 时是对整个文件名的通配',
     allowUnknownOptions: true,
     args: [
       { name: 'query', kind: 'strings', positional: 'many', description: '查询（文本语法）' },
-      { name: 'filter', kind: 'json', schema: Filter, description: '结构化筛选（JSON），盖过文本里的同名条件' },
+      {
+        name: 'filter', kind: 'json', schema: Filter,
+        description: '结构化筛选（JSON），盖过文本里的同名条件。name 是文件名条件的数组，每一条都要符合，写法同 name:；'
+          + 'not 是排除，里面 stage format folder name review issue by modifiedBy method 各是一个数组，符合其中任何一个值就排除；排除标签用 tags.none'
+      },
       { name: 'sort', kind: 'enum', choices: SORT_KEYS, description: '排序' },
       { name: 'limit', kind: 'number', description: '返回条数（默认 50）' },
       { name: 'cursor', kind: 'string', description: '下一页游标' }

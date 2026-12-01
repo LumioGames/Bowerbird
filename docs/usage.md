@@ -169,12 +169,21 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
 
 - **资产的写法**：GUID；资产库内的相对路径（`props/chest.glb`）；或以 `./`、`../`、`/` 开头的本机文件路径（必须在资产库文件夹里）。
 - **参数的写法**：可重复的参数可以写多次，也可以用逗号分隔；JSON 参数可以写 `@文件` 从文件读。
-- **搜索的文本语法**与网页搜索框相同：`stage:` `format:` `tag:` `-tag:` `folder:` `review:` `is:issue` `is:stale` `is:missing` `tris:` `dur:` `width:>=1024` `belongs:` `when:today|week|month` `by:agent`（创建者）`editor:agent:me`（最后修改者）`method:` `batch:` 加上其余文字。`<`、`>` 在命令行里要加引号：
+- **搜索的文本语法**与网页搜索框相同：`stage:` `format:` `tag:` `folder:` `name:` `review:` `is:issue` `is:stale` `is:missing` `tris:` `dur:` `width:>=1024` `belongs:` `when:today|week|month` `by:agent`（创建者）`editor:agent:me`（最后修改者）`method:` `batch:` 加上其余文字。`<`、`>`、`*`、`?` 在命令行里要加引号：
 
   ```bash
   bb search stage:runtime format:model "tris:<5000" 宝箱
   bb search tag:宝箱 -tag:废弃 review:approved --json
+  bb search folder:assets/ -folder:assets/explore/ -format:doc "name:btn_*"
   ```
+
+  - **排除**：键前面加减号，表示不要符合这个条件的资产。对 `tag` `stage` `format` `folder` `name` `review` `is` `by` `editor` `method` 这些键有效，可以写多个，例如 `-folder:explore/ -folder:wip/ -format:doc`。减号写在别的键前面时，整段留在查询词里。
+  - **文件名**：`name:` 后面是普通文字时，查文件名里含有它的；带 `*`（任意多个字符）或 `?`（一个字符）时是对整个文件名的通配，例如 `"name:*.png"`、`"name:hero_??.glb"`。写几个就要全部符合。
+  - **`--filter` 里的写法**：文件名是 `name`（数组，写法同上）；排除是 `not`，里面 `stage` `format` `folder` `name` `review` `issue` `by` `modifiedBy` `method` 各是一个数组，符合其中任何一个值就排除。排除标签用 `tags.none`。
+
+    ```bash
+    bb search --filter '{"folder":"assets","name":["btn_*"],"not":{"folder":["assets/explore"],"format":["doc"]}}'
+    ```
 
 - **阶段与校验是两件事**：阶段（`--stage`）说的是物料的用途。`reference` 参考素材：收集来的灵感与参考，不属于项目产出；`production` 生产物料：过程中的中间产物与源文件，例如原画、四视图、原型稿、高模、工程文件；`runtime` 运行时物料：游戏里实际使用的成品，例如导出的模型、贴图、切图、Icon、音效。通过与否看校验状态（待审、通过、打回、免审），不看阶段：运行时物料可以还没通过。通过、打回只由人在校验里给出；命令能写的只有免审（`--review exempt`）与去掉免审（`--review pending`）。
 - **没给阶段时**：新文件的阶段取所在文件夹的默认值，没有文件夹设过就取资产库的默认值（`production`）。`bb add` 与 `bb apply` 的回复会说按哪个默认值记成了什么；给的阶段和所在文件夹的默认值不同时也会提一句，照样写入。已登记过的资产再写一次、又没说阶段时不提：阶段没有变。

@@ -357,6 +357,15 @@ importers:
         specifier: 7.3.8
         version: 7.3.8(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)
 
+  plugins-optional/version-git:
+    devDependencies:
+      '@bowerbird/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+
   plugins/audio:
     dependencies:
       '@bowerbird/plugin-sdk':

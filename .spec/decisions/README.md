@@ -41,7 +41,7 @@
 | [ADR-004](ADR-004-unity-style-library-layout.md) | 资产库采用 Unity 式目录与同名元数据文件 | 被 ADR-017 取代 |
 | [ADR-005](ADR-005-assets-and-typed-relations.md) | 两层数据模型——资产加带类型的关系，来源关系记录上游版本 | 生效 |
 | [ADR-006](ADR-006-stage-and-review-as-fields.md) | 物料阶段与校验状态用独立字段，不用标签 | 生效 |
-| [ADR-007](ADR-007-versioning-as-optional-plugin.md) | 版本管理为可选插件，内核只记版本记录 | 生效 |
+| [ADR-007](ADR-007-versioning-as-optional-plugin.md) | 版本管理为可选插件，内核只记版本记录 | 生效（两个版本插件的先后顺序被 ADR-096 取代） |
 | [ADR-008](ADR-008-thumbnails-by-viewer-cache-in-library.md) | 缩略图由查看器代码生成，缓存放在资产库内，索引放在本机 | 生效 |
 | [ADR-009](ADR-009-no-auth-localhost-default.md) | 内核不做登录与权限，默认只监听本机 | 生效 |
 | [ADR-010](ADR-010-typescript-full-stack.md) | TypeScript 全栈，Node.js、SQLite、React、three.js | 生效 |
@@ -129,4 +129,7 @@
 | [ADR-092](ADR-092-stage-vs-folder-default-is-a-computed-hint.md) | 阶段和文件夹默认值不同，是按需算出的提示，不是完整性问题 | 生效（提议） |
 | [ADR-093](ADR-093-plain-text-source-and-config-formats.md) | 文档插件把一批着色、配置与表格类的文本文件按纯文本显示 | 生效（提议） |
 | [ADR-094](ADR-094-doc-cell-type-mark.md) | 文档格子用角标写明类型，源码类的开头几行按行显示 | 生效（提议） |
+| [ADR-095](ADR-095-version-store-init-and-optional-commit.md) | 版本存储扩展点补三处：`init` 每次都调用，`commit` 可以不记版本点，覆盖内容之前先交出等着的改动 | 生效（提议） |
+| [ADR-096](ADR-096-git-plugin-read-only-or-managed.md) | Git LFS 版本插件有两种方式：默认只读已有仓库，托管仓库要使用者明确选 | 生效 |
+| [ADR-097](ADR-097-git-plugin-implementation-details.md) | Git LFS 版本插件的实现细则，以及可选的自家插件放在 `plugins-optional/` | 生效（提议） |
 | [ADR-098](ADR-098-adr-status-lines-follow-lumio.md) | ADR 的状态行改用 lumio 插件的写法 | 生效 |

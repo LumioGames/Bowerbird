@@ -34,7 +34,7 @@ metadata:
 | [`features/web-shell.md`](features/web-shell.md) | 网页外壳——页面清单、三栏布局、网格与检查器、详情与对比视图、关系图、校验与完整性流程、插槽、状态与性能目标；做交互原型或改界面时查 |
 | [`features/onboarding.md`](features/onboarding.md) | 新手引导——浏览页的五步导览、各页第一次打开时的小手指提示、新类型文件的提示、左下角「?」、按浏览器记住看过什么；改引导或加提示时查 |
 | [`features/builtin-plugins.md`](features/builtin-plugins.md) | 内置插件——图片、视频、音频、3D 模型与动画、文档、关键词搜索各自支持的格式、提取的信息、缩略图、查看器与对比能力，含模型查看器、动画配对与播放、四视图的格子；做某类格式的支持时查 |
-| [`features/versioning.md`](features/versioning.md) | 版本管理——内核自带的版本记录、版本存储扩展点的接口、Lore 与 Git LFS 两个可选插件的设计要点、有无插件时界面的差异；做版本相关功能或写版本插件时查 |
+| [`features/versioning.md`](features/versioning.md) | 版本管理——内核自带的版本记录、版本存储扩展点的接口、Git LFS 插件的两种方式（只读已有仓库、托管仓库）与 Lore 插件的设计要点、有无插件时界面的差异；做版本相关功能或写版本插件时查 |
 | [`features/engineering.md`](features/engineering.md) | 工程结构——技术选型、代码库的包划分与依赖方向、构建与分发、配置、日志、测试策略与性能基准；搭建工程、加新包或定测试方式时查 |
 | [`features/_TEMPLATE.md`](features/_TEMPLATE.md) | 新功能文档模板——新增功能记录时照此建 |
 

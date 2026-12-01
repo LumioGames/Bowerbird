@@ -1302,6 +1302,9 @@ export class LibraryServiceImpl implements LibraryService {
   /* ───────────── content ───────────── */
 
   async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext): Promise<AssetDetail> {
+    // ADR-095: wait for what the version store is already doing (a first copy of a large library takes minutes)
+    // before taking the library lock, so other writes are not held up; what still waits is handed over inside
+    await this.committer.settled()
     return this.write('asset.content', ctx, { id }, async () => {
       await this.doReplaceContent(this.row404(id), fileOf(file)!, note, this.actor(ctx))
       return this.detail(id)
@@ -1314,6 +1317,9 @@ export class LibraryServiceImpl implements LibraryService {
    */
   private async doReplaceContent(rowIn: AssetRow, file: UploadSource, note: string | undefined, by: string, extra?: { restoredFrom?: number }): Promise<boolean> {
     if (rowIn.bundle) throw new CoreError('validation_failed', '包式资产不能用单个文件替换内容')
+    // ADR-095: hand the version store what is still waiting in the commit window, so the content about to be
+    // overwritten is saved before it is gone (register, replace, restore within five seconds of each other)
+    await this.committer.flush()
     // ADR-046: before touching the file, take in an outside edit of the sidecar (or stop at an unreadable one)
     const { row, meta: freshMeta } = await this.freshRow(rowIn)
     if (file.kind === 'bytes') await this.fs.writeFile(row.path, file.data)
@@ -1704,6 +1710,7 @@ export class LibraryServiceImpl implements LibraryService {
     if (!n) throw new CoreError('not_found', '没有这一版', { hash })
     const { stream } = await this.versionFile(id, hash)
     const data = new Uint8Array(await new Response(stream).arrayBuffer())
+    await this.committer.settled() // as in replaceContent (ADR-095)
     return this.write('asset.version.restore', ctx, { id, hash }, async () => {
       await this.doReplaceContent(this.row404(id), { kind: 'bytes', name: row.name, data }, `恢复为 v${n}`, this.actor(ctx), { restoredFrom: n })
       const meta = this.store.metaOf(id)!
@@ -3284,11 +3291,20 @@ export class LibraryServiceImpl implements LibraryService {
 
   /**
    * A version store's own data folders are skipped by the scanner (versioning.md「约束」); with several version
-   * plugins enabled only the first is used, and a library-level issue says so.
+   * plugins enabled only the first is used, and a library-level issue says so. The store is told to set itself up
+   * each time: on open, when its plugin is enabled, after its settings change (ADR-095). The call is not awaited
+   * here; commits and content replacements wait for it.
    */
   private applyVersionStore(): void {
     const vs = this._plugins?.versionStore() ?? null
     this.fs.setExtraIgnores((vs?.ignore ?? []).map(p => p.replace(/^\/+/, '')).filter(Boolean))
+    if (vs && this._plugins && !this.readOnly) {
+      const library = { id: this.id, name: this.libName(), root: this.paths.root }
+      const init = this._plugins.invoke(vs.pluginId, 'versionStore.init', () => vs.store.init(library))
+      // commits and overwrites wait for it: the store may be taking its first copy of the library
+      this.committer.track(init)
+      void init.catch(e => this.log.warn('version store init failed', { plugin: vs.pluginId, error: String(e) }))
+    }
     const id = 'plugin-missing:version-store'
     if (vs?.conflicts?.length) {
       this.core.integrity.raise({

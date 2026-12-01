@@ -39,6 +39,9 @@ export function restoreText(p: RestorePlan): string {
   ].join('')
 }
 
+/** Whether a restore can be undone: undo is one more restore, of the version that was current before. */
+export function canUndoRestore(replaced: Pick<VersionView, 'hasContent'>): boolean { return replaced.hasContent }
+
 /** Ask, restore, toast with undo. Resolves the new version number, or null when cancelled / failed. */
 export async function confirmRestore(lib: string, asset: AssetDetail, versions: VersionView[], n: number, after?: () => void): Promise<number | null> {
   const plan = restorePlan(asset, versions, n)
@@ -52,7 +55,9 @@ export async function confirmRestore(lib: string, asset: AssetDetail, versions: 
     toast({
       kind: 'success',
       title: t('ver.restored', { name: asset.name, n, m: res.version }),
-      undo: guardedUndo(async () => { await api.assets.restoreVersion(lib, asset.id, prev.hash); after?.() })
+      // undo writes the replaced content back, so it is offered only when the version store holds that content
+      // (a read-only store has it only if it was committed, ADR-096)
+      undo: canUndoRestore(prev) ? guardedUndo(async () => { await api.assets.restoreVersion(lib, asset.id, prev.hash); after?.() }) : undefined
     })
     return res.version
   } catch (e) {

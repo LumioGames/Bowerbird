@@ -264,8 +264,9 @@ const KNOWN: Record<string, Known> = {
   review: { onlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...DATA, ...RENDERING, ...PROVENANCE_APP], onlyProto: [...LOOKDEV_PROTO, ...DATA, ...PROVENANCE_PROTO, ...MODEL_ANIMATION_PROTO], rolesOnlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...PROVENANCE_APP], rolesOnlyProto: [...LOOKDEV_PROTO, ...PROVENANCE_PROTO] },
   integrity: {
     // the HTML document's 36 px row thumbnail is its text card (title, first lines of the page) where the prototype
-    // shows a document icon (web-1 AssetThumb); the card no longer shows the page source (plugins/doc excerpt)
-    onlyApp: [...DATA, '商店界面原型', /^杂货铺/, '全部重试', /^生成(缩略图|( Agent)? ?摘要)失败：这台电脑的浏览器放不了这种视频/, '需要 community.spine', /^需要 community\.spine（community\.spine \^#），本机没有安装$/, 'ui/hud · 发现于 ‹时间›', '和 ui/shop/panel_bg.png 的内容完全相同'],
+    // shows a document icon (web-1 AssetThumb); the card no longer shows the page source (plugins/doc excerpt).
+    // A row's thumbnail can still be waiting for a browser to render it (RENDERING), as on the other pages.
+    onlyApp: [...DATA, ...RENDERING, '商店界面原型', /^杂货铺/, '全部重试', /^生成(缩略图|( Agent)? ?摘要)失败：这台电脑的浏览器放不了这种视频/, '需要 community.spine', /^需要 community\.spine（community\.spine \^#），本机没有安装$/, 'ui/hud · 发现于 ‹时间›', '和 ui/shop/panel_bg.png 的内容完全相同'],
     onlyProto: [...DATA, 'axe_old.png.bmeta', /axe_old\.png/, '移入回收站', /^生成缩略图失败：不支持的编码/, /^需要 Spine 插件/, '手动缩略图过时', 'chest_open_preview.mp#', /^手动设的缩略图停在/, '清除手动缩略图', '重新截图', '和 ui/hud/panel_bg.png 的内容完全相同']
   },
   trash: { rolesOnlyApp: [/^(table "回收站"|columnheader( ".*")?|checkbox "选择 .*")$/], rolesOnlyProto: ['table'] },

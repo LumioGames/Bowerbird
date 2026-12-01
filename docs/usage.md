@@ -152,7 +152,7 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
 | `bb retarget --from <资产> --to <资产> [--types] [--apply]` | 把指向一个资产的关系全部换成指向另一个；不带 `--apply` 只预览 |
 | `bb export <GUID 或路径…> [--to <目录>] [--with-deps] [--flat]` | 文件在哪，或导出到目录 |
 | `bb render <GUID 或路径> [--size 宽x高] [--out 文件] [--param 名=值] [--params JSON]` | 用这台电脑上的浏览器给资产出一张 PNG，和查看器看到的一样 |
-| `bb health [--type] [--level] [--ref]` | 列出完整性问题 |
+| `bb health [--type] [--level] [--ref]` | 收工前自查：完整性问题，后面附上阶段和所在文件夹默认值不同的资产（只是提示） |
 | `bb resolve [问题标识…] [--type] --action <处理方式>` | 处理问题，例如 `--type stale-upstream --action acknowledge` 把「上游已更新」全部标为已复核 |
 | `bb changes [--by 执行者] [--since 时间] [--folder]` | 某个执行者最后改过的资产，以及要提交的文件 |
 | `bb rescan [文件夹]` | 触发扫描 |
@@ -160,7 +160,8 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
 | `bb untrack <GUID 或路径…>` | 移出资产库、不动文件：`.bmeta` 移入回收站，文件留着 |
 | `bb create [创建方式] [--param] [--input 角色=资产] [--folder] [--job]` | 用创建插件生成资产；不给创建方式时列出可用的 |
 | `bb action [动作] --on <资产…> [--param]` | 插件对选中资产的动作；不给动作时列出能用的 |
-| `bb vocabulary` | 阶段、校验状态、格式、关系类型、标签用量、生产方式 |
+| `bb vocabulary` | 词汇与这个资产库的规范：阶段与校验状态各指什么、格式、关系类型、标签用量、生产方式；资产库的默认阶段、各文件夹的默认值、忽略规则 |
+| `bb folder <文件夹> [--stage] [--review] [--tag] [--clear 项] [--apply-to-existing] [--only 项] [--dry-run]` | 一个文件夹给新文件的默认值：只给文件夹时读；给出默认值时设；`--apply-to-existing` 把里面已有的资产也改成默认值 |
 | `bb plugin add <包名或路径>` / `list` / `update [标识]` / `remove <标识>` | 插件管理 |
 | `bb mcp [--name 名称]` | 启动 MCP 服务 |
 
@@ -173,6 +174,16 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
   ```bash
   bb search stage:runtime format:model "tris:<5000" 宝箱
   bb search tag:宝箱 -tag:废弃 review:approved --json
+  ```
+
+- **阶段与校验是两件事**：阶段（`--stage`）说的是物料的用途。`reference` 参考素材：收集来的灵感与参考，不属于项目产出；`production` 生产物料：过程中的中间产物与源文件，例如原画、四视图、原型稿、高模、工程文件；`runtime` 运行时物料：游戏里实际使用的成品，例如导出的模型、贴图、切图、Icon、音效。通过与否看校验状态（待审、通过、打回、免审），不看阶段：运行时物料可以还没通过。通过、打回只由人在校验里给出；命令能写的只有免审（`--review exempt`）与去掉免审（`--review pending`）。
+- **没给阶段时**：新文件的阶段取所在文件夹的默认值，没有文件夹设过就取资产库的默认值（`production`）。`bb add` 与 `bb apply` 的回复会说按哪个默认值记成了什么；给的阶段和所在文件夹的默认值不同时也会提一句，照样写入。已登记过的资产再写一次、又没说阶段时不提：阶段没有变。
+
+  ```text
+  $ bb add out/coin.png out/gem.png --folder assets/ui --prompt "金币与宝石图标"
+  已登记 01a2… assets/ui/coin.png image 阶段=runtime 校验=pending
+  已登记 01a2… assets/ui/gem.png image 阶段=runtime 校验=pending
+  2 项没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）：assets/ui/coin.png、assets/ui/gem.png
   ```
 
 - **登记**：资产库外的文件上传进 `--folder`；已经在资产库文件夹里的文件就地登记。`--source` 是照着做的资产，它变了会提醒「上游已更新」；`--reference` 是只参考过的资产，例如随时会重截的截图，它变了不提醒。带 `--prompt` 时方式默认 `ai-generate`。一次登记多个文件、又给了出处时，它们共用一个自动生成的批次号。已经登记过的文件再登记一次，只写有差别的部分。中途有一个失败就停下，列出已经登记的（它们留在资产库里）、失败的那个和没处理的。
@@ -198,6 +209,25 @@ Bowerbird 没有登录功能。请先读完这一节再打开局域网访问。
   每项可写 `stage`、`tags`（`add`、`remove`）、`description`、`review`（`pending` 或 `exempt`）、`provenance`（`method`、`tool`、`prompt`、`params`、`batch`、`note`）、`relations`（`add`、`remove`；对方可以写路径）、`views`、`fields`、`auxiliary`。没写的保持原样；`description`、`provenance`、`views` 写 `null` 表示清除。
 - **出处写错了**：重新说一遍对的就是改正，例如用 `bb apply` 给这个资产写新的 `provenance`。内核不做撤销：`--dry-run` 的结果里有每处改之前的值，想留后路就先存下它。
 - **我这次改了什么**：`bb changes --by agent:modeler --since today` 列出这个执行者最后改过的资产，以及要提交到 Git 的文件（资产文件和它的 `.bmeta`）。不给 `--by` 时用 `BOWERBIRD_ACTOR`。
+- **这个资产库的规范**：`bb vocabulary` 除了词表，还列出资产库的默认阶段、设了默认值或写了备注的文件夹（阶段、免审、标签，继承来的标明来自哪个文件夹）、忽略规则。登记之前先看它，不用靠别处的文档转述。
+- **文件夹默认值**：`bb folder <文件夹>` 读出这个文件夹自己设的、继承之后生效的，以及里面有多少资产的阶段和默认值不同。`.` 表示资产库根。
+
+  ```bash
+  bb folder assets                                  # 读
+  bb folder assets --stage runtime                  # 设：这个文件夹里的新文件记为运行时
+  bb folder assets/ui --tag 界面 --review exempt    # 默认标签（整组替换）与免审
+  bb folder assets/ui --clear tags,review           # 不再设这两项，改为沿用上级文件夹的
+  ```
+
+  设默认值不会回头改已有的资产。要改已有的，加 `--apply-to-existing`，先加 `--dry-run` 看会改什么：
+
+  ```bash
+  bb folder assets --apply-to-existing --only stage --dry-run
+  bb folder assets --apply-to-existing --only stage
+  ```
+
+  套用时每个资产按它自己所在文件夹生效的默认值（子文件夹另设了的，按子文件夹的）：阶段改成默认值；默认标签只加不减；默认是免审时，只给从来没有人给过结论的资产记免审，通过、打回的不动（结论是对旧内容给的、现在在等复审的也不动）。`--only` 可以只套用 `stage`、`review`、`tags` 里的几项，不给时三项都套用。回复说清改了多少个；`--json` 给出每个资产改之前、改之后的值。默认值不是强制规则：资产的阶段可以和它不同，写入不会因此被拒绝。
+- **收工前自查**：`bb health` 在完整性问题后面附一段提示，列出阶段和所在文件夹默认值不同的资产，按「默认值是哪个文件夹设的」汇总。它只是提示：不算问题，不标在资产上；有意的例外留着就行，或者放进一个另设默认值的子文件夹。提示末尾给的按文件夹套用的写法会把有意不同的也一起改掉，只想改其中几个时用 `bb apply` 逐个写阶段。给了 `--type`、或 `--level` 里不含 `info` 时不附。
 - **移出资产库**：`bb untrack` 把资产的 `.bmeta` 移入回收站（可以恢复），文件留在原处，之后只是一个被看见的文件。不想再看见它，把它写进 `.bbignore`。被 `.bbignore` 新命中的资产会自动这样移出。
 - **导出**：与服务在同一台电脑上时由服务直接复制到目录；在其他电脑上时逐个下载，包式资产（作为一个资产的文件夹）逐个下载包里的文件。`--with-deps` 把模型引用的贴图等依赖一起带出，并按模型文件里写的名字写出，离开 Bowerbird 后模型仍能找到它们。
 - **插件命令**直接操作这台电脑上安装的插件，不需要服务在运行；正在运行的服务重启后生效。
@@ -231,9 +261,9 @@ bb render props/chest/chest.glb --size 512 --params '{"view":"three-quarter","ba
 - `--library <名称>`：MCP 客户端启动它时，工作目录不一定在资产库文件夹里，建议写上。
 - `--server` 或 `BOWERBIRD_URL`：只在要用另一台电脑上的服务时写。
 
-十五个工具，与同名命令出自同一份定义：`bb_search`（搜索）、`bb_get`（详情，可带概览图）、`bb_trace`（追溯）、`bb_add`（登记，含来源、参考、出处与四视图格子）、`bb_apply`（按想要的结果写入一批资产，`dryRun` 先看）、`bb_tag`（增删标签）、`bb_retarget`（批量更换关系的对方，先预览后执行）、`bb_export`（取文件路径或下载地址，可连同依赖导出到目录）、`bb_render`（用这台电脑上的浏览器出一张图，见「出图」）、`bb_health`（完整性问题）、`bb_changes`（我改了什么）、`bb_rescan`（扫描）、`bb_create`（创建方式与发起创建）、`bb_action`（插件动作）、`bb_vocabulary`（词表）。**没有删除、移出资产库和处理问题的工具**，这些请在网页或命令行里做。
+十六个工具，与同名命令出自同一份定义：`bb_search`（搜索）、`bb_get`（详情，可带概览图）、`bb_trace`（追溯）、`bb_add`（登记，含来源、参考、出处与四视图格子）、`bb_apply`（按想要的结果写入一批资产，`dryRun` 先看）、`bb_tag`（增删标签）、`bb_retarget`（批量更换关系的对方，先预览后执行）、`bb_export`（取文件路径或下载地址，可连同依赖导出到目录）、`bb_render`（用这台电脑上的浏览器出一张图，见「出图」）、`bb_health`（完整性问题，附阶段和文件夹默认值不同的提示）、`bb_changes`（我改了什么）、`bb_rescan`（扫描）、`bb_create`（创建方式与发起创建）、`bb_action`（插件动作）、`bb_vocabulary`（词表与这个资产库的规范）、`bb_folder`（文件夹默认值：读、设、`applyToExisting` 套用到已有资产，`dryRun` 先看）。**没有删除、移出资产库和处理问题的工具**，这些请在网页或命令行里做。
 
-每条搜索结果都带物料阶段、校验状态与问题标记。资产库设置「Agent 搜索范围」改为「只返回已通过和免审的」后，Agent 没有指定校验条件的搜索只返回这两类。
+每条搜索结果都带物料阶段、校验状态与问题标记。`stage`、`review` 参数的说明里写着各个取值指什么；登记时没给阶段，回复会说按哪个默认值记成了什么。资产库设置「Agent 搜索范围」改为「只返回已通过和免审的」后，Agent 没有指定校验条件的搜索只返回这两类。
 
 Claude Code（项目里的 `.mcp.json`）或 Claude Desktop（`claude_desktop_config.json`）的配置示例。全局安装过 `bowerbird` 时：
 

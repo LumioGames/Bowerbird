@@ -17,7 +17,7 @@ import type {
   RegisterFields, RegisterResponse, RelationInput, RenderTask, RetargetResponse, ReviewStatus, SearchRequest,
   SearchResponse, SmartView, Stage, SummaryResponse, TagEdit, TagInfo, ThumbVariant, TrashItem, VersionsResponse,
   ViewGrid, Vocabulary, CacheCleanResponse, RelocateCandidates, FormatContribution, RelationTypeContribution,
-  IssueResolveResponse, Query, CreatorInput
+  IssueResolveResponse, Query, CreatorInput, FolderDefaultsRequest, FolderDefaultsResponse, FolderDifferingQuery, StageDifferences
 } from '@bowerbird/schema'
 import type {
   Action, AssetFile, AuthProvider, Creator, Enricher, FileRef, FormatHandler, ProbeResult, RegisterRequest, Route,
@@ -333,7 +333,8 @@ export interface LibraryService {
   initialize(ctx: CallContext): Promise<void>
   rescan(path: string | undefined, ctx: CallContext): Promise<void>
   stopScan(): Promise<void>
-  vocabulary(): Promise<Vocabulary>
+  /** With `conventions`: also the library's own conventions — default stage, folder defaults, ignore rules (ADR-090). */
+  vocabulary(opts?: { conventions?: boolean }): Promise<Vocabulary>
 
   search(req: SearchRequest, ctx: CallContext): Promise<SearchResponse>
   get(id: Guid, ctx: CallContext): Promise<AssetDetail>
@@ -377,6 +378,10 @@ export interface LibraryService {
   folders(): Promise<FolderNode>
   createFolder(path: string, ctx: CallContext): Promise<void>
   patchFolder(req: { path: string; rename?: string; moveTo?: string; label?: string | null; icon?: string | null; description?: string | null; defaults?: FolderDefaults | null }, ctx: CallContext): Promise<void>
+  /** Read or set a folder's defaults; with `applyToExisting`, bring the assets already inside in line (ADR-091). */
+  folderDefaults(req: FolderDefaultsRequest, ctx: CallContext): Promise<FolderDefaultsResponse>
+  /** Assets whose stage is not the default of their folder: a hint computed when asked (ADR-092). */
+  stageDifferences(q: FolderDifferingQuery): Promise<StageDifferences>
   /** Assets referenced from outside the folder → CoreError('referenced', …, { referrers }) unless `force` (ADR-047). */
   trashFolder(path: string, ctx: CallContext, opts?: { force?: boolean }): Promise<{ trashed: number; batch: string | null }>
   makeBundle(path: string, entry: string | undefined, ctx: CallContext): Promise<AssetDetail>

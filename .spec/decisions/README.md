@@ -110,3 +110,6 @@
 | [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
 | [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |
 | [ADR-079](ADR-079-lookdev-implementation-details.md) | LookDev（ADR-075 至 ADR-078）的实现细则 | 提议 |
+| [ADR-090](ADR-090-library-tells-agents-its-conventions.md) | 资产库自己把规范告诉 Agent，并让它能自查：写入时回话、定义写进工具、词汇表给出规范、文件夹默认值给 Agent 用 | 生效（提议） |
+| [ADR-091](ADR-091-folder-defaults-capability-and-reply-details.md) | 文件夹默认值的能力、套用到已有文件的规则，以及回话与词汇表的细则 | 生效（提议） |
+| [ADR-092](ADR-092-stage-vs-folder-default-is-a-computed-hint.md) | 阶段和文件夹默认值不同，是按需算出的提示，不是完整性问题 | 生效（提议） |

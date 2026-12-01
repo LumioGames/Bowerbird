@@ -8,12 +8,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import {
-  BowerbirdApiError, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
-  type ApiClient, type ApplyItem, type ApplyResponse, type AssetDetail, type LibraryInfo, type ProvenanceInput, type RegisterResponse, type RelationInput
+  BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
+  type ApiClient, type ApplyItem, type ApplyResponse, type AssetDetail, type FolderDefaultsRequest, type LibraryInfo, type ProvenanceInput,
+  type RegisterResponse, type RelationInput, type StageDifferences
 } from '@bowerbird/schema'
 import {
-  actionsText, applyText, creatorsText, detailText, exportPlanText, issuesText, jobText, lineageText, newTagsText, overviewNote,
-  registerText, searchText, summaryLine, vocabularyText
+  actionsText, applyText, creatorsText, detailText, exportPlanText, folderText, issuesText, jobText, lineageText, newTagsText, overviewNote,
+  registerText, searchText, stageDifferencesText, stageNotesText, summaryLine, vocabularyText
 } from './format.js'
 import { ALL_REVIEW, downloadExport, errorText, fileForUpload, isFilesystemRef, localPathOf, relativeToRoot, resolveAssetId } from './resolve.js'
 
@@ -102,6 +103,18 @@ async function access(ctx: CapContext, lib: string): Promise<{ info: LibraryInfo
 }
 
 const ref = (ctx: CapContext, lib: string, r: string) => resolveAssetId(ctx.client, lib, r, ctx.cwd)
+
+/** A folder as given: library-relative (`.` or nothing = the library root), or a folder of this computer inside the library. */
+async function folderRef(ctx: CapContext, lib: string, given: string): Promise<string> {
+  const t = given.trim()
+  if (!isFilesystemRef(t)) return t.replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '').replace(/^\.$/, '')
+  const info = await ctx.client.libraries.get(lib)
+  const abs = path.resolve(ctx.cwd, t.replace(/^~(?=$|[\\/])/, process.env.HOME ?? '~'))
+  if (path.resolve(info.root) === abs) return ''
+  const rel = relativeToRoot(info.root, abs)
+  if (rel === null) throw new BowerbirdApiError(404, 'not_found', `${t} 不在资产库「${info.name}」里`)
+  return rel
+}
 const absLocal = (ctx: CapContext, p: string) => path.resolve(ctx.cwd, p.replace(/^~(?=$|[\\/])/, process.env.HOME ?? '~'))
 
 /** `k=v` pairs → an object; values that read as JSON (numbers, true/false, quoted strings, arrays) are taken as such. */
@@ -117,6 +130,13 @@ export function keyValues(list: string[]): Record<string, unknown> {
   }
   return out
 }
+
+/**
+ * What the stages and the review values mean (data-model.md「物料阶段」「校验状态」), written into the tools themselves
+ * (ADR-090): an agent reads the parameter description, not another project's process document.
+ */
+export const STAGE_HELP = '物料阶段，说的是用途：reference 参考素材（收集来的灵感与参考，不属于项目产出）| production 生产物料（过程中的中间产物与源文件：原画、四视图、原型稿、高模、工程文件）| runtime 运行时物料（游戏里实际使用的成品：导出的模型、贴图、切图、Icon、音效）。阶段不是验收结果：通过与否看校验状态，不看阶段；运行时物料可以还没通过'
+export const REVIEW_HELP = '校验：exempt 免审（不需要人校验的物料）| pending 待审（去掉免审，人给过的结论保留）。通过、打回只由人在校验里给出，这里写不了。通过与否看校验状态，不看阶段'
 
 const RelationZ = z.object({
   type: z.string().describe('source（照着做） | reference（参考，对方变了不提醒） | uses | belongs，或插件的关系类型'),
@@ -136,10 +156,10 @@ const ProvenanceZ = z.object({
 const ApplyItemZ = z.object({
   id: z.string().optional().describe('GUID，或者用 path'),
   path: z.string().optional().describe('资产库内的路径（或这台电脑上资产库里的文件路径）'),
-  stage: z.enum(STAGES).optional(),
+  stage: z.enum(STAGES).optional().describe(`${STAGE_HELP}。不写就保持原样；第一次给一个文件记信息又没写时，用的是所在文件夹的默认值，回复里会说明`),
   tags: z.object({ add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }).optional().describe('有哪些标签、没有哪些标签'),
   description: z.string().nullable().optional(),
-  review: z.enum(['pending', 'exempt']).optional(),
+  review: z.enum(['pending', 'exempt']).optional().describe(REVIEW_HELP),
   provenance: ProvenanceZ.nullable().optional().describe('怎么做出来的；null 清除'),
   relations: z.object({ add: z.array(RelationZ).optional(), remove: z.array(z.object({ type: z.string(), to: z.string(), slot: z.string().optional() })).optional() }).optional(),
   views: z.object({ rows: z.number().int().min(1).max(8), cols: z.number().int().min(1).max(8), cells: z.array(z.enum(VIEW_NAMES).nullable()) }).nullable().optional(),
@@ -317,15 +337,15 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'add', title: '登记',
-    summary: '登记文件：资产库外的文件上传进来，资产库里已有的文件就地登记；可同时说出阶段、标签、描述、来源与参考、出处。同一次登记的多个文件共用一个批次号。已登记过的文件再登记一次，只写有差别的部分',
+    summary: '登记文件：资产库外的文件上传进来，资产库里已有的文件就地登记；可同时说出阶段、标签、描述、来源与参考、出处。同一次登记的多个文件共用一个批次号。已登记过的文件再登记一次，只写有差别的部分。没给阶段时，回复会说按哪个默认值记成了什么；这个库的默认值看 vocabulary',
     args: [
       { name: 'files', kind: 'strings', positional: 'many', required: true, description: '这台电脑上的文件路径' },
       { name: 'folder', kind: 'string', description: '上传到的文件夹（资产库内的相对路径）' },
       { name: 'name', kind: 'string', description: '写入的文件名（只登记一个文件时）' },
-      { name: 'stage', kind: 'enum', choices: STAGES, description: '物料阶段' },
+      { name: 'stage', kind: 'enum', choices: STAGES, description: `${STAGE_HELP}。不给时取所在文件夹的默认值，没有文件夹设过就取资产库的默认值，回复里会说记成了什么` },
       { name: 'tags', kind: 'strings', flag: 'tag', description: '标签，可重复或用逗号分隔' },
       { name: 'description', kind: 'string', description: '描述' },
-      { name: 'review', kind: 'enum', choices: ['pending', 'exempt'], description: 'exempt = 免审' },
+      { name: 'review', kind: 'enum', choices: ['pending', 'exempt'], description: REVIEW_HELP },
       { name: 'source', kind: 'strings', description: '照着它做出来的资产（GUID 或路径），可重复；它变了会提醒' },
       { name: 'reference', kind: 'strings', description: '只是参考过的资产（GUID 或路径），可重复；它变了不提醒' },
       { name: 'role', kind: 'string', description: '来源 / 参考在制作中的角色，例如 参考图、原型稿' },
@@ -386,6 +406,7 @@ export const CAPABILITIES: Capability[] = [
       const f = failed
       const text = [
         ...registered.map(r => registerText(r.result, r.file)),
+        ...stageNotesText(registered.flatMap(r => (r.result.stage ? [{ path: r.result.asset?.path ?? r.file, note: r.result.stage }] : [])), files.length),
         ...(provenance?.batch ? [`批次 ${provenance.batch}`] : []),
         ...(f ? [`没有登记 ${f.file}：${f.error.message}`, ...(f.notRun.length ? [`没有处理：${f.notRun.join('、')}`] : []), ...(registered.length ? [`已登记的 ${registered.length} 个留在资产库里`] : [])] : [])
       ].join('\n')
@@ -394,7 +415,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'apply', title: '按结果写入',
-    summary: '说出资产应该有的信息（阶段、标签、描述、出处、来源与参考、四视图、自定义字段），只写有差别的部分；同样的清单重跑不会多写。dryRun 只比较不写入。命令行读一份 JSONL 清单（每行一项），也可以读 JSON 数组；- 表示标准输入',
+    summary: '说出资产应该有的信息（阶段、标签、描述、出处、来源与参考、四视图、自定义字段），只写有差别的部分；同样的清单重跑不会多写。dryRun 只比较不写入。第一次给一个文件记信息又没写阶段时，回复会说按哪个默认值记成了什么；写的阶段和所在文件夹的默认值不同时也会提一句。命令行读一份 JSONL 清单（每行一项），也可以读 JSON 数组；- 表示标准输入',
     args: [
       { name: 'file', kind: 'string', positional: 'one', only: 'cli', description: 'JSONL / JSON 清单文件，- 表示标准输入' },
       { name: 'items', kind: 'json', schema: z.array(ApplyItemZ), description: '清单（JSON 数组），每项用 id 或 path 指明资产' },
@@ -525,7 +546,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'health', title: '完整性问题',
-    summary: '列出完整性问题：断链、文件缺失、重复身份、上游已更新、处理失败、缺少插件等',
+    summary: '收工前自查。列出完整性问题：断链、文件缺失、重复身份、上游已更新、处理失败、缺少插件等；后面附一段提示：哪些资产的阶段和所在文件夹的默认值不同（只是提示，不是问题；给了 type、或 level 里不含 info 时不附）',
     args: [
       { name: 'type', kind: 'strings', choices: ISSUE_TYPES, description: `问题类型，可重复：${ISSUE_TYPES.join(' ')}` },
       { name: 'level', kind: 'strings', choices: ISSUE_LEVELS, description: `级别，可重复：${ISSUE_LEVELS.join(' ')}` },
@@ -537,7 +558,13 @@ export const CAPABILITIES: Capability[] = [
       for (const t of strs(a.level)) if (!(ISSUE_LEVELS as readonly string[]).includes(t)) throw new BowerbirdApiError(400, 'validation_failed', `没有这个级别：${t}`)
       const assetId = str(a.ref) ? await ref(ctx, lib, str(a.ref)!) : undefined
       const res = await ctx.client.issues.list(lib, { ...(strs(a.type).length ? { type: strs(a.type) as never } : {}), ...(strs(a.level).length ? { level: strs(a.level) as never } : {}), ...(assetId ? { assetId } : {}) })
-      return { text: issuesText(res), data: res }
+      // the stage hint is not an issue (ADR-092): it follows the list unless the filters leave the hint level out;
+      // a server from before it has no such endpoint, and then there is simply no hint
+      let differing: StageDifferences | null = null
+      if (!strs(a.type).length && (!strs(a.level).length || strs(a.level).includes('info'))) {
+        differing = await ctx.client.folders.differing(lib, assetId ? { assetId } : {}).catch(() => null)
+      }
+      return { text: [issuesText(res), ...(differing ? stageDifferencesText(differing) : [])].join('\n'), data: differing ? { ...res, stageDifferences: differing } : res }
     }
   },
   {
@@ -686,12 +713,51 @@ export const CAPABILITIES: Capability[] = [
     }
   },
   {
-    name: 'vocabulary', title: '词汇表',
-    summary: '物料阶段、校验状态、格式、关系类型、带使用次数的标签、生产方式、设计对象。起新标签之前先看这里',
+    name: 'vocabulary', title: '词汇表与规范',
+    summary: '这个资产库的词汇与规范：物料阶段与校验状态各指什么、格式、关系类型、带使用次数的标签、生产方式、设计对象；资产库的默认阶段、各文件夹的默认值（阶段、免审、标签，含继承来的）、忽略规则。登记之前、起新标签之前先看这里',
     args: [],
     async run(ctx) {
-      const v = await ctx.client.libraries.vocabulary(await ctx.library())
+      const v = await ctx.client.libraries.vocabulary(await ctx.library(), { conventions: true })
       return { text: vocabularyText(v), data: v }
+    }
+  },
+  {
+    name: 'folder', title: '文件夹默认值',
+    summary: '一个文件夹给新文件的默认值（阶段、免审、标签）。只给文件夹时读出：它自己设的、继承之后生效的、里面多少资产的阶段和默认值不同。给出 stage / review / tags 时设这个文件夹自己的默认值，只写有差别的部分。默认值只在文件第一次被看见时用一次，改了不会回头改已有的资产；要改已有的，加上 applyToExisting。dryRun 只比较不写入',
+    args: [
+      { name: 'path', kind: 'string', positional: 'one', required: true, description: '文件夹：资产库内的相对路径，. 表示资产库根' },
+      { name: 'stage', kind: 'enum', choices: STAGES, description: `这个文件夹里新文件的默认阶段。${STAGE_HELP}` },
+      { name: 'review', kind: 'enum', choices: ['pending', 'exempt'], description: '默认是否免审：exempt = 这个文件夹里的新文件免审；pending = 要校验（盖过上级文件夹的免审）' },
+      { name: 'tags', kind: 'strings', flag: 'tag', description: '默认标签，整组替换原来的默认标签' },
+      { name: 'clear', kind: 'strings', choices: FOLDER_DEFAULT_ITEMS, description: `这个文件夹不再设的项，改为沿用上级文件夹的：${FOLDER_DEFAULT_ITEMS.join(' ')}` },
+      { name: 'applyToExisting', kind: 'boolean', description: '把里面已有的资产（含子文件夹）也改成各自所在文件夹生效的默认值：阶段改成默认值；默认标签只加不减；免审只给从来没有人给过结论的资产，通过、打回的不动（对旧内容给的结论也不动）。回复说清改了多少个' },
+      { name: 'only', kind: 'strings', choices: FOLDER_DEFAULT_ITEMS, description: `套用到已有资产时只套用这几项（默认三项都套用）：${FOLDER_DEFAULT_ITEMS.join(' ')}` },
+      { name: 'dryRun', kind: 'boolean', description: '试运行：列出会改什么，不写入（文件夹设置和资产都不动）' }
+    ],
+    async run(ctx, a) {
+      const lib = await ctx.library()
+      const items = FOLDER_DEFAULT_ITEMS as readonly string[]
+      for (const k of [...strs(a.clear), ...strs(a.only)]) if (!items.includes(k)) throw new BowerbirdApiError(400, 'validation_failed', `没有这一项：${k}（可以写 ${items.join(' ')}）`)
+      const clear = new Set(strs(a.clear))
+      const given = { stage: str(a.stage), review: str(a.review), tags: strs(a.tags) }
+      for (const k of items) {
+        const has = k === 'tags' ? given.tags.length > 0 : !!given[k as 'stage' | 'review']
+        if (has && clear.has(k)) throw new BowerbirdApiError(400, 'validation_failed', `${k} 不能又设又清除`)
+      }
+      if (strs(a.only).length && !bool(a.applyToExisting)) throw new BowerbirdApiError(400, 'validation_failed', 'only 只和 applyToExisting 一起用')
+      const set: NonNullable<FolderDefaultsRequest['set']> = {
+        ...(given.stage ? { stage: given.stage as never } : clear.has('stage') ? { stage: null } : {}),
+        ...(given.review ? { review: given.review as never } : clear.has('review') ? { review: null } : {}),
+        ...(given.tags.length ? { tags: given.tags } : clear.has('tags') ? { tags: null } : {})
+      }
+      const r = await ctx.client.folders.defaults(lib, {
+        path: await folderRef(ctx, lib, String(a.path ?? '')),
+        ...(Object.keys(set).length ? { set } : {}),
+        ...(bool(a.applyToExisting) ? { applyToExisting: true } : {}),
+        ...(strs(a.only).length ? { only: strs(a.only) as never } : {}),
+        ...(bool(a.dryRun) ? { dryRun: true } : {})
+      })
+      return { text: folderText(r), data: r, failed: (r.existing?.failed ?? 0) > 0 }
     }
   }
 ]

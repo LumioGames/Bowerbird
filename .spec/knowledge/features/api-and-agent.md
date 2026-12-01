@@ -1,6 +1,6 @@
 ---
 name: api-and-agent
-description: 接口与 Agent——HTTP API 端点、错误模型、事件流、执行者留痕、按想要的结果写入、命令行与 MCP 的能力表、命令免服务、Agent 摘要与标签治理、监听地址与安全；对接 Agent 或改接口时查
+description: 接口与 Agent——HTTP API 端点、错误模型、事件流、执行者留痕、按想要的结果写入、命令行与 MCP 的能力表、命令免服务、Agent 摘要、标签治理、把资产库的规范告诉 Agent、监听地址与安全；对接 Agent 或改接口时查
 metadata:
   type: doc
   status: 已交付
@@ -15,6 +15,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - Agent 要能完成搜索、追溯、登记、修改、取用的完整闭环。
 - Agent 的上下文有限，返回内容要精简，并且让它一眼看清资产的阶段与状态。
 - AI 生产流程里，Agent 生成一个资产后要能一次性登记它的来源和提示词；批量登记、试运行、重跑都要安全。
+- 资产库对资产的要求要放在资产库里，由工具说给 Agent 听，Agent 收工前能自己查（ADR-090）。
 - 不开服务也能读写资产库。
 - 创建插件提供的创建方式，人和 Agent 都要能发起。
 - 内核不做登录，所以默认必须是安全的。
@@ -123,7 +124,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | 方法与路径 | 作用 |
 |------------|------|
 | `POST /rescan` | 触发扫描，可指定目录；返回 202 |
-| `GET /vocabulary` | 词表：阶段、格式、关系类型、标签及其用量、模板 |
+| `GET /vocabulary` | 词表：阶段与校验状态及各自的含义、格式、关系类型、标签及其用量、模板；带 `conventions=1` 时附上这个库的规范：资产库的默认阶段、各文件夹的默认值、忽略规则（ADR-090） |
 | `GET /cache` | 缓存占用 |
 | `POST /cache/clean` | 清理没有对应资产的缓存文件；带 `all` 时清空缓存 |
 
@@ -177,7 +178,9 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 |------------|------|
 | `GET /folders` | 文件夹树，含各自的资产数量、显示名、图标、备注、最近修改时间 |
 | `POST /folders` | 新建文件夹 |
-| `PATCH /folders` | 改名、移动；修改显示名、图标、备注与默认值 |
+| `PATCH /folders` | 改名、移动；修改显示名、图标、备注与默认值（默认值整组替换） |
+| `POST /folders/defaults` | 读、设一个文件夹的默认值，并可以把里面已有的资产套用成默认值；`dryRun` 只比较（ADR-091） |
+| `GET /folders/differing` | 哪些资产的阶段和所在文件夹的默认值不同；按需从索引算，不是完整性问题（ADR-092） |
 | `DELETE /folders` | 删除文件夹：其中的资产移入回收站；里面有资产被文件夹外引用时，不带 `force` 返回 `referenced`（ADR-047） |
 | `POST /folders/bundle` | 把文件夹作为一个资产（包式资产），可指定入口文件 |
 | `GET /tags` | 标签列表、定义与用量 |
@@ -291,7 +294,9 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 {
   "results": [
     { "index": 0, "id": "<GUID>", "path": "props/chest.png", "changed": true,
-      "changes": [{ "field": "tags", "before": ["宝箱"], "after": ["宝箱", "道具"] }] },
+      "changes": [{ "field": "tags", "before": ["宝箱"], "after": ["宝箱", "道具"] }],
+      "stage": { "value": "production", "given": false, "fresh": true,
+                 "default": { "stage": "production", "from": "library" } } },
     { "index": 1, "id": null, "path": "props/nope.png", "changed": false, "changes": [],
       "error": { "code": "not_found", "message": "…" } }
   ],
@@ -303,6 +308,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 带 `dryRun` 时 `changed` 表示「会改」。试运行的结果带每处「改之前」的值；调用方想留后路，自己存下这份结果，需要时把「改之前」再说一遍。内核不做撤销（ADR-072）。
 - 已有的关系再说一次时，不改它记着的对方版本：重新说一遍不等于「已复核」（ADR-074）。
 - 关系的 `role` 只用于来源与参考关系，说明对方在制作中的角色，例如参考图、蒙版、四视图。
+- 每一项可以带一条阶段说明 `stage`，见「让 Agent 知道资产库的规范」。
 
 **出处**
 
@@ -335,7 +341,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 用 `path` 登记已有的文件时，与 `apply` 同一个比较，只写有差别的部分。
 - 上传时请求里什么信息都没有，上传的文件只被看见，不写元数据文件（ADR-074）。
 - 插件登记产出时交给内核的登记结构 `RegisterRequest` 与这里的字段相同，见 [`plugin-system.md`](plugin-system.md)。
-- 响应里包含资产、是否跳过、被判定为新出现的标签，以及与这些新标签相近的已有标签。
+- 响应里包含资产、是否跳过、被判定为新出现的标签、与这些新标签相近的已有标签，以及阶段说明 `stage`（有话可说时才有，见「让 Agent 知道资产库的规范」）。
 
 **四视图的格子信息**
 
@@ -410,13 +416,13 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `search` | `query`（文本语法）、`filter`（结构化，盖过文本里的同名条件）、`sort`、`limit`（默认 50）、`cursor` | 搜索；每条结果带阶段、校验状态与问题标记 | 有 |
 | `get` | `ref`（GUID 或路径）、`image` | 详情：技术信息、出处、两个方向的关系、问题、Agent 摘要；`image` 附上概览图 | 有 |
 | `trace` | `ref`、`direction`、`types`（默认 `source,reference`）、`depth`（默认 5） | 沿关系追溯，每个资产带它的出处 | 有 |
-| `add` | `files`、`folder`、`name`、`stage`、`tags`、`description`、`review`、`source`、`reference`、`role`、`relations`、`method`、`tool`、`prompt`、`param`、`params`、`note`、`batch`、`views`、`onConflict` | 登记文件：资产库外的上传进来，资产库里的就地登记；可同时说出阶段、标签、描述、来源与参考、出处。同一次登记的多个文件、又给了出处时，自动共用一个批次号 | 有 |
-| `apply` | `file`（只有命令行）、`items`、`dryRun` | 按想要的结果写入一批资产的信息，见「写入信息」 | 有 |
+| `add` | `files`、`folder`、`name`、`stage`、`tags`、`description`、`review`、`source`、`reference`、`role`、`relations`、`method`、`tool`、`prompt`、`param`、`params`、`note`、`batch`、`views`、`onConflict` | 登记文件：资产库外的上传进来，资产库里的就地登记；可同时说出阶段、标签、描述、来源与参考、出处。同一次登记的多个文件、又给了出处时，自动共用一个批次号。没给阶段时，回复说按哪个默认值记成了什么 | 有 |
+| `apply` | `file`（只有命令行）、`items`、`dryRun` | 按想要的结果写入一批资产的信息，见「写入信息」；回复里带阶段说明 | 有 |
 | `tag` | `refs`、`add`、`remove` | 加上或去掉标签 | 有 |
 | `retarget` | `from`、`to`、`types`、`apply` | 把指向一个资产的关系全部换成指向另一个资产；不带 `apply` 只预览 | 有 |
 | `export` | `refs`、`to`、`withDeps`、`flat` | 文件在哪：同一台电脑上给本地路径，否则给下载地址；给了 `to` 时导出到目录 | 有 |
 | `render` | `ref`、`size`（`宽x高` 或一个数，默认 1024×1024）、`out`（只有命令行）、`param`（只有命令行，`名=值`）、`params` | 用这台电脑上的无界面浏览器按查看器的同一套代码出一张 PNG（ADR-077）；只读，不登记、不改缩略图 | 有 |
-| `health` | `type`、`level`、`ref` | 列出完整性问题 | 有 |
+| `health` | `type`、`level`、`ref` | 收工前自查：列出完整性问题，后面附上阶段和所在文件夹默认值不同的资产（提示，ADR-092） | 有 |
 | `resolve` | `ids` 或 `type`、`action`、`params` | 对问题执行一种处理：逐条，或对一类问题全部 | 无 |
 | `changes` | `by`（默认当前的执行者）、`since`、`folder` | 某个执行者最后修改过信息的资产，以及要提交的文件：资产文件与它的元数据文件（ADR-072） | 有 |
 | `rescan` | `path` | 扫描资产库或其中一个文件夹 | 有 |
@@ -424,7 +430,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `untrack` | `refs` | 移出资产库、不动文件（ADR-067） | 无 |
 | `create` | `creator`、`param`、`params`、`input`（`角色=资产`）、`folder`；或 `job` | 不给创建方式时列出可用的；给出时发起一次运行；给出 `job` 时查看那次运行 | 有 |
 | `action` | `action`、`refs`、`param`、`params` | 不给动作时列出选中资产能用的；给出时发起一次运行 | 有 |
-| `vocabulary` | 无 | 阶段、校验状态、格式、关系类型、带用量的标签、生产方式、设计对象 | 有 |
+| `vocabulary` | 无 | 词汇与规范：阶段与校验状态各指什么、格式、关系类型、带用量的标签、生产方式、设计对象；资产库的默认阶段、各文件夹的默认值、忽略规则 | 有 |
+| `folder` | `path`、`stage`、`review`、`tags`、`clear`、`applyToExisting`、`only`、`dryRun` | 一个文件夹的默认值：只给文件夹时读；给出默认值时设；`applyToExisting` 把里面已有的资产也改成默认值；`dryRun` 只比较（ADR-091） | 有 |
 
 **约定**
 
@@ -448,7 +455,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 **命令行的写法**
 
-- 命令名就是能力名。参数写成 kebab-case（`onConflict` 写作 `--on-conflict`），个别改了名字更好读：`tags` 写作 `--tag`，`action` 的 `refs` 写作 `--on`。
+- 命令名就是能力名。参数写成 kebab-case（`onConflict` 写作 `--on-conflict`、`applyToExisting` 写作 `--apply-to-existing`），个别改了名字更好读：`tags` 写作 `--tag`，`action` 的 `refs` 写作 `--on`。
 - 可重复的参数可以写多次，也可以用逗号分隔。
 - JSON 参数可以直接写，也可以写 `@文件` 从文件读。
 - `apply` 的清单文件是 JSONL，每行一项；也接受一个 JSON 数组；`-` 表示标准输入。
@@ -456,7 +463,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 **MCP**
 
-- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十五个工具，没有资源与提示词。
+- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十六个工具，没有资源与提示词。
 - Agent 的名字看 `--name` 或 `BOWERBIRD_AGENT`，没有时记 `agent:unnamed`。
 - 每一次调用都像一条命令一样连接资产库，见下一节。
 
@@ -471,7 +478,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 后两种找到的服务，只在它打开了这条命令要用的资产库时才用；否则命令自己打开资产库，绝不写进那个服务打开的另一个资产库。
 - 要用哪个资产库：`--library`（标识或名称）；否则工作目录所在的资产库文件夹，没登记过就登记；否则这台电脑的默认资产库。
 - 命令自己打开资产库时：
-  - 先等启动扫描完成，因为这段时间没人盯着文件夹；
+  - 先等启动扫描完成，因为这段时间没人盯着文件夹；刚写进来的文件要等它稳定（约两秒），命令等到扫描真的结束、给出回答之后才退出；
   - 处理管线不运行，格式识别、缩略图、概览图都留给下次服务；
   - 在本进程的 `127.0.0.1` 随机端口起一个只供这条命令用的服务，做完就关。
 - 同一个资产库同一时刻只有一个进程在写。锁是本机数据目录里的 `libraries/<库>/writer.lock`，里面记进程号。进程还在、又不是自己时拒绝打开，报 `conflict`；进程不在了就接管。
@@ -529,6 +536,125 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - `vocabulary` 让 Agent 在打标签前先了解现有词表与各标签的用量。
 - 界面的标签管理提供改名与合并，合并会更新所有相关资产的元数据文件。
 
+### 让 Agent 知道资产库的规范
+
+资产库对资产的要求放在资产库里，由 Agent 用的这一层说出来，不靠各项目在自己的文档里转述（ADR-090）。文件夹默认值仍然只是默认值：没有任何写入会因为它被拒绝。
+
+**写入时回话**
+
+登记与 `apply` 的回答里，有话可说时带一条阶段说明（`RegisterResponse.stage`、`ApplyResponse.results[].stage`）：
+
+```jsonc
+"stage": {
+  "value": "runtime",             // 这次写入之后资产的阶段
+  "given": false,                 // 请求里给没给阶段
+  "fresh": true,                  // 是不是第一次给这个文件记信息：上传，或给只被看见的文件登记
+  "default": { "stage": "runtime", "from": "folder", "folder": "assets" }   // 生效的默认值；没有文件夹设过时 from 为 library
+}
+```
+
+- 只在两种情况出现（ADR-091）：
+  - 没给阶段，而且是第一次给这个文件记信息。阶段是替对方假设的，回复说按哪个文件夹的默认值、或资产库的默认值记成了什么。只被看见的文件沿用看见它时算的阶段；和现在的默认值不同时，两个都说。
+  - 给了阶段，而且和所在文件夹的默认值不同。只是提一句，照样写入。
+- 已登记过的资产再写一次、又没说阶段时不出现：阶段没有变，没有替对方假设什么。
+- 和资产库的默认阶段不同不算不同，只有文件夹设了默认阶段时才提。
+- 接口只给事实，句子由命令行与 MCP 拼。同样内容的说明合并成一行，带数量和前五个路径（一次只写一项时不带，说的只能是它），回复的长度不随清单变长：
+
+  ```text
+  2 项没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）：assets/ui/coin.png、assets/ui/gem.png
+  提示：阶段 production 和文件夹 assets/ 的默认值 runtime 不同（默认值不是强制的，有意的就不用管）
+  ```
+
+**定义写进工具**
+
+- `add`、`apply`、`folder` 的 `stage` 参数说明里写着三个阶段各指什么，以及「阶段不是验收结果：通过与否看校验状态，不看阶段；运行时物料可以还没通过」。
+- `review` 参数的说明写着免审与待审各指什么，以及通过、打回只由人给出。
+- 词表的 `stages`、`reviews` 每项带 `description`，是同一套含义。含义的出处是 [`data-model.md`](data-model.md)。
+
+**词汇表里的规范**
+
+`GET /vocabulary?conventions=1` 的 `conventions`。它要把文件夹走一遍，所以问了才给；外壳经常重取的词表不带它。`vocabulary` 能力总是带上。
+
+```jsonc
+"conventions": {
+  "defaultStage": "production",        // 资产库设置：没有文件夹设默认阶段的地方，新文件记为它
+  "folders": [
+    { "path": "assets", "description": "游戏里用的成品",
+      "defaults": { "stage": "runtime" },                                  // 这个文件夹自己设的
+      "effective": { "stage": "runtime", "from": { "stage": "assets" } },  // 继承之后生效的，每一项来自哪个文件夹
+      "count": 477 }                                                       // 里面的资产数，含子文件夹
+  ],
+  "ignore": { "builtin": [".bowerbird/", "*.bmeta", "…"], "rules": ["*.bak"] }   // 内置的，与 .bbignore 里的
+}
+```
+
+- `folders` 只列自己设了默认值、或写了备注的文件夹；没列出的文件夹沿用最近一个列出的上级。根文件夹的 `path` 是空字符串。
+- 备注是 `_folder.bmeta` 的 `description`：团队用它写这个文件夹是放什么的。
+
+**文件夹默认值**
+
+`POST /folders/defaults`，请求 `{ path, set?, applyToExisting?, only?, dryRun? }`（ADR-091）：
+
+| 字段 | 说明 |
+|------|------|
+| `path` | 资产库内的文件夹，空字符串是根 |
+| `set` | 这个文件夹自己应该设的默认值：`stage`、`review`、`tags`。没写的项保持原样；`null` 表示这一项不设，向上继承 |
+| `applyToExisting` | 把里面已有的资产（含子文件夹）也改成默认值 |
+| `only` | 套用时只套用这几项：`stage`、`review`、`tags`；不给时三项都套用 |
+| `dryRun` | 只比较不写入，文件夹设置和资产都不动 |
+
+- `set` 与 `applyToExisting` 都没有时就是读。
+- 套用的规则：
+  - 每个资产按它自己所在文件夹生效的默认值；子文件夹另设了默认值的，按子文件夹的。
+  - 阶段改成默认值；默认标签只加不减；默认值是免审时，只给从来没有人给过结论的资产记免审，通过与打回的不动（结论是对旧内容给的、现在在等复审的也不动）；默认值是待审时去掉免审。
+  - 没有任何文件夹设过的项不套用。资产库的 `defaultStage` 不算文件夹默认值。
+  - 范围含附属文件与包式资产；文件不见了的资产跳过。
+- 套用走与 `apply` 同一个比较：只写有差别的部分，重跑不多写，改了的资产记最后修改者（`changes` 列得出来）。只被看见的文件因此得到元数据文件。
+- 回答：
+
+  ```jsonc
+  {
+    "path": "assets", "dryRun": true,
+    "defaults": { "stage": "runtime" },                    // 这个文件夹自己设的；没有时 null
+    "effective": { "stage": "runtime", "from": { "stage": "assets" } },
+    "libraryStage": "production",
+    "changes": [{ "field": "stage", "before": null, "after": "runtime" }],   // 文件夹自己的默认值改了什么
+    "assets": 477,                                          // 里面的资产数，含子文件夹与附属文件
+    "differing": 462,                                       // 其中阶段和所在文件夹默认值不同的，按这次调用之后算
+    "existing": {                                           // 只有 applyToExisting 时有
+      "total": 477, "changed": 462, "failed": 0,
+      "results": [{ "id": "<GUID>", "path": "assets/ui/a.png",
+                    "changes": [{ "field": "stage", "before": "production", "after": "runtime" }] }]
+    }
+  }
+  ```
+
+  `existing.results` 只列会改或改了的资产与失败的资产，带每处改之前的值。一个失败不影响其他。
+- 设默认值本身不动已有的资产（ADR-074）；要改已有的，必须明确给出 `applyToExisting`。
+- 命令行与 MCP 的 `folder` 能力就是这个接口：`clear` 列出的项按 `null` 发出；`path` 写 `.` 表示资产库根，也可以写这台电脑上资产库里的文件夹路径。
+- 网页检查器里文件夹默认值的「套用到已有文件」由外壳提供，按同样的规则改；原来的 `PATCH /folders` 不变。
+
+**自查**
+
+`GET /folders/differing?path=&assetId=&limit=` 回答哪些资产的阶段和所在文件夹的默认值不同（ADR-092）：
+
+```jsonc
+{
+  "total": 462,
+  "groups": [
+    { "from": "assets", "stage": "runtime",          // 默认值是哪个文件夹设的，是什么
+      "count": 462, "stages": { "production": 460, "reference": 2 },
+      "assets": [{ "id": "<GUID>", "path": "assets/ui/a.png", "stage": "production" }] }   // 每组最多 limit 个，默认 20
+  ],
+  "truncated": true
+}
+```
+
+- 这是提示，不是完整性问题：问的时候才从索引里算，不存、不发事件、不改资产的问题标记与计数，也不影响任何写入。
+- 只看文件夹设过的默认阶段；没有文件夹设过时没有可比的。只比阶段。文件不见了的资产不算。
+- 没有「忽略」。有意的例外会一直列在这里；想让它们不出现，放进一个另设默认值的子文件夹。
+- `health` 在问题列表后面附上这一段，并写明下一步：先用 `folder` 加 `applyToExisting`、`dryRun` 看会改什么，再去掉 `dryRun`；同时写明这样会把有意不同的也改掉，只改其中几个用 `apply` 逐个写阶段。给了 `type`、或 `level` 里不含 `info` 时不附。
+
 ### 安全
 
 内核不做登录与权限。细则见 ADR-049。
@@ -577,4 +703,4 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 关系与出处的语义：[`data-model.md`](data-model.md)。
 - 复制与删除的行为：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 创建方式、动作、访问控制与插件自己的接口：[`plugin-system.md`](plugin-system.md)。
-- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077。
+- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077、ADR-090、ADR-091、ADR-092。

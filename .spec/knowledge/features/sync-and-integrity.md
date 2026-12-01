@@ -227,6 +227,7 @@ metadata:
 - 断链引用的“重新指定”就是在关系图里更换这条关系的对方：从完整性页跳到关系图里对应的那条关系，在那里更换，不另做一套界面。
 - 搜索结果里，带错误级或警告级问题的资产带有标记。
 - “忽略”一条问题会被记住：问题标识记在 `library.json` 的 `settings.ignoredIssues`，同样的成因不再提示。界面只给「内容重复」提供忽略。
+- 资产的阶段和所在文件夹的默认值不同，不是完整性问题（ADR-092）：默认值不是强制规则。它是问的时候才从索引里算的提示，不进问题表，不改资产的问题标记与计数；`health` 把它附在问题列表后面，见 [`api-and-agent.md`](api-and-agent.md)「让 Agent 知道资产库的规范」。
 
 ### 多机同步时的行为
 
@@ -253,4 +254,4 @@ metadata:
 - 磁盘格式：[`library-format.md`](library-format.md)。
 - 管线如何重跑：[`pipeline-and-cache.md`](pipeline-and-cache.md)。
 - 界面上的提示与确认流程：[`web-shell.md`](web-shell.md)。
-- 决策：ADR-005、ADR-012、ADR-017、ADR-018、ADR-025、ADR-035、ADR-037、ADR-038、ADR-041、ADR-044、ADR-045、ADR-046、ADR-047、ADR-048、ADR-051、ADR-052、ADR-065、ADR-067、ADR-069、ADR-070、ADR-073、ADR-074。
+- 决策：ADR-005、ADR-012、ADR-017、ADR-018、ADR-025、ADR-035、ADR-037、ADR-038、ADR-041、ADR-044、ADR-045、ADR-046、ADR-047、ADR-048、ADR-051、ADR-052、ADR-065、ADR-067、ADR-069、ADR-070、ADR-073、ADR-074、ADR-092。

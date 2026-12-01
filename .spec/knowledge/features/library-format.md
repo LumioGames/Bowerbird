@@ -182,6 +182,8 @@ MyLibrary/
 - 这三项只作用于该文件夹本身，不向下继承；在检查器的文件夹形态里编辑。
 - 默认值逐项向上继承：某一项在当前文件夹没有设置，就取最近的上级文件夹的设置。
 - 默认值在第一次看见文件时算进它在索引里的信息；写元数据文件时随之写入（ADR-074）。之后改文件夹设置不会回头修改已有资产。
+- 要让已有的资产也改成默认值，得明确要求套用：网页检查器里的「套用到已有文件」，或命令行与 MCP 的 `folder` 加 `applyToExisting`，都可以先试运行（ADR-091）。规则见 [`api-and-agent.md`](api-and-agent.md)「让 Agent 知道资产库的规范」。
+- 默认值不是强制规则：资产的阶段可以和所在文件夹的默认值不同，写入从不因此被拒绝（ADR-090）。
 
 ### 包式资产
 
@@ -337,5 +339,5 @@ MyLibrary/
 - 字段语义：[`data-model.md`](data-model.md)。
 - 外部改动如何被收进来：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 缓存的生成与失效：[`pipeline-and-cache.md`](pipeline-and-cache.md)。
-- 决策：ADR-008、ADR-012、ADR-016、ADR-017、ADR-018、ADR-019、ADR-022、ADR-025、ADR-026、ADR-028、ADR-041、ADR-044、ADR-048、ADR-051、ADR-052、ADR-067、ADR-070、ADR-073、ADR-074。
+- 决策：ADR-008、ADR-012、ADR-016、ADR-017、ADR-018、ADR-019、ADR-022、ADR-025、ADR-026、ADR-028、ADR-041、ADR-044、ADR-048、ADR-051、ADR-052、ADR-067、ADR-070、ADR-073、ADR-074、ADR-090、ADR-091。
 - 已有答案的原待解决项：云盘冲突副本的命名见上文与 ADR-051。

@@ -14,6 +14,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { AssetDetail, AssetSummary } from '@bowerbird/schema'
 import { agentActor, CAPABILITIES, createMcpServer, TOOL_NAMES } from './index.js'
+import { stageNotesText } from './format.js'
 
 const LIB = '01936b2a-0000-7000-8000-00000000a001'
 const ID1 = '01936b2a-0000-7000-8000-000000000001'
@@ -53,6 +54,13 @@ const BUNDLE = '01936b2a-0000-7000-8000-000000000003'
 const BUNDLE_FILES = [{ path: 'index.html', size: 1, entry: true }, { path: 'js/app.js', size: 1, entry: false }, { path: 'js/index.html', size: 1, entry: false }]
 /** How the fake plans a bundle export: by layout (keep/flat), with the future `inner` field, or as an unplaceable dependency. */
 let bundlePlan: 'normal' | 'inner' | 'unplaceable' = 'normal'
+/** The server speaks of conventions (ADR-090): vocabulary with meanings and folder defaults. Off = a server from before. */
+let conventions = false
+/** Assets whose stage is not their folder's default, as `GET /folders/differing` answers; null = a server without it. */
+let differing: null | { total: number; groups: Array<{ from: string; stage: string; count: number; stages: Record<string, number>; assets: Array<{ id: string; path: string; stage: string }> }>; truncated: boolean } = null
+const NOTE_LIBRARY = { value: 'production', given: false, fresh: true, default: { stage: 'production', from: 'library' } }
+const NOTE_FOLDER = { value: 'runtime', given: false, fresh: true, default: { stage: 'runtime', from: 'folder', folder: 'assets' } }
+const NOTE_DIFFERS = { value: 'production', given: true, fresh: false, default: { stage: 'runtime', from: 'folder', folder: 'assets' } }
 let server: http.Server
 let baseUrl = ''
 
@@ -110,14 +118,21 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const b = s.body as { items: Array<{ id?: string; path?: string; tags?: unknown }>; dryRun?: boolean }
     return send(res, 200, {
       dryRun: !!b.dryRun, newTags: b.dryRun ? [] : [{ tag: '道具', similar: [] }],
-      results: b.items.map((it, index) => ({ index, id: it.id ?? ID1, path: it.path ?? 'props/chest.glb', changed: index === 0, changes: index === 0 ? [{ field: 'tags', before: ['宝箱'], after: ['宝箱', '道具'] }] : [] }))
+      results: b.items.map((it, index) => ({
+        index, id: it.id ?? ID1, path: it.path ?? 'props/chest.glb', changed: index === 0, changes: index === 0 ? [{ field: 'tags', before: ['宝箱'], after: ['宝箱', '道具'] }] : [],
+        // what the kernel says about the stage: a first write under assets/ took the folder's default, under gen/ the
+        // library's; a stage said for a file under assets/ that is not the folder's default is mentioned
+        ...(it.path?.startsWith('gen/') ? { stage: NOTE_LIBRARY } : it.path?.startsWith('assets/') ? { stage: (it as { stage?: string }).stage ? NOTE_DIFFERS : NOTE_FOLDER } : {})
+      }))
     })
   }
   if (route === `POST ${L}/assets`) {
-    const meta = (s.form?.meta ?? s.body) as { path?: string }
+    const meta = (s.form?.meta ?? s.body) as { path?: string; folder?: string; stage?: string }
     const file = s.form?.file as { name: string } | undefined
     if (file?.name === 'conflict.png') return send(res, 409, { error: { code: 'conflict', message: '目标位置已有同名文件' } })
-    return send(res, 201, { asset: detail({ id: ID2, name: file?.name ?? 'x', path: meta.path ?? `props/${file?.name}` }), skipped: false, newTags: [{ tag: '箱子', similar: ['宝箱'] }] })
+    const under = meta.folder === 'assets'
+    const stage = meta.stage ? (under && meta.stage !== 'runtime' ? { ...NOTE_DIFFERS, fresh: true } : undefined) : under ? NOTE_FOLDER : meta.folder === 'gen' ? NOTE_LIBRARY : undefined
+    return send(res, 201, { asset: detail({ id: ID2, name: file?.name ?? 'x', path: meta.path ?? `${meta.folder ?? 'props'}/${file?.name}`, ...(stage ? { stage: stage.value as 'runtime' } : {}) }), skipped: false, newTags: [{ tag: '箱子', similar: ['宝箱'] }], ...(stage ? { stage } : {}) })
   }
   if (route === `PATCH ${L}/assets/${ID1}`) return send(res, 200, { asset: detail(), newTags: [{ tag: '道具', similar: [] }] })
   if (route === `POST ${L}/assets/${ID1}/relations/replace` && (s.body as { newTo: string }).newTo === BAD) return send(res, 409, { error: { code: 'cycle', message: '来源关系会成环' } })
@@ -141,13 +156,46 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   if (route === `POST ${L}/creators/gen.image/runs`) return send(res, 202, { id: 'job_1', kind: 'create', status: 'queued', attempts: 0, outputs: [], createdAt: 'x', updatedAt: 'x', creator: 'gen.image' })
   if (route === `GET ${L}/jobs/job_1`) return send(res, 200, { id: 'job_1', kind: 'create', status: 'done', progress: 1, attempts: 1, outputs: [ID2], createdAt: 'x', updatedAt: 'x' })
   if (route === `GET ${L}/vocabulary`) {
+    // the conventions are sent only when asked for, and only by a server that knows them
+    const asked = url.searchParams.get('conventions') === '1'
     return send(res, 200, {
       stages: [{ id: 'reference', name: '参考素材' }, { id: 'production', name: '生产物料' }, { id: 'runtime', name: '运行时物料' }],
       reviews: [{ id: 'pending', name: '待审' }], formats: [{ id: 'model', displayName: '3D 模型', plugin: 'bowerbird.model', count: 3 }],
       relationTypes: [{ id: 'source', name: '来源', inverseName: '产出', tracksVersion: true, plugin: null }],
-      tags: [{ name: '宝箱', count: 12 }, { name: '道具', count: 3 }], methods: [], actors: [], templates: [], designObjects: []
+      tags: [{ name: '宝箱', count: 12 }, { name: '道具', count: 3 }], methods: [], actors: [], templates: [], designObjects: [],
+      ...(conventions && asked ? {
+        stages: [{ id: 'reference', name: '参考素材', description: '收集来的灵感与参考' }, { id: 'production', name: '生产物料', description: '中间产物与源文件' }, { id: 'runtime', name: '运行时物料', description: '游戏里实际使用的成品' }],
+        reviews: [{ id: 'pending', name: '待审', description: '尚未校验' }, { id: 'exempt', name: '免审', description: '不需要校验' }],
+        conventions: {
+          defaultStage: 'production',
+          folders: [
+            { path: 'assets', description: '游戏里用的成品', defaults: { stage: 'runtime' }, effective: { stage: 'runtime', from: { stage: 'assets' } }, count: 477 },
+            { path: 'assets/ui', defaults: { review: 'exempt', tags: ['界面'] }, effective: { stage: 'runtime', review: 'exempt', tags: ['界面'], from: { stage: 'assets', review: 'assets/ui', tags: 'assets/ui' } }, count: 120 },
+            { path: 'concept', description: '原画，不进游戏', effective: { from: {} }, count: 30 }
+          ],
+          ignore: { builtin: ['.bowerbird/', '*.bmeta'], rules: ['*.bak', 'scratch/'] }
+        }
+      } : {})
     })
   }
+  if (route === `POST ${L}/folders/defaults`) {
+    const b = s.body as { path: string; set?: Record<string, unknown>; applyToExisting?: boolean; dryRun?: boolean }
+    const changes = Object.entries(b.set ?? {}).map(([field, after]) => ({ field, before: field === 'stage' ? null : field === 'tags' ? ['旧'] : 'exempt', after }))
+    return send(res, 200, {
+      path: b.path, dryRun: !!b.dryRun, defaults: b.path === '' ? null : { stage: 'runtime' }, libraryStage: 'production', changes,
+      effective: b.path === '' ? { from: {} } : { stage: 'runtime', tags: ['成品'], from: { stage: 'assets', tags: '' } }, assets: 477, differing: b.applyToExisting && !b.dryRun ? 0 : 462,
+      ...(b.applyToExisting ? {
+        existing: {
+          total: 477, changed: 462, failed: 1,
+          results: [
+            ...Array.from({ length: 12 }, (_x, i) => ({ id: ID1, path: `assets/ui/icon_${i}.png`, changes: [{ field: 'stage', before: 'production', after: 'runtime' }, ...(i < 3 ? [{ field: 'tags', before: ['图标'], after: ['图标', '成品'] }] : [])] })),
+            { id: ID2, path: 'assets/gone.png', changes: [], error: { code: 'conflict', message: 'gone.png 的记录刚被别处改过，请再试一次' } }
+          ]
+        }
+      } : {})
+    })
+  }
+  if (route === `GET ${L}/folders/differing` && differing) return send(res, 200, differing)
   if (route === `GET ${L}/issues`) {
     return send(res, 200, { issues: [{ id: 'iss1', type: 'missing-file', level: 'error', assetId: ID1, details: {}, foundAt: 'x' }], assets: { [ID1]: summary() }, assetCount: 1, total: 1 })
   }
@@ -167,7 +215,7 @@ afterAll(async () => {
   await new Promise(r => server.close(r))
   fs.rmSync(root, { recursive: true, force: true })
 })
-beforeEach(() => { seen = []; isLocal = false; summaryImage = null; summaryMissing = 'pending'; bundlePlan = 'normal' })
+beforeEach(() => { seen = []; isLocal = false; summaryImage = null; summaryMissing = 'pending'; bundlePlan = 'normal'; conventions = false; differing = null })
 
 async function connect(actor = 'modeler') {
   const mcp = createMcpServer({ baseUrl, actor })
@@ -191,7 +239,7 @@ describe('tool list', () => {
     const { tools } = await client.listTools()
     expect(tools.map(t => t.name)).toEqual([...TOOL_NAMES])
     expect(TOOL_NAMES).toEqual(CAPABILITIES.filter(c => c.mcp !== false).map(c => `bb_${c.name}`))
-    expect(TOOL_NAMES).toEqual(expect.arrayContaining(['bb_search', 'bb_get', 'bb_trace', 'bb_add', 'bb_apply', 'bb_tag', 'bb_retarget', 'bb_export', 'bb_health', 'bb_changes', 'bb_create', 'bb_action', 'bb_vocabulary']))
+    expect(TOOL_NAMES).toEqual(expect.arrayContaining(['bb_search', 'bb_get', 'bb_trace', 'bb_add', 'bb_apply', 'bb_tag', 'bb_retarget', 'bb_export', 'bb_health', 'bb_changes', 'bb_create', 'bb_action', 'bb_vocabulary', 'bb_folder']))
     expect(tools.some(t => /delete|remove|trash|purge|untrack|resolve|rm\b/i.test(t.name))).toBe(false)
     for (const t of tools) expect(t.inputSchema.type).toBe('object')
     // command-line-only parameters are not offered (apply reads a manifest file only on the command line)
@@ -463,6 +511,195 @@ describe('bb_vocabulary / bb_health', () => {
     expect(seen.find(s => s.url.includes('/issues'))!.url).toBe(`/libraries/${LIB}/issues?type=missing-file&level=error`)
     expect(r.text).toContain(`[error] missing-file ${ID1} props/chest.glb`)
     expect(r.text).toContain('标识：iss1')
+  })
+})
+
+describe('the tools say what the words mean (ADR-090)', () => {
+  it('stage and review parameters carry the definitions, and that passing is the review status, not the stage', async () => {
+    const client = await connect()
+    const { tools } = await client.listTools()
+    await client.close()
+    const props = (name: string) => tools.find(t => t.name === name)!.inputSchema.properties as Record<string, { description?: string; items?: { properties?: Record<string, { description?: string }> } }>
+    for (const d of [props('bb_add').stage!.description!, props('bb_apply').items!.items!.properties!.stage!.description!, props('bb_folder').stage!.description!]) {
+      expect(d).toContain('reference 参考素材')
+      expect(d).toContain('production 生产物料')
+      expect(d).toContain('runtime 运行时物料（游戏里实际使用的成品')
+      expect(d).toContain('通过与否看校验状态，不看阶段；运行时物料可以还没通过')
+    }
+    expect(props('bb_add').stage!.description).toContain('不给时取所在文件夹的默认值')
+    for (const d of [props('bb_add').review!.description!, props('bb_apply').items!.items!.properties!.review!.description!]) {
+      expect(d).toContain('exempt 免审')
+      expect(d).toContain('通过、打回只由人在校验里给出')
+      expect(d).toContain('通过与否看校验状态，不看阶段')
+    }
+  })
+})
+
+describe('writes say what they assumed about the stage (ADR-090)', () => {
+  const up = (names: string[]) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-mcp-stage-'))
+    for (const n of names) fs.writeFileSync(path.join(dir, n), n)
+    return { dir, files: names.map(n => path.join(dir, n)) }
+  }
+  it('add without a stage: which default it was taken from — the folder\'s, or the library\'s', async () => {
+    const a = up(['one.png'])
+    const folder = await call('bb_add', { files: a.files, folder: 'assets' })
+    expect(folder.text).toContain('已登记')
+    expect(folder.text).toContain('没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）')
+    const library = await call('bb_add', { files: a.files, folder: 'gen' })
+    expect(library.text).toContain('没有指定阶段，所在文件夹也没有设默认阶段，按资产库的默认值记为 production（生产物料）')
+    fs.rmSync(a.dir, { recursive: true, force: true })
+  })
+  it('add with a stage: silent when it is the folder\'s default, one line when it is not', async () => {
+    const a = up(['one.png'])
+    const same = await call('bb_add', { files: a.files, folder: 'assets', stage: 'runtime' })
+    expect(same.text).not.toContain('阶段 ')
+    expect(same.text).not.toContain('没有指定阶段')
+    const other = await call('bb_add', { files: a.files, folder: 'assets', stage: 'production' })
+    expect(other.text).toContain('提示：阶段 production 和文件夹 assets/ 的默认值 runtime 不同（默认值不是强制的，有意的就不用管）')
+    expect(other.isError).toBeFalsy()
+    fs.rmSync(a.dir, { recursive: true, force: true })
+  })
+  it('several files that say the same thing are one line, with a count and the paths', async () => {
+    const a = up(['one.png', 'two.png', 'three.png'])
+    const r = await call('bb_add', { files: a.files, folder: 'assets' })
+    expect(r.text.match(/没有指定阶段/g)).toHaveLength(1)
+    expect(r.text).toContain('3 项没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）：assets/one.png、assets/two.png、assets/three.png')
+    fs.rmSync(a.dir, { recursive: true, force: true })
+  })
+  it('apply: grouped by what was assumed; the reply does not grow with the manifest', async () => {
+    const items = [
+      ...Array.from({ length: 8 }, (_x, i) => ({ path: `gen/shot_${i}.png`, tags: { add: ['道具'] } })),
+      { path: 'assets/a.png', description: '甲' },
+      { path: 'assets/b.png', stage: 'production' },
+      { path: 'props/chest.glb', description: '宝箱' }
+    ]
+    const r = await call('bb_apply', { items })
+    expect(r.text).toContain('8 项没有指定阶段，所在文件夹也没有设默认阶段，按资产库的默认值记为 production（生产物料）：gen/shot_0.png、gen/shot_1.png、gen/shot_2.png、gen/shot_3.png、gen/shot_4.png 等')
+    expect(r.text).toContain('1 项没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）：assets/a.png')
+    expect(r.text).toContain('提示：1 项的阶段 production 和文件夹 assets/ 的默认值 runtime 不同（默认值不是强制的，有意的就不用管）：assets/b.png')
+    expect(r.text.match(/没有指定阶段/g)).toHaveLength(2)
+    const dry = await call('bb_apply', { items: items.slice(0, 2), dryRun: true })
+    expect(dry.text).toContain('按资产库的默认值会记为 production')
+  })
+  it('a batch where only one item has something to say: the line still names that item', async () => {
+    const r = await call('bb_apply', { items: [{ path: 'props/chest.glb', description: '宝箱' }, { path: 'props/tex.png', description: '贴图' }, { path: 'assets/b.png', stage: 'production' }] })
+    expect(r.text).toContain('提示：1 项的阶段 production 和文件夹 assets/ 的默认值 runtime 不同（默认值不是强制的，有意的就不用管）：assets/b.png')
+    // the same for files registered together: three were given, one is new to the library
+    const note = { value: 'runtime' as const, given: false, fresh: true, default: { stage: 'runtime' as const, from: 'folder' as const, folder: 'assets' } }
+    expect(stageNotesText([{ path: 'assets/new.png', note }], 3)).toEqual(['1 项没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）：assets/new.png'])
+    // one file, one note: no count, no path — there is nothing else it could be about
+    expect(stageNotesText([{ path: 'assets/new.png', note }], 1)).toEqual(['没有指定阶段，按文件夹 assets/ 的默认值记为 runtime（运行时物料）'])
+  })
+})
+
+describe('bb_vocabulary gives the library\'s conventions (ADR-090)', () => {
+  it('what the stages and review values mean, the fallback stage, folder defaults with where they come from, ignore rules', async () => {
+    conventions = true
+    const r = await call('bb_vocabulary')
+    expect(seen.find(s => s.url.includes('/vocabulary'))!.url).toBe(`/libraries/${LIB}/vocabulary?conventions=1`)
+    expect(r.text).toContain('物料阶段（说的是用途，不是验收结果；通过与否看校验状态，运行时物料可以还没通过）：')
+    expect(r.text).toContain('  runtime 运行时物料：游戏里实际使用的成品')
+    expect(r.text).toContain('校验状态（通过、打回只由人给出）：')
+    expect(r.text).toContain('  exempt 免审：不需要校验')
+    expect(r.text).toContain('这个资产库的规范：')
+    expect(r.text).toContain('  资产库默认阶段：production（生产物料）。没有文件夹设默认阶段的地方，新文件记为它')
+    expect(r.text).toContain('    assets/ 阶段=runtime 资产=477 备注="游戏里用的成品"')
+    expect(r.text).toContain('    assets/ui/ 阶段=runtime（继承自 assets/） 校验=免审 标签=界面 资产=120')
+    expect(r.text).toContain('    concept/ 没有默认值 资产=30 备注="原画，不进游戏"')
+    expect(r.text).toContain('  忽略规则（.bbignore）：*.bak scratch/；内置：.bowerbird/ *.bmeta')
+    expect(r.text).toContain('宝箱×12')
+  })
+})
+
+describe('bb_folder (ADR-091)', () => {
+  const sent = () => seen.find(s => s.url.endsWith('/folders/defaults'))!.body
+  it('only a folder: reads — own and effective defaults, where each comes from, how many assets differ, what to do next', async () => {
+    const r = await call('bb_folder', { path: 'assets/ui/' })
+    expect(sent()).toEqual({ path: 'assets/ui' })
+    expect(r.text).toContain('文件夹 assets/ui/（里面 477 个资产）')
+    expect(r.text).toContain('  自己设的默认值：阶段=runtime')
+    expect(r.text).toContain('  生效的默认值：阶段=runtime（继承自 assets/） 标签=成品（继承自根文件夹）')
+    expect(r.text).toContain('462 个资产的阶段和所在文件夹的默认值不同（默认值不是强制的，有意的就不用管）')
+    expect(r.text).toContain('要把它们全部改成默认值（有意不同的也会被改）：folder assets/ui，加上 applyToExisting、only=stage；先加 dryRun 看会改什么。只改其中几个：用 apply 逐个写阶段')
+    const rootR = await call('bb_folder', { path: '.' })
+    expect(seen.filter(s => s.url.endsWith('/folders/defaults')).at(-1)!.body).toEqual({ path: '' })
+    expect(rootR.text).toContain('资产库根文件夹（里面 477 个资产）')
+    expect(rootR.text).toContain('生效的默认值：没有；没有文件夹设默认阶段，新文件按资产库的默认值记为 production（生产物料）')
+  })
+  it('sets what is said and clears what is named; a dry run says so and writes nothing', async () => {
+    const r = await call('bb_folder', { path: 'assets', stage: 'runtime', tags: ['成品', '界面'], clear: ['review'], dryRun: true })
+    expect(sent()).toEqual({ path: 'assets', set: { stage: 'runtime', review: null, tags: ['成品', '界面'] }, dryRun: true })
+    expect(r.text).toContain('试运行，没有写入：')
+    expect(r.text).toContain('会改文件夹 assets/ 的默认值')
+    expect(r.text).toContain('  阶段：（空） → runtime')
+    expect(r.text).toContain('  校验：exempt → （空）')
+    seen = []
+    const done = await call('bb_folder', { path: 'assets', review: 'exempt' })
+    expect(sent()).toEqual({ path: 'assets', set: { review: 'exempt' } })
+    expect(done.text).toContain('已改文件夹 assets/ 的默认值')
+    expect(done.text).not.toContain('试运行')
+  })
+  it('applyToExisting: says how many were changed, what changed counted by kind, the first few, and the failures', async () => {
+    const dry = await call('bb_folder', { path: 'assets', applyToExisting: true, only: ['stage'], dryRun: true })
+    expect(sent()).toEqual({ path: 'assets', applyToExisting: true, only: ['stage'], dryRun: true })
+    expect(dry.text).toContain('已有的 477 个资产：会改 462 个，14 个没有差别，1 个失败')
+    expect(dry.text).toContain('  阶段：production → runtime ×12')
+    expect(dry.text).toContain('  标签：加上 成品 ×3')
+    expect(dry.text).toContain('  会改 assets/ui/icon_0.png')
+    expect(dry.text.match(/  会改 assets/g)).toHaveLength(10)
+    expect(dry.text).toContain('… 还有 2 个（--json 给出全部，带每处改之前的值）')
+    expect(dry.text).toContain('× assets/gone.png：gone.png 的记录刚被别处改过，请再试一次')
+    expect(dry.isError).toBe(true)
+    seen = []
+    const done = await call('bb_folder', { path: 'assets', applyToExisting: true })
+    expect(sent()).toEqual({ path: 'assets', applyToExisting: true })
+    expect(done.text).toContain('已有的 477 个资产：改了 462 个')
+    expect(done.text).not.toContain('的阶段和所在文件夹的默认值不同')
+  })
+  it('refuses a request that contradicts itself before sending anything', async () => {
+    for (const args of [{ path: 'assets', stage: 'runtime', clear: ['stage'] }, { path: 'assets', only: ['stage'] }]) {
+      seen = []
+      const r = await call('bb_folder', args)
+      expect(r.isError).toBe(true)
+      expect(seen.some(s => s.url.endsWith('/folders/defaults'))).toBe(false)
+    }
+  })
+})
+
+describe('bb_health adds the stage hint (ADR-092)', () => {
+  const group = { from: 'assets', stage: 'runtime', count: 462, stages: { production: 460, reference: 2 }, assets: Array.from({ length: 20 }, (_x, i) => ({ id: ID1, path: `assets/ui/icon_${i}.png`, stage: 'production' })) }
+  it('after the issues: how many differ, grouped by the folder that sets the default, a few of them, what to do', async () => {
+    differing = { total: 462, groups: [group], truncated: true }
+    const r = await call('bb_health')
+    expect(r.text).toContain(`[error] missing-file ${ID1} props/chest.glb`)
+    expect(r.text).toContain('提示：462 个资产的阶段和所在文件夹的默认值不同（默认值不是强制的，有意的就不用管）')
+    expect(r.text).toContain('  文件夹 assets/ 默认 runtime：462 个不同（production×460 reference×2）')
+    expect(r.text.match(/ 阶段=production/g)).toHaveLength(10)
+    expect(r.text).toContain('    … 还有 452 个')
+    expect(r.text).toContain('  要把它们全部改成默认值（有意不同的也会被改）：folder assets，加上 applyToExisting、only=stage；先加 dryRun 看会改什么。只改其中几个：用 apply 逐个写阶段')
+    expect(r.isError).toBeFalsy()
+  })
+  it('nothing differs, or the server is one from before: just the issues', async () => {
+    differing = { total: 0, groups: [], truncated: false }
+    expect((await call('bb_health')).text).not.toContain('提示')
+    differing = null // 404 from the fake
+    const old = await call('bb_health')
+    expect(old.isError).toBeFalsy()
+    expect(old.text).toContain('1 个资产上共 1 条问题')
+  })
+  it('a type filter, or levels without the hint level, leave the hint out; one asset can be asked about', async () => {
+    differing = { total: 462, groups: [group], truncated: true }
+    for (const args of [{ type: ['missing-file'] }, { level: ['error', 'warning'] }]) {
+      seen = []
+      expect((await call('bb_health', args)).text).not.toContain('提示')
+      expect(seen.some(s => s.url.includes('/folders/differing'))).toBe(false)
+    }
+    seen = []
+    expect((await call('bb_health', { level: ['info'] })).text).toContain('提示：462 个资产')
+    seen = []
+    await call('bb_health', { ref: ID1 })
+    expect(seen.find(s => s.url.includes('/folders/differing'))!.url).toBe(`/libraries/${LIB}/folders/differing?assetId=${ID1}`)
   })
 })
 

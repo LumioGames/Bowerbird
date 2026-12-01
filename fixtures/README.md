@@ -22,6 +22,7 @@ Run from the repo root after `pnpm build` (the scripts import the built `@bowerb
 | `node fixtures/scripts/verify-xingluo.mjs [dir] [--json]` | schema-check every `.bmeta` / record / view / trash entry, compare hashes with the files, list the integrity problems; the expected ones are in `EXPECTED` |
 | `node fixtures/scripts/copy-library.mjs <dir> [--rebase-trash]` | working copy for a server (never serve the committed folder in place). `--rebase-trash` keeps trash entries as old as they were on 2026-11-25 so the 7-day retention does not purge them |
 | `node fixtures/scripts/make-first-open.mjs <dir>` | the asset files only — no `.bmeta`, no `.bowerbird/` — for the「首次打开」test |
+| `node fixtures/scripts/generate-text-formats.mjs <dir> [--force] [--json]` | the plain-text format samples of the document plugin (`lib/text-formats.mjs`): shaders, YAML, TOML, INI, CSV, XML, and a LookDev preset with its shader file — files only, like a first-open folder. Needs no build and no ffmpeg; tests generate it into a temp dir |
 | `pnpm perf [<dir>] [--count N]` | `generate-100k.mjs --with-sidecars`: N (default 100 000) small, all-different files in 3 folder levels with tags, stages, reviews and relations, plus `.bowerbird/library.json`. Without `--with-sidecars` (call the script directly) it is a first-open folder |
 | `BB_FIXTURES_REGEN=1 npx vitest run fixtures/scripts` | also regenerate into a temp dir and compare byte for byte |
 

@@ -1,8 +1,11 @@
 /**
  * bowerbird.doc — server part (builtin-plugins.md「文档」): Markdown, HTML (single files and bundles with an
- * `index.html`), TXT and JSON. Probe gives `title` (first heading or file name), `words`, `lines`, the full text
- * for search, the opening lines for text grid cells, and — from Markdown front matter `size:` — the design
- * object's target size `targetWidth / targetHeight / targetDepth` in metres. No image thumbnails (`none`).
+ * `index.html`), TXT, JSON, and a short list of source and config formats read as plain text (shaders, YAML, TOML,
+ * INI, CSV, XML — ADR-093). Probe gives `title` (first heading or file name), `words`, `lines`, the full text
+ * for search, the opening lines for text grid cells, the type mark as the badge (ADR-094), and — from Markdown
+ * front matter `size:` — the design object's target size `targetWidth / targetHeight / targetDepth` in metres.
+ * No image thumbnails (`none`). The plugin only reads: a file it claims stays an ordinary library file that others
+ * (the model plugin's LookDev, ADR-075) read by its path.
  * Uses only @bowerbird/plugin-sdk and @bowerbird/schema (engineering.md hard rule 2).
  */
 import fs from 'node:fs/promises'
@@ -10,8 +13,8 @@ import path from 'node:path'
 import { parseTargetSize } from '@bowerbird/schema'
 import { defineServerPlugin, type AssetFile, type FileRef, type FormatHandler, type ProbeResult } from '@bowerbird/plugin-sdk'
 import {
-  countLines, countWords, decodeText, excerptOf, kindOfName, looksLikeText, markdownImageRefs, openingLines,
-  parseFrontMatter, plainText, titleOf, type DocKind
+  countLines, countWords, decodeText, excerptOf, formatOfName, kindOfName, labelOf, looksLikeText, markdownImageRefs,
+  openingLines, parseFrontMatter, plainText, titleOf, type DocKind
 } from './shared/text.js'
 
 export const FORMAT_ID = 'doc'
@@ -21,6 +24,11 @@ export const MAX_TEXT = 512 * 1024
 export const BUNDLE_ENTRIES = ['index.html', 'index.htm']
 /** Bytes of a document read for probe and summary; larger files are read up to here (`tech.truncated`). */
 export const MAX_READ = 8 * 1024 * 1024
+/**
+ * Confidence of the claim on a source or config file: half of a document's, so a plugin that reads one of these
+ * formats for what it is (a table, a rig, a scene) wins over this plain-text reading at the same priority (ADR-093).
+ */
+export const PLAIN_TEXT_CONFIDENCE = 0.5
 
 /**
  * Absolute path of the bundle's entry file: a regular file, or a link that resolves to one inside the bundle
@@ -106,10 +114,12 @@ export function probeText(kind: DocKind, src: string, name: string, truncated = 
   if (truncated) tech.truncated = true
   const result: ProbeResult = {
     tech,
-    // TXT / JSON titles are the file name, which the index already has.
+    // TXT / JSON / source titles are the file name, which the index already has.
     text: (kind === 'markdown' || kind === 'html' ? searchText(text, title) : text).slice(0, MAX_TEXT),
-    // The grid cell shows the title and the opening lines (AssetSummary.cellText).
-    analysis: { title, excerpt: excerptOf(kind, src, title), kind }
+    // The grid cell shows the title and the opening lines (AssetSummary.cellText) …
+    analysis: { title, excerpt: excerptOf(kind, src, title), kind },
+    // … and the type mark in its corner, so prose, JSON and source cells are told apart at a glance (ADR-094).
+    badge: labelOf(kind, name)
   }
   if (kind === 'markdown') {
     const refs = markdownImageRefs(src)
@@ -133,8 +143,9 @@ export const docFormat: FormatHandler = {
 
   async match(file: FileRef) {
     if (file.bundle) return (await bundleEntry(file.absPath)) ? { format: FORMAT_ID, confidence: 0.9 } : null
-    if (!kindOfName(file.name)) return null
-    return looksLikeText(file.head) ? { format: FORMAT_ID, confidence: 1 } : null
+    const format = formatOfName(file.name)
+    if (!format || !looksLikeText(file.head)) return null
+    return { format: FORMAT_ID, confidence: format.kind === 'source' ? PLAIN_TEXT_CONFIDENCE : 1 }
   },
 
   async probe(asset) {

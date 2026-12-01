@@ -6,7 +6,8 @@ import { Icon, kindIcon } from '../components/Icon'
 import { ReviewMark, StageMark } from '../components/marks'
 import { t } from '../lib/i18n'
 import { fmtInt } from '../lib/format'
-import { whenFilter, type BrowseState, type Extras } from './query'
+import { toggleValue, valueState, whenFilter, type BrowseState, type Extras } from './query'
+import { isMac } from '../lib/platform'
 import { formatName } from '../plugins/text'
 
 /**
@@ -14,6 +15,9 @@ import { formatName } from '../plugins/text'
  * Stage, format and review show how many results each would give (facets). Issue types, belongs to, production
  * method, modified / created time (ADR-034), tags with include / exclude, human tags only, triangles, duration,
  * width, height, auxiliary files. Saves as a smart folder; while editing one, also「保存到「…」」.
+ * Stage, format, review, issue and method chips have a third state (ADR-082): ⌥-click (Alt-click) leaves that value
+ * out — the same as `-stage:…` in the search box; a click on a chip that is left out clears it. File names and the
+ * folders to leave out are typed.
  */
 export interface FilterPanelProps {
   state: BrowseState
@@ -61,6 +65,16 @@ function Range({ label, k, unit, filter, onChange }: { label: string; k: string;
 export function FilterPanel(p: FilterPanelProps) {
   const f = p.state.filter
   const set = (filter: Filter, extras?: Extras, tagMode?: 'all' | 'any') => p.onChange({ filter: clean(filter), ...(extras ? { extras } : {}), ...(tagMode ? { tagMode } : {}) })
+  /** One chip of a field that can be asked for or left out: click = ask for, ⌥-click = leave out. */
+  const tri = (key: 'stage' | 'format' | 'review' | 'method' | 'issue', v: string) => {
+    const st = valueState(f, key, v)
+    return { pressed: st === 'asked', excluded: st === 'left', onClick: (e: React.MouseEvent) => set(toggleValue(f, key, v, e.altKey)) }
+  }
+  const setNot = (key: 'folder' | 'name', list: string[]) => {
+    const not = { ...(f.not ?? {}), [key]: list.length ? list : undefined }
+    for (const k of Object.keys(not) as Array<keyof typeof not>) if (!not[k]?.length) delete not[k]
+    set({ ...f, not: Object.keys(not).length ? not : undefined })
+  }
   const tagList = p.state.tagMode === 'any' ? f.tags?.any : f.tags?.all
   const setTags = (key: 'all' | 'any' | 'none', list: string[] | undefined) => {
     const tags = { ...(f.tags ?? {}), [key]: list?.length ? list : undefined }
@@ -79,13 +93,15 @@ export function FilterPanel(p: FilterPanelProps) {
 
   return (
     <div className="mx-5 mt-2 flex flex-wrap items-start gap-x-6 gap-y-3 rounded-lg bg-surface-panel px-4 py-3 origin-[70%_0] animate-[bb-materialize_var(--duration-snappy)_var(--spring-settle)_both]" data-filter-panel>
-      <div><H>{t('fp.stage')}</H><div className="flex gap-1">{STAGES.map(s => <FilterChip key={s} pressed={!!f.stage?.includes(s)} count={count(p.facets?.stage, s)} onClick={() => set({ ...f, stage: toggle(f.stage, s) })}><StageMark stage={s} label="short" /></FilterChip>)}</div></div>
-      <div><H>{t('fp.format')}</H><div className="flex flex-wrap gap-1">{formats.map(x => <FilterChip key={x.id} pressed={!!f.format?.includes(x.id)} count={count(p.facets?.format, x.id)} onClick={() => set({ ...f, format: toggle(f.format, x.id) })}><Icon name={kindIcon(x.id)} size={12} />{formatName(x)}</FilterChip>)}</div></div>
-      <div><H>{t('fp.review')}</H><div className="flex gap-1">{REVIEW_STATUSES.map(r => <FilterChip key={r} pressed={!!f.review?.includes(r)} count={count(p.facets?.review, r)} onClick={() => set({ ...f, review: toggle(f.review, r) })}><ReviewMark review={r} label /></FilterChip>)}</div></div>
+      <div><H>{t('fp.stage')}</H><div className="flex gap-1">{STAGES.map(s => <FilterChip key={s} {...tri('stage', s)} count={count(p.facets?.stage, s)}><StageMark stage={s} label="short" /></FilterChip>)}</div></div>
+      <div><H>{t('fp.format')}</H><div className="flex flex-wrap gap-1">{formats.map(x => <FilterChip key={x.id} {...tri('format', x.id)} count={count(p.facets?.format, x.id)}><Icon name={kindIcon(x.id)} size={12} />{formatName(x)}</FilterChip>)}</div></div>
+      <div><H>{t('fp.review')}</H><div className="flex gap-1">{REVIEW_STATUSES.map(r => <FilterChip key={r} {...tri('review', r)} count={count(p.facets?.review, r)}><ReviewMark review={r} label /></FilterChip>)}</div></div>
       <div><H>{t('fp.issue')}</H><div className="flex gap-1">
-        <FilterChip pressed={!!f.hasIssues} onClick={() => set({ ...f, hasIssues: f.hasIssues ? undefined : true })}><Icon name="triangle-alert" size={12} />{t('fp.hasIssue')}</FilterChip>
-        <FilterChip pressed={!!f.issue?.includes('stale-upstream')} onClick={() => set({ ...f, issue: toggle(f.issue, 'stale-upstream') })}><Icon name="git-pull-request-arrow" size={12} />{t('fp.stale')}</FilterChip>
-        <FilterChip pressed={!!f.issue?.includes('missing-file')} onClick={() => set({ ...f, issue: toggle(f.issue, 'missing-file') })}><Icon name="file-question" size={12} />{t('fp.missing')}</FilterChip>
+        {/* 有问题: asked for (hasIssues true), left out (false: only assets without problems), or neither */}
+        <FilterChip pressed={f.hasIssues === true} excluded={f.hasIssues === false}
+          onClick={e => set({ ...f, hasIssues: e.altKey ? (f.hasIssues === false ? undefined : false) : f.hasIssues === undefined ? true : undefined })}><Icon name="triangle-alert" size={12} />{t('fp.hasIssue')}</FilterChip>
+        <FilterChip {...tri('issue', 'stale-upstream')}><Icon name="git-pull-request-arrow" size={12} />{t('fp.stale')}</FilterChip>
+        <FilterChip {...tri('issue', 'missing-file')}><Icon name="file-question" size={12} />{t('fp.missing')}</FilterChip>
       </div></div>
       {objects.length > 0 && (
         <div><H>{t('fp.belongs')}</H><div className="flex flex-wrap gap-1">{objects.map(o => {
@@ -97,7 +113,7 @@ export function FilterPanel(p: FilterPanelProps) {
           }}><Icon name="box" size={12} />{o.title ?? nm}</FilterChip>
         })}</div></div>
       )}
-      <div><H>{t('fp.method')}</H><div className="flex flex-wrap gap-1">{methods.map(m => <FilterChip key={m} pressed={!!f.method?.includes(m)} onClick={() => set({ ...f, method: toggle(f.method, m) })}>{t('method.' + m) === 'method.' + m ? m : t('method.' + m)}</FilterChip>)}</div></div>
+      <div><H>{t('fp.method')}</H><div className="flex flex-wrap gap-1">{methods.map(m => <FilterChip key={m} {...tri('method', m)}>{t('method.' + m) === 'method.' + m ? m : t('method.' + m)}</FilterChip>)}</div></div>
       <div><H>{t('fp.modified')}</H><div className="flex gap-1">{(['today', 'week', 'month'] as const).map(w => <FilterChip key={w} pressed={p.state.extras.when === w} onClick={() => when('when', w)}>{t('ac.when.' + w)}</FilterChip>)}</div></div>
       <div><H>{t('fp.created')}</H><div className="flex gap-1">{(['today', 'week', 'month'] as const).map(w => <FilterChip key={w} pressed={p.state.extras.createdWhen === w} onClick={() => when('createdWhen', w)}>{t('ac.when.' + w)}</FilterChip>)}</div></div>
       <div className="min-w-0 flex-[1_1_168px]"><H>{t('fp.tags')}</H><div className="flex flex-wrap items-center gap-1">
@@ -110,6 +126,18 @@ export function FilterPanel(p: FilterPanelProps) {
         {(f.tags?.none ?? []).map(tg => <TagChip key={tg} text={tg} onRemove={() => setTags('none', f.tags!.none!.filter(x => x !== tg))} />)}
         <TagInput placeholder={t('fp.tagInput')} label={t('fp.ntags')} onAdd={v => setTags('none', [...new Set([...(f.tags?.none ?? []), v])])} />
       </div></div>
+      <div className="min-w-0 flex-[1_1_168px]"><H>{t('fp.name')}</H><div className="flex flex-wrap items-center gap-1">
+        {(f.name ?? []).map(n => <TagChip key={n} text={n} onRemove={() => set({ ...f, name: toggle(f.name, n) })} />)}
+        <TagInput placeholder={t('fp.tagInput')} label={t('fp.name')} onAdd={v => set({ ...f, name: [...new Set([...(f.name ?? []), v])] })} />
+      </div></div>
+      <div className="min-w-0 flex-[1_1_168px]"><H>{t('fp.nname')}</H><div className="flex flex-wrap items-center gap-1">
+        {(f.not?.name ?? []).map(n => <TagChip key={n} text={n} onRemove={() => setNot('name', f.not!.name!.filter(x => x !== n))} />)}
+        <TagInput placeholder={t('fp.tagInput')} label={t('fp.nname')} onAdd={v => setNot('name', [...new Set([...(f.not?.name ?? []), v])])} />
+      </div></div>
+      <div className="min-w-0 flex-[1_1_168px]"><H>{t('fp.nfolder')}</H><div className="flex flex-wrap items-center gap-1">
+        {(f.not?.folder ?? []).map(n => <TagChip key={n} text={n} onRemove={() => setNot('folder', f.not!.folder!.filter(x => x !== n))} />)}
+        <TagInput placeholder={t('fp.tagInput')} label={t('fp.nfolder')} onAdd={v => setNot('folder', [...new Set([...(f.not?.folder ?? []), v])])} />
+      </div></div>
       <Range label={t('fp.tris')} k="triangles" unit="" filter={f} onChange={x => set(x)} />
       <Range label={t('fp.dur')} k="duration" unit={t('fp.sec')} filter={f} onChange={x => set(x)} />
       <Range label={t('fp.width')} k="width" unit="px" filter={f} onChange={x => set(x)} />
@@ -117,7 +145,8 @@ export function FilterPanel(p: FilterPanelProps) {
       <div><H>{t('fp.human')}</H><div className="flex h-[22px] items-center"><Switch checked={!!f.humanTagsOnly} aria-label={t('fp.humanAria')} onCheckedChange={v => set({ ...f, humanTagsOnly: v || undefined })} /></div></div>
       <div><H>{t('fp.aux')}</H><div className="flex h-[22px] items-center"><Switch checked={!!f.includeAuxiliary} aria-label={t('fp.auxAria')} onCheckedChange={v => set({ ...f, includeAuxiliary: v || undefined })} /></div></div>
       <div className="flex flex-[1_0_100%] items-center gap-2 pt-2 shadow-[inset_0_1px_0_var(--line-hairline)]">
-        <span className="flex-1 text-[12px] tabular-nums text-ink-3">{p.total != null ? t('fp.results', { n: fmtInt(p.total) }) : ''}</span>
+        <span className="text-[12px] tabular-nums text-ink-3">{p.total != null ? t('fp.results', { n: fmtInt(p.total) }) : ''}</span>
+        <span className="flex-1 text-[12px] text-ink-3" data-exclude-hint>{t('fp.excludeHint', { key: isMac ? '⌥' : 'Alt' })}</span>
         <Button size="sm" variant="ghost" onClick={p.onClear}>{t('common.clear')}</Button>
         {p.state.editSmart && p.onSaveEdit && <Button size="sm" variant="primary" onClick={p.onSaveEdit}><Icon name="check" size={12} />{t('smart.saveTo', { name: p.state.editSmart })}</Button>}
         <Button size="sm" onClick={p.onSaveSmart}><Icon name="folder-search" size={12} />{t('fp.saveSmart')}</Button>

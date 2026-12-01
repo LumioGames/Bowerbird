@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  Bmeta, LibraryJson, ProductionRecord, ViewGrid, copyName, effectiveReview, filterChips, firstSentence, formatQueryText,
+  Bmeta, Filter, LibraryJson, ProductionRecord, ViewGrid, copyName, effectiveReview, filterChips, firstSentence, formatQueryText,
   nextFreeName, parseQueryText, parseTargetSize, serializeBmeta, actorMatches, PluginPackageJson, versionNumberOf
 } from './index.js'
 
@@ -41,6 +41,45 @@ describe('query text syntax (search.md「文本语法」)', () => {
     expect(again.filter).toEqual(p.filter)
     expect(again.q).toBe(p.q)
     expect(filterChips(p.filter, p).map(c => c.key)).toEqual(['stage', 'format', 'tag', '-tag', 'folder', 'tris', 'when'])
+  })
+  it('a leading minus leaves out what matches, on every key where that means something (ADR-082)', () => {
+    const p = parseQueryText('-folder:refs/ -folder:"wip shots" -format:doc -stage:reference -review:rejected -method:ai-generate -name:_preview -by:agent -editor:user:lin -is:issue -is:stale -tag:废弃 宝箱', NOW)
+    expect(p.q).toBe('宝箱')
+    expect(p.filter).toEqual({
+      hasIssues: false,
+      tags: { none: ['废弃'] },
+      not: {
+        folder: ['refs/', 'wip shots'], format: ['doc'], stage: ['reference'], review: ['rejected'], method: ['ai-generate'],
+        name: ['_preview'], by: ['agent'], modifiedBy: ['user:lin'], issue: ['stale-upstream']
+      }
+    })
+    // the same value twice is one condition; including and excluding sit side by side
+    expect(parseQueryText('-stage:reference -stage:reference stage:runtime').filter).toEqual({ stage: ['runtime'], not: { stage: ['reference'] } })
+  })
+  it('name: matches the file name; several must all match', () => {
+    expect(parseQueryText('name:chest name:*.png -name:"old one"').filter).toEqual({ name: ['chest', '*.png'], not: { name: ['old one'] } })
+  })
+  it('a minus where it means nothing, or before an invalid value, stays free text', () => {
+    const p = parseQueryText('-when:week -belongs:chest -batch:b1 -width:>5 -stage:nope -review:nope -is:nope -foo:bar', NOW)
+    expect(p.filter).toEqual({})
+    expect(p.q).toBe('-when:week -belongs:chest -batch:b1 -width:>5 -stage:nope -review:nope -is:nope -foo:bar')
+  })
+  it('exclusions round-trip through formatQueryText, each as its own chip', () => {
+    const text = 'stage:runtime -stage:reference -format:doc -review:rejected -is:issue -is:missing -folder:refs/ -folder:"wip shots" name:chest -name:"old one" -method:manual -by:agent -editor:agent:me 宝箱'
+    const p = parseQueryText(text, NOW)
+    expect(formatQueryText(p)).toBe(text)
+    const again = parseQueryText(formatQueryText(p), NOW)
+    expect(again.filter).toEqual(p.filter)
+    expect(again.q).toBe('宝箱')
+    expect(filterChips(p.filter).map(c => `${c.key}:${c.value}`)).toEqual([
+      'stage:runtime', '-stage:reference', '-format:doc', '-review:rejected', '-is:issue', '-is:missing', '-folder:refs/', '-folder:wip shots',
+      'name:chest', '-name:old one', '-method:manual', '-by:agent', '-editor:agent:me'
+    ])
+  })
+  it('the Filter schema accepts the exclusion part and refuses values the fields would refuse', () => {
+    expect(Filter.safeParse({ not: { stage: ['reference'], folder: ['a', 'b'], name: ['x'] }, name: ['y'] }).success).toBe(true)
+    expect(Filter.safeParse({ not: { stage: ['nope'] } }).success).toBe(false)
+    expect(Filter.safeParse({ not: { folder: 'refs' } }).success).toBe(false)
   })
 })
 

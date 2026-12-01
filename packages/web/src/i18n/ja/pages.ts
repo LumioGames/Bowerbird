@@ -119,8 +119,6 @@ const ja: Record<string, string> = {
   'ver.lfs.sub': 'すでに Git を使っているチーム向け',
   'ver.current': '現在',
   'ver.noContent': '内容未保存',
-  'ver.noContentTip': 'バージョンプラグインを入れる前のバージョンのため、内容は保存されていません',
-  'ver.beforePlugin': 'このバージョンはバージョンプラグインを入れる前のもので、内容は保存されていません',
   'ver.filter': '表示',
   'ver.filter.all': 'すべて',
   'ver.filter.content': '内容',
@@ -610,7 +608,18 @@ const ja: Record<string, string> = {
   'set.t.retryAll': 'すべて再試行',
   'set.t.retriedAll': '{n} 件のタスクを再キューに追加しました',
   'set.t.retried': '{name} を再キューに追加しました',
-  'set.t.noFailed': '失敗したタスクはありません'
+  'set.t.noFailed': '失敗したタスクはありません',
+  'ver.noContentTip': 'このバージョンの内容は保存されていないか、このコンピューターにありません',
+  'ver.beforePlugin': 'このバージョンの内容は保存されていないか、このコンピューターにないため、プレビューできません',
+  'ver.restoreUnsaved': '現在の内容はバージョン履歴に保存されていないため、復元すると元に戻せません。',
+  'graph.legend': '関係の種類',
+  'graph.legend.reference.near': '中心のみ',
+  'graph.legend.reference.all': 'たどる',
+  'graph.legend.reference.nearTip': '中心のアセット自身の参考だけを描いています。押すと参考をさらにたどります',
+  'graph.legend.reference.allTip': '参考を最後までたどっています。押すと参考を描きません',
+  'graph.legend.reference.offTip': '参考は描いていません。押すと中心のアセット自身の参考を描きます',
+  'graph.legend.hideTip': '押すとこの関係を描きません',
+  'graph.legend.showTip': '押すとこの関係を描きます'
 }
 
 export default ja

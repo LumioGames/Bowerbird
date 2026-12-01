@@ -133,6 +133,15 @@ describe(`query benchmark (${N.toLocaleString()} assets)`, () => {
     ['folder subtree, name sort', { filter: { folder: 'area3' }, sort: 'name' }],
     ['modified this month + by agent', { filter: { modified: { after: '2025-02-01T00:00:00Z' }, by: 'agent' } }],
     ['has issues', { filter: { hasIssues: true } }],
+    // exclusions and file names (ADR-082)
+    ['not stage + not format', { filter: { not: { stage: ['reference', 'production'], format: ['model', 'doc'] } } }],
+    ['not folder, several', { filter: { not: { folder: ['area3', 'area4/group4', 'area7', 'area11'] } } }],
+    ['folder subtree, not runtime (what「只看成品」hides)', { filter: { folder: 'area3', not: { stage: ['runtime'] } }, limit: 1 }],
+    ['not review + not by, name sort', { filter: { not: { review: ['rejected'], by: ['agent'] } }, sort: 'name' }],
+    ['name word (common)', { filter: { name: ['chest'] } }],
+    ['name word (rare)', { filter: { name: ['_99999.'] } }],
+    ['name pattern + not name', { filter: { name: ['*.png'], not: { name: ['chest', '_1'] } } }],
+    ['name word that matches nothing', { filter: { name: ['no such name'] } }],
     ['deep page (cursor)', { limit: 100 }]
   ]
   for (const [name, req] of filters) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  absorbTyped, buildQuery, chipsOf, effectiveSort, EMPTY_STATE, paramsFromState, removeChip, smartQueryOf,
-  stateFromParams, stateFromSmart, type BrowseState
+  absorbTyped, buildQuery, chipsOf, effectiveSort, EMPTY_STATE, finishedApplies, paramsFromState, removeChip, smartQueryOf,
+  stateFromParams, stateFromSmart, toggleValue, valueState, type BrowseState
 } from './query'
 
 const sp = (s: string) => new URLSearchParams(s)
@@ -122,5 +122,92 @@ describe('request', () => {
     expect(back.extras.when).toBe('week')
     expect(back.filter.review).toEqual(['pending'])
     expect(back.editSmart).toBe('x')
+  })
+})
+
+describe('leaving things out (ADR-082)', () => {
+  it('reads exclusions and file names from the address and writes them back the same', () => {
+    const q = 'stage:runtime -stage:reference -format:doc -folder:refs/ -folder:"wip shots" name:chest -name:_preview -method:manual -by:agent -editor:agent:me -is:issue 宝箱'
+    const s = stateFromParams(sp('folder=props&q=' + encodeURIComponent(q)))
+    expect(s.filter).toEqual({
+      stage: ['runtime'], name: ['chest'], hasIssues: false,
+      not: { stage: ['reference'], format: ['doc'], folder: ['refs/', 'wip shots'], name: ['_preview'], method: ['manual'], by: ['agent'], modifiedBy: ['agent:me'] }
+    })
+    expect(s.text).toBe('宝箱')
+    expect(paramsFromState(s).get('q')).toBe('stage:runtime -stage:reference -format:doc -is:issue -folder:refs/ -folder:"wip shots" name:chest -name:_preview -method:manual -by:agent -editor:agent:me 宝箱')
+    expect(stateFromParams(paramsFromState(s)).filter).toEqual(s.filter)
+  })
+
+  it('typing `-key:value` becomes a chip; every such chip can be removed again', () => {
+    let s: BrowseState = EMPTY_STATE
+    const r = absorbTyped(s, '-folder:refs/ -stage:reference -name:_tmp name:hero -review:rejected -is:stale ', false)
+    expect(r.changed).toBe(true)
+    expect(r.input).toBe('')
+    s = { ...s, filter: r.filter, extras: r.extras }
+    expect(chipsOf(s).map(c => `${c.key}:${c.value}`)).toEqual(['-stage:reference', '-review:rejected', '-is:stale', '-folder:refs/', 'name:hero', '-name:_tmp'])
+    for (const chip of chipsOf(s)) s = { ...s, ...removeChip(s, chip) }
+    expect(s.filter).toEqual({})
+  })
+
+  it('asking for a value that was left out takes it off the other side, and the other way round', () => {
+    const left = absorbTyped(EMPTY_STATE, '-stage:runtime -format:image ', false).filter
+    expect(left).toEqual({ not: { stage: ['runtime'], format: ['image'] } })
+    const asked = absorbTyped({ ...EMPTY_STATE, filter: left }, 'stage:runtime ', false).filter
+    expect(asked).toEqual({ stage: ['runtime'], not: { format: ['image'] } })
+    expect(absorbTyped({ ...EMPTY_STATE, filter: asked }, '-stage:runtime ', false).filter).toEqual(left)
+  })
+
+  it('the panel chip of such a field has three states: asked for, left out (⌥-click), neither', () => {
+    let f = toggleValue({}, 'stage', 'runtime', false)
+    expect(f).toEqual({ stage: ['runtime'] })
+    expect(valueState(f, 'stage', 'runtime')).toBe('asked')
+    f = toggleValue(f, 'stage', 'runtime', true)
+    expect(f).toEqual({ not: { stage: ['runtime'] } })
+    expect(valueState(f, 'stage', 'runtime')).toBe('left')
+    // a plain click on a value that is left out clears it; so does ⌥-click
+    expect(toggleValue(f, 'stage', 'runtime', false)).toEqual({})
+    expect(toggleValue(f, 'stage', 'runtime', true)).toEqual({})
+    expect(valueState({}, 'stage', 'runtime')).toBeNull()
+    expect(toggleValue({ issue: ['missing-file'] }, 'issue', 'stale-upstream', true)).toEqual({ issue: ['missing-file'], not: { issue: ['stale-upstream'] } })
+  })
+
+  it('a folder location and what the person leaves out both apply', () => {
+    const s = stateFromParams(sp('folder=props&q=' + encodeURIComponent('-folder:props/refs -name:_old')))
+    expect(buildQuery(s).filter).toMatchObject({ folder: 'props', not: { folder: ['props/refs'], name: ['_old'] } })
+  })
+})
+
+describe('「只看成品」(ADR-081)', () => {
+  const at = (q: string) => stateFromParams(sp(q))
+  it('has a say in「全部」and in folders, searched or not', () => {
+    expect(finishedApplies(at(''))).toBe(true)
+    expect(finishedApplies(at('folder=props/chest'))).toBe(true)
+    expect(finishedApplies(at('folder=props&q=' + encodeURIComponent('tag:宝箱 chest')))).toBe(true)
+    expect(buildQuery(at('folder=props&q=chest'), null, undefined, 'only')).toMatchObject({ q: 'chest', filter: { folder: 'props', stage: ['runtime'] } })
+    expect(buildQuery(at(''), null, undefined, 'only').filter).toEqual({ stage: ['runtime'] })
+  })
+
+  it('not in 未打标签, 待审, a smart folder, or while a smart folder is being edited', () => {
+    for (const q of ['view=untagged', 'view=pending', 'smart=AI', 'edit=AI']) {
+      expect(finishedApplies(at(q)), q).toBe(false)
+      expect(buildQuery(at(q), null, undefined, 'only').filter?.stage, q).toBeUndefined()
+    }
+  })
+
+  it('a stage named in the search or the panel — asked for or left out — decides instead', () => {
+    for (const q of ['stage:production', 'stage:runtime', '-stage:reference']) {
+      const s = at('folder=props&q=' + encodeURIComponent(q))
+      expect(finishedApplies(s), q).toBe(false)
+      expect(buildQuery(s, null, undefined, 'only')).toEqual(buildQuery(s))
+    }
+  })
+
+  it('what it hides is the same query for everything that is not runtime; off, the query is untouched', () => {
+    const s = at('folder=props&q=' + encodeURIComponent('-format:doc chest'))
+    expect(buildQuery(s, null, undefined, 'rest')).toMatchObject({ q: 'chest', filter: { folder: 'props', not: { format: ['doc'], stage: ['runtime'] } } })
+    expect(buildQuery(s, null, undefined, 'rest').filter?.stage).toBeUndefined()
+    expect(buildQuery(s, null, undefined, undefined).filter).toEqual({ folder: 'props', not: { format: ['doc'] } })
+    // a saved smart folder never carries the switch
+    expect(smartQueryOf(s).filter).toEqual({ folder: 'props', not: { format: ['doc'] } })
   })
 })

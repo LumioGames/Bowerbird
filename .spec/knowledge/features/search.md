@@ -31,6 +31,7 @@ metadata:
     "format": ["model", "image"],
     "tags":   { "all": ["道具"], "any": ["宝箱", "箱子"], "none": ["废弃"] },
     "folder": "props/",                  // 含子文件夹
+    "name":   ["chest", "*.png"],        // 文件名，每一条都要符合
     "review": ["approved"],
     "hasIssues": false,
     "tech":   { "triangles": { "lte": 5000 }, "width": { "gte": 512 } },
@@ -41,7 +42,12 @@ metadata:
     "method": ["ai-generate"],           // 生产方式
     "batch": "bat_0192…",                // 同一批产出
     "includeAuxiliary": false,
-    "humanTagsOnly": false
+    "humanTagsOnly": false,
+    "not": {                             // 排除：符合其中任何一条的不要
+      "stage":  ["reference"],
+      "folder": ["props/refs", "wip/"],
+      "name":   ["_preview"]
+    }
   },
   "sort": "relevance",                   // relevance / name / modified / created / size / format
   "order": "desc",                       // asc / desc，不给时取该排序项的默认方向
@@ -52,12 +58,13 @@ metadata:
 
 - 没有 `q` 时是纯筛选，按 `sort` 排序，默认按修改时间倒序。
 - 有 `q` 时默认按相关度排序。
-- 不同筛选字段之间是“且”的关系；同一字段的数组内是“或”的关系。
+- 不同筛选字段之间是“且”的关系；同一字段的数组内是“或”的关系。`name` 例外，数组里每一条都要符合。
+- `not` 里的每个数组是“符合任何一个就排除”，再与其余条件取“且”（ADR-082）。
 - 一次查询只查一个资产库，是哪个库由接口路径里的库标识决定。
 - **`q` 里的文本语法**在执行查询时解析，相对时间以执行那一刻为准（ADR-053）。解析出的条件与 `filter` 按字段合并：
   - `filter` 里给了的字段覆盖文本里的同一字段，不取交集；
   - 只在文本里的字段补进来；
-  - `tags` 按 `all`、`any`、`none` 分别合并，`tech` 按键合并，都是 `filter` 优先；
+  - `tags` 按 `all`、`any`、`none` 分别合并，`not` 按里面的每个数组分别合并，`tech` 按键合并，都是 `filter` 优先；
   - 解析剩下的文字才是查询词。
 
 **排序项**
@@ -80,7 +87,8 @@ metadata:
 | `stage` | 物料阶段的数组 | |
 | `format` | 格式标识的数组 | 取值来自已启用的格式插件，加上 `unknown` |
 | `tags.all` / `tags.any` / `tags.none` | 标签数组 | 全部包含、任一包含、都不包含 |
-| `folder` | 资产库内的相对路径 | 含子文件夹；加 `folderExact: true` 只匹配该层 |
+| `folder` | 资产库内的相对路径 | 含子文件夹；加 `folderExact: true` 只匹配该层。只能给一个 |
+| `name` | 文件名条件的数组 | 每一条都要符合。普通文字是「文件名里含有它」；带 `*`（任意多个字符）或 `?`（一个字符）时是对整个文件名的通配，如 `*.png`、`hero_??.glb`。拉丁字母不分大小写 |
 | `review` | 有效校验状态的数组 | |
 | `hasIssues` | 布尔 | 是否带有错误级或警告级的完整性问题 |
 | `issue` | 问题类型的数组 | 限定具体问题类型 |
@@ -97,6 +105,27 @@ metadata:
 | `ids` | GUID 数组 | 只在这些资产里查；给了时不默认排除附属文件（ADR-053） |
 | `untagged` | 布尔 | 人工标签与 AI 标签都没有，即「未打标签」视图 |
 | `similarTo` | GUID 或图片 | 以图搜图，见下文「语义检索」 |
+| `not` | 见下表 | 排除条件（ADR-082） |
+
+**排除条件 `not`**
+
+`not` 是上面一部分字段的镜像，每一项都是数组，资产符合数组里任何一个值就被排除：
+
+| 字段 | 排除的是 | 说明 |
+|------|----------|------|
+| `not.stage` | 这些物料阶段 | |
+| `not.format` | 这些格式 | |
+| `not.folder` | 这些文件夹 | 可以给多个；含各自的子文件夹；给资产库根等于全部排除 |
+| `not.name` | 文件名符合这些条件的 | 写法与 `name` 相同 |
+| `not.review` | 这些有效校验状态 | |
+| `not.issue` | 带这些类型问题的 | |
+| `not.by` | 这些创建者 | 匹配规则与 `by` 相同 |
+| `not.modifiedBy` | 这些最后修改者 | 没有元数据文件的资产没有修改者，不会被排除 |
+| `not.method` | 这些生产方式 | 没有出处的资产不会被排除 |
+
+- 排除标签用 `tags.none`，排除带问题的资产用 `hasIssues: false`，不在 `not` 里重复。
+- 同一个值既要又排除时结果为空，查询不报错。界面上不会出现这种情况：新给的一边会把另一边的同一个值去掉。
+- 回收站里的搜索同样支持 `name` 与 `not` 里的阶段、格式、文件夹、文件名、校验状态、创建者。
 
 ### 文本语法
 
@@ -104,9 +133,10 @@ metadata:
 
 ```text
 stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝箱
+-folder:refs/ -folder:"wip shots" -stage:reference -name:_preview name:*.png
 ```
 
-值里有空格时用双引号括起来，例如 `tag:"two words"`。
+值里有空格时用双引号括起来，例如 `tag:"two words"`、`-folder:"wip shots"`。
 
 | 写法 | 含义 |
 |------|------|
@@ -114,6 +144,7 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 | `format:<值>` | 格式 |
 | `tag:<值>` / `-tag:<值>` | 包含 / 不包含标签 |
 | `folder:<路径>` | 文件夹 |
+| `name:<文字或通配>` | 文件名；写几个就要全部符合 |
 | `review:<值>` | 校验状态 |
 | `is:issue` / `is:stale` / `is:missing` | 带问题 / 上游已更新 / 文件缺失 |
 | `<技术信息键>:<比较符><数值>` | 技术信息条件，如 `width:>=1024`、`duration:<5`；比较符为 `<`、`<=`、`>`、`>=`、`=`，不写时为等于 |
@@ -129,7 +160,27 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 
 `when:` 与 `created:` 解析成 `modified` 与 `created` 的时间范围；`tris:` 与 `dur:` 解析成对应的技术信息条件。不认识的写法留在查询词里。
 
-界面上的筛选面板与文本语法双向同步：在面板里勾选的条件会体现在搜索框里，反之亦然。
+**排除**：键前面加减号，表示不要符合这个条件的资产（ADR-082）。
+
+| 写法 | 含义 | 解析成 |
+|------|------|--------|
+| `-tag:<值>` | 不带这个标签 | `tags.none` |
+| `-stage:<值>` | 不是这个物料阶段 | `not.stage` |
+| `-format:<值>` | 不是这个格式 | `not.format` |
+| `-folder:<路径>` | 不在这个文件夹和它的子文件夹里 | `not.folder` |
+| `-name:<文字或通配>` | 文件名不符合 | `not.name` |
+| `-review:<值>` | 不是这个校验状态 | `not.review` |
+| `-is:issue` | 没有错误或警告级的问题 | `hasIssues: false` |
+| `-is:stale` / `-is:missing` | 没有上游已更新 / 文件缺失的问题 | `not.issue` |
+| `-by:<执行者>` | 不是它创建的 | `not.by` |
+| `-editor:<执行者>` | 最后修改者不是它 | `not.modifiedBy` |
+| `-method:<值>` | 不是这种生产方式 | `not.method` |
+
+- 同一个排除键可以写多次，例如 `-folder:refs/ -folder:wip/` 两个文件夹都不要。
+- 减号只对上表这些键有意义。写在别的键前面（`-when:`、`-belongs:`、`-batch:`、技术信息键），或者值不合法（`-stage:nope`），整段文字留在查询词里，与不认识的写法一样。
+- `folder:` 只能写一个，写多个时取最后一个。
+
+界面上的筛选面板与文本语法双向同步：在面板里勾选的条件会体现在搜索框里，反之亦然。排除条件也一样：面板里按住 `⌥`（Windows 上是 `Alt`）点一个选项是排除它，搜索框里出现带减号的条件片；文件名与要排除的文件夹在面板里用输入框填。
 
 ### 检索与融合
 
@@ -233,6 +284,8 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 | 关键词查询 | 200 毫秒内 |
 | 首屏结果渲染 | 500 毫秒内 |
 
+排除条件与文件名条件算纯筛选，同样要在 100 毫秒内。文件名条件要把十万个文件名比一遍，是纯筛选里最慢的一种。
+
 ## 待解决
 
 - 标签别名（如“宝箱”与“chest”）是否在查询时自动展开，待定；目前别名只用于标签管理。
@@ -242,4 +295,4 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 
 - 搜索插件接口：[`plugin-system.md`](plugin-system.md)。
 - 接口与 Agent 的调用方式：[`api-and-agent.md`](api-and-agent.md)。
-- 决策：ADR-006、ADR-011、ADR-016、ADR-025、ADR-026、ADR-028、ADR-034、ADR-039、ADR-053、ADR-070、ADR-072、ADR-074。
+- 决策：ADR-006、ADR-011、ADR-016、ADR-025、ADR-026、ADR-028、ADR-034、ADR-039、ADR-053、ADR-070、ADR-072、ADR-074、ADR-082。

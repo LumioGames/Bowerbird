@@ -2,11 +2,13 @@ import type { AssetSummary, Lineage, LineageEdge, Provenance, RelationView } fro
 
 /**
  * The relation graph's model (web-shell.md 关系图): centred on one asset, left to right in production order.
- * Upstream `source` and `reference` relations (what an asset was made from, ADR-073) are traced to the top; downstream
- * opens `down` levels (default two) and grows on demand; only the chain the centre sits on is followed. Around the
- * centre only: what it uses (left), what uses it (right), its design object (above) and the assets belonging to it
- * (right). Downstream siblings made in one run (same `provenance.batch`, ADR-070) fold into a group when there are
- * more than 4; members of a design object when more than 6.
+ * Which relation types are drawn is the legend's choice (`GraphTypes`, ADR-083). By default `source` relations (what
+ * an asset was made from) are traced upstream to the top, and `reference` relations (what was only looked at,
+ * ADR-073) are drawn for the centre asset alone — one level, both directions; switched on, references are followed
+ * like sources. Downstream opens `down` levels (default two) and grows on demand; only the chain the centre sits on
+ * is followed. Around the centre only: what it uses (left), what uses it (right), its design object (above) and the
+ * assets belonging to it (right). Downstream siblings made in one run (same `provenance.batch`, ADR-070) fold into a
+ * group when there are more than 4; members of a design object when more than 6.
  * Pure: no React, no fetching — RelationGraph feeds it the lineages and the centre's relations.
  */
 
@@ -24,7 +26,27 @@ export interface GraphInput {
   /** The centre's own provenance (also in the lineages; given here so the graph does not wait for them). */
   provenance?: Provenance | null
 }
-export interface GraphOpts { down: number; open: Record<string, boolean> }
+/**
+ * The legend's switches (ADR-083). `reference` has three positions: `near` — only the centre asset's own references,
+ * one level; `all` — followed up and down like sources; `off` — not drawn. `uses` also covers plugin relation types.
+ */
+export interface GraphTypes { source: boolean; reference: 'off' | 'near' | 'all'; uses: boolean; belongs: boolean }
+export const DEFAULT_GRAPH_TYPES: GraphTypes = { source: true, reference: 'near', uses: true, belongs: true }
+/** The reference switch goes round: one level → everything → off. */
+export function nextReference(r: GraphTypes['reference']): GraphTypes['reference'] { return r === 'near' ? 'all' : r === 'all' ? 'off' : 'near' }
+/** The relation types whose chains the lineage requests follow. */
+export function chainTypes(t: GraphTypes): string[] { return [...(t.source ? ['source'] : []), ...(t.reference === 'all' ? ['reference'] : [])] }
+
+export interface GraphOpts { down: number; open: Record<string, boolean>; types?: GraphTypes }
+
+type LineagePart = Pick<Lineage, 'nodes' | 'edges' | 'missing' | 'provenance'>
+/** Two lineages of the same centre as one (the chains, and the centre's own references asked for apart). */
+export function mergeLineage(a?: LineagePart | null, b?: LineagePart | null): LineagePart {
+  const nodes = new Map([...(a?.nodes ?? []), ...(b?.nodes ?? [])].map(n => [n.id, n]))
+  const edges = new Map([...(a?.edges ?? []), ...(b?.edges ?? [])].map(e => [`${e.type}|${e.from}|${e.to}|${e.slot ?? ''}`, e]))
+  const missing = new Map([...(a?.missing ?? []), ...(b?.missing ?? [])].map(m => [m.id, m]))
+  return { nodes: [...nodes.values()], edges: [...edges.values()], missing: [...missing.values()], provenance: { ...(a?.provenance ?? {}), ...(b?.provenance ?? {}) } }
+}
 
 /** The relation an edge stands for, in storage terms: `from` depends on `to`. */
 export interface RelRef { type: string; from: string; to: string; slot?: string; note?: string; role?: string }
@@ -109,6 +131,10 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   const downNodes = new Map((input.down?.nodes ?? []).map(n => [n.id, n]))
   const missing = new Map([...(input.up?.missing ?? []), ...(input.down?.missing ?? [])].map(m => [m.id, m]))
   const centerId = input.center.id
+  const types = opts.types ?? DEFAULT_GRAPH_TYPES
+  /** Whether an upstream-type relation is followed from the asset `at`: a reference only from the centre unless switched on. */
+  const follows = (type: string, at: string): boolean =>
+    type === 'source' ? types.source : types.reference === 'all' || (types.reference === 'near' && at === centerId)
 
   const add = (n: Omit<GNode, 'x' | 'y' | 'w' | 'h' | 'spine'>): GNode => {
     const ex = nodes.get(n.key)
@@ -127,12 +153,12 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
 
   add({ key: centerId, kind: 'asset', asset: input.center, col: 0, lane: 'main', center: true })
 
-  /* upstream: every source and reference, to the top; a node reached by several paths sits left of all of them */
+  /* upstream: the followed types, to the top; a node reached by several paths sits left of all of them */
   const upEdges = (input.up?.edges ?? []).filter(e => isUpstreamType(e.type))
   const climb = (a: string, d: number, guard: number) => {
     if (guard > 60) return
     for (const e of upEdges) {
-      if (e.from !== a) continue
+      if (e.from !== a || !follows(e.type, a)) continue
       const t = e.broken ? null : upNodes.get(e.to) ?? null
       if (!t) {
         const m = missing.get(e.to)
@@ -144,11 +170,14 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
       n.col = Math.min(n.col, -(d + 1))
       /* a reference never tracks the other side's version (ADR-073): never「上游已更新」 */
       link({ type: e.type, from: t.id, to: a, rel: relOf(e), broken: false, stale: e.type === 'source' && e.stale })
-      climb(t.id, d + 1, guard + 1)
+      /* a reference drawn for one level only is where the graph stops: what the referenced asset itself was made
+         from is not asked for, so nothing is drawn above it — not its provenance either (it would read as「made
+         from nothing」) */
+      if (e.type === 'source' || types.reference === 'all') climb(t.id, d + 1, guard + 1)
     }
     /* how an asset made from no other asset came to be (its provenance) sits where its upstream would be */
     const prov = provs[a]
-    if (prov && !upEdges.some(e => e.from === a)) {
+    if (prov && (types.source || types.reference !== 'off') && !upEdges.some(e => e.from === a && follows(e.type, a))) {
       const rk = add({ key: `rec:${a}`, kind: 'rec', rec: prov, recOf: a, col: -(d + 1), lane: 'main' })
       link({ key: `origin|${a}`, type: 'source', from: rk.key, to: a, recNode: prov, recOf: a, broken: false, stale: false })
     }
@@ -158,7 +187,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   /* downstream: opens on demand; siblings made in one run (same batch) fold into a group */
   const downEdges = (input.down?.edges ?? []).filter(e => isUpstreamType(e.type) && !e.broken)
   const descend = (a: string, d: number) => {
-    const kids = downEdges.filter(e => e.to === a).map(e => ({ e, a: downNodes.get(e.from) })).filter((k): k is { e: LineageEdge; a: AssetSummary } => !!k.a && !nodes.has(k.a.id))
+    const kids = downEdges.filter(e => e.to === a && follows(e.type, a)).map(e => ({ e, a: downNodes.get(e.from) })).filter((k): k is { e: LineageEdge; a: AssetSummary } => !!k.a && !nodes.has(k.a.id))
     if (!kids.length) return
     if (d >= opts.down) { const n = nodes.get(a); if (n) n.more = kids.length; return }
     const byBatch = new Map<string, typeof kids>()
@@ -186,6 +215,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   const rv = (r: RelationView): RelRef => ({ type: r.type, from: r.from, to: r.to, slot: r.slot, note: r.note, role: r.role })
   for (const r of input.relations.outgoing) {
     if (isUpstreamType(r.type)) continue
+    if (r.type === 'belongs' ? !types.belongs : !types.uses) continue
     if (r.type === 'belongs') {
       if (!r.target) continue
       const o = r.target
@@ -205,6 +235,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   const members: RelationView[] = []
   for (const r of input.relations.incoming) {
     if (isUpstreamType(r.type) || !r.target) continue
+    if (r.type === 'belongs' ? !types.belongs : !types.uses) continue
     if (r.type === 'belongs') { if (!nodes.has(r.target.id)) members.push(r); continue }
     const m = nodes.get(r.target.id) ?? add({ key: r.target.id, kind: 'asset', asset: r.target, col: 1, lane: 'uses', sub: usesSub(r.note, r.slot, tr) })
     link({ type: r.type, from: centerId, to: m.key, rel: rv(r), broken: false, stale: false })
@@ -317,6 +348,41 @@ export function layoutGraph(G: Graph, centerId: string): void {
     x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2); y0 = Math.min(y0, n.y - n.h / 2); y1 = Math.max(y1, n.y + n.h / 2)
   }
   G.bounds = { x0, y0, x1, y1 }
+}
+
+/* ───────────── view ───────────── */
+
+export interface GraphView { z: number; tx: number; ty: number }
+export const ZOOM_MAX = 1.6
+/** Opening a graph never shrinks it below this: names stay readable, a wide graph is panned. */
+export const ZOOM_OPEN_MIN = 0.55
+/** How far the person can zoom out by hand on any graph; a graph that needs less to fit goes down to that (`minZoom`). */
+export const ZOOM_MIN = 0.35
+export const ZOOM_FLOOR = 0.02
+/** Below this scale a node is only its picture: its name and marks would be a few pixels high. */
+export const ZOOM_THUMBS = 0.4
+const FIT_MARGIN = { x: 80, y: 120 } as const
+
+/** The scale at which the whole graph is inside a `w` × `h` view, never above 100 %. */
+export function fitZoom(b: Graph['bounds'], w: number, h: number): number {
+  if (w <= 0 || h <= 0) return 1
+  const z = Math.min(w / (b.x1 - b.x0 + FIT_MARGIN.x), h / (b.y1 - b.y0 + FIT_MARGIN.y), 1)
+  return Math.max(ZOOM_FLOOR, z)
+}
+/** The lowest scale the zoom controls reach: 35 %, or lower when the whole graph needs it (ADR-083). */
+export function minZoom(b: Graph['bounds'], w: number, h: number): number { return Math.min(ZOOM_MIN, fitZoom(b, w, h)) }
+/**
+ * Where a graph sits in a `w` × `h` view. `whole` (the「适应」button): scaled until all of it is inside, centred.
+ * Otherwise (opening): centred when it fits at a readable scale, else at ZOOM_OPEN_MIN with the centre asset at 62 %
+ * of the width, the rest reached by panning.
+ */
+export function fitView(b: Graph['bounds'], w: number, h: number, centerX: number, whole: boolean): GraphView {
+  const full = fitZoom(b, w, h)
+  const z = whole ? full : Math.max(ZOOM_OPEN_MIN, full)
+  let tx = w / 2 - ((b.x0 + b.x1) / 2) * z
+  const ty = h / 2 - ((b.y0 + b.y1) / 2) * z
+  if ((b.x1 - b.x0 + FIT_MARGIN.x) * z > w) tx = Math.min(w * 0.62 - centerX * z, 40 - b.x0 * z)
+  return { z, tx, ty }
 }
 
 /* ───────────── rules ───────────── */

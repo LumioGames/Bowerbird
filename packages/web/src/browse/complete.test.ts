@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Vocabulary } from '@bowerbird/schema'
 import { applyCompletion, complete } from './complete'
+import { getLocalePref, setLocalePref } from '../lib/i18n'
 
 const vocabulary = {
   stages: [], reviews: [], relationTypes: [], templates: [],
@@ -45,5 +46,47 @@ describe('search syntax completion', () => {
 
   it('nothing for an empty word', () => {
     expect(complete('chest ', 6, { vocabulary }).items).toEqual([])
+  })
+})
+
+describe('completion for leaving things out (ADR-082)', () => {
+  it('offers the minus keys and the file name key', () => {
+    expect(complete('-', 1, { vocabulary }).items.map(i => i.insert)).toEqual(expect.arrayContaining(['-tag:', '-stage:', '-format:', '-folder:', '-name:']))
+    expect(complete('na', 2, { vocabulary }).items[0]).toMatchObject({ insert: 'name:', detail: '文件名' })
+    expect(complete('-fo', 3, { vocabulary }).items.map(i => i.insert)).toEqual(['-format:', '-folder:'])
+  })
+
+  it('a minus key offers the values of its plain form and inserts them with the minus', () => {
+    expect(complete('-format:', 8, { vocabulary }).items.map(i => i.insert)).toEqual(['-format:model', '-format:image'])
+    expect(complete('-stage:ru', 9, { vocabulary }).items.map(i => i.insert)).toEqual(['-stage:runtime'])
+    expect(complete('-folder:pr', 10, { folders: ['props', 'props/chest'] }).items[0]).toMatchObject({ insert: '-folder:props/', done: false })
+    expect(complete('-is:', 4, { vocabulary }).items.map(i => i.label)).toEqual(['issue', 'stale', 'missing'])
+    // where a minus means nothing there is nothing to offer
+    expect(complete('-when:', 6, { vocabulary }).items).toEqual([])
+  })
+})
+
+describe('what a key means, in the interface language', () => {
+  it('says it in English in the English interface, and finds a key by its English meaning', () => {
+    const was = getLocalePref()
+    try {
+      setLocalePref('en')
+      expect(complete('st', 2, { vocabulary }).items[0]).toMatchObject({ insert: 'stage:', detail: 'Stage' })
+      expect(complete('-fo', 3, { vocabulary }).items.map(i => i.detail)).toEqual(['Not this format', 'Not in this folder'])
+      expect(complete('na', 2, { vocabulary }).items[0]).toMatchObject({ insert: 'name:', detail: 'File name' })
+      expect(complete('triang', 6, { vocabulary }).items.map(i => i.insert)).toContain('tris:')
+      // a key that starts with what was typed comes first, whatever other keys' meanings happen to contain
+      for (const [typed, key] of [['ta', 'tag:'], ['tag', 'tag:'], ['me', 'method:'], ['wi', 'width:'], ['ed', 'editor:'], ['fo', 'format:']] as const) {
+        expect(complete(typed, typed.length, { vocabulary }).items[0]!.insert, typed).toBe(key)
+      }
+    } finally { setLocalePref(was) }
+  })
+
+  it('every key the syntax offers has its meaning in every language', async () => {
+    const { SYNTAX_KEYS } = await import('@bowerbird/schema')
+    const { DICTS } = await import('../lib/i18n')
+    for (const [lang, dict] of Object.entries(DICTS)) for (const k of SYNTAX_KEYS) expect(dict['ac.key.' + k.key], `${lang} ac.key.${k.key}`).toBeTruthy()
+    // Chinese says what the schema says
+    for (const k of SYNTAX_KEYS) expect(DICTS['zh-CN']['ac.key.' + k.key]).toBe(k.label)
   })
 })

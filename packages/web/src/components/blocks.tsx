@@ -233,18 +233,25 @@ export function TagInput({ placeholder, onAdd, label, autoFocus }: { placeholder
   )
 }
 
-/** Filter chip (prototype .fchip): toggles a condition; optional facet count. */
-export function FilterChip({ pressed, onClick, children, count }: { pressed: boolean; onClick: () => void; children: React.ReactNode; count?: number | null }) {
+/**
+ * Filter chip (prototype .fchip): toggles a condition; optional facet count. `excluded` is the third state of a
+ * condition that can also be left out (ADR-082): struck through, in the danger tint, announced as「排除」.
+ */
+export function FilterChip({ pressed, excluded, onClick, children, count }: { pressed: boolean; excluded?: boolean; onClick: (e: React.MouseEvent) => void; children: React.ReactNode; count?: number | null }) {
   return (
     <button
       type="button"
-      aria-pressed={pressed}
+      aria-pressed={excluded ? 'mixed' : pressed}
+      data-excluded={excluded || undefined}
+      title={excluded ? t('fp.excluded') : undefined}
       onClick={onClick}
       className={cn(
         'inline-flex h-[22px] shrink-0 cursor-default items-center gap-1 whitespace-nowrap rounded-xs border-0 px-2 text-[12px] leading-4 outline-none transition-[background-color,transform] duration-fade ease-out-bb active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-ring',
-        pressed ? 'bg-accent-soft text-ink-1 shadow-[inset_0_0_0_1px_var(--accent-ring)]' : 'bg-fill-rest text-ink-2 hover:bg-fill-hover hover:text-ink-1'
+        excluded ? 'bg-danger-soft text-ink-1 line-through decoration-[var(--danger-ink)] shadow-[inset_0_0_0_1px_var(--danger-ink)]'
+          : pressed ? 'bg-accent-soft text-ink-1 shadow-[inset_0_0_0_1px_var(--accent-ring)]' : 'bg-fill-rest text-ink-2 hover:bg-fill-hover hover:text-ink-1'
       )}
     >
+      {excluded && <span className="sr-only">{t('fp.excluded')} </span>}
       {children}
       {count != null && <span className={cn('ml-1 text-[11px] tabular-nums', pressed ? 'opacity-70' : 'text-ink-3')}>{count.toLocaleString('en-US')}</span>}
     </button>

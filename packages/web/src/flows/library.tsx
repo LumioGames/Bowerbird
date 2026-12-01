@@ -13,6 +13,7 @@ import { FormDialog, openDialog } from '../overlays/dialogs'
 import { Icon } from '../components/Icon'
 import { NewLibraryDialog, OpenFolderDialog } from './folder-chooser'
 import { libPath } from '../shell/runtime'
+import { expectArrival } from '../browse/place'
 
 /**
  * Libraries (ADR-026, ADR-033, F-11): one Bowerbird registers several library folders; each browser opens its own,
@@ -28,12 +29,18 @@ export async function switchLibraryDialog(currentId: string, go: Go): Promise<vo
   if (r.open && r.open.id !== currentId) switchTo(r.open, currentId, go)
 }
 
+/** Going to another library is an arrival: its home leads back to where this browser last was in it (ADR-080). */
+function arriveAt(id: string, go: Go) {
+  rememberLibrary(id)
+  expectArrival(libPath(id))
+  go(libPath(id))
+}
+
 function switchTo(lib: { id: string; name: string }, from: string | null, go: Go) {
-  rememberLibrary(lib.id)
-  go(libPath(lib.id))
+  arriveAt(lib.id, go)
   toast({
     title: t('lib.switched', { name: lib.name }),
-    ...(from ? { action: { label: t('lib.switchBack'), onClick: () => { rememberLibrary(from); go(libPath(from)) } } } : {})
+    ...(from ? { action: { label: t('lib.switchBack'), onClick: () => arriveAt(from, go) } } : {})
   })
 }
 

@@ -1,4 +1,4 @@
-import type { EventType } from '@bowerbird/schema'
+import { SCANNER_ACTOR, type EventType } from '@bowerbird/schema'
 
 /**
  * 「扫描发现 {名称} 不见了」(copy.md 完整性「外部删除被发现」): when a scan finds that a file was deleted outside
@@ -44,42 +44,83 @@ let ownScanAt = 0
 /** This browser asked for a scan (重新扫描, 只扫描这个文件夹): its end is reported even when nothing changed. */
 export function noteOwnScan(now = Date.now()): void { ownScanAt = now }
 
+/** What one scan found, counted from the events that arrived while it ran. */
+export interface ScanSummary {
+  /** Files that really appeared. */
+  added: number
+  /** Existing assets the index took in (`asset.created` with `existing`): a rebuilt index, a first scan on this machine, files that came with their `.bmeta`. */
+  indexed: number
+  /** Assets whose file content changed outside Bowerbird (rule R4), in the order found. */
+  changed: string[]
+  /** How many of `changed` got a new version record (they have a `.bmeta`; a file the library only sees has none to keep one in). */
+  versioned: number
+  issues: number
+  /** This browser started the scan. */
+  own: boolean
+}
+
 export interface ScanSummaryDeps {
-  /** `added` new assets, `issues` new problems; `own` = this browser started the scan. */
-  show: (r: { added: number; issues: number; own: boolean }) => void
+  show: (r: ScanSummary) => void
   /** Registering a first-opened folder has its own progress panel and toast. */
   quiet?: () => boolean
   now?: () => number
 }
 
 /**
- * 「扫描完成 · 新增 {n} 个 · 发现 {m} 条问题」: counts what arrived while a scan ran (asset.created, issue.created) and
- * reports it when the scan ends. A background scan that changed nothing says nothing; one this browser asked for
- * always answers.
+ * What a scan found (ADR-040, ADR-084), reported when it ends: files that appeared (「新增」), existing assets the index
+ * took in (「收进索引」— a rebuilt index must not report the whole library as new), files whose content changed outside
+ * Bowerbird (rule R4: the scanner rewrote their `.bmeta` with a new version — said, with the list one click away),
+ * and new problems. A background scan that found nothing says nothing; one this browser asked for always answers.
  */
 export function createScanSummary(d: ScanSummaryDeps) {
   const now = d.now ?? Date.now
   let running = false
   let startedAt = 0
   let added = 0
+  let indexed = 0
   let issues = 0
+  let versioned = 0
+  let changed = new Set<string>()
   return {
     handle(type: EventType, data: unknown): void {
-      const e = data as { running?: boolean } | null
       if (type === 'scan.progress') {
-        if (e?.running && !running) { running = true; startedAt = now(); added = 0; issues = 0 }
+        const e = data as { running?: boolean } | null
+        if (e?.running && !running) { running = true; startedAt = now(); added = 0; indexed = 0; issues = 0; versioned = 0; changed = new Set() }
         else if (e && !e.running && running) {
           running = false
           const own = ownScanAt > 0 && ownScanAt >= startedAt - 5_000
           if (own) ownScanAt = 0
           if (d.quiet?.()) return
-          if (added || issues || own) d.show({ added, issues, own })
+          if (added || indexed || changed.size || issues || own) d.show({ added, indexed, changed: [...changed], versioned, issues, own })
         }
         return
       }
       if (!running) return
-      if (type === 'asset.created') added++
+      if (type === 'asset.created') { if ((data as { existing?: boolean } | null)?.existing) indexed++; else added++ }
       else if (type === 'issue.created') issues++
+      else if (type === 'asset.updated') {
+        const e = data as { id?: string; fields?: string[]; by?: string; version?: number } | null
+        if (!e?.id || e.by !== SCANNER_ACTOR || !e.fields?.includes('content') || changed.has(e.id)) return
+        changed.add(e.id)
+        if ((e.version ?? 0) > 1) versioned++
+      }
     }
   }
+}
+
+/** The two lines the end of a scan can say: the summary, and the content changes with their own「查看」. */
+export function scanSummaryText(r: ScanSummary, tr: (key: string, p?: Record<string, string | number>) => string): { summary: string | null; changed: string | null } {
+  const parts = [
+    ...(r.added ? [tr('scan.added', { n: r.added })] : []),
+    ...(r.indexed ? [tr('scan.indexed', { n: r.indexed })] : []),
+    ...(r.issues ? [tr('scan.issues', { n: r.issues })] : [])
+  ]
+  const n = r.changed.length
+  const changed = !n ? null
+    : r.versioned === n ? tr('scan.changedVersioned', { n })
+      : r.versioned === 0 ? tr('scan.changed', { n })
+        : tr('scan.changedSome', { n, m: r.versioned })
+  // nothing but content changes: that line is the whole report
+  const summary = parts.length ? [tr('scan.done'), ...parts].join(' · ') : n ? null : r.own ? tr('scan.unchanged') : null
+  return { summary, changed }
 }

@@ -60,6 +60,13 @@ export interface ScannerOptions {
 }
 
 const CHUNK = 100
+/**
+ * Index `meta` keys (ADR-084). `full_scan_at`: when a full scan last ran to its end on this index.
+ * `index_filling`: a scan started on an empty index that has no `full_scan_at` yet — the index is being filled
+ * (first scan on this machine, a rebuild), across restarts, until a full scan completes.
+ */
+const META_FULL_SCAN = 'full_scan_at'
+const META_FILLING = 'index_filling'
 /** `BOWERBIRD_SCAN_MEMTRACE=1`: log memory at each step of a scan (finding peaks on large libraries). */
 const MEMTRACE = process.env.BOWERBIRD_SCAN_MEMTRACE === '1'
 const mb = (n: number) => Math.round(n / 1048576)
@@ -86,6 +93,10 @@ export class Scanner {
   private watchScopes = new Map<string, boolean>()
   private lastEmit = 0
   private closed = false
+  /** This scan fills an index that has never finished a full scan: what it takes in is not new (ADR-084). */
+  private filling = false
+  /** A full pass ran to its end; noted in the index once the scan really finishes (after any retry). */
+  private fullDone = false
 
   constructor(private readonly core: LibraryCore, private readonly o: ScannerOptions = {}) {
     // with the memory trace on, also sample every 2 s (what happens after the scan: pipeline, plugins)
@@ -251,6 +262,7 @@ export class Scanner {
       return
     }
     const registering = this.o.registering?.() ?? false
+    this.filling = this.indexFilling()
     // still running = this pass continues a scan that was waiting for its retry: same start
     const startedAt = this.progress.running && this.progress.startedAt ? this.progress.startedAt : nowIso()
     this.setProgress({ running: true, phase: 'walking', done: 0, total: 0, startedAt, finishedAt: undefined, current: undefined }, true)
@@ -298,6 +310,7 @@ export class Scanner {
       if (full && this.o.afterFull) await this.o.afterFull()
       this.mem('after-full')
       this.o.onScanned?.(touched)
+      if (full && !this.stopFlag) this.fullDone = true
       this.finish(this.stopFlag ? 'stopped' : 'done')
     } catch (e) {
       core.log.error('scan failed', { error: String((e as Error)?.stack ?? e) })
@@ -316,7 +329,33 @@ export class Scanner {
       return
     }
     this.waitingOn = undefined
+    if (phase === 'done' && this.fullDone) this.noteFullScan()
+    this.fullDone = false
     this.setProgress({ running: false, phase, finishedAt: nowIso(), current: undefined }, true)
+  }
+
+  /**
+   * Whether this index is still being filled: it has never finished a full scan and was empty when its first scan
+   * started. An index that already holds assets but has no note (written before the note existed) has been scanned.
+   */
+  private indexFilling(): boolean {
+    try {
+      const db = this.core.store.db
+      const get = db.prepare('SELECT value FROM meta WHERE key = ?').pluck()
+      if (get.get(META_FULL_SCAN)) return false
+      if (get.get(META_FILLING)) return true
+      if (db.prepare('SELECT 1 FROM assets LIMIT 1').get()) return false
+      db.prepare("INSERT INTO meta(key, value) VALUES(?, '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(META_FILLING)
+      return true
+    } catch { return false }
+  }
+
+  private noteFullScan(): void {
+    try {
+      const db = this.core.store.db
+      db.prepare('INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(META_FULL_SCAN, nowIso())
+      db.prepare('DELETE FROM meta WHERE key = ?').run(META_FILLING)
+    } catch (e) { this.core.log.warn('could not note the full scan', { error: String(e) }) }
   }
 
   /**
@@ -662,7 +701,8 @@ export class Scanner {
             })
             touched.add(meta.id)
             enqueueAll.add(meta.id)
-            core.emit('asset.created', { id: meta.id, path: f.path, by: SCANNER_ACTOR })
+            // a file that appeared — unless the index is only now being filled: then it was there all along
+            core.emit('asset.created', { id: meta.id, path: f.path, by: SCANNER_ACTOR, ...(this.filling ? { existing: true } : {}) })
           }
           n++
         }
@@ -850,7 +890,9 @@ export class Scanner {
     await core.indexMeta(p, m, { missing: false })
     store.setFile(p, f.size, f.mtimeMs, f.hash)
     if (!row) {
-      core.emit('asset.created', { id: m.id, path: p, by: SCANNER_ACTOR })
+      // first sight of an asset that already has its .bmeta (a rebuilt index, a library opened on another machine,
+      // files that arrived with their .bmeta): the index takes it in, it is not a new file (ADR-084)
+      core.emit('asset.created', { id: m.id, path: p, by: SCANNER_ACTOR, existing: true })
       return { added: true, content: false, changed: true }
     }
     if (fields.length) core.emit('asset.updated', { id: m.id, fields, by: SCANNER_ACTOR, ...(content ? { version: m.versions?.length } : {}) })
@@ -914,7 +956,7 @@ export class Scanner {
     const copy: Bmeta = { ...base, fields: { ...(base.fields ?? {}), [IDENTITY_FIELD]: note as unknown as Record<string, unknown> } }
     this.freePath(p, copy.id)
     await core.writeMeta(p, copy, { checked: true }) // re-read just above
-    core.emit('asset.created', { id: copy.id, path: p, by: SCANNER_ACTOR })
+    core.emit('asset.created', { id: copy.id, path: p, by: SCANNER_ACTOR, ...(this.filling ? { existing: true } : {}) })
     core.log.info('duplicate identity: copy got a new GUID', { original: meta.id, copy: copy.id, path: p })
     return copy.id
   }

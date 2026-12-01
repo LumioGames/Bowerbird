@@ -12,6 +12,9 @@ import { pluginText } from '../plugins/text'
  * renders it once on screen:「正在生成缩略图」) · file missing (last thumbnail greyed) · failed · unknown format
  * (file icon + extension, e.g. OBJ) · missing plugin (「需要 Spine」) · document text card.
  * Fills its parent unless `size` is given. Used by grid, inspector, graph nodes, pickers.
+ * The picture sits in one grid track that is exactly the box (`minmax(0, 1fr)` both ways): with an implicit `auto`
+ * row the image's `height: 100%` had nothing definite to refer to, so a thumbnail taller than the box kept its own
+ * height and only its top showed (the inspector's 16:10 preview of a 387 × 512 character).
  */
 export type ThumbKind = 'ready' | 'processing' | 'render' | 'failed' | 'unknown' | 'plugin' | 'doc' | 'missing' | 'none'
 
@@ -80,7 +83,7 @@ export function AssetThumb({ asset: a, size, fit = 'contain', className, arrive 
   return (
     <div
       data-thumb={kind}
-      className={cn('relative grid place-items-center overflow-hidden bg-surface-well text-ink-3', size == null && 'size-full', className)}
+      className={cn('relative grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden bg-surface-well text-ink-3', size == null && 'size-full', className)}
       style={size != null ? { width: size, height: size } : undefined}
     >
       {inner}

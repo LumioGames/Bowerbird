@@ -16,7 +16,7 @@ import { at, errText, fmtSize, who } from '../pages/shared/text'
 import { useInvalidate, useVersions } from '../pages/shared/queries'
 import { ViewerHost } from '../detail/ViewerHost'
 import { comparePath } from '../detail/banners'
-import { confirmRestore } from './restore'
+import { restoreAsking } from './restore-note'
 import { pluginText } from '../plugins/text'
 
 /** The two version plugins offered (versioning.md); package names follow the built-in plugins' naming. */
@@ -59,7 +59,8 @@ function PickerBody({ close, after }: { close(v?: unknown): void; after?: () => 
 /**
  * 版本页签 (pages.md): without a version plugin only the records (v1 up, time, actor, note, size) with one plain
  * sentence and「选择版本插件…」. With one: list + preview (no「标签与关系」filter: there is no such history), 与当前版本对比,
- * 恢复为当前版本…; records from before the plugin are「未保存内容」and cannot be previewed.
+ * 恢复为当前版本…; records whose content was not saved (or is not on this computer) are「未保存内容」and cannot be
+ * previewed.
  */
 export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail }) {
   const q = useVersions(lib, asset.id)
@@ -129,7 +130,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
                 ? prevOfCur?.hasContent && <Btn size="sm" icon="git-compare-arrows" onClick={() => navigate(comparePath(lib, asset.id, asset.id, { av: prevOfCur.n, bv: picked.n }))}>{t('ver.compareWith', { n: prevOfCur.n })}</Btn>
                 : picked.hasContent && <>
                   <Btn size="sm" icon="git-compare-arrows" onClick={() => navigate(comparePath(lib, asset.id, asset.id, { av: picked.n, bv: cur!.n }))}>{t('ver.compareCurrent')}</Btn>
-                  <Btn size="sm" variant="primary" icon="undo-2" onClick={() => void confirmRestore(lib, asset, versions, picked.n, refresh)}>{t('ver.restore')}</Btn>
+                  <Btn size="sm" variant="primary" icon="undo-2" onClick={() => void restoreAsking(lib, asset, versions, picked.n, refresh)}>{t('ver.restore')}</Btn>
                 </>}
             </div>
             {picked.hasContent || picked.current

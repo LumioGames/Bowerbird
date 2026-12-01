@@ -1,6 +1,6 @@
 import {
-  filterChips, formatQueryText, parseQueryText, tokenize, whenToRange,
-  type Filter, type Query, type QueryChip, type SmartView, type SortKey, type WhenValue
+  filterChips, formatQueryText, NOT_KEYS, parseQueryText, tokenize, whenToRange,
+  type Filter, type NotKey, type Query, type QueryChip, type SmartView, type SortKey, type WhenValue
 } from '@bowerbird/schema'
 
 /**
@@ -96,9 +96,31 @@ export function hasConditions(s: BrowseState): boolean {
   return !!s.text.trim() || chipsOf(s).length > 0 || !!s.filter.humanTagsOnly || !!s.filter.includeAuxiliary
 }
 
-const ARRAY_KEYS = ['stage', 'format', 'review', 'method', 'issue'] as const
+const ARRAY_KEYS = ['stage', 'format', 'review', 'method', 'issue', 'name'] as const
+/** Fields that can be asked for and left out: a value moves to the side it was last put on. */
+const BOTH_WAYS = ['stage', 'format', 'review', 'method', 'issue', 'name'] as const
 
-/** Add conditions (from typed syntax) to a filter: lists are united, single values replaced. */
+type NotLists = Partial<Record<NotKey, string[]>>
+const without = (list: string[] | undefined, drop: readonly string[]): string[] | undefined => {
+  const out = (list ?? []).filter(x => !drop.includes(x))
+  return out.length ? out : undefined
+}
+/** Drop empty lists (and an empty `not`) so equal conditions compare equal and round-trip through the address. */
+function tidy(f: Filter): Filter {
+  const rec = f as Record<string, unknown>
+  for (const k of ARRAY_KEYS) if (!(f[k] as unknown[] | undefined)?.length) delete rec[k]
+  if (f.not) {
+    const not = f.not as NotLists
+    for (const k of NOT_KEYS) if (!not[k]?.length) delete not[k]
+    if (!Object.keys(not).length) delete f.not
+  }
+  return f
+}
+
+/**
+ * Add conditions (from typed syntax) to a filter: lists are united, single values replaced. Asking for a value that
+ * was left out (`stage:runtime` after `-stage:runtime`) takes it off the other side, and the other way round.
+ */
 export function addConditions(base: Filter, add: Filter): Filter {
   const out: Filter = structuredClone(base)
   for (const k of ARRAY_KEYS) {
@@ -106,6 +128,23 @@ export function addConditions(base: Filter, add: Filter): Filter {
     if (!v?.length) continue
     const cur = (out[k] as string[] | undefined) ?? []
     ;(out as Record<string, unknown>)[k] = [...cur, ...v.filter(x => !cur.includes(x))]
+  }
+  if (add.not) {
+    const not = (out.not ??= {}) as NotLists
+    for (const k of NOT_KEYS) {
+      const v = (add.not as NotLists)[k]
+      if (!v?.length) continue
+      const cur = not[k] ?? []
+      not[k] = [...cur, ...v.filter(x => !cur.includes(x))]
+    }
+  }
+  for (const k of BOTH_WAYS) {
+    const rec = out as Record<string, string[] | undefined>
+    const not = (out.not ?? {}) as NotLists
+    const asked = (add[k] as string[] | undefined) ?? []
+    const left = (add.not as NotLists | undefined)?.[k] ?? []
+    if (asked.length && not[k]) not[k] = without(not[k], asked)
+    if (left.length && rec[k]) rec[k] = without(rec[k], left)
   }
   if (add.tags) {
     const t = (out.tags ??= {})
@@ -119,7 +158,30 @@ export function addConditions(base: Filter, add: Filter): Filter {
   for (const k of ['folder', 'by', 'modifiedBy', 'batch', 'relation', 'modified', 'created', 'hasIssues', 'humanTagsOnly', 'includeAuxiliary'] as const) {
     if (add[k] !== undefined) (out as Record<string, unknown>)[k] = add[k]
   }
-  return out
+  return tidy(out)
+}
+
+/**
+ * The filter panel's chips for a field that can be asked for and left out (stage, format, review, method, issue type):
+ * a click asks for the value or takes that back; `exclude` (⌥-click) leaves it out or takes that back; a click on a
+ * value that is left out puts it back to neither.
+ */
+export function toggleValue(f: Filter, key: 'stage' | 'format' | 'review' | 'method' | 'issue', value: string, exclude: boolean): Filter {
+  const out: Filter = structuredClone(f)
+  const rec = out as Record<string, string[] | undefined>
+  const not = (out.not ??= {}) as NotLists
+  const asked = !!rec[key]?.includes(value)
+  const left = !!not[key]?.includes(value)
+  rec[key] = without(rec[key], [value])
+  not[key] = without(not[key], [value])
+  if (exclude) { if (!left) not[key] = [...(not[key] ?? []), value] }
+  else if (!left && !asked) rec[key] = [...(rec[key] ?? []), value]
+  return tidy(out)
+}
+/** `asked`, `left` (left out) or null for one value of such a field. */
+export function valueState(f: Filter, key: 'stage' | 'format' | 'review' | 'method' | 'issue', value: string): 'asked' | 'left' | null {
+  if ((f[key] as string[] | undefined)?.includes(value)) return 'asked'
+  return (f.not as NotLists | undefined)?.[key]?.includes(value) ? 'left' : null
 }
 
 /**
@@ -154,16 +216,30 @@ export function removeChip(s: Pick<BrowseState, 'filter' | 'extras'>, chip: Quer
   const extras: Extras = { ...s.extras }
   const drop = <T,>(arr: T[] | undefined, v: T) => { const out = (arr ?? []).filter(x => x !== v); return out.length ? out : undefined }
   const { key, value } = chip
+  const not = (f.not ??= {}) as NotLists
   switch (key) {
     case 'stage': f.stage = drop(f.stage, value as never); break
     case 'format': f.format = drop(f.format, value); break
     case 'review': f.review = drop(f.review, value as never); break
     case 'method': f.method = drop(f.method, value); break
+    case 'name': f.name = drop(f.name, value); break
+    case '-stage': not.stage = drop(not.stage, value); break
+    case '-format': not.format = drop(not.format, value); break
+    case '-review': not.review = drop(not.review, value); break
+    case '-method': not.method = drop(not.method, value); break
+    case '-name': not.name = drop(not.name, value); break
+    case '-folder': not.folder = drop(not.folder, value); break
+    case '-by': not.by = drop(not.by, value); break
+    case '-editor': not.modifiedBy = drop(not.modifiedBy, value); break
     case 'tag': if (f.tags) { f.tags.all = drop(f.tags.all, value); f.tags.any = drop(f.tags.any, value) } break
     case '-tag': if (f.tags) f.tags.none = drop(f.tags.none, value); break
     case 'is':
       if (value === 'issue') delete f.hasIssues
       else f.issue = drop(f.issue, (value === 'stale' ? 'stale-upstream' : 'missing-file') as never)
+      break
+    case '-is':
+      if (value === 'issue') delete f.hasIssues
+      else not.issue = drop(not.issue, value === 'stale' ? 'stale-upstream' : 'missing-file')
       break
     case 'folder': delete f.folder; break
     case 'belongs': delete f.relation; delete extras.belongsName; break
@@ -186,7 +262,7 @@ export function removeChip(s: Pick<BrowseState, 'filter' | 'extras'>, chip: Quer
     }
   }
   if (f.tags && !f.tags.all && !f.tags.any && !f.tags.none) delete f.tags
-  return { filter: f, extras }
+  return { filter: tidy(f), extras }
 }
 
 /**
@@ -209,10 +285,19 @@ export function locationFilter(loc: Loc, smart?: SmartView | null): { filter: Fi
 
 /**
  * Location + the person's conditions. Where both set the same field the person's value wins (they asked for it);
- * tag lists and tech conditions are combined.
+ * tag lists, name conditions, what is left out (`not`) and tech conditions are combined.
  */
 export function mergeFilters(base: Filter, user: Filter): Filter {
   const out: Filter = { ...structuredClone(base), ...structuredClone(user) }
+  if (base.name || user.name) out.name = [...new Set([...(base.name ?? []), ...(user.name ?? [])])]
+  if (base.not || user.not) {
+    const not: NotLists = {}
+    for (const k of NOT_KEYS) {
+      const v = [...((base.not as NotLists | undefined)?.[k] ?? []), ...((user.not as NotLists | undefined)?.[k] ?? [])]
+      if (v.length) not[k] = [...new Set(v)]
+    }
+    out.not = not as Filter['not']
+  }
   if (base.tags || user.tags) {
     const t: NonNullable<Filter['tags']> = {}
     for (const k of ['all', 'any', 'none'] as const) {
@@ -237,12 +322,30 @@ export function effectiveSort(s: BrowseState, smart?: SmartView | null): { sort:
 }
 
 /**
+ * 「只看成品」(ADR-081) is about「全部」and the folders, searched or not. Built-in views (未打标签, 待审) and smart
+ * folders show what they say; a stage named in the search box or the filter panel — asked for or left out — decides
+ * instead of the switch; so does editing a smart folder's conditions (what is shown is what will be saved).
+ */
+export function finishedApplies(s: Pick<BrowseState, 'loc' | 'filter' | 'editSmart'>): boolean {
+  return (s.loc.type === 'all' || s.loc.type === 'folder') && !s.editSmart && !s.filter.stage?.length && !s.filter.not?.stage?.length
+}
+/** The stage「只看成品」keeps. */
+export const FINISHED_STAGE = 'runtime' as const
+
+/**
  * The request the grid sends (without paging). `resolveBelongs` maps a design object's name (`belongs:chest`)
  * to its GUID from the library vocabulary; unknown names are passed on for the kernel to resolve.
+ * `finished`: 'only' adds the stage condition of「只看成品」where it applies; 'rest' asks for what it hides there
+ * (the count behind「已隐藏 N 个」). The condition is added here, in the shell: the kernel's default scope and what
+ * an Agent finds stay as they are.
  */
-export function buildQuery(s: BrowseState, smart?: SmartView | null, resolveBelongs?: (name: string) => string | null): Query {
+export function buildQuery(s: BrowseState, smart?: SmartView | null, resolveBelongs?: (name: string) => string | null, finished?: 'only' | 'rest'): Query {
   const loc = locationFilter(s.loc, smart)
   const filter = mergeFilters(loc.filter, s.filter)
+  if (finished && finishedApplies(s)) {
+    if (finished === 'only') filter.stage = [FINISHED_STAGE]
+    else filter.not = { ...(filter.not ?? {}), stage: [FINISHED_STAGE] }
+  }
   if (filter.relation?.type === 'belongs' && resolveBelongs) {
     const id = resolveBelongs(filter.relation.to)
     if (id) filter.relation = { ...filter.relation, to: id }

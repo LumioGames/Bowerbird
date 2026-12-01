@@ -15,7 +15,10 @@ import { dayTime } from '../pages/shared/text'
 import { overlayOpen, typing } from '../pages/shared/bridge'
 import { useLineage } from '../pages/shared/queries'
 import { comparePath } from '../detail/banners'
-import { buildGraph, cyclePath, methodLabel, readingOrder, type GEdge, type GNode, type Graph, type GraphOpts, type RelRef } from './build'
+import {
+  buildGraph, chainTypes, cyclePath, DEFAULT_GRAPH_TYPES, fitView, mergeLineage, methodLabel, minZoom, nextReference, readingOrder, ZOOM_MAX, ZOOM_THUMBS,
+  type GEdge, type GNode, type Graph, type GraphOpts, type GraphTypes, type RelRef
+} from './build'
 import { EdgePanel, ProvenanceBody } from './panels'
 import { addRelation } from './actions'
 import { openRelationDialog } from './RelationDialog'
@@ -29,32 +32,58 @@ interface LinkDrag { from: GNode; x: number; y: number; over: string | null }
 /** Where the integrity page's「重新指定…」lands: the relation to open (web-shell.md 关系图). */
 export interface FocusRel { type: string; to: string; slot?: string }
 
+/** What the 参考 switch says next to its name, and what a click on it will do, per position. */
+const REF_LABEL = { near: 'graph.legend.reference.near', all: 'graph.legend.reference.all' } as const
+const REF_TIP = { near: 'graph.legend.reference.nearTip', all: 'graph.legend.reference.allTip', off: 'graph.legend.reference.offTip' } as const
+
+/** The legend's switches last chosen on this page: the next asset's graph opens the same way; a reload starts over. */
+let chosenTypes: GraphTypes = DEFAULT_GRAPH_TYPES
+/** Test helper. */
+export function resetGraphTypes(): void { chosenTypes = DEFAULT_GRAPH_TYPES }
+
 /**
  * 关系页签 (pages.md 关系页签, components.md 关系图): pan / zoom canvas, hover highlights, edges by type, slot names,
  * missing placeholders, stale warnings, groups, provenance and relation panels, drag a link between nodes, select two to
  * compare, space quick look, version timeline only with a version plugin (ADR-024).
+ * The legend is the type switches (ADR-083): 来源 / 引用 / 归属 on or off; 参考 goes round one level (the centre's own
+ * references, the default) → followed like sources → off.「适应」shrinks until the whole graph is in view, the zoom
+ * controls reach as far, and below 40 % a node is only its picture.
  */
 export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: string; asset: AssetDetail; onOpenAsset(id: string): void; focusRel?: FocusRel | null }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [opts, setOpts] = React.useState<GraphOpts>({ down: 2, open: {} })
-  /* what each asset was made from: source and reference relations (ADR-073); the lineages carry every node's provenance */
-  const up = useLineage(lib, asset.id, { direction: 'up', types: ['source', 'reference'], depth: 50 })
-  const down = useLineage(lib, asset.id, { direction: 'down', types: ['source', 'reference'], depth: opts.down + 1 })
+  const [types, setTypesState] = React.useState<GraphTypes>(chosenTypes)
+  const setTypes = (next: GraphTypes) => { chosenTypes = next; setTypesState(next) }
+  /* what each asset was made from (ADR-073, ADR-083): the chains of the followed types — sources to the top by default,
+     references too once switched on — and, while references stay at one level, the centre's own references asked for
+     apart (depth 1). The lineages carry every node's provenance. */
+  const chain = chainTypes(types)
+  const chained = chain.length > 0
+  const near = types.reference === 'near'
+  const upChain = useLineage(lib, asset.id, { direction: 'up', types: chain, depth: 50 }, chained)
+  const downChain = useLineage(lib, asset.id, { direction: 'down', types: chain, depth: opts.down + 1 }, chained)
+  const upNear = useLineage(lib, asset.id, { direction: 'up', types: ['reference'], depth: 1 }, near)
+  const downNear = useLineage(lib, asset.id, { direction: 'down', types: ['reference'], depth: 1 }, near)
+  const ready = (!chained || (!!upChain.data && !!downChain.data)) && (!near || (!!upNear.data && !!downNear.data))
+  const up = React.useMemo(() => (ready ? mergeLineage(chained ? upChain.data : null, near ? upNear.data : null) : null), [ready, chained, near, upChain.data, upNear.data])
+  const down = React.useMemo(() => (ready ? mergeLineage(chained ? downChain.data : null, near ? downNear.data : null) : null), [ready, chained, near, downChain.data, downNear.data])
+  const failed = (chained && (upChain.isError || downChain.isError)) || (near && (upNear.isError || downNear.isError))
+  const refetch = () => { for (const q of [upChain, downChain, upNear, downNear]) void q.refetch() }
 
   const G: Graph | null = React.useMemo(() => {
-    if (!up.data || !down.data) return null
-    return buildGraph({ center: asset, up: up.data, down: down.data, relations: asset.relations, provenance: asset.provenance }, opts, t)
-  }, [asset, up.data, down.data, opts])
+    if (!up || !down) return null
+    return buildGraph({ center: asset, up, down, relations: asset.relations, provenance: asset.provenance }, { ...opts, types }, t)
+  }, [asset, up, down, opts, types])
 
   const names = React.useMemo(() => {
     const m = new Map<string, string>()
-    for (const n of [...(up.data?.nodes ?? []), ...(down.data?.nodes ?? [])]) m.set(n.id, n.name)
+    for (const n of [...(up?.nodes ?? []), ...(down?.nodes ?? [])]) m.set(n.id, n.name)
     for (const r of [...asset.relations.outgoing, ...asset.relations.incoming]) if (r.target) m.set(r.target.id, r.target.name)
     m.set(asset.id, asset.name)
     return m
-  }, [up.data, down.data, asset])
-  const sourceEdges = React.useMemo(() => [...(up.data?.edges ?? []), ...(down.data?.edges ?? [])].filter(e => e.type === 'source'), [up.data, down.data])
+  }, [up, down, asset])
+  const sourceEdges = React.useMemo(() => [...(up?.edges ?? []), ...(down?.edges ?? [])].filter(e => e.type === 'source'), [up, down])
 
   const viewRef = React.useRef<HTMLDivElement>(null)
   const [view, setView] = React.useState<View>({ z: 1, tx: 0, ty: 0 })
@@ -68,19 +97,17 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
   const fitted = React.useRef<string | null>(null)
   const pan = React.useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null)
 
-  const fit = React.useCallback((animate: boolean, withPanel = !!panel) => {
-    const el = viewRef.current
-    if (!G || !el) return
-    const b = G.bounds, W = el.clientWidth - (withPanel ? 300 : 0), H = el.clientHeight
+  /* opening: centred when it fits at a readable scale, else 55 % with the centre asset in view;「适应」(`whole`):
+     shrunk until the whole graph is inside (ADR-083) */
+  const viewSize = (withPanel = !!panel) => { const el = viewRef.current; return el ? { W: el.clientWidth - (withPanel ? 300 : 0), H: el.clientHeight } : { W: 0, H: 0 } }
+  const fit = React.useCallback((animate: boolean, whole = false) => {
+    if (!G) return
+    const { W, H } = viewSize()
     if (W <= 0 || H <= 0) return
-    const bw = b.x1 - b.x0 + 80, bh = b.y1 - b.y0 + 120
-    const z = clamp(Math.min(W / bw, H / bh), 0.55, 1)
-    let tx = W / 2 - ((b.x0 + b.x1) / 2) * z
-    const ty = H / 2 - ((b.y0 + b.y1) / 2) * z
-    const c = G.nodes.get(asset.id)!
-    if (bw * z > W) tx = Math.min(W * 0.62 - c.x * z, 40 - b.x0 * z)
-    setAnim(animate); setView({ z, tx, ty })
-  }, [G, asset.id, panel])
+    setAnim(animate); setView(fitView(G.bounds, W, H, G.nodes.get(asset.id)!.x, whole))
+  }, [G, asset.id, panel]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** How far out the zoom controls go on this graph: 35 %, or as far as the whole graph needs. */
+  const zoomFloor = () => { const { W, H } = viewSize(); return G ? minZoom(G.bounds, W, H) : 0.35 }
 
   /* fit when the graph opens, and again while parts of it are still arriving (downstream after upstream) — until the
      person pans or zooms */
@@ -125,7 +152,8 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
     const el = viewRef.current
     const W = (el?.clientWidth ?? 0) / 2, H = (el?.clientHeight ?? 0) / 2
     setAnim(true)
-    setView(v => { const z = clamp(v.z * f, 0.35, 1.6); return { z, tx: W - ((W - v.tx) * z) / v.z, ty: H - ((H - v.ty) * z) / v.z } })
+    const lo = zoomFloor()
+    setView(v => { const z = clamp(v.z * f, Math.min(lo, v.z), ZOOM_MAX); return { z, tx: W - ((W - v.tx) * z) / v.z, ty: H - ((H - v.ty) * z) / v.z } })
   }
   const local = (e: { clientX: number; clientY: number }) => { const r = viewRef.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
   const toWorld = (p: { x: number; y: number }) => ({ x: (p.x - view.tx) / view.z, y: (p.y - view.ty) / view.z })
@@ -166,7 +194,8 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
     setAnim(false)
     if (e.ctrlKey || e.metaKey) {
       const p = local(e)
-      setView(v => { const z = clamp(v.z * Math.exp(-e.deltaY * 0.01), 0.35, 1.6); return { z, tx: p.x - ((p.x - v.tx) * z) / v.z, ty: p.y - ((p.y - v.ty) * z) / v.z } })
+      const lo = zoomFloor()
+      setView(v => { const z = clamp(v.z * Math.exp(-e.deltaY * 0.01), Math.min(lo, v.z), ZOOM_MAX); return { z, tx: p.x - ((p.x - v.tx) * z) / v.z, ty: p.y - ((p.y - v.ty) * z) / v.z } })
     } else setView(v => ({ ...v, tx: v.tx - e.deltaX, ty: v.ty - e.deltaY }))
   }
   React.useEffect(() => {
@@ -220,8 +249,10 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
     return () => window.removeEventListener('keydown', h, true)
   }, [])
 
-  if (up.isError || down.isError) return <div className="w2-dcol"><p className="w2-rv__none">{t('common.loadFailed')}</p><Btn onClick={() => { void up.refetch(); void down.refetch() }}>{t('w2.common.retry')}</Btn></div>
+  if (failed) return <div className="w2-dcol"><p className="w2-rv__none">{t('common.loadFailed')}</p><Btn onClick={refetch}>{t('w2.common.retry')}</Btn></div>
   if (!G) return <Skeleton rows={4} />
+  /* far out, a node is only its picture: its name and marks would be a few pixels high */
+  const far = view.z < ZOOM_THUMBS
 
   const hl = new Set<string>()
   if (hover) {
@@ -328,7 +359,7 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
     const sub = n.center ? (last ? `v${versions.length} · ${last.note ?? ''} · ${dayTime(last.at)}` : '') : n.sub ?? ''
     return (
       <AssetContextMenu key={n.key} ids={[a.id]} context="graph">
-        <div {...common} data-asset={a.id} data-onboard={n.center ? 'graph.center' : undefined}
+        <div {...common} data-asset={a.id} data-onboard={n.center ? 'graph.center' : undefined} title={far ? a.name : undefined}
           className={cn('w2-gn', n.center && 'w2-gn--center', isSel && 'w2-gn--sel', hl.has(n.key) && 'w2-gn--hl', link?.over === a.id && 'w2-gn--drop', kb === a.id && 'w2-gn--kb')}
           style={pos}
           onClick={e => {
@@ -372,7 +403,7 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
       <div ref={viewRef} className={cn('w2-rg__view', pan.current?.moved && 'panning')} data-panel={panel ? '' : undefined} tabIndex={-1}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { pan.current = null; setLink(null) }}
         onPointerLeave={() => { if (!link) setHover(null) }} onWheel={onWheel}>
-        <div className={cn('w2-rg__world', anim && 'anim', hover && 'w2-rg--focus')} style={{ transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.z})` }}>
+        <div className={cn('w2-rg__world', anim && 'anim', hover && 'w2-rg--focus', far && 'w2-rg--far')} style={{ transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.z})` }}>
           <svg className="w2-rg__edges" width="1" height="1">
             <defs>
               {([['src', 'var(--ink-2)'], ['stale', 'var(--warning-ink)'], ['broken', 'var(--danger-ink)'], ['uses', 'var(--line-control)']] as const).map(([k, c]) => (
@@ -398,16 +429,30 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
               ? <span key={`l${e.key}`} className="w2-ge__label" style={{ left: e.mx, top: e.my }}>{e.rel.slot}</span>
               : null)}
         </div>
-        <div className="w2-rg__legend w2-floating">
-          {(['source', 'reference', 'uses', 'belongs', 'stale', 'broken'] as const).map(k => (
-            <span key={k}><svg width="28" height="8"><path d="M0 4H24" className={`w2-lg w2-lg--${k}`} /></svg>{t(`graph.legend.${k}`)}</span>
+        {/* the legend is the type switches (ADR-083); 上游已更新 and 断链 are states of a line, not types */}
+        <div className="w2-rg__legend w2-floating" role="group" aria-label={t('graph.legend')}>
+          {(['source', 'reference', 'uses', 'belongs'] as const).map(k => {
+            const ref = k === 'reference'
+            const on = ref ? types.reference !== 'off' : types[k]
+            const tip = t(ref ? REF_TIP[types.reference] : on ? 'graph.legend.hideTip' : 'graph.legend.showTip')
+            return (
+              <button key={k} type="button" data-type={k} data-state={ref ? types.reference : on ? 'on' : 'off'}
+                aria-pressed={ref && types.reference === 'near' ? 'mixed' : on} title={tip}
+                onClick={() => setTypes(ref ? { ...types, reference: nextReference(types.reference) } : { ...types, [k]: !types[k] })}>
+                <svg width="28" height="8" aria-hidden><path d="M0 4H24" className={`w2-lg w2-lg--${k}`} /></svg>{t(`graph.legend.${k}`)}
+                {ref && types.reference !== 'off' && <small>{t(REF_LABEL[types.reference])}</small>}
+              </button>
+            )
+          })}
+          {(['stale', 'broken'] as const).map(k => (
+            <span key={k}><svg width="28" height="8" aria-hidden><path d="M0 4H24" className={`w2-lg w2-lg--${k}`} /></svg>{t(`graph.legend.${k}`)}</span>
           ))}
         </div>
         <div className="w2-rg__zoom w2-floating">
           <Btn size="sm" variant="ghost" iconOnly icon="minus" aria-label={t('graph.zoomOut')} onClick={() => zoomBy(1 / 1.2)} />
           <Num>{Math.round(view.z * 100)}%</Num>
           <Btn size="sm" variant="ghost" iconOnly icon="plus" aria-label={t('graph.zoomIn')} onClick={() => zoomBy(1.2)} />
-          <Btn size="sm" variant="ghost" iconOnly icon="focus" aria-label={t('graph.fit')} title={t('graph.fit')} onClick={() => fit(true)} />
+          <Btn size="sm" variant="ghost" iconOnly icon="focus" aria-label={t('graph.fit')} title={t('graph.fit')} onClick={() => fit(true, true)} />
         </div>
         {sel.length > 0 && (
           <div className="w2-rg__selbar w2-floating">

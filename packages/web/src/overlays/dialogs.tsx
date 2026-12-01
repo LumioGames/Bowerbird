@@ -26,7 +26,21 @@ export function openDialog<T = unknown>(render: DialogRender): Promise<T | undef
 
 /** Confirm dialog; resolves true when the primary button was chosen. */
 export function confirm(opts: ConfirmOptions): Promise<boolean> {
-  return confirmImpl(opts)
+  const note = pendingNote
+  pendingNote = null
+  // sentences that end in a space (en) and a note that starts with one: one space between them, not two
+  return confirmImpl(note && typeof opts.body === 'string' ? { ...opts, body: opts.body.replace(/\s+$/, '') + note } : opts)
+}
+
+/**
+ * Run `ask` with one more sentence added to the confirmation it opens — for a caller that knows something the
+ * function asking does not (恢复为当前版本… when the content being replaced is saved nowhere). The sentence goes to
+ * the first confirmation opened while `ask` runs, and is dropped when `ask` ends without opening one.
+ */
+let pendingNote: string | null = null
+export function confirmWithNote<T>(note: string | null | undefined, ask: () => Promise<T>): Promise<T> {
+  pendingNote = note || null
+  return ask().finally(() => { pendingNote = null })
 }
 let confirmImpl: (opts: ConfirmOptions) => Promise<boolean> = async opts =>
   (await openDialog<boolean>(close => <ConfirmDialog {...opts} onDone={ok => close(ok)} />)) === true

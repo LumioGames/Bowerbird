@@ -6,7 +6,7 @@ import { cn } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { t, useLocale } from '../lib/i18n'
 import { useLibraryId } from '../lib/library'
-import { Icon } from '../components/Icon'
+import { Icon, kindIcon } from '../components/Icon'
 import { PageFrame } from '../components/PageFrame'
 import { ReviewMark, StageMark } from '../components/marks'
 import { confirm } from '../overlays/dialogs'
@@ -15,7 +15,6 @@ import { useInspectorTarget } from '../shell/inspector-target'
 import { Btn, Mono } from './shared/ui'
 import { ago, errText, who } from './shared/text'
 import { useTrash } from './shared/queries'
-import { KIND_ICON, kindOf } from './shared/kinds'
 import { guardedUndo } from './shared/undo'
 import { restoreAsking } from '../flows/restore'
 import { VirtualRows } from './shared/VirtualRows'
@@ -119,7 +118,7 @@ export function TrashPage() {
               <div key={it.id} className={cn('w2-tr__r', on && 'on')} role="row" data-trash={it.id}>
                 <span role="cell"><button type="button" className="w2-ck" role="checkbox" aria-checked={on} aria-label={t('trash.pick', { name: it.name })} onClick={() => toggle(it.id)}><Icon name="check" size={12} /></button></span>
                 <span role="cell" className="w2-tr__n">
-                  <span className="w2-thumb">{it.thumbnail ? <img src={it.thumbnail} alt="" /> : <Icon name={KIND_ICON[kindOf(it)]} />}</span>
+                  <span className="w2-thumb">{it.thumbnail ? <img src={it.thumbnail} alt="" /> : <Icon name={kindIcon(it.format)} />}</span>
                   <b title={it.originalPath}>{it.name}</b>
                   <StageMark stage={it.stage} size="sm" label="short" />
                   {it.review !== 'exempt' && <ReviewMark review={it.review} size="sm" />}

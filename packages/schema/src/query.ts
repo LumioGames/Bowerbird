@@ -37,6 +37,11 @@ export const Filter = z.object({
   /** Library-relative folder; includes sub folders unless `folderExact`. Trailing slash optional. */
   folder: z.string().optional(),
   folderExact: z.boolean().optional(),
+  /**
+   * File name; every entry must match. A plain word matches anywhere in the name; with `*` (any run of characters)
+   * or `?` (one character) the entry is a pattern for the whole name. Latin letters match in either case.
+   */
+  name: z.array(z.string()).optional(),
   /** Effective review status. */
   review: z.array(ReviewStatus).optional(),
   /** Has error- or warning-level integrity issues. */
@@ -67,9 +72,28 @@ export const Filter = z.object({
   /** Untagged (no human and no AI tags): the built-in「未打标签」view. */
   untagged: z.boolean().optional(),
   /** Semantic search by example; returns `unsupported` without a semantic plugin. */
-  similarTo: z.string().optional()
+  similarTo: z.string().optional(),
+  /**
+   * What the asset must not be (ADR-082): the mirror of the fields above. An asset matching any value of any list
+   * here is left out; the lists AND with everything else. `folder` includes sub folders. Tags are excluded with
+   * `tags.none`, assets with issues with `hasIssues: false`.
+   */
+  not: z.object({
+    stage: z.array(Stage).optional(),
+    format: z.array(z.string()).optional(),
+    folder: z.array(z.string()).optional(),
+    name: z.array(z.string()).optional(),
+    review: z.array(ReviewStatus).optional(),
+    issue: z.array(IssueType).optional(),
+    by: z.array(z.string()).optional(),
+    modifiedBy: z.array(z.string()).optional(),
+    method: z.array(z.string()).optional()
+  }).optional()
 })
 export type Filter = z.infer<typeof Filter>
+/** The list fields of `Filter.not`. */
+export const NOT_KEYS = ['stage', 'format', 'folder', 'name', 'review', 'issue', 'by', 'modifiedBy', 'method'] as const
+export type NotKey = (typeof NOT_KEYS)[number]
 
 export const SortKey = z.enum(SORT_KEYS)
 export type SortKey = z.infer<typeof SortKey>
@@ -106,6 +130,7 @@ export const SYNTAX_KEYS: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'tag', label: '包含标签' },
   { key: '-tag', label: '排除标签' },
   { key: 'folder', label: '文件夹' },
+  { key: 'name', label: '文件名' },
   { key: 'review', label: '校验状态' },
   { key: 'is', label: '问题' },
   { key: 'tris', label: '面数' },
@@ -118,8 +143,20 @@ export const SYNTAX_KEYS: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'editor', label: '最后修改者' },
   { key: 'belongs', label: '归属于设计对象' },
   { key: 'method', label: '生产方式' },
-  { key: 'batch', label: '同一批产出' }
+  { key: 'batch', label: '同一批产出' },
+  { key: '-stage', label: '排除物料阶段' },
+  { key: '-format', label: '排除格式' },
+  { key: '-folder', label: '排除文件夹' },
+  { key: '-name', label: '排除文件名' },
+  { key: '-review', label: '排除校验状态' },
+  { key: '-is', label: '排除问题' },
+  { key: '-by', label: '排除执行者' },
+  { key: '-editor', label: '排除最后修改者' },
+  { key: '-method', label: '排除生产方式' }
 ]
+
+/** Keys that take a leading minus (`-folder:refs/`): leave out what matches. Other keys with a minus stay free text. */
+export const NEGATABLE_KEYS: ReadonlySet<string> = new Set(['tag', 'stage', 'format', 'folder', 'name', 'review', 'is', 'by', 'editor', 'method'])
 
 /** Short tech keys in the syntax. */
 export const TECH_ALIASES: Readonly<Record<string, string>> = { tris: 'triangles', dur: 'duration' }
@@ -138,7 +175,7 @@ export interface ParsedQueryText {
   createdWhen?: WhenValue
 }
 
-const KNOWN = new Set(['stage', 'format', 'tag', 'folder', 'review', 'is', 'when', 'created', 'by', 'editor', 'belongs', 'method', 'batch'])
+const KNOWN = new Set(['stage', 'format', 'tag', 'folder', 'name', 'review', 'is', 'when', 'created', 'by', 'editor', 'belongs', 'method', 'batch'])
 const CMP_RE = /^(<=|>=|<|>|=)?(-?\d+(?:\.\d+)?)$/
 
 /** Split on whitespace, honouring double quotes: `tag:"two words"`. */
@@ -162,6 +199,13 @@ export function whenToRange(when: WhenValue, now: Date = new Date()): TimeRange 
   return { after: new Date(now.getTime() - span).toISOString() }
 }
 
+/** Add `value` to a list field of `Filter.not` (no duplicates). */
+function exclude(filter: Filter, key: NotKey, value: string): void {
+  const not = (filter.not ??= {}) as Record<NotKey, string[] | undefined>
+  const list = (not[key] ??= [])
+  if (!list.includes(value)) list.push(value)
+}
+
 function addCmp(filter: Filter, key: string, op: string | undefined, n: number): void {
   const tech = (filter.tech ??= {})
   const c = (tech[key] ??= {})
@@ -177,7 +221,8 @@ function addCmp(filter: Filter, key: string, op: string | undefined, n: number):
 /**
  * Parse the search box text into a filter + free text (search.md「文本语法」).
  * Unknown `key:value` pairs whose value is a comparison are tech conditions (`width:>=1024`);
- * anything else stays in the free text.
+ * anything else stays in the free text. A leading minus on a key in NEGATABLE_KEYS leaves out what matches
+ * (`-folder:refs/ -stage:reference -name:_preview`, ADR-082); on any other key the token stays free text.
  */
 export function parseQueryText(text: string, now: Date = new Date()): ParsedQueryText {
   const filter: Filter = {}
@@ -189,35 +234,49 @@ export function parseQueryText(text: string, now: Date = new Date()): ParsedQuer
     const neg = m[1] === '-'
     const key = m[2]!.toLowerCase()
     const value = m[3]!
-    if (neg && key !== 'tag') { words.push(token); continue }
+    if (neg && !NEGATABLE_KEYS.has(key)) { words.push(token); continue }
     if (KNOWN.has(key)) {
       switch (key) {
         case 'stage': {
           const s = Stage.safeParse(value)
-          if (s.success) (filter.stage ??= []).includes(s.data) || filter.stage.push(s.data)
-          else words.push(token)
+          if (!s.success) words.push(token)
+          else if (neg) exclude(filter, 'stage', s.data)
+          else (filter.stage ??= []).includes(s.data) || filter.stage.push(s.data)
           break
         }
-        case 'format': (filter.format ??= []).includes(value) || filter.format.push(value); break
+        case 'format':
+          if (neg) exclude(filter, 'format', value)
+          else (filter.format ??= []).includes(value) || filter.format.push(value)
+          break
         case 'tag': {
           const tags = (filter.tags ??= {})
           const arr = neg ? (tags.none ??= []) : (tags.all ??= [])
           if (!arr.includes(value)) arr.push(value)
           break
         }
-        case 'folder': filter.folder = value; break
+        case 'folder':
+          if (neg) exclude(filter, 'folder', value)
+          else filter.folder = value
+          break
+        case 'name':
+          if (neg) exclude(filter, 'name', value)
+          else (filter.name ??= []).includes(value) || filter.name.push(value)
+          break
         case 'review': {
           const r = ReviewStatus.safeParse(value)
-          if (r.success) (filter.review ??= []).includes(r.data) || filter.review.push(r.data)
-          else words.push(token)
+          if (!r.success) words.push(token)
+          else if (neg) exclude(filter, 'review', r.data)
+          else (filter.review ??= []).includes(r.data) || filter.review.push(r.data)
           break
         }
-        case 'is':
-          if (value === 'issue') filter.hasIssues = true
-          else if (value === 'stale') (filter.issue ??= []).includes('stale-upstream') || filter.issue.push('stale-upstream')
-          else if (value === 'missing') (filter.issue ??= []).includes('missing-file') || filter.issue.push('missing-file')
-          else words.push(token)
+        case 'is': {
+          const type = value === 'stale' ? 'stale-upstream' : value === 'missing' ? 'missing-file' : null
+          if (value === 'issue') filter.hasIssues = !neg
+          else if (!type) words.push(token)
+          else if (neg) exclude(filter, 'issue', type)
+          else (filter.issue ??= []).includes(type) || filter.issue.push(type)
           break
+        }
         case 'when':
         case 'created': {
           if ((WHEN_VALUES as readonly string[]).includes(value)) {
@@ -226,14 +285,23 @@ export function parseQueryText(text: string, now: Date = new Date()): ParsedQuer
           } else words.push(token)
           break
         }
-        case 'by': filter.by = value; break
-        case 'editor': filter.modifiedBy = value; break
+        case 'by':
+          if (neg) exclude(filter, 'by', value)
+          else filter.by = value
+          break
+        case 'editor':
+          if (neg) exclude(filter, 'modifiedBy', value)
+          else filter.modifiedBy = value
+          break
         case 'batch': filter.batch = value; break
         case 'belongs':
           filter.relation = { type: 'belongs', to: value }
           if (!Guid.safeParse(value).success) result.belongsName = value
           break
-        case 'method': (filter.method ??= []).includes(value) || filter.method.push(value); break
+        case 'method':
+          if (neg) exclude(filter, 'method', value)
+          else (filter.method ??= []).includes(value) || filter.method.push(value)
+          break
       }
       continue
     }
@@ -253,18 +321,29 @@ export interface QueryChip { key: string; value: string }
 /** The chips (key:value) a filter shows in the search box, in a stable order. */
 export function filterChips(filter: Filter, extras: { when?: WhenValue; createdWhen?: WhenValue; belongsName?: string } = {}): QueryChip[] {
   const out: QueryChip[] = []
+  const not = filter.not ?? {}
   filter.stage?.forEach(v => out.push({ key: 'stage', value: v }))
+  not.stage?.forEach(v => out.push({ key: '-stage', value: v }))
   filter.format?.forEach(v => out.push({ key: 'format', value: v }))
+  not.format?.forEach(v => out.push({ key: '-format', value: v }))
   filter.tags?.all?.forEach(v => out.push({ key: 'tag', value: v }))
   filter.tags?.any?.forEach(v => out.push({ key: 'tag', value: v }))
   filter.tags?.none?.forEach(v => out.push({ key: '-tag', value: v }))
   filter.review?.forEach(v => out.push({ key: 'review', value: v }))
+  not.review?.forEach(v => out.push({ key: '-review', value: v }))
   if (filter.hasIssues) out.push({ key: 'is', value: 'issue' })
+  if (filter.hasIssues === false) out.push({ key: '-is', value: 'issue' })
   if (filter.issue?.includes('stale-upstream')) out.push({ key: 'is', value: 'stale' })
   if (filter.issue?.includes('missing-file')) out.push({ key: 'is', value: 'missing' })
+  if (not.issue?.includes('stale-upstream')) out.push({ key: '-is', value: 'stale' })
+  if (not.issue?.includes('missing-file')) out.push({ key: '-is', value: 'missing' })
   if (filter.folder) out.push({ key: 'folder', value: filter.folder })
+  not.folder?.forEach(v => out.push({ key: '-folder', value: v }))
+  filter.name?.forEach(v => out.push({ key: 'name', value: v }))
+  not.name?.forEach(v => out.push({ key: '-name', value: v }))
   if (filter.relation?.type === 'belongs') out.push({ key: 'belongs', value: extras.belongsName ?? filter.relation.to })
   filter.method?.forEach(v => out.push({ key: 'method', value: v }))
+  not.method?.forEach(v => out.push({ key: '-method', value: v }))
   const rev: Record<string, string> = { triangles: 'tris', duration: 'dur' }
   for (const [k, c] of Object.entries(filter.tech ?? {})) {
     const key = rev[k] ?? k
@@ -277,7 +356,9 @@ export function filterChips(filter: Filter, extras: { when?: WhenValue; createdW
   if (extras.when) out.push({ key: 'when', value: extras.when })
   if (extras.createdWhen) out.push({ key: 'created', value: extras.createdWhen })
   if (filter.by) out.push({ key: 'by', value: filter.by })
+  not.by?.forEach(v => out.push({ key: '-by', value: v }))
   if (filter.modifiedBy) out.push({ key: 'editor', value: filter.modifiedBy })
+  not.modifiedBy?.forEach(v => out.push({ key: '-editor', value: v }))
   if (filter.batch) out.push({ key: 'batch', value: filter.batch })
   return out
 }

@@ -38,7 +38,9 @@ const families: Record<string, readonly string[]> = {
   'stage.': PIPELINE_STAGES
 }
 const indirect = ['ver.lore.sub', 'ver.lfs.sub', 'detail.tab.view', 'detail.tab.doc', 'rev.approvedToast', 'rev.rejectedToast', 'iss.done.keepLocal', 'iss.done.keepConflict',
-  'graph.inTrash', 'graph.gone', 'rel.inTrash', 'rel.gone', 'cmp.newMinusOld', 'cmp.bVsA', 'set.scope.library', 'set.scope.machine', 'rel.belongsIn']
+  'graph.inTrash', 'graph.gone', 'rel.inTrash', 'rel.gone', 'cmp.newMinusOld', 'cmp.bVsA', 'set.scope.library', 'set.scope.machine', 'rel.belongsIn',
+  'graph.legend.reference.near', 'graph.legend.reference.all', 'graph.legend.reference.nearTip', 'graph.legend.reference.allTip', 'graph.legend.reference.offTip',
+  'graph.legend.hideTip', 'graph.legend.showTip']
 
 describe('page strings', () => {
   it('zh and en have the same keys', () => {

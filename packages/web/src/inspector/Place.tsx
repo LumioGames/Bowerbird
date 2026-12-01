@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ISSUE_TYPES, STAGES, type Filter, type FolderNode, type Stage } from '@bowerbird/schema'
-import { Popover, PopoverContent, PopoverTrigger, Switch } from '@bowerbird/plugin-sdk/web'
+import { Button, Popover, PopoverContent, PopoverTrigger, Switch } from '@bowerbird/plugin-sdk/web'
 import { CopyText, Kv, Section, TagChip, TagInput } from '../components/blocks'
 import { Icon } from '../components/Icon'
 import { StageMark } from '../components/marks'
@@ -10,12 +10,15 @@ import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
 import { fmtActor, fmtInt, fmtRelative, fmtSize } from '../lib/format'
 import { patchFolder } from '../flows/folders'
+import { applyFolderDefaults } from '../flows/folder-defaults'
 import { locationFilter, type Loc } from '../browse/query'
 import { StageChips } from './Single'
 
 /**
  * Nothing selected: what the current folder or view holds (web-shell.md). A folder's display name, icon, note and
  * the defaults new assets get are edited here; they live in its `_folder.bmeta` (display name ≠ the name on disk).
+ * The defaults only reach a file the first time the library sees it;「套用到已有文件…」brings the files already in
+ * the folder in line, after saying how many it will change (flows/folder-defaults.tsx, ADR-081).
  */
 export const FOLDER_ICONS = ['folder', 'box', 'user', 'image', 'film', 'audio-lines', 'file-text', 'layers', 'sparkles', 'tag', 'puzzle', 'waypoints', 'hard-drive', 'inbox', 'activity', 'scan-search', 'shield-check', 'history']
 
@@ -172,6 +175,13 @@ export function FolderInspector({ lib, path }: { lib: string; path: string }) {
             </div>
           )]
         ]} />
+        <div className="mt-2 flex items-center gap-2">
+          <Button size="sm" data-apply-defaults disabled={!node.count}
+            onClick={() => void applyFolderDefaults(node, isRoot ? info.data?.name ?? '' : node.label || node.name)}>
+            {t('insp.applyDefaults')}
+          </Button>
+          <span className="min-w-0 text-[11px] leading-[14px] text-ink-3">{t('insp.applyDefaultsHint')}</span>
+        </div>
       </Section>
     </>
   )

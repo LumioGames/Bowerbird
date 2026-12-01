@@ -14,7 +14,12 @@ export const EVENT_TYPES = [
 export type EventType = (typeof EVENT_TYPES)[number]
 
 export const EventPayloads = {
-  'asset.created': z.object({ id: Guid, path: z.string(), by: Actor.optional() }),
+  /**
+   * `existing`: the asset is not new, the index only takes it in — a scan found a file that already carries a
+   * `.bmeta`, or the index is being filled for the first time (first scan on this machine, a rebuild), when nothing
+   * can be called new (ADR-084). Absent for a file that really appeared.
+   */
+  'asset.created': z.object({ id: Guid, path: z.string(), by: Actor.optional(), existing: z.boolean().optional() }),
   /** `fields` lists what changed: tags, description, stage, review, content, path, relations, auto, fields, thumbnail… */
   'asset.updated': z.object({ id: Guid, fields: z.array(z.string()), by: Actor.optional(), version: z.number().int().optional() }),
   'asset.removed': z.object({ id: Guid, reason: z.enum(['trash', 'missing', 'purged', 'gone', 'untracked']) }),

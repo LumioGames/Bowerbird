@@ -28,7 +28,8 @@ import { ClaimPanel, firstOpenFlow } from '../flows/library'
 import { Sidebar } from './Sidebar'
 import { OnboardingHost } from '../onboarding/OnboardingHost'
 import { libPath, setRuntime } from './runtime'
-import { createScanFindings, createScanSummary } from './scan-findings'
+import { createScanFindings, createScanSummary, scanSummaryText } from './scan-findings'
+import { showScanChanges } from '../flows/scan-changes'
 import { registering } from '../flows/library'
 import { findSummary } from '../flows/cache'
 import { Button } from '@bowerbird/plugin-sdk/web'
@@ -176,11 +177,10 @@ function Frame({ lib }: { lib: string }) {
     const summary = createScanSummary({
       quiet: () => registering(lib),
       show: r => {
-        const parts = [t('scan.done'), ...(r.added ? [t('scan.added', { n: r.added })] : []), ...(r.issues ? [t('scan.issues', { n: r.issues })] : [])]
-        toast({
-          title: r.added || r.issues ? parts.join(' · ') : t('scan.unchanged'),
-          ...(r.issues ? { action: { label: t('common.view'), onClick: () => navigate(libPath(lib, '/issues')) } } : {})
-        })
+        const text = scanSummaryText(r, t)
+        if (text.summary) toast({ title: text.summary, ...(r.issues ? { action: { label: t('common.view'), onClick: () => navigate(libPath(lib, '/issues')) } } : {}) })
+        // files changed outside Bowerbird got a new version in their .bmeta (R4): say so, with the list one click away
+        if (text.changed) toast({ title: text.changed, durationMs: 8000, action: { label: t('common.view'), onClick: () => void showScanChanges(r.changed) } })
       }
     })
     const off2 = onLibraryEvent(summary.handle)

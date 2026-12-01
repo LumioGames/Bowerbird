@@ -113,8 +113,6 @@ const en: Record<string, string> = {
   'ver.lfs.sub': 'For teams already using Git',
   'ver.current': 'current',
   'ver.noContent': 'content not saved',
-  'ver.noContentTip': 'From before a version plugin was installed; no content was saved',
-  'ver.beforePlugin': 'This version is from before a version plugin was installed; its content was not saved',
   'ver.filter': 'Show',
   'ver.filter.all': 'All',
   'ver.filter.content': 'Content',
@@ -596,6 +594,17 @@ const en: Record<string, string> = {
   'set.t.retryAll': 'Retry all',
   'set.t.retriedAll': '{n} tasks queued again',
   'set.t.retried': '{name} queued again',
-  'set.t.noFailed': 'No failed tasks'
+  'set.t.noFailed': 'No failed tasks',
+  'ver.noContentTip': 'The content of this version was not saved, or is not on this computer',
+  'ver.beforePlugin': 'The content of this version was not saved, or is not on this computer, so it cannot be previewed',
+  'ver.restoreUnsaved': ' The current content is not saved in the version history: after restoring, it cannot be brought back.',
+  'graph.legend': 'Relation types',
+  'graph.legend.reference.near': 'centre only',
+  'graph.legend.reference.all': 'followed',
+  'graph.legend.reference.nearTip': 'Only the centre asset\'s own references are drawn. Click to follow references further',
+  'graph.legend.reference.allTip': 'References are followed all the way. Click to hide references',
+  'graph.legend.reference.offTip': 'References are hidden. Click to draw the centre asset\'s own references',
+  'graph.legend.hideTip': 'Click to hide this relation type',
+  'graph.legend.showTip': 'Click to draw this relation type'
 }
 export default en

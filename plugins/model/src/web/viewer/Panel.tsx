@@ -11,7 +11,7 @@ import type { ModelAnalysis } from '../three/analyze'
 import type { TextureEntry } from '../three/load'
 import type { ViewState } from './engine'
 import { Icon } from '../icons'
-import { Row, Section, Seg, SliderRow, SwitchField } from './ui'
+import { Row, Section, SliderRow, SwitchField } from './ui'
 import { fmtSize } from '../lib/measure'
 import { useT, type Key, type T } from '../i18n'
 
@@ -104,13 +104,15 @@ export function textureUse(t: TextureEntry, tr: T): string {
   return t.roles.length ? t.roles.map(r => tr(`role.${r}` as Key)).join(' · ') : textureName(t, tr)
 }
 
-export function Panel({ st, set, asset, analysis, textures, clips, lookdev, sections, toggleSection, open }: {
+export function Panel({ st, set, asset, analysis, textures, clips, animation, lookdev, sections, toggleSection, open }: {
   st: ViewState
   set: Patch
   asset: AssetDetail
   analysis: ModelAnalysis
   textures: TextureEntry[]
-  clips: Array<{ name: string; duration: number }>
+  clips: Array<{ label: string }>
+  /** The「动作」section's content (AnimationSection); null: the model has no clips and is not an animation. */
+  animation: React.ReactNode
   /** The「环境」section: LookDev presets and their tuning (LookdevSection). */
   lookdev: React.ReactNode
   sections: Record<string, boolean>
@@ -130,7 +132,7 @@ export function Panel({ st, set, asset, analysis, textures, clips, lookdev, sect
     [tr('tech.vertices'), Number(tech.vertices).toLocaleString('en-US')],
     [tr('tech.meshes'), String(tech.meshes)],
     [tr('tech.bones'), String(tech.bones)],
-    [tr('tech.animations'), clips.length ? clips.map(c => c.name).join(tr('listSep')) : tr('none')],
+    [tr('tech.animations'), clips.length ? clips.map(c => c.label).join(tr('listSep')) : tr('none')],
     [tr('bounds'), fmtSize(analysis.size.x, analysis.size.y, analysis.size.z)],
     [tr('uvNormals'), `${yn(tech.hasUV)} · ${yn(tech.hasNormals)}`],
     [tr('tech.hasVertexColors'), vcolText]
@@ -197,21 +199,9 @@ export function Panel({ st, set, asset, analysis, textures, clips, lookdev, sect
         </Row>
       </Section>
 
-      {clips.length > 0 && (
+      {animation && (
         <Section title={tr('secAnimation')} open={sections.anim ?? true} onToggle={() => toggleSection('anim')}>
-          <div className="grid grid-cols-[minmax(0,1fr)]">
-            {clips.map((c, i) => (
-              <div key={i} onClick={() => set({ clip: i })}
-                className={cn('-mx-1 flex min-h-[26px] cursor-default items-center gap-1.5 rounded-sm px-1 text-xs hover:bg-fill-rest', i === st.clip && 'bg-accent-soft')}>
-                <span className="inline-flex min-w-0 items-center gap-1.5 truncate"><Icon name="play" size={12} />{c.name}</span>
-                <small className="ml-auto text-[11px] text-ink-2 tabular-nums">{tr('seconds', { s: c.duration.toFixed(1) })}</small>
-              </div>
-            ))}
-          </div>
-          <Row label={tr('speed')}>
-            <Seg size="sm" label={tr('speed')} value={String(st.speed)} onChange={v => set({ speed: Number(v) })}
-              items={[{ value: '0.5', label: '0.5×' }, { value: '1', label: '1×' }, { value: '2', label: '2×' }]} />
-          </Row>
+          {animation}
         </Section>
       )}
 

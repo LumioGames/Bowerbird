@@ -7,7 +7,7 @@ import { LOCALE_IDS } from '@bowerbird/schema/locale'
 import { messageProblems } from '@bowerbird/plugin-sdk/testing'
 import { inLocale, messages } from '../i18n'
 import { modelBadge, sizeCheckMessage, sizeCheckView } from '../lib/check'
-import plugin, { modelFormat, techLabels } from '../index'
+import plugin, { animationFormat, modelFormat, techLabels } from '../index'
 import { checkSize } from '../../server'
 import { probeResult, trianglesBadge } from '../../server/probe'
 import { lookdevSetting } from '../settings'
@@ -36,6 +36,27 @@ describe('grid badge', () => {
     expect(modelFormat.formatBadge!(b, 'ja')).toBe('2,480 ポリゴン')
     expect(modelFormat.formatBadge!(b, 'ko')).toBe('2,480 삼각면')
     expect(modelBadge('1024×1024', inLocale('en'))).toBe('1024×1024')
+  })
+})
+
+describe('animation badge and inspector rows (ADR-086)', () => {
+  it('says「3 段 · 7.4 秒」in each language, one clip in the singular, and leaves other badges alone', () => {
+    expect(animationFormat.formatBadge!('3 段 · 7.4 秒', 'zh-CN')).toBe('3 段 · 7.4 秒')
+    expect(animationFormat.formatBadge!('3 段 · 7.4 秒', 'en')).toBe('3 clips · 7.4 s')
+    expect(animationFormat.formatBadge!('1 段 · 12 秒', 'en')).toBe('1 clip · 12 s')
+    expect(animationFormat.formatBadge!('3 段 · 7.4 秒', 'ja')).toBe('3 クリップ · 7.4 秒')
+    expect(animationFormat.formatBadge!('3 段 · 7.4 秒', 'ko')).toBe('3개 클립 · 7.4초')
+    expect(animationFormat.formatBadge!('2,480 面', 'en')).toBe('2,480 面')
+    expect(modelFormat.formatBadge!('3 段 · 7.4 秒', 'en')).toBe('3 段 · 7.4 秒')
+  })
+  it('lists clips, length, frame rate and bones, then one row a clip; every tech key has a label in every language', () => {
+    const asset = { tech: { animations: 2, duration: 2.5, bones: 12, frameRate: 30 }, analysis: { 'bowerbird.model': { clips: [{ name: 'nod', duration: 1, frames: 31 }, { name: 'bow', duration: 1.5, frames: 46 }] } } } as never
+    expect(animationFormat.techRows!(asset, 'zh-CN')).toEqual([['动画', '2 段'], ['时长', '2.50 秒'], ['帧率', '30 帧/秒'], ['骨骼', '12'], ['nod', '1.00 秒 · 31 帧'], ['bow', '1.50 秒 · 46 帧']])
+    expect(animationFormat.techRows!(asset, 'en')).toEqual([['Animations', '2 clips'], ['Duration', '2.50 s'], ['Frame rate', '30 fps'], ['Bones', '12'], ['nod', '1.00 s · 31 frames'], ['bow', '1.50 s · 46 frames']])
+    expect(animationFormat.techRows!({ tech: {}, analysis: {} } as never, 'en')).toBeNull()
+    expect(Object.keys(animationFormat.techLabels!).sort()).toEqual(['animations', 'bones', 'duration', 'frameRate'])
+    expect(animationFormat.intro!('zh-CN')).toBe('能逐帧看、调速，配上模型一起播。')
+    expect(animationFormat.Compare).toBeUndefined()
   })
 })
 
@@ -73,11 +94,13 @@ describe('size check', () => {
   })
 })
 
+const NO_ANIM = { clips: [], targets: [], nodeNames: [], frameRate: null }
+
 describe('technical information', () => {
   it('labels every key the server writes, glTF and FBX, in every language (no raw key in the inspector or compare table)', () => {
     const counts = { triangles: 12, vertices: 24, meshes: 2, materials: 1, textures: 3, maxTextureSize: 1024, bones: 0, animations: 1, hasUV: true, hasNormals: true, hasVertexColors: true, vertexColorSets: 1 }
-    const gltf = probeResult({ kind: 'glb', gltf: { ...counts, references: [], embedded: [], materialNames: [], clipNames: [], images: [] } as never, size: { x: 1, y: 1, z: 1 } }).tech
-    const fbx = probeResult({ kind: 'fbx', fbx: { ...counts, complete: true, textureList: [], materialNames: [], clipNames: [] } as never, size: null }).tech
+    const gltf = probeResult({ kind: 'glb', gltf: { ...counts, references: [], embedded: [], materialNames: [], clipNames: [], images: [] } as never, size: { x: 1, y: 1, z: 1 }, anim: NO_ANIM }).tech
+    const fbx = probeResult({ kind: 'fbx', fbx: { ...counts, complete: true, textureList: [], materialNames: [], clipNames: [] } as never, size: null, anim: NO_ANIM }).tech
     const keys = [...new Set([...Object.keys(gltf), ...Object.keys(fbx)])]
     expect(keys).toContain('vertexColorSets')
     for (const loc of LOCALE_IDS) {

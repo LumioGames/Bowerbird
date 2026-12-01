@@ -9,7 +9,7 @@ const CSS = `
 .bbm-dim { position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px 1px 5px; border-radius: var(--radius-xs); background: var(--material-mark); color: var(--ink-1); font: 11px/16px var(--font-mono); white-space: nowrap; pointer-events: none; }
 .bbm-dim > i { width: 6px; height: 6px; border-radius: 50%; }
 /* lifted above the animation bar when a narrow stage would put the two on top of each other */
-.bbm-lift-scale .bbm-scale { bottom: 56px; }
+.bbm-lift-scale .bbm-scale { bottom: 84px; }
 .bbm-scale { position: absolute; left: 12px; bottom: 12px; display: grid; grid-template-columns: auto auto; align-items: center; gap: 2px 8px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--material-mark); color: var(--ink-1); font-size: 11px; line-height: 14px; pointer-events: none; }
 .bbm-scale__bar { height: 6px; border: 1.5px solid currentColor; border-top: 0; transition: width var(--duration-snappy) var(--ease-out); }
 .bbm-scale small { grid-column: 1 / -1; color: var(--ink-2); font: 11px/14px var(--font-mono); }

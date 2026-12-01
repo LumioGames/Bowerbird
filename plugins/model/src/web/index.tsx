@@ -1,7 +1,9 @@
 /**
  * bowerbird.model — web part: the 3D viewer, the grid cell with its hover turntable, the browser-rendered
  * thumbnail and summary picture (ADR-025), `bb render` (ADR-077), and the compare views for model · model and
- * model · image — all drawn with LookDev presets (ADR-075).
+ * model · image — all drawn with LookDev presets (ADR-075). The `animation` format (clips without a mesh,
+ * ADR-086) uses the same viewer, cell and renders; it has no compare view of its own (the shell puts two viewers
+ * side by side).
  */
 import { defineWebPlugin, type FormatView } from '@bowerbird/plugin-sdk/web'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -12,8 +14,9 @@ import { compareModes } from './lib/compare-modes'
 import { renderSummary, renderThumbnail } from './thumbnail'
 import { renderModel } from './render'
 import { inLocale, t, type T } from './i18n'
-import { modelBadge, sizeCheckView } from './lib/check'
+import { animationBadgeText, modelBadge, sizeCheckView } from './lib/check'
 import { SIZE_CHECK } from '../shared/size'
+import { FORMAT_ANIMATION, FORMAT_MODEL, type ClipInfo } from '../shared/anim'
 
 /**
  * Every tech key the plugin writes (builtin-plugins.md「提取的技术信息」), labelled, in the prototype's order
@@ -63,7 +66,39 @@ export const modelFormat: FormatView = {
   intro: locale => inLocale(locale)('intro')
 }
 
+/** The inspector's rows for an animation: 片段「3 段」, 时长, 帧率, 骨骼, then one row a clip (name · seconds · frames). */
+export function animationTechRows(asset: AssetDetail, tr: T): Array<[string, string]> | null {
+  const tech = asset.tech
+  if (typeof tech.animations !== 'number') return null
+  const rows: Array<[string, string]> = [[tr('tech.animations'), tr('tech.row.clips', { n: tech.animations })]]
+  if (typeof tech.duration === 'number') rows.push([tr('tech.duration'), tr('tech.row.seconds', { s: tech.duration.toFixed(2) })])
+  if (typeof tech.frameRate === 'number') rows.push([tr('tech.frameRate'), tr('tech.row.fps', { n: tech.frameRate })])
+  if (typeof tech.bones === 'number') rows.push([tr('tech.bones'), tech.bones.toLocaleString('en-US')])
+  const clips = asset.analysis?.['bowerbird.model']?.clips as unknown
+  if (Array.isArray(clips)) {
+    for (const c of clips as Array<Partial<ClipInfo>>) {
+      if (typeof c?.name !== 'string' || typeof c.duration !== 'number') continue
+      rows.push([c.name, typeof c.frames === 'number' ? tr('tech.row.clip', { s: c.duration.toFixed(2), n: c.frames }) : tr('tech.row.seconds', { s: c.duration.toFixed(2) })])
+    }
+  }
+  return rows
+}
+
+const ANIMATION_TECH_KEYS = ['animations', 'duration', 'frameRate', 'bones'] as const
+
+export const animationFormat: FormatView = {
+  Viewer: ModelViewer,
+  GridCell: ModelGridCell,
+  renderThumbnail,
+  renderSummary,
+  render: renderModel,
+  get techLabels() { return Object.fromEntries(ANIMATION_TECH_KEYS.map(k => [k, t(`tech.${k}`)])) },
+  formatBadge: (badge, locale) => animationBadgeText(badge, inLocale(locale)),
+  techRows: (asset, locale) => animationTechRows(asset, inLocale(locale)),
+  intro: locale => inLocale(locale)('intro.anim')
+}
+
 export default defineWebPlugin({
-  formats: { model: modelFormat },
+  formats: { [FORMAT_MODEL]: modelFormat, [FORMAT_ANIMATION]: animationFormat },
   validators: { [SIZE_CHECK]: sizeCheckView }
 })

@@ -1,7 +1,7 @@
 {
   "name": "@bowerbird/plugin-model",
-  "version": "0.1.0",
-  "description": "GLB, glTF, FBX: probe, browser thumbnails, LookDev viewer, compare, turnaround overlay, size check",
+  "version": "0.2.0",
+  "description": "GLB, glTF, FBX: models and animations — probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -24,7 +24,7 @@
   "bowerbird": {
     "id": "bowerbird.model",
     "displayName": "3D 模型",
-    "description": "GLB、glTF、FBX：读取信息、浏览器缩略图、LookDev 查看器、对比、四视图叠加、尺寸检查",
+    "description": "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查",
     "apiVersion": 1,
     "server": "./dist/server.js",
     "web": "./dist/web.js",
@@ -33,6 +33,17 @@
         {
           "id": "model",
           "displayName": "3D 模型",
+          "extensions": [
+            ".glb",
+            ".gltf",
+            ".fbx"
+          ],
+          "priority": 100,
+          "thumbnail": "browser"
+        },
+        {
+          "id": "animation",
+          "displayName": "动画",
           "extensions": [
             ".glb",
             ".gltf",
@@ -89,7 +100,8 @@
         "默认 LookDev": "Default LookDev",
         "内置名（如 builtin:studio）、资产库里 *.lookdev.json 的路径，或插件带来的「插件标识:名字」": "A built-in name (e.g. builtin:studio), the library path of a *.lookdev.json, or a plugin preset as plugin-id:name",
         "缩略图用默认 LookDev": "Thumbnails use the default LookDev",
-        "GLB、glTF、FBX：读取信息、浏览器缩略图、LookDev 查看器、对比、四视图叠加、尺寸检查": "GLB, glTF, FBX: probe, browser thumbnails, LookDev viewer, compare, turnaround overlay, size check"
+        "动画": "Animation",
+        "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查": "GLB, glTF, FBX models and animations: probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check"
       },
       "ja": {
         "3D 模型": "3D モデル",
@@ -98,7 +110,8 @@
         "默认 LookDev": "既定の LookDev",
         "内置名（如 builtin:studio）、资产库里 *.lookdev.json 的路径，或插件带来的「插件标识:名字」": "内蔵の名前（例：builtin:studio）、ライブラリ内の *.lookdev.json のパス、またはプラグインのプリセット（プラグインID:名前）",
         "缩略图用默认 LookDev": "サムネイルに既定の LookDev を使う",
-        "GLB、glTF、FBX：读取信息、浏览器缩略图、LookDev 查看器、对比、四视图叠加、尺寸检查": "GLB、glTF、FBX：情報の読み取り、ブラウザ側のサムネイル、LookDev ビューア、比較、四面図の重ね表示、サイズチェック"
+        "动画": "アニメーション",
+        "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查": "GLB、glTF、FBX のモデルとアニメーション：情報の読み取り、ブラウザ側のサムネイル、LookDev ビューア、アニメーション再生、比較、四面図の重ね表示、サイズチェック"
       },
       "ko": {
         "3D 模型": "3D 모델",
@@ -107,7 +120,8 @@
         "默认 LookDev": "기본 LookDev",
         "内置名（如 builtin:studio）、资产库里 *.lookdev.json 的路径，或插件带来的「插件标识:名字」": "내장 이름(예: builtin:studio), 라이브러리 안 *.lookdev.json 경로, 또는 플러그인 프리셋(플러그인ID:이름)",
         "缩略图用默认 LookDev": "썸네일에 기본 LookDev 사용",
-        "GLB、glTF、FBX：读取信息、浏览器缩略图、LookDev 查看器、对比、四视图叠加、尺寸检查": "GLB, glTF, FBX: 정보 읽기, 브라우저 썸네일, LookDev 뷰어, 비교, 4면도 겹쳐 보기, 크기 검사"
+        "动画": "애니메이션",
+        "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查": "GLB, glTF, FBX 모델과 애니메이션: 정보 읽기, 브라우저 썸네일, LookDev 뷰어, 애니메이션 재생, 비교, 4면도 겹쳐 보기, 크기 검사"
       }
     }
   },

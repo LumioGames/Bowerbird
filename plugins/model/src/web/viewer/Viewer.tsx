@@ -4,6 +4,10 @@
  * viewport: what is manipulated in place (orbit, view cube, wipe divider, strip channels, animation). The
  * 「查看选项」panel: what is set once per session and what is only read.
  * Quick look and the shell's side-by-side compare get the compact form: turntable, no chrome.
+ *
+ * The same viewer shows both formats (ADR-086): a model opens in its rest pose with every clip that can be played on
+ * it — its own and those of the animation assets that point at it (ADR-088); an animation opens on its first clip,
+ * on the mesh of the model it is paired with, or as bones.
  */
 import * as React from 'react'
 import * as THREE from 'three'
@@ -11,13 +15,17 @@ import {
   Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useShell, type ViewerProps
 } from '@bowerbird/plugin-sdk/web'
 import { getHub, canvasToBlob, pixelRatio } from '../three/hub'
-import { loadModel, ModelLoadError, type LoadedModel } from '../three/load'
+import { ModelLoadError, type LoadedModel } from '../three/load'
 import { analyze, type ModelAnalysis } from '../three/analyze'
 import { ModelStage } from '../three/stage'
 import { ViewerEngine, initialState, PANEL_W, channelOnly, lookOf, type ViewState, type SplitMode } from './engine'
 import { channelName, initialStrips, initialWipe, nextStrip, parseChannel, NO_CAPS } from '../lib/channels'
 import { ChannelMenu } from './ChannelMenu'
 import { WipeOverlay, StripsOverlay, Timeline, Note, LoadingRing, LookChoices, type TimelineHandle } from './Overlays'
+import { AnimationSection, type ClipRow } from './AnimationSection'
+import { animationsOf, isAnimationAsset, loadClipsOf, loadShown, pairedModel } from '../anim/partners'
+import { clipNotes, FIELDS_NS, transitionPlan, withClipNote, type ClipNote } from '../anim/clips'
+import { familyOf } from '../../shared/anim'
 import { Panel, type HdrAsset } from './Panel'
 import { ShotDialog } from './ShotDialog'
 import { drawGizmo, drawSize } from './frame-overlays'
@@ -40,7 +48,9 @@ type LoadState =
   | { phase: 'ready' }
   | { phase: 'error'; error: unknown }
 
-interface Loaded { model: LoadedModel; analysis: ModelAnalysis; stage: ModelStage }
+interface Loaded { model: LoadedModel; analysis: ModelAnalysis; stage: ModelStage; borrowed: { id: string; name: string } | null; failed: { id: string; name: string } | null }
+
+type Fields = Record<string, Record<string, unknown>>
 
 /**
  * Why the model is not shown, in the shell's language. Retry only where another try can differ (a fetch, or a
@@ -78,10 +88,22 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const trRef = React.useRef(tr)
   trRef.current = tr
   const compact = mode === 'quicklook' || mode === 'compare'
+  const animation = isAnimationAsset(asset)
   const [st, setSt] = React.useState<ViewState>(() => ({
-    ...initialState(compact, modelSettings().lookdev),
+    // an animation opens on its first clip; in the compact form it plays instead of turning (ADR-085)
+    ...initialState(compact, modelSettings().lookdev, animation ? 0 : -1),
+    ...(animation && compact ? { play: true, turn: false } : {}),
     panel: !compact && !!shell.storage.get<boolean>(STORE_PANEL)
   }))
+  // The shell keeps one viewer while people go from asset to asset (prev / next, a relation, the links in the「动作」
+  // list): what is posed belongs to the asset, so it starts over — a model in its rest pose, an animation on its
+  // first clip — before the new file is loaded. Versions of one asset keep the clip (ADR-085).
+  const [posedFor, setPosedFor] = React.useState(asset.id)
+  if (posedFor !== asset.id) {
+    setPosedFor(asset.id)
+    // (the compact form — quick look, compare — plays an animation and turns a model)
+    setSt(s => ({ ...s, clip: animation ? 0 : -1, blend: null, loop: true, play: animation && compact, ...(compact ? { turn: !animation } : {}) }))
+  }
   const set = React.useCallback((p: Partial<ViewState>) => setSt(s => ({ ...s, ...p })), [])
   const [load, setLoad] = React.useState<LoadState>({ phase: 'loading', loaded: 0, total: asset.size || null, ring: false, parsing: false })
   const [loaded, setLoaded] = React.useState<Loaded | null>(null)
@@ -95,6 +117,13 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const [storeVersion, setStoreVersion] = React.useState(lookdevStore.version)
   const [saving, setSaving] = React.useState(false)
   const [shotOpen, setShotOpen] = React.useState(false)
+  /** Bumped when clips of an animation asset were added to the stage. */
+  const [clipsVersion, setClipsVersion] = React.useState(0)
+  /** `fields` of the assets clips come from, as last read or written here: '' is this asset, else the source's id. */
+  const [fieldsOf, setFieldsOf] = React.useState<Record<string, Fields>>({})
+  /** The asset as read after pairing a model here (the shell's copy follows a moment later). */
+  const [fresh, setFresh] = React.useState<typeof asset | null>(null)
+  const current = fresh && fresh.id === asset.id ? fresh : asset
   const envTouched = React.useRef(false)
   const failedOnce = React.useRef<string | null>(null)
 
@@ -109,7 +138,22 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   stRef.current = st
 
   const caps = loaded?.analysis.caps ?? NO_CAPS
-  const clips = React.useMemo(() => (loaded?.model.animations ?? []).map((c, i) => ({ name: c.name || tr('clipN', { n: i + 1 }), duration: c.duration })), [loaded, tr])
+  const shownWith = animation ? pairedModel(current)?.to ?? '' : compact ? '' : animationsOf(current).map(a => a.id).join(' ')
+  React.useEffect(() => { setFresh(null); setFieldsOf(f => ({ ...f, '': asset.fields })) }, [asset.id, asset.fields, asset.relations])
+  /* the clip list: every clip on the stage with what people noted about it in its own file's .bmeta (ADR-089) */
+  const clips = React.useMemo<ClipRow[]>(() => (loaded?.stage.entries ?? []).map((e, i) => {
+    const note: ClipNote = (e.name ? clipNotes(fieldsOf[e.source?.id ?? ''])[e.name] : undefined) ?? {}
+    const title = note.title ?? null
+    return {
+      index: i, name: e.name, label: title ?? e.name ?? tr('clipN', { n: i + 1 }), title,
+      duration: e.duration, fps: e.fps, last: e.last, loops: note.loop ?? e.loops, source: e.source, unbound: e.unbound
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [loaded, clipsVersion, fieldsOf, tr])
+  const clipsRef = React.useRef(clips)
+  clipsRef.current = clips
+  const plan = st.blend && clips[st.clip] && clips[st.blend.to] ? transitionPlan(clips[st.clip]!.duration, clips[st.blend.to]!.duration, st.blend.fade) : null
+  const span = plan?.length ?? clips[st.clip]?.duration ?? 0
 
   /* settings: the library's default LookDev, unless the person already picked one */
   React.useEffect(() => {
@@ -130,7 +174,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       onFrame: f => {
         const s = stRef.current
         if (dimsRef.current) {
-          if (s.dims && !compact) drawSize(dimsRef.current, f.cam as THREE.PerspectiveCamera, f.W, f.H, f.stage.info.bounds, s.fov, trRef.current)
+          if (s.dims && !compact) drawSize(dimsRef.current, f.cam as THREE.PerspectiveCamera, f.W, f.H, f.stage.shown, s.fov, trRef.current)
           else dimsRef.current.innerHTML = ''
         }
         if (gizmoRef.current && !compact) drawGizmo(gizmoRef.current, f.cam, trRef.current)
@@ -150,7 +194,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     setLoad({ phase: 'loading', loaded: 0, total: asset.size || null, ring: false, parsing: false })
     const ringTimer = setTimeout(() => setLoad(l => (l.phase === 'loading' ? { ...l, ring: true } : l)), 150)
     let last = 0
-    loadModel(source, asset.name, {
+    loadShown(current, source, shell, {
       signal: ac.signal,
       sizeHint: asset.size,
       onProgress: (n, total, phase) => {
@@ -159,7 +203,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         last = now
         setLoad(l => (l.phase === 'loading' ? { ...l, loaded: n, total: total ?? l.total, parsing: phase === 'parse' } : l))
       }
-    }).then(model => {
+    }).then(({ model, borrowed, failed }) => {
       if (ac.signal.aborted) { model.dispose(); return }
       const analysis = analyze(model)
       const stage = new ModelStage(model, analysis)
@@ -172,9 +216,28 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         }
       })
       engine.attach(stage)
-      setLoaded({ model, analysis, stage })
+      setLoaded({ model, analysis, stage, borrowed, failed })
       setLoad({ phase: 'ready' })
       failedOnce.current = null
+      // a model's other clips: one animation asset after the other, each added as it arrives (ADR-088)
+      if (!animation && !compact) void (async () => {
+        for (const a of animationsOf(current)) {
+          if (ac.signal.aborted) return
+          try {
+            const got = await loadClipsOf(shell, a.id, ac.signal)
+            if (ac.signal.aborted) { got.model.dispose(); return }
+            const first = stage.entries.length
+            stage.addClips(got.model.animations, { id: a.id, name: got.detail.name }, got.model.frameRate)
+            got.model.dispose()
+            setFieldsOf(f => ({ ...f, [a.id]: got.detail.fields }))
+            setClipsVersion(v => v + 1)
+            engine.clipsChanged(got.model.animations.map((_, i) => first + i))
+          } catch (e) {
+            if ((e as Error)?.name === 'AbortError' || ac.signal.aborted) return
+            shell.toast({ title: trRef.current('clipsFailed', { name: a.name }), description: (e as Error)?.message, kind: 'error' })
+          }
+        }
+      })()
     }).catch((e: unknown) => {
       if ((e as Error)?.name === 'AbortError' || ac.signal.aborted) return
       const kind = e instanceof ModelLoadError ? e.kind : 'decode'
@@ -188,9 +251,10 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       engine.dispose()
       engineRef.current = null
     }
-    // the file to show is the source; asset fields only label it
+    // the file to show is the source; asset fields only label it — except the relations that say what else is shown
+    // with it: the model an animation is played on, the animations whose clips a model lists (ADR-088)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source.url, reload, compact])
+  }, [source.url, reload, compact, shownWith])
 
   React.useEffect(() => { engineRef.current?.setState(st) }, [st])
 
@@ -326,9 +390,82 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     return () => c.removeEventListener('wheel', wheel)
   }, [])
 
+  /** Play or pause; from the rest pose, playing starts the first clip (ADR-085). */
+  const togglePlay = () => {
+    if (!clips.length) return
+    if (st.clip < 0) set({ clip: 0, blend: null, play: true, loop: clips[0]!.loops })
+    else set({ play: !st.play })
+  }
+  const stepFrame = (n: number) => { if (st.play) set({ play: false }); engineRef.current?.stepFrame(n) }
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === ' ' && clips.length && !(e.target as HTMLElement).closest('input, textarea')) {
-      e.preventDefault(); e.stopPropagation(); set({ play: !st.play })
+    const target = e.target as HTMLElement
+    if (compact || !clips.length || e.metaKey || e.ctrlKey || e.altKey) return
+    if (e.key === ' ' && !target.closest('input, textarea')) {
+      e.preventDefault(); e.stopPropagation(); togglePlay()
+      return
+    }
+    // one frame back / forward (Shift: ten) while something is on the timeline; sliders and fields keep their arrows
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && span > 0 && !target.closest('input, textarea, [role="slider"], [role="menu"], [role="radiogroup"], [contenteditable="true"]')) {
+      e.preventDefault(); e.stopPropagation()
+      stepFrame((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1))
+    }
+  }
+
+  /* what people note about a clip goes into the .bmeta of the file the clip is in (ADR-089) */
+  const saveNote = async (row: ClipRow, patch: { title?: string | null; loop?: boolean | null }) => {
+    if (row.name === null) return
+    const name = row.name
+    const key = row.source?.id ?? ''
+    const id = row.source?.id ?? asset.id
+    const merge = (fields: Fields): { ns: Record<string, unknown> | null; next: Fields } => {
+      const ns = withClipNote(fields, name, patch)
+      const next: Fields = { ...fields }
+      if (ns) next[FIELDS_NS] = ns; else delete next[FIELDS_NS]
+      return { ns, next }
+    }
+    // shown at once from what this viewer last read; written on top of what the .bmeta holds now, so a name someone
+    // else gave another clip of the same file in the meantime is kept
+    setFieldsOf(f => ({ ...f, [key]: merge(f[key] ?? {}).next }))
+    let fresh: Fields | null = null
+    try {
+      fresh = (await shell.api.assets.get(shell.library.id, id)).fields
+      const { ns, next } = merge(fresh)
+      const r = await shell.api.assets.apply(shell.library.id, { items: [{ id, fields: { [FIELDS_NS]: ns } }] })
+      const err = r.results[0]?.error
+      if (err) throw new Error(err.message)
+      setFieldsOf(f => ({ ...f, [key]: next }))
+    } catch (e) {
+      // back to what is on disk (read again when the first read failed too: leave what is shown)
+      const disk = fresh ?? await shell.api.assets.get(shell.library.id, id).then(a => a.fields).catch(() => null)
+      if (disk) setFieldsOf(f => ({ ...f, [key]: disk }))
+      shell.toast({ title: tr('noteSaveFailed'), description: (e as Error).message, kind: 'error' })
+    }
+  }
+  const setClipLoop = (row: ClipRow, loops: boolean) => {
+    if (row.index === st.clip && !st.blend) set({ loop: loops })
+    void saveNote(row, { loop: loops })
+  }
+
+  /* an animation's model, chosen by hand: the relation keeps its slot, so the next probe leaves it alone (ADR-088) */
+  const pickModel = async () => {
+    const picked = await shell.pickAsset({ title: tr('pickModelTitle'), formats: ['model'], exclude: [asset.id] })
+    if (!picked) return
+    const old = current.relations.outgoing.filter(r => r.type === 'uses' && (r.target?.format === 'model' || (r.slot && /\.(glb|gltf|fbx)$/i.test(r.slot))))
+    const slot = old.find(r => r.slot)?.slot ?? picked.name
+    try {
+      const r = await shell.api.assets.apply(shell.library.id, { items: [{
+        id: asset.id,
+        relations: { remove: old.map(o => ({ type: 'uses', to: o.to, ...(o.slot ? { slot: o.slot } : {}) })), add: [{ type: 'uses', to: picked.id, slot }] }
+      }] })
+      const err = r.results[0]?.error
+      if (err) throw new Error(err.message)
+      setFresh(await shell.api.assets.get(shell.library.id, asset.id))
+      setReload(n => n + 1)
+      // an FBX clip moves bones in centimetres, a glTF one in metres: across the two the names may fit and the sizes not
+      const mixed = familyOf(picked.name) !== familyOf(asset.name)
+      shell.toast({ title: tr('paired', { name: picked.name }), ...(mixed ? { description: tr('pairedMixed'), kind: 'warning' as const } : { kind: 'success' as const }) })
+    } catch (e) {
+      shell.toast({ title: tr('pairFailed'), description: (e as Error).message, kind: 'error' })
     }
   }
 
@@ -350,18 +487,24 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent align="center">
+        <DropdownMenuItem onSelect={() => set({ clip: -1, blend: null, play: false })}>
+          <span className="inline-grid w-4 place-items-center">{stRef.current.clip < 0 && <Icon name="check" size={14} />}</span>{tr('restPose')}
+        </DropdownMenuItem>
         {clips.map((c, i) => (
-          <DropdownMenuItem key={i} onSelect={() => set({ clip: i })}>
-            <span className="inline-grid w-4 place-items-center">{i === stRef.current.clip && <Icon name="check" size={14} />}</span>{c.name} · {tr('seconds', { s: c.duration.toFixed(1) })}
+          <DropdownMenuItem key={i} onSelect={() => set({ clip: i, blend: null, loop: c.loops })}>
+            <span className="inline-grid w-4 place-items-center">{i === stRef.current.clip && <Icon name="check" size={14} />}</span>{c.label} · {tr('seconds', { s: c.duration.toFixed(1) })}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
   ), [clips, set, tr])
 
-  // the animation bar is centred on the stage (left of an open panel) and at most 420 px wide; the scale box sits in the
+  // the animation bar is centred on the stage (left of an open panel) and at most 560 px wide; the scale box sits in the
   // bottom-left corner (about 160 px with its margin): when they would meet, the scale box moves up (styles.ts)
-  const timelineW = Math.min(420, size.W - pw - 32)
+  const timelineW = Math.min(560, size.W - pw - 32)
+  const timelineLabel = st.clip < 0 || !clips[st.clip] ? tr('restPose')
+    : st.blend && clips[st.blend.to] ? tr('blendLabel', { a: clips[st.clip]!.label, b: clips[st.blend.to]!.label }) : clips[st.clip]!.label
+  const partner = pairedModel(current)
   const liftScale = clips.length > 0 && (size.W - pw) / 2 - timelineW / 2 < 172
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="relative flex size-full flex-col overflow-hidden outline-none">
@@ -418,8 +561,9 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         )}
         </LookChoices.Provider>
         {loaded && !compact && clips.length > 0 && (
-          <Timeline ref={timelineRef} pw={pw} clips={clips} clip={st.clip} playing={st.play} loop={st.loop}
-            onPlay={() => set({ play: !st.play })} onLoop={() => set({ loop: !st.loop })} onClip={i => set({ clip: i })}
+          <Timeline ref={timelineRef} pw={pw} label={timelineLabel} rest={span <= 0} span={span} fps={clips[st.clip]?.fps ?? 30}
+            zone={plan ? { from: plan.lead, to: plan.lead + plan.fade } : null} playing={st.play} loop={st.loop}
+            onPlay={togglePlay} onLoop={() => set({ loop: !st.loop })} onStep={stepFrame}
             onSeek={t => { set({ play: false }); engineRef.current?.setTime(t) }} ClipMenu={ClipMenu} />
         )}
         {!compact && missing.length > 0 && (
@@ -430,6 +574,12 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           </Note>
         )}
         {!compact && missing.length === 0 && vcolNote && <Note pw={pw}>{tr('noVcol')}</Note>}
+        {!compact && loaded && animation && !loaded.borrowed && missing.length === 0 && !vcolNote && (
+          <Note pw={pw} error={!!loaded.failed}>
+            <span>{loaded.failed ? tr('modelFailed', { name: loaded.failed.name }) : tr('noModel')}</span>
+            <Button size="xs" variant="secondary" className="-mr-2 rounded-full" onClick={() => void pickModel()}>{tr(partner ? 'changeModel' : 'pairModel')}</Button>
+          </Note>
+        )}
         {load.phase === 'loading' && load.ring && <LoadingRing pw={pw} loaded={load.loaded} total={load.parsing ? null : load.total} />}
         {load.phase === 'error' && <Failure error={load.error} url={source.url} name={asset.name} onRetry={() => setReload(n => n + 1)} />}
         {!compact && (
@@ -441,6 +591,12 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         {!compact && loaded && (
           <Panel open={st.panel} st={st} set={set} asset={asset} analysis={loaded.analysis} textures={loaded.model.textures}
             clips={clips} sections={sections} toggleSection={toggleSection}
+            animation={(clips.length > 0 || animation) && (
+              <AnimationSection st={st} set={set} rows={clips}
+                partner={animation ? { model: loaded.borrowed, failed: loaded.failed, onOpen: id => shell.navigate({ to: 'asset', id }), onPick: () => void pickModel() } : null}
+                onRename={(row, title) => void saveNote(row, { title: title || null })} onLoop={setClipLoop}
+                onOpenSource={id => shell.navigate({ to: 'asset', id })} />
+            )}
             lookdev={<LookdevSection current={st.look} entries={entries} hdrs={hdrs} loadLists={loadLists} resolved={resolved}
               error={lookError?.id === st.look ? lookError.text : null} saving={saving}
               onPick={id => { envTouched.current = true; set({ look: id }) }} onEdit={editLook} onUseHdr={useHdr}

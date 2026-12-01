@@ -4,12 +4,17 @@
  * LookDev — or the library's default LookDev when its `thumbnailLookdev` setting is on (ADR-075 §11).
  * `thumb` is WebP with a 512 px long edge, no background; the summary picture is a 2 × 2 sheet of the front,
  * side, back and top views (the same views a turnaround sheet uses), with the LookDev's background.
+ *
+ * A model is shot in its rest pose. An animation is shot in the middle of its first clip, on the mesh of the model
+ * it is paired with, or as bones (ADR-087, ADR-088); framing follows that pose (ADR-085). A picture with nothing in
+ * it is a failure, not a thumbnail.
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
-import type { FileSource, RenderedSet } from '@bowerbird/plugin-sdk/web'
+import type { FileSource, RenderedSet, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { getHub, canvasToBlob, type RenderHub } from './three/hub'
-import { loadModel } from './three/load'
+import { framed, type Framed } from './three/bounds'
+import { isAnimationAsset, loadShown } from './anim/partners'
 import { analyze, type ModelAnalysis } from './three/analyze'
 import { ModelStage } from './three/stage'
 import { LookdevScene } from './lookdev/runtime'
@@ -21,19 +26,43 @@ import { forThumbnail } from '../shared/lookdev/builtin'
 import { loadSettings, modelSettings } from './settings'
 import { HOME } from './three/orbit'
 import { VIEW_DIR, VIEW_ORDER, viewExtent } from './lib/turnaround'
-import { NoWebGLError, toRenderFailure } from './failure'
+import { BlankRenderError, NoWebGLError, toRenderFailure } from './failure'
 import { t } from './i18n'
 
-export interface Prepared { stage: ModelStage; info: ModelAnalysis; look: LookdevScene | null }
+/** `shot`: what stills frame — the rest pose's box, or for an animation the box of the frame it was posed in. */
+export interface Prepared { stage: ModelStage; info: ModelAnalysis; look: LookdevScene | null; shot: Framed }
 
-export async function prepare(source: FileSource, name: string, signal?: AbortSignal): Promise<Prepared> {
+/** The part of an asset `prepare` needs (a grid cell has only the summary; relations come with the detail). */
+export type Shootable = Pick<AssetDetail, 'name' | 'format'> & Partial<Pick<AssetDetail, 'relations'>>
+
+/**
+ * Load an asset for stills. A model stays in its rest pose; an animation (ADR-087) is put in the middle of its
+ * first clip, on its paired model's mesh when `shell` (or its slot) reaches one, else as bones.
+ */
+export async function prepare(source: FileSource, asset: Shootable, signal?: AbortSignal, shell: ShellApi | null = currentShell()): Promise<Prepared> {
   requireHub()
-  const model = await loadModel(source, name, { signal })
+  const detail = { relations: { outgoing: [], incoming: [] }, ...asset } as AssetDetail
+  const { model } = await loadShown(detail, source, shell, { signal })
   const info = analyze(model)
   const stage = new ModelStage(model, info)
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
-  if (model.animations.length) stage.pose(-1, 0)
-  return { stage, info, look: null }
+  let shot: Framed = stage.rest
+  const clip = stage.entries[0]
+  if (isAnimationAsset(asset) && clip) {
+    stage.pose(0, clip.duration / 2)
+    shot = framed(stage.bounds())
+    stage.focus = shot
+  }
+  return { stage, info, look: null, shot }
+}
+
+/** Whether a canvas shows anything at all: one pixel that is not (almost) transparent is enough. */
+export function isBlank(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx || !canvas.width || !canvas.height) return false
+  const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+  for (let i = 3; i < d.length; i += 4) if (d[i]! > 8) return false
+  return true
 }
 
 /** Without a shell (no page component mounted yet) only built-in presets can be read. */
@@ -87,7 +116,7 @@ function corners(b: THREE.Box3): THREE.Vector3[] {
  * A camera at azimuth `th`, polar `ph` that frames the bounding box: the picture's aspect follows the model
  * (clamped to 1:2 … 2:1, or fixed when `aspect` is given), the box fills 88 % and sits in the middle.
  */
-export function frame(info: ModelAnalysis, th = HOME.th, ph = HOME.ph, aspect?: number, fill = 0.88): Framing {
+export function frame(info: Pick<Framed, 'bounds' | 'center' | 'radius'>, th = HOME.th, ph = HOME.ph, aspect?: number, fill = 0.88): Framing {
   const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100)
   const d = info.radius / Math.sin((30 * Math.PI) / 360) * 1.1
   const c = info.center
@@ -132,17 +161,21 @@ export function renderThumbnail(asset: AssetDetail, source: FileSource): Promise
 }
 
 async function thumbnailOf(asset: AssetDetail, source: FileSource): Promise<RenderedSet> {
-  const p = await prepare(source, asset.name)
+  const p = await prepare(source, asset)
   try {
     const hub = requireHub()
     await thumbnailLook(p, asset, 'thumb')
-    const f = frame(p.info)
+    const f = frame(p.shot)
     const { w, h } = sizeFor(f.aspect)
     renderStill(p, w, h, f.camera, null)
-    const thumb = await canvasToBlob(hub.snapshot(w, h), 'image/webp', 0.9)
+    const shot = hub.snapshot(w, h)
+    // nothing in the picture (no mesh, no bones): say so instead of storing an empty image (ADR-087)
+    if (isBlank(shot)) throw new BlankRenderError()
+    const thumb = await canvasToBlob(shot, 'image/webp', 0.9)
     const set: RenderedSet = { thumb, aspect: w / h }
     // GLB / glTF tech comes from the server; FBX is only lightly read there, so the browser completes it
-    if (/\.fbx$/i.test(asset.name)) set.tech = p.info.tech
+    // (a model's; an animation's clips, length and frame rate are all in what the server read)
+    if (/\.fbx$/i.test(asset.name) && !isAnimationAsset(asset)) set.tech = p.info.tech
     return set
   } finally {
     p.look?.dispose()
@@ -156,7 +189,7 @@ export function renderSummary(asset: AssetDetail, source: FileSource): Promise<B
 }
 
 async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> {
-  const p = await prepare(source, asset.name)
+  const p = await prepare(source, asset)
   try {
     const hub = requireHub()
     await thumbnailLook(p, asset, 'summary')
@@ -166,14 +199,14 @@ async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> 
     const ctx = out.getContext('2d')!
     ctx.fillStyle = '#2a2c31'
     ctx.fillRect(0, 0, out.width, out.height)
-    const min: [number, number, number] = [p.info.bounds.min.x, p.info.bounds.min.y, p.info.bounds.min.z]
-    const max: [number, number, number] = [p.info.bounds.max.x, p.info.bounds.max.y, p.info.bounds.max.z]
+    const { bounds, center: c, radius } = p.shot
+    const min: [number, number, number] = [bounds.min.x, bounds.min.y, bounds.min.z]
+    const max: [number, number, number] = [bounds.max.x, bounds.max.y, bounds.max.z]
     const half = Math.max(...VIEW_ORDER.map(k => { const e = viewExtent(min, max, k); return Math.max(e.xx - e.nx, e.xy - e.ny) })) / 2 / 0.88
-    const c = p.info.center
     VIEW_ORDER.forEach((k, i) => {
       const { dir, up } = VIEW_DIR[k]
-      const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, p.info.radius * 20)
-      cam.position.set(c.x + dir[0] * p.info.radius * 4, c.y + dir[1] * p.info.radius * 4, c.z + dir[2] * p.info.radius * 4)
+      const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, radius * 20)
+      cam.position.set(c.x + dir[0] * radius * 4, c.y + dir[1] * radius * 4, c.z + dir[2] * radius * 4)
       cam.up.set(...up)
       cam.lookAt(c)
       cam.updateProjectionMatrix(); cam.updateMatrixWorld(true)

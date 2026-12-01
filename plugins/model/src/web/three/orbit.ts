@@ -40,10 +40,28 @@ export class Orbit {
   target: THREE.Vector3
   drag: { x: number; y: number; th: number; ph: number; pan: boolean; tgt: THREE.Vector3 } | null = null
   private samples: Array<{ x: number; y: number; t: number }> = []
+  /** Where the look-at point is gliding to (`retarget`, `frameAll`); null: it stays. */
+  private tgoal: THREE.Vector3 | null = null
+  home: number
+  readonly center: THREE.Vector3
 
-  constructor(readonly home: number, readonly center: THREE.Vector3) {
+  constructor(home: number, center: THREE.Vector3) {
+    this.home = home
+    this.center = center.clone()
     this.r = this.tr = home
     this.target = center.clone()
+  }
+
+  /**
+   * Something else is to be looked at (another clip's volume, ADR-085): the home distance and centre change, the
+   * view direction stays, the zoom keeps its ratio to home, and the look-at point glides over.
+   */
+  retarget(home: number, center: THREE.Vector3): void {
+    const k = this.home > 0 ? this.tr / this.home : 1
+    this.home = home
+    this.center.copy(center)
+    this.tr = home * k
+    this.tgoal = center.clone()
   }
 
   private spring(k: 'th' | 'ph' | 'r', g: number, dt: number): void {
@@ -73,6 +91,11 @@ export class Orbit {
         if (turntable) { this.th += dt * 0.45; moving = true }
       }
       if (Math.abs(this.r - this.tr) > 1e-5 * this.home || Math.abs(this.vr) > 1e-5) { this.spring('r', this.tr, dt); moving = true }
+      if (this.tgoal) {
+        this.target.lerp(this.tgoal, 1 - Math.exp(-dt * 12))
+        if (this.target.distanceTo(this.tgoal) < 1e-4 * this.home) { this.target.copy(this.tgoal); this.tgoal = null }
+        moving = true
+      }
     }
     return moving
   }
@@ -92,7 +115,7 @@ export class Orbit {
   }
 
   frameAll(): void {
-    this.target.copy(this.center)
+    this.tgoal = this.center.clone()
     this.tr = this.home
     this.goal = { th: this.th + wrapAngle(HOME.th - this.th), ph: HOME.ph }
   }
@@ -103,6 +126,7 @@ export class Orbit {
 
   begin(x: number, y: number, pan: boolean): void {
     this.goal = null; this.vth = this.vph = 0
+    this.tgoal = null
     this.drag = { x, y, th: this.th, ph: this.ph, pan, tgt: this.target.clone() }
     this.samples = [{ x, y, t: performance.now() }]
   }

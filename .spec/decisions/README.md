@@ -110,3 +110,8 @@
 | [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
 | [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |
 | [ADR-079](ADR-079-lookdev-implementation-details.md) | LookDev（ADR-075 至 ADR-078）的实现细则 | 提议 |
+| [ADR-085](ADR-085-framing-follows-the-pose-shown.md) | 模型查看器的包围盒与取景跟着画面里的姿态走；模型打开时是静止姿态 | 生效（提议） |
+| [ADR-086](ADR-086-animation-format-in-the-model-plugin.md) | 模型插件多声明一个格式「动画」，认领只有骨骼动画、没有网格的文件 | 生效（提议） |
+| [ADR-087](ADR-087-skeleton-thumbnails-and-blank-renders-fail.md) | 没有网格的文件画骨骼；动画的缩略图拍片段中间一帧；画出来是空的算失败 | 生效（提议） |
+| [ADR-088](ADR-088-animations-pair-with-models-through-uses.md) | 动画用内置的引用关系指向它要用的模型，第一次配对借位置名的规则 | 生效（提议） |
+| [ADR-089](ADR-089-animation-playback-details.md) | 动画播放的细则——逐帧、帧号与帧率、带刻度的时间轴、调速、片段列表、过渡预览、显示名 | 生效（提议） |

@@ -1,6 +1,7 @@
 /**
  * The few Lucide icons this plugin draws (lucide.dev, ISC licence), inlined so the plugin needs no icon package.
- * Same 24×24 grid, 2 px stroke and round caps as the shell’s icons. Generated from lucide-react’s icon nodes.
+ * Same 24×24 grid, 2 px stroke and round caps as the shell’s icons. Generated from lucide-react’s icon nodes —
+ * except `frame-back` / `frame-forward` (one frame back, one forward), drawn here in the same style.
  */
 import * as React from 'react'
 
@@ -37,6 +38,10 @@ const ICONS = {
   "globe": [["circle",{"cx":"12","cy":"12","r":"10"}],["path",{"d":"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"}],["path",{"d":"M2 12h20"}]],
   "triangle-alert": [["path",{"d":"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"}],["path",{"d":"M12 9v4"}],["path",{"d":"M12 17h.01"}]],
   "circle-alert": [["circle",{"cx":"12","cy":"12","r":"10"}],["line",{"x1":"12","x2":"12","y1":"8","y2":"12"}],["line",{"x1":"12","x2":"12.01","y1":"16","y2":"16"}]],
+  "pencil": [["path",{"d":"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"}],["path",{"d":"m15 5 4 4"}]],
+  "arrow-right": [["path",{"d":"M5 12h14"}],["path",{"d":"m12 5 7 7-7 7"}]],
+  "frame-back": [["line",{"x1":"18","x2":"18","y1":"20","y2":"4"}],["polygon",{"points":"14,20 4,12 14,4"}]],
+  "frame-forward": [["line",{"x1":"6","x2":"6","y1":"4","y2":"20"}],["polygon",{"points":"10,4 20,12 10,20"}]],
   "download": [["path",{"d":"M12 15V3"}],["path",{"d":"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"}],["path",{"d":"m7 10 5 5 5-5"}]],
 } satisfies Record<string, Node>
 

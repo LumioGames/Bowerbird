@@ -131,6 +131,7 @@ MyLibrary/
 - `provenance` 的输入不写在出处里：用了哪些资产，由来源关系与参考关系表达，关系上带 `role` 和对方当时的指纹（ADR-070）。
 - `created` 记第一次写元数据文件的时间与执行者。只被看见的文件不记创建者，创建时间用文件自己的时间。
 - `bb` 不是 1 的元数据文件按解析不了处理，登记「元数据冲突」。
+- `fields` 按插件标识分命名空间。内置插件的标识以 `bowerbird.` 开头，正好落在留给内核的范围里，用不了自己的标识：模型插件用 `bowerbird-model`（片段的显示名，ADR-089）。
 - `fields` 里以 `bowerbird.` 开头的命名空间留给内核（ADR-051）：
   - `bowerbird.identity`：重复身份待确认，`{ copiedFrom, at, confirmed, reason, originalPath, copyPath }`；
   - `bowerbird.bundle`：包式资产的入口，`{ entry }`。

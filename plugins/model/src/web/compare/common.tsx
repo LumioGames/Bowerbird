@@ -29,7 +29,7 @@ export function useModel(side: CompareSide | null): LoadResult {
     const ac = new AbortController()
     let p: Prepared | null = null
     setR({ state: 'loading' })
-    prepare(side.source, side.asset.name, ac.signal).then(x => {
+    prepare(side.source, side.asset, ac.signal).then(x => {
       if (ac.signal.aborted) { x.stage.dispose(); return }
       p = x
       x.stage.setDisplay({ ground: true })

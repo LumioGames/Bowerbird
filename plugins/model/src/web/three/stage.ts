@@ -6,6 +6,10 @@
  * Lighting, shading, post and background come from a LookDev (ADR-075): a full-render pass draws the model with
  * one off screen, runs its post, and puts the picture in its region of the screen. Material and inspection
  * channels still draw straight to the screen. Size helpers, grid and skeleton go on top, after the post.
+ *
+ * Poses (ADR-085, ADR-089): the rest pose (the file's own node transforms), a clip at a time, or two clips mixed.
+ * The clips are the file's own and any added from animation assets (ADR-088). `shown` is the bounding box of the
+ * pose on screen — the size box draws it — and `clipBounds` the box a whole clip sweeps, for framing.
  */
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
@@ -14,6 +18,8 @@ import { ChannelMaterials, patchMaterial, U, ALL_VISIBLE, type Visibility } from
 import type { LoadedModel } from './load'
 import type { ModelAnalysis } from './analyze'
 import type { LookdevScene, StageLike } from '../lookdev/runtime'
+import { framed, posedBounds, PLAYING_BUDGET, type Framed } from './bounds'
+import { describeClip, transitionAt, transitionPlan, type ClipEntry, type ClipSource, type Transition } from '../anim/clips'
 
 export interface StageDisplay {
   ground: boolean
@@ -61,9 +67,21 @@ export class ModelStage implements StageLike {
   readonly box: THREE.Box3Helper
   readonly skeleton: THREE.SkeletonHelper | null = null
   private joints: THREE.Points | null = null
-  readonly mixer: THREE.AnimationMixer | null
+  private mixer: THREE.AnimationMixer | null = null
   private actions: THREE.AnimationAction[] = []
-  private clipIndex = -1
+  private active: number[] = []
+  /** Every clip that can be played on this model: the file's own first, then the ones added. */
+  readonly entries: ClipEntry[] = []
+  /** Bounds of the pose on screen (the rest pose until a clip is applied); refreshed by `refreshBounds`. */
+  readonly shown = new THREE.Box3()
+  /**
+   * What the camera frames: the rest pose's box, or the volume of the clip on the timeline. The LookDev aims its sun
+   * and sizes its shadow by it, so a clip that carries the model away keeps its shadow (lookdev/runtime.ts).
+   */
+  focus: { center: THREE.Vector3; radius: number }
+  private sweeps = new Map<string, Framed>()
+  /** The one transition volume kept (dragging the fade slider asks for a new one at every step). */
+  private blendSweep: { key: string; framed: Framed } | null = null
   private display: StageDisplay = { ...DEFAULT_DISPLAY }
   private quad = new FullScreenQuad()
   private composite = compositeMaterial()
@@ -91,7 +109,9 @@ export class ModelStage implements StageLike {
     this.grid.position.set(center.x, bounds.min.y + radius * 0.0005, center.z)
     this.scene.add(this.grid)
 
-    this.box = new THREE.Box3Helper(bounds.clone(), new THREE.Color(0x8db4ff))
+    this.shown.copy(bounds)
+    this.focus = { center, radius }
+    this.box = new THREE.Box3Helper(this.shown, new THREE.Color(0x8db4ff))
     patchMaterial(this.box.material as THREE.Material)
     ;(this.box.material as THREE.LineBasicMaterial).toneMapped = false
     this.scene.add(this.box)
@@ -111,11 +131,23 @@ export class ModelStage implements StageLike {
       this.scene.add(pts)
     }
 
-    this.mixer = model.animations.length ? new THREE.AnimationMixer(this.root) : null
-    if (this.mixer) this.actions = model.animations.map(c => this.mixer!.clipAction(c))
+    this.addClips(model.animations, null, model.frameRate)
   }
 
-  get clips(): THREE.AnimationClip[] { return this.model.animations }
+  /**
+   * More clips for this model: its own at construction, later the clips of animation assets that point at it
+   * (`source`). They are bound to this model's nodes by name; a track naming a node it does not have does nothing.
+   */
+  addClips(clips: THREE.AnimationClip[], source: ClipSource | null, frameRate: number | null = null): void {
+    if (!clips.length) return
+    this.mixer ??= new THREE.AnimationMixer(this.root)
+    for (const c of clips) {
+      this.entries.push(describeClip(c, this.root, source, frameRate))
+      this.actions.push(this.mixer.clipAction(c))
+    }
+  }
+
+  get clips(): THREE.AnimationClip[] { return this.entries.map(e => e.clip) }
   get meshes() { return this.mats.meshes }
   originalsOf(m: THREE.Mesh): THREE.Material[] { return this.mats.originalsOf(m) }
   vertexColors(): void { this.mats.firstVertexColors() }
@@ -123,19 +155,90 @@ export class ModelStage implements StageLike {
   setDisplay(d: Partial<StageDisplay>): void { this.display = { ...this.display, ...d } }
   getDisplay(): StageDisplay { return this.display }
 
-  /** Select an animation clip (−1: none) and put it at time `t` seconds. */
+  /** Which actions take part in the pose; the others stop, which gives their nodes the rest transforms back. */
+  private use(list: number[]): void {
+    const want = list.filter(i => this.actions[i])
+    if (want.length === this.active.length && want.every((i, k) => i === this.active[k])) return
+    for (const i of this.active) if (!want.includes(i)) this.actions[i]!.stop()
+    for (const i of want) if (!this.active.includes(i)) { const a = this.actions[i]!; a.reset(); a.play(); a.paused = true }
+    this.active = want
+  }
+
+  /** Clip `clip` at `t` seconds; −1 (or a clip that does not exist) is the rest pose. */
   pose(clip: number, t: number): void {
     if (!this.mixer) return
-    if (clip !== this.clipIndex) {
-      this.mixer.stopAllAction()
-      this.clipIndex = clip
-      const a = this.actions[clip]
-      if (a) { a.reset(); a.play(); a.paused = true }
-    }
-    const a = this.actions[clip]
-    if (!a) return
-    a.time = t
+    this.use(clip >= 0 ? [clip] : [])
+    const a = clip >= 0 ? this.actions[clip] : undefined
+    if (a) { a.setEffectiveWeight(1); a.time = Math.min(Math.max(0, t), a.getClip().duration) }
     this.mixer.update(0)
+  }
+
+  /** Clip `a` at `timeA` mixed with clip `b` at `timeB`: `weightB` of b, the rest of a (ADR-089「过渡预览」). */
+  poseBlend(a: number, timeA: number, b: number, timeB: number, weightB: number): void {
+    if (!this.mixer) return
+    if (a === b || !this.actions[a] || !this.actions[b]) { this.pose(this.actions[a] ? a : b, this.actions[a] ? timeA : timeB); return }
+    this.use([a, b])
+    const w = Math.min(1, Math.max(0, weightB))
+    const A = this.actions[a]!, B = this.actions[b]!
+    A.setEffectiveWeight(1 - w); A.time = Math.min(Math.max(0, timeA), A.getClip().duration)
+    B.setEffectiveWeight(w); B.time = Math.min(Math.max(0, timeB), B.getClip().duration)
+    this.mixer.update(0)
+  }
+
+  /** The transition「a → b」at `tau` seconds of its own timeline (anim/clips.ts `transitionPlan`). */
+  poseTransition(a: number, b: number, plan: Transition, tau: number): void {
+    const A = this.entries[a], B = this.entries[b]
+    if (!A || !B) return
+    const at = transitionAt(plan, A.duration, tau)
+    this.poseBlend(a, at.timeA, b, at.timeB, at.weightB)
+  }
+
+  /** Bounds of the pose the scene has now. `moving`: an estimate from at most 20 000 vertices a mesh. */
+  bounds(moving = false): THREE.Box3 {
+    const b = posedBounds(this.root, moving ? PLAYING_BUDGET : Infinity)
+    return b.isEmpty() ? this.info.bounds.clone() : b
+  }
+
+  /** Measure the pose on screen into `shown` (the size box and its numbers). */
+  refreshBounds(moving = false): void { this.shown.copy(this.bounds(moving)) }
+
+  /** What to frame for the rest pose: the model's own box. */
+  get rest(): Framed { return { bounds: this.info.bounds, center: this.info.center, radius: this.info.radius, size: this.info.size } }
+
+  /**
+   * The box a whole clip sweeps (every 0.1 s, at most 48 poses), for framing: wherever the clip carries the model,
+   * it stays in the picture. The pose is left as `restore` says.
+   */
+  clipBounds(clip: number, restore: () => void): Framed {
+    const e = this.entries[clip]
+    if (!e) return this.rest
+    const key = `c${clip}`
+    let hit = this.sweeps.get(key)
+    if (!hit) {
+      const steps = Math.min(47, Math.max(1, Math.ceil(e.duration / 0.1)))
+      const box = new THREE.Box3()
+      for (let i = 0; i <= steps; i++) { this.pose(clip, (i / steps) * e.duration); box.union(posedBounds(this.root, PLAYING_BUDGET)) }
+      hit = framed(box.isEmpty() ? this.info.bounds : box)
+      this.sweeps.set(key, hit)
+      restore()
+    }
+    return hit
+  }
+
+  /** The box the transition「a → b」sweeps. */
+  transitionBounds(a: number, b: number, fade: number, restore: () => void): Framed {
+    const A = this.entries[a], B = this.entries[b]
+    if (!A || !B) return this.rest
+    const key = `${a}:${b}:${fade.toFixed(3)}`
+    if (this.blendSweep?.key !== key) {
+      const plan = transitionPlan(A.duration, B.duration, fade)
+      const steps = Math.min(47, Math.max(1, Math.ceil(plan.length / 0.1)))
+      const box = new THREE.Box3()
+      for (let i = 0; i <= steps; i++) { this.poseTransition(a, b, plan, (i / steps) * plan.length); box.union(posedBounds(this.root, PLAYING_BUDGET)) }
+      this.blendSweep = { key, framed: framed(box.isEmpty() ? this.info.bounds : box) }
+      restore()
+    }
+    return this.blendSweep.framed
   }
 
   private helpers(on: boolean): void {
@@ -241,6 +344,7 @@ export class ModelStage implements StageLike {
 
   dispose(): void {
     this.mixer?.stopAllAction()
+    this.active = []
     this.mats.dispose()
     this.model.dispose()
     this.quad.dispose()

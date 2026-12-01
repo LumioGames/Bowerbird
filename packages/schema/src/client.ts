@@ -102,7 +102,8 @@ export function createApiClient(opts: ClientOptions = {}) {
       stopScan: (lib: string) => json<void>('POST', `${L(lib)}/rescan/stop`, { body: {} }),
       /** Show the library root in the file manager (server machine only; `not_local` otherwise). */
       reveal: (lib: string) => json<void>('POST', `${L(lib)}/reveal`, { body: {} }),
-      vocabulary: (lib: string) => json<Out<typeof A.VocabularyResponse>>('GET', `${L(lib)}/vocabulary`),
+      /** `conventions`: also the library's own conventions — default stage, folder defaults, ignore rules (ADR-090). */
+      vocabulary: (lib: string, opts: { conventions?: boolean } = {}) => json<Out<typeof A.VocabularyResponse>>('GET', `${L(lib)}/vocabulary`, { query: { conventions: opts.conventions ? 1 : undefined } }),
       cache: (lib: string) => json<Out<typeof A.CacheResponse>>('GET', `${L(lib)}/cache`),
       cleanCache: (lib: string, body: In<typeof A.CacheCleanRequest> = {}) => json<Out<typeof A.CacheCleanResponse>>('POST', `${L(lib)}/cache/clean`, { body }),
       eventsUrl: (lib: string) => `${base}${L(lib)}/events`
@@ -194,7 +195,11 @@ export function createApiClient(opts: ClientOptions = {}) {
       create: (lib: string, path: string) => json<Out<typeof A.FoldersResponse>>('POST', `${L(lib)}/folders`, { body: { path } }),
       patch: (lib: string, body: In<typeof A.FolderPatchRequest>) => json<Out<typeof A.FoldersResponse>>('PATCH', `${L(lib)}/folders`, { body }),
       remove: (lib: string, path: string, force = false) => json<Out<typeof A.FolderDeleteResponse>>('DELETE', `${L(lib)}/folders`, { body: { path, force: force || undefined } }),
-      bundle: (lib: string, body: In<typeof A.BundleRequest>) => json<AssetDetail>('POST', `${L(lib)}/folders/bundle`, { body })
+      bundle: (lib: string, body: In<typeof A.BundleRequest>) => json<AssetDetail>('POST', `${L(lib)}/folders/bundle`, { body }),
+      /** Read or set a folder's defaults, optionally applying them to the assets already inside (ADR-091). */
+      defaults: (lib: string, body: In<typeof A.FolderDefaultsRequest>) => json<Out<typeof A.FolderDefaultsResponse>>('POST', `${L(lib)}/folders/defaults`, { body }),
+      /** Assets whose stage is not the default of their folder (ADR-092). */
+      differing: (lib: string, q: In<typeof A.FolderDifferingQuery> = {}) => json<Out<typeof A.StageDifferences>>('GET', `${L(lib)}/folders/differing`, { query: { path: q.path, assetId: q.assetId, limit: q.limit } })
     },
 
     tags: {

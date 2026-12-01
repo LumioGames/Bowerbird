@@ -4,8 +4,8 @@
  * review status and issue markers. Chinese only (ADR-061: command line and MCP output are not translated).
  */
 import type {
-  ApplyResponse, AssetDetail, AssetSummary, CreatorInfo, ExportPlan, IssuesResponse, JobInfo, Lineage, Provenance,
-  RegisterResponse, SearchResponse, SummaryResponse, Vocabulary, ActionInfo
+  ApplyChange, ApplyResponse, AssetDetail, AssetSummary, CreatorInfo, ExportPlan, FolderDefaultsResponse, IssuesResponse, JobInfo, Lineage,
+  Provenance, RegisterResponse, SearchResponse, StageDifferences, StageNote, SummaryResponse, Vocabulary, ActionInfo
 } from '@bowerbird/schema'
 
 function clip(s: string, n: number): string {
@@ -122,6 +122,43 @@ export function newTagsText(newTags: RegisterResponse['newTags']): string[] {
   return newTags.map(t => `新标签 ${JSON.stringify(t.tag)}${t.similar.length ? `，已有相近的：${t.similar.join('、')}` : ''}`)
 }
 
+const STAGE_NAMES: Record<string, string> = { reference: '参考素材', production: '生产物料', runtime: '运行时物料' }
+const stageLabel = (s: string) => (STAGE_NAMES[s] ? `${s}（${STAGE_NAMES[s]}）` : s)
+/** A folder as the texts name it: `文件夹 props/`, the root as `资产库根文件夹`. */
+const folderLabel = (f: string | undefined) => (f ? `文件夹 ${quoteIfSpace(f + '/')}` : '资产库根文件夹')
+/** `文件夹 props/ 的` / `资产库根文件夹的`: a path is set off from the words after it. */
+const folderOf = (f: string | undefined) => (f ? `${folderLabel(f)} 的` : `${folderLabel(f)}的`)
+export const DEFAULT_IS_NOT_A_RULE = '默认值不是强制的，有意的就不用管'
+
+/**
+ * What writes assumed about the stage, said back (ADR-090): which default a missing stage was taken from, and a
+ * given stage that differs from the folder's default. Notes that say the same thing are one line with a count and
+ * the first few paths, so the reply does not grow with the manifest. `batch` is how many items the write had: with
+ * more than one, every line says which items it is about, also when only one of them has a note.
+ */
+export function stageNotesText(entries: Array<{ path: string | null; note: StageNote }>, batch = entries.length, dryRun = false): string[] {
+  const groups = new Map<string, { note: StageNote; paths: string[] }>()
+  for (const e of entries) {
+    const d = e.note.default
+    const key = JSON.stringify([e.note.given, e.note.value, d.from, d.folder ?? '', d.stage])
+    let g = groups.get(key)
+    if (!g) { g = { note: e.note, paths: [] }; groups.set(key, g) }
+    if (e.path) g.paths.push(e.path)
+  }
+  const many = Math.max(batch, entries.length) > 1
+  return [...groups.values()].map(({ note: n, paths }) => {
+    const d = n.default
+    const whose = d.from === 'folder' ? folderOf(d.folder) : '资产库的'
+    const count = many ? `${Math.max(paths.length, 1)} 项` : ''
+    const list = many && paths.length ? `：${paths.slice(0, 5).map(quoteIfSpace).join('、')}${paths.length > 5 ? ' 等' : ''}` : ''
+    if (n.given) return `提示：${count}${many ? '的' : ''}阶段 ${n.value} 和${whose}默认值 ${d.stage} 不同（${DEFAULT_IS_NOT_A_RULE}）${list}`
+    const put = dryRun ? '会记为' : '记为'
+    if (n.value !== d.stage) return `${count}没有指定阶段，沿用第一次看见文件时算的 ${stageLabel(n.value)}；现在${whose}默认值是 ${d.stage}${list}`
+    if (d.from === 'folder') return `${count}没有指定阶段，按${whose}默认值${put} ${stageLabel(n.value)}${list}`
+    return `${count}没有指定阶段，所在文件夹也没有设默认阶段，按资产库的默认值${put} ${stageLabel(n.value)}${list}`
+  })
+}
+
 export function registerText(r: RegisterResponse, label?: string): string {
   const lines: string[] = []
   if (r.skipped || !r.asset) lines.push(`已跳过${label ? ` ${label}` : ''}（同名文件已存在）`)
@@ -148,6 +185,7 @@ export function applyText(r: ApplyResponse): string {
     lines.push(`${r.dryRun ? '会改' : '已改'} ${who}${x.id ? ` ${x.id}` : ''}`)
     for (const c of x.changes) lines.push(`  ${fieldName(c.field)}：${brief(c.before)} → ${brief(c.after)}`)
   }
+  lines.push(...stageNotesText(r.results.flatMap(x => (x.stage ? [{ path: x.path ?? x.id, note: x.stage }] : [])), r.results.length, r.dryRun))
   lines.push(...newTagsText(r.newTags))
   return lines.join('\n')
 }
@@ -165,10 +203,47 @@ export function issuesText(r: IssuesResponse): string {
   return lines.join('\n')
 }
 
+/** Assets a text lists before it says how many more there are. */
+const LIST_MAX = 10
+
+const REVIEW_WORDS: Record<string, string> = { exempt: '免审', pending: '待审' }
+/** `阶段=runtime 校验=免审 标签=a,b`; an item taken from another folder says so. */
+function defaultsLine(d: { stage?: string; review?: string; tags?: string[] }, from?: Record<string, string>, self?: string): string {
+  const src = (k: string) => (from && from[k] !== undefined && from[k] !== self ? `（继承自${from[k] ? ` ${quoteIfSpace(from[k] + '/')}` : '根文件夹'}）` : '')
+  const parts: string[] = []
+  if (d.stage) parts.push(`阶段=${d.stage}${src('stage')}`)
+  if (d.review) parts.push(`校验=${REVIEW_WORDS[d.review] ?? d.review}${src('review')}`)
+  if (d.tags?.length) parts.push(`标签=${d.tags.map(quoteIfSpace).join(',')}${src('tags')}`)
+  return parts.join(' ')
+}
+
+/** The library's own conventions (ADR-090): fallback stage, folder defaults with inheritance, ignore rules. */
+function conventionsText(c: NonNullable<Vocabulary['conventions']>): string[] {
+  const lines = ['这个资产库的规范：']
+  lines.push(`  资产库默认阶段：${stageLabel(c.defaultStage)}。没有文件夹设默认阶段的地方，新文件记为它`)
+  const setting = c.folders.filter(f => f.defaults && defaultsLine(f.defaults))
+  if (!c.folders.length) lines.push('  文件夹默认值：没有文件夹设过')
+  else {
+    lines.push(`  文件夹（新文件按所在文件夹的默认值记；没列出的文件夹沿用最近一个列出的上级）${setting.length ? '' : '：没有文件夹设过默认值'}`)
+    for (const f of c.folders) {
+      const eff = defaultsLine(f.effective, f.effective.from, f.path)
+      lines.push(`    ${f.path ? quoteIfSpace(f.path + '/') : '（根）'} ${eff || '没有默认值'} 资产=${f.count}${f.description ? ` 备注=${JSON.stringify(clip(f.description, 120))}` : ''}`)
+    }
+  }
+  lines.push(`  忽略规则（.bbignore）：${c.ignore.rules.map(quoteIfSpace).join(' ') || '没有'}；内置：${c.ignore.builtin.join(' ')}`)
+  return lines
+}
+
 export function vocabularyText(v: Vocabulary): string {
   const lines: string[] = []
-  lines.push(`物料阶段：${v.stages.map(s => `${s.id}(${s.name})`).join(' ')}`)
-  lines.push(`校验状态：${v.reviews.map(s => `${s.id}(${s.name})`).join(' ')}`)
+  if (v.stages.some(s => s.description)) {
+    lines.push('物料阶段（说的是用途，不是验收结果；通过与否看校验状态，运行时物料可以还没通过）：')
+    for (const s of v.stages) lines.push(`  ${s.id} ${s.name}${s.description ? `：${s.description}` : ''}`)
+  } else lines.push(`物料阶段：${v.stages.map(s => `${s.id}(${s.name})`).join(' ')}`)
+  if (v.reviews.some(s => s.description)) {
+    lines.push('校验状态（通过、打回只由人给出）：')
+    for (const s of v.reviews) lines.push(`  ${s.id} ${s.name}${s.description ? `：${s.description}` : ''}`)
+  } else lines.push(`校验状态：${v.reviews.map(s => `${s.id}(${s.name})`).join(' ')}`)
   lines.push(`格式：${v.formats.map(f => `${f.id}×${f.count}`).join(' ') || '-'}`)
   lines.push(`关系类型：${v.relationTypes.map(r => `${r.id}(${r.name}/${r.inverseName}${r.tracksVersion ? '，跟踪上游' : ''})`).join(' ')}`)
   lines.push(`标签（${v.tags.length} 个）：${v.tags.map(t => `${quoteIfSpace(t.name)}×${t.count}`).join(' ') || '-'}`)
@@ -176,6 +251,70 @@ export function vocabularyText(v: Vocabulary): string {
   if (v.actors.length) lines.push(`执行者：${v.actors.map(m => `${m.id}×${m.count}`).join(' ')}`)
   if (v.templates.length) lines.push(`模板：${v.templates.map(t => `${t.id}(${t.displayName})`).join(' ')}`)
   if (v.designObjects.length) lines.push(`设计对象：${v.designObjects.map(d => `${d.id} ${quoteIfSpace(d.title ?? d.name)}`).join('；')}`)
+  if (v.conventions) lines.push(...conventionsText(v.conventions))
+  return lines.join('\n')
+}
+
+/**
+ * How to bring existing assets in line, in words both the command line and MCP read (parameter names). It says that
+ * the folder-wide way also changes the ones that differ on purpose, and what to use for only some of them.
+ */
+const applyHint = (folder: string) => `要把它们全部改成默认值（有意不同的也会被改）：folder ${folder ? quoteIfSpace(folder) : '.'}，加上 applyToExisting、only=stage；先加 dryRun 看会改什么。只改其中几个：用 apply 逐个写阶段`
+
+/**
+ * Assets whose stage is not the default of their folder (ADR-092): a hint after the issues, grouped by the folder
+ * that sets the default. Nothing when there is none.
+ */
+export function stageDifferencesText(d: StageDifferences): string[] {
+  if (!d.total) return []
+  const lines = [`提示：${d.total} 个资产的阶段和所在文件夹的默认值不同（${DEFAULT_IS_NOT_A_RULE}）`]
+  for (const g of d.groups) {
+    lines.push(`  ${folderLabel(g.from)} 默认 ${g.stage}：${g.count} 个不同（${Object.entries(g.stages).map(([k, n]) => `${k}×${n}`).join(' ')}）`)
+    for (const a of g.assets.slice(0, LIST_MAX)) lines.push(`    ${a.id} ${quoteIfSpace(a.path)} 阶段=${a.stage}`)
+    if (g.count > Math.min(g.assets.length, LIST_MAX)) lines.push(`    … 还有 ${g.count - Math.min(g.assets.length, LIST_MAX)} 个`)
+  }
+  lines.push(`  ${applyHint(d.groups.length === 1 ? d.groups[0]!.from : '<文件夹>')}`)
+  return lines
+}
+
+const changeLine = (c: ApplyChange) => `${fieldName(c.field)}：${brief(c.before)} → ${brief(c.after)}`
+
+/** A folder's defaults, what a call changed in them and — when asked — in the assets already inside (ADR-091). */
+export function folderText(r: FolderDefaultsResponse): string {
+  const lines: string[] = []
+  const name = folderLabel(r.path)
+  const dry = r.dryRun
+  if (dry && (r.changes.length || r.existing)) lines.push('试运行，没有写入：')
+  if (r.changes.length) {
+    lines.push(`${dry ? '会改' : '已改'}${folderOf(r.path)}默认值`)
+    for (const c of r.changes) lines.push(`  ${changeLine(c)}`)
+  }
+  lines.push(`${name}（里面 ${r.assets} 个资产）`)
+  const own = r.defaults ? defaultsLine(r.defaults) : ''
+  lines.push(`  自己设的默认值：${own || '没有'}`)
+  const eff = defaultsLine(r.effective, r.effective.from, r.path)
+  lines.push(`  生效的默认值：${eff || '没有'}${r.effective.stage ? '' : `；没有文件夹设默认阶段，新文件按资产库的默认值记为 ${stageLabel(r.libraryStage)}`}`)
+  const e = r.existing
+  if (e) {
+    lines.push(`已有的 ${e.total} 个资产：${dry ? '会改' : '改了'} ${e.changed} 个，${e.total - e.changed - e.failed} 个没有差别${e.failed ? `，${e.failed} 个失败` : ''}`)
+    // what changes, counted: a few hundred assets going the same way are one line
+    const kinds = new Map<string, number>()
+    for (const x of e.results) for (const c of x.changes) {
+      const k = c.field === 'tags'
+        ? `标签：加上 ${(c.after as string[] ?? []).filter(t => !((c.before as string[] | null) ?? []).includes(t)).map(quoteIfSpace).join(',')}`
+        : changeLine(c)
+      kinds.set(k, (kinds.get(k) ?? 0) + 1)
+    }
+    for (const [k, n] of kinds) lines.push(`  ${k} ×${n}`)
+    const changed = e.results.filter(x => !x.error)
+    for (const x of changed.slice(0, LIST_MAX)) lines.push(`  ${dry ? '会改' : '已改'} ${quoteIfSpace(x.path)} ${x.id}`)
+    if (changed.length > LIST_MAX) lines.push(`  … 还有 ${changed.length - LIST_MAX} 个（--json 给出全部，带每处改之前的值）`)
+    for (const x of e.results.filter(x => x.error)) lines.push(`  × ${quoteIfSpace(x.path)}：${x.error!.message}`)
+  }
+  if (r.differing) {
+    lines.push(`${r.differing} 个资产的阶段和所在文件夹的默认值不同（${DEFAULT_IS_NOT_A_RULE}）`)
+    if (!e) lines.push(`  ${applyHint(r.path)}`)
+  }
   return lines.join('\n')
 }
 

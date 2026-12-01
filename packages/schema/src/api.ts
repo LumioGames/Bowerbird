@@ -8,7 +8,7 @@ import { Guid, Hash, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant 
 import { FolderDefaults, LibrarySettings, TagDef } from './disk.js'
 import { Query, IssueType } from './query.js'
 import {
-  ActionInfo, AssetDetail, AssetSummary, CreatorInfo, FolderNode, Issue, IssueLevel, JobInfo, LibraryInfo, LibraryRef, Lineage,
+  ActionInfo, AssetDetail, AssetSummary, CreatorInfo, EffectiveFolderDefaults, FolderNode, Issue, IssueLevel, JobInfo, LibraryInfo, LibraryRef, Lineage,
   MachineConfig, PluginInfo, ScanProgress, SmartView, StageStats, TagInfo, TrashItem, VersionView, Vocabulary
 } from './views.js'
 
@@ -95,12 +95,31 @@ export const RegisterFields = z.object({
 })
 export type RegisterFields = z.infer<typeof RegisterFields>
 
+/**
+ * What a write assumed about the stage, said back to whoever wrote (ADR-090, ADR-091). Present only when there is
+ * something to say: no stage was given and this is the first time information is recorded for the file (the stage
+ * came from a default), or a stage was given and it differs from the default of the folder the asset is in.
+ * Clients turn these facts into a sentence; the API carries no ready-made text.
+ */
+export const StageNote = z.object({
+  /** The asset's stage after this write. */
+  value: Stage,
+  /** The request said a stage. */
+  given: z.boolean(),
+  /** First time information is recorded for this file: an upload, or a file the library had only seen. */
+  fresh: z.boolean(),
+  /** The default in effect where the asset is: a folder's (`folder`, '' = library root), else the library's `defaultStage`. */
+  default: z.object({ stage: Stage, from: z.enum(['folder', 'library']), folder: z.string().optional() })
+})
+export type StageNote = z.infer<typeof StageNote>
+
 export const RegisterResponse = z.object({
   /** Null when skipped. */
   asset: AssetDetail.nullable(),
   skipped: z.boolean(),
   /** Tags not seen in the library before, each with similar existing tags (tag governance). */
-  newTags: z.array(z.object({ tag: z.string(), similar: z.array(z.string()) }))
+  newTags: z.array(z.object({ tag: z.string(), similar: z.array(z.string()) })),
+  stage: StageNote.optional()
 })
 export type RegisterResponse = z.infer<typeof RegisterResponse>
 
@@ -198,7 +217,8 @@ export const ApplyResponse = z.object({
     /** Something changed (with dryRun: would change). */
     changed: z.boolean(),
     changes: z.array(ApplyChange),
-    error: z.object({ code: z.string(), message: z.string(), details: z.record(z.string(), z.unknown()).optional() }).optional()
+    error: z.object({ code: z.string(), message: z.string(), details: z.record(z.string(), z.unknown()).optional() }).optional(),
+    stage: StageNote.optional()
   })),
   dryRun: z.boolean(),
   newTags: z.array(z.object({ tag: z.string(), similar: z.array(z.string()) }))
@@ -305,6 +325,92 @@ export const FolderPatchRequest = z.object({
   description: z.string().nullable().optional(),
   defaults: FolderDefaults.nullable().optional()
 })
+/**
+ * `POST /folders/defaults` (ADR-091): say which defaults a folder should set itself, and — only when asked — bring
+ * the assets already inside in line with the defaults in effect where each one is. With neither `set` nor
+ * `applyToExisting` it only reads. `dryRun` compares and writes nothing, neither the folder settings nor an asset.
+ */
+export const FOLDER_DEFAULT_ITEMS = ['stage', 'review', 'tags'] as const
+export const FolderDefaultsRequest = z.object({
+  /** Library-relative folder, '' = the library root. */
+  path: z.string(),
+  /** Absent keys stay as they are; null = this folder sets none for that item (it inherits). */
+  set: z.object({
+    stage: Stage.nullable().optional(),
+    review: z.enum(['pending', 'exempt']).nullable().optional(),
+    tags: z.array(z.string()).nullable().optional()
+  }).optional(),
+  /**
+   * Also change the assets already inside (sub folders included), each by the defaults in effect in its own folder:
+   * stage becomes the default; default tags are added, none removed; `exempt` marks assets without a verdict,
+   * `pending` drops an exemption (verdicts of people are kept). Items no folder sets are not applied.
+   */
+  applyToExisting: z.boolean().optional(),
+  /** Apply only these items to existing assets (default: all three). */
+  only: z.array(z.enum(FOLDER_DEFAULT_ITEMS)).optional(),
+  dryRun: z.boolean().optional()
+})
+export type FolderDefaultsRequest = z.infer<typeof FolderDefaultsRequest>
+export const FolderDefaultsResponse = z.object({
+  path: z.string(),
+  dryRun: z.boolean(),
+  /** What the folder sets itself after this call (dry run: would set); null = nothing. */
+  defaults: FolderDefaults.nullable(),
+  effective: EffectiveFolderDefaults,
+  /** Library setting `defaultStage`, the fallback where no folder sets a stage. */
+  libraryStage: Stage,
+  /** What changed in the folder's own defaults (field = stage | review | tags). */
+  changes: z.array(ApplyChange),
+  /** Assets inside, sub folders and auxiliary files included; assets whose file is missing are not counted. */
+  assets: z.number().int(),
+  /** Of them, how many have a stage other than the default in effect where they are, after this call. */
+  differing: z.number().int(),
+  /** Only with `applyToExisting`: what was (dry run: would be) changed; `results` lists changed and failed assets only. */
+  existing: z.object({
+    total: z.number().int(),
+    changed: z.number().int(),
+    failed: z.number().int(),
+    results: z.array(z.object({
+      id: Guid,
+      path: z.string(),
+      changes: z.array(ApplyChange),
+      error: z.object({ code: z.string(), message: z.string() }).optional()
+    }))
+  }).optional()
+})
+export type FolderDefaultsResponse = z.infer<typeof FolderDefaultsResponse>
+
+/**
+ * `GET /folders/differing` (ADR-092): assets whose stage is not the default in effect in their folder, worked out of
+ * the index when asked — a hint, not an integrity issue: nothing is stored, marked or refused because of it. Only
+ * stage defaults a folder sets count; the library's `defaultStage` does not.
+ */
+export const FolderDifferingQuery = z.object({
+  /** Only this folder and below. */
+  path: z.string().optional(),
+  /** Only this asset. */
+  assetId: Guid.optional(),
+  /** Assets listed per group (default 20, at most 10,000); counts are always complete. */
+  limit: z.number().int().min(0).max(10_000).optional()
+})
+export type FolderDifferingQuery = z.infer<typeof FolderDifferingQuery>
+export const StageDifferences = z.object({
+  total: z.number().int(),
+  /** One group per folder that sets the default the assets differ from. */
+  groups: z.array(z.object({
+    /** The folder that sets the default ('' = library root). */
+    from: z.string(),
+    stage: Stage,
+    count: z.number().int(),
+    /** How many of them are at which stage. */
+    stages: z.record(z.string(), z.number().int()),
+    assets: z.array(z.object({ id: Guid, path: z.string(), stage: Stage }))
+  })),
+  /** Some group lists fewer assets than it counts. */
+  truncated: z.boolean()
+})
+export type StageDifferences = z.infer<typeof StageDifferences>
+
 export const FolderDeleteRequest = z.object({ path: z.string(), force: z.boolean().optional() })
 export const FolderDeleteResponse = z.object({ trashed: z.number().int(), batch: z.string().nullable() })
 /** Make a folder one bundle asset (library-format.md「包式资产」; explicit only). */
@@ -562,6 +668,8 @@ export const ENDPOINTS = {
   folderPatch: 'PATCH L/folders',
   folderDelete: 'DELETE L/folders',
   folderBundle: 'POST L/folders/bundle',
+  folderDefaults: 'POST L/folders/defaults',
+  folderDiffering: 'GET L/folders/differing',
   tags: 'GET L/tags',
   tagsPatch: 'PATCH L/tags',
   libraryTagAccept: 'POST L/tags/accept',

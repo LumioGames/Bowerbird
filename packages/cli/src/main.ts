@@ -5,6 +5,7 @@
 import { createHub } from '@bowerbird/core'
 import { startServer } from '@bowerbird/server'
 import { runMcpServer } from '@bowerbird/mcp'
+import { holdOpen } from './hold-open.js'
 import { run, buildProgram, type CliIO } from './program.js'
 import { locateAssets, bowerbirdHome, type Located } from './locate.js'
 
@@ -23,5 +24,6 @@ export async function main(argv: string[] = process.argv.slice(2), overrides: Pa
     ...(pluginsDir || webDir ? { locate: () => { const l = locateAssets(); return { pluginsDir: pluginsDir ?? l.pluginsDir, webDir: webDir ?? l.webDir } } } : {}),
     ...rest
   }
-  return run(argv, io)
+  // never end before the command has answered (hold-open.ts); `serve` and `mcp` stay up on their own handles
+  return holdOpen(run(argv, io))
 }

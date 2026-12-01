@@ -497,16 +497,56 @@ export const MachineConfig = z.looseObject({
 })
 export type MachineConfig = z.infer<typeof MachineConfig>
 
+/** Folder defaults after inheritance, and which folder each item comes from ('' = library root). */
+export const EffectiveFolderDefaults = z.object({
+  stage: Stage.optional(),
+  review: z.enum(['pending', 'exempt']).optional(),
+  tags: z.array(z.string()).optional(),
+  from: z.record(z.string(), z.string())
+})
+export type EffectiveFolderDefaults = z.infer<typeof EffectiveFolderDefaults>
+
+/**
+ * What this library expects of its assets, read from the library itself (ADR-090): the stage an asset gets where no
+ * folder says otherwise, the folders that set defaults (or carry a note), and what the scanner skips.
+ */
+export const LibraryConventions = z.object({
+  /** Library setting `defaultStage`: the fallback where no folder sets a stage. Not a folder default. */
+  defaultStage: Stage,
+  /** Folders that set defaults themselves or carry a note; any other folder goes by its nearest listed ancestor. */
+  folders: z.array(z.object({
+    /** Library-relative, '' = the library root. */
+    path: z.string(),
+    /** The folder's note (`_folder.bmeta` description). */
+    description: z.string().optional(),
+    /** What the folder sets itself. */
+    defaults: FolderDefaults.optional(),
+    effective: EffectiveFolderDefaults,
+    /** Assets inside, sub folders included (auxiliary files not counted). */
+    count: z.number().int()
+  })),
+  ignore: z.object({
+    /** Built-in patterns. */
+    builtin: z.array(z.string()),
+    /** Lines of the library's `.bbignore` (gitignore syntax), comments and blank lines left out. */
+    rules: z.array(z.string())
+  })
+})
+export type LibraryConventions = z.infer<typeof LibraryConventions>
+
 export const Vocabulary = z.object({
-  stages: z.array(z.object({ id: Stage, name: z.string() })),
-  reviews: z.array(z.object({ id: ReviewStatus, name: z.string() })),
+  /** `description`: what the value means (ADR-090). */
+  stages: z.array(z.object({ id: Stage, name: z.string(), description: z.string().optional() })),
+  reviews: z.array(z.object({ id: ReviewStatus, name: z.string(), description: z.string().optional() })),
   formats: z.array(z.object({ id: z.string(), displayName: z.string(), plugin: z.string().nullable(), count: z.number().int() })),
   relationTypes: z.array(z.object({ id: z.string(), name: z.string(), inverseName: z.string(), tracksVersion: z.boolean(), plugin: z.string().nullable() })),
   tags: z.array(z.object({ name: z.string(), count: z.number().int() })),
   methods: z.array(z.object({ id: z.string(), count: z.number().int() })),
   actors: z.array(z.object({ id: z.string(), count: z.number().int() })),
   templates: z.array(z.object({ id: z.string(), displayName: z.string(), plugin: z.string() })),
-  designObjects: z.array(z.object({ id: Guid, name: z.string(), title: z.string().optional() }))
+  designObjects: z.array(z.object({ id: Guid, name: z.string(), title: z.string().optional() })),
+  /** Only when asked for (`GET /vocabulary?conventions=1`): it takes a walk over the library's folders. */
+  conventions: LibraryConventions.optional()
 })
 export type Vocabulary = z.infer<typeof Vocabulary>
 

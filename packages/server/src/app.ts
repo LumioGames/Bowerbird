@@ -12,7 +12,7 @@ import yazl from 'yazl'
 import {
   API_BASE, ENDPOINTS, Guid, RESERVED_PLUGIN_PATHS, THUMB_VARIANTS, ThumbVariant,
   AssetPatch, BatchRequest, BundleRequest, CacheCleanRequest, ConfigPatchRequest, ContentReplaceFields, CopyRequest,
-  CreateRunRequest, ExportRequest, FolderCreateRequest, FolderDeleteRequest, FolderPatchRequest, IssueBatchResolveRequest,
+  CreateRunRequest, ExportRequest, FolderCreateRequest, FolderDefaultsRequest, FolderDeleteRequest, FolderDifferingQuery, FolderPatchRequest, IssueBatchResolveRequest,
   IssueResolveRequest, IssuesQuery, JobsRetryRequest, LibraryAddRequest, LibraryPatchRequest, LibraryTagRequest,
   LineageQuery, MoveRequest, PluginInstallRequest, PluginSettingsPut, PluginToggleRequest, PrecheckRequest, ApplyRequest,
   RegisterFields, RelationAckRequest, RelationInput, RelationRef, RelationReplaceRequest,
@@ -388,7 +388,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     reply.code(202)
     return { started: true }
   })
-  on('vocabulary', async request => (await lib(request)).vocabulary())
+  on('vocabulary', async request => (await lib(request)).vocabulary({ conventions: flag(q(request).conventions) }))
   on('cache', async request => (await lib(request)).cache())
   on('cacheClean', async request => {
     const req = parse(CacheCleanRequest, body(request))
@@ -579,6 +579,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const req = parse(BundleRequest, body(request))
     reply.code(201)
     return (await lib(request)).makeBundle(req.path, req.entry, ctx)
+  })
+  on('folderDefaults', async (request, _r, ctx) => {
+    const req = parse(FolderDefaultsRequest, body(request))
+    return (await lib(request)).folderDefaults(req, ctx)
+  })
+  on('folderDiffering', async request => {
+    const qs = q(request)
+    const limit = one(qs.limit)
+    const dq = parse(FolderDifferingQuery, { path: one(qs.path), assetId: one(qs.assetId), ...(limit !== undefined && limit !== '' ? { limit: Number(limit) } : {}) }, 'query')
+    return (await lib(request)).stageDifferences(dq)
   })
   on('tags', async request => (await lib(request)).tags())
   on('tagsPatch', async (request, _r, ctx) => {

@@ -8,7 +8,7 @@ import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
-  BUILTIN_VIEWS, FORMAT_VERSION, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
+  BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type AssetDetail, type AssetPatch, type AssetSummary, type BatchRequest, type BatchResponse, type Bmeta, type CacheCleanResponse,
   type CacheResponse, type CopyResponse, type CreatorInfo, type ExportPlan, type ExportRequest, type FolderDefaults, type FolderMeta,
@@ -18,7 +18,8 @@ import {
   type Provenance, type ApplyItem, type ApplyRequest, type ApplyResponse, type ApplyChange, type UntrackResponse,
   type RegisterFields, type RegisterResponse, type Relation, type RelationInput, type RelocateCandidates, type RenderTask,
   type RetargetResponse, type ReviewStatus, type SearchRequest, type SearchResponse, type SmartView, type SummaryResponse,
-  type TagEdit, type TagInfo, type ThumbVariant, type TrashInfo, type TrashItem, type VersionsResponse, type Vocabulary
+  type TagEdit, type TagInfo, type ThumbVariant, type TrashInfo, type TrashItem, type VersionsResponse, type Vocabulary,
+  type FolderDefaultsRequest, type FolderDefaultsResponse, type FolderDifferingQuery, type Stage, type StageDifferences, type StageNote
 } from '@bowerbird/schema'
 import type { AssetFile, AssetInfo, FileInput, LibraryReader, ProbeResult, RegisterRequest, SearchDoc } from '@bowerbird/plugin-sdk'
 import {
@@ -28,7 +29,7 @@ import {
 } from '../contracts.js'
 import { IndexStore, canonicalMetaJson, rowToSummary, uniqTags, type AssetRow } from '../index/store.js'
 import { IDENTITY_FIELD, Integrity, identityOf, issueId } from '../integrity/index.js'
-import { ancestors, effectiveDefaults } from '../library/defaults.js'
+import { DefaultsResolver, ancestors, effectiveDefaults } from '../library/defaults.js'
 import { LocalLibraryFs } from '../library/fs.js'
 import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/paths.js'
 import { isLoopbackHost } from './net.js'
@@ -43,6 +44,26 @@ import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOrigin
 const DAY = 86_400_000
 const STAGE_NAMES = { reference: '参考素材', production: '生产物料', runtime: '运行时物料' } as const
 const REVIEW_NAMES = { pending: '待审', approved: '通过', rejected: '打回', exempt: '免审' } as const
+/** What each value means (data-model.md「物料阶段」「校验状态」), said to agents by the vocabulary (ADR-090). */
+const STAGE_MEANINGS = {
+  reference: '收集来的灵感与参考，不属于项目产出，例如摄影、他人作品、情绪板',
+  production: '生产过程中的中间产物与源文件，例如原画、四视图、原型稿、高模、工程文件',
+  runtime: '游戏里实际使用的成品，例如导出的模型、贴图、切图、Icon、音效；说的是用途，可以还没通过校验'
+} as const
+const REVIEW_MEANINGS = {
+  pending: '尚未校验，或内容在上次校验后变了',
+  approved: '当前内容已被人确认',
+  rejected: '当前内容被人否决，附意见',
+  exempt: '不需要校验，通常由文件夹默认值给出'
+} as const
+/** Assets listed per group by `GET /folders/differing` when no limit is given. */
+const DIFFERING_LIMIT = 20
+/**
+ * SQL for「in this folder or below it」, with its arguments. SQLite counts the prefix: `substr` and `length` work in
+ * code points, a JS string length in UTF-16 units, and the two differ for names beyond the BMP (emoji, rare CJK).
+ */
+const UNDER_FOLDER = '(folder = ? OR substr(folder, 1, length(?)) = ?)'
+const underFolder = (rel: string): string[] => (rel ? [rel, rel + '/', rel + '/'] : [])
 const BUILTIN_RELATIONS = [
   { id: 'source', name: '来源', inverseName: '产出', tracksVersion: true, plugin: null },
   { id: 'reference', name: '参考', inverseName: '被参考', tracksVersion: false, plugin: null },
@@ -489,7 +510,8 @@ export class LibraryServiceImpl implements LibraryService {
 
   async stopScan(): Promise<void> { await this.scanner.stop() }
 
-  async vocabulary(): Promise<Vocabulary> {
+  /** `conventions`: also what the library expects of its assets (ADR-090) — a walk over the folders, so only when asked. */
+  async vocabulary(opts: { conventions?: boolean } = {}): Promise<Vocabulary> {
     const db = this.store.db
     const formatCounts = new Map((db.prepare('SELECT format, COUNT(*) n FROM assets GROUP BY format').all() as Array<{ format: string; n: number }>).map(r => [r.format, r.n]))
     const formats: Vocabulary['formats'] = []
@@ -508,16 +530,53 @@ export class LibraryServiceImpl implements LibraryService {
     const designObjects = (db.prepare('SELECT id, name FROM assets WHERE member_count > 0 ORDER BY name').all() as Array<{ id: string; name: string }>)
       .map(r => { const t = this.store.tech(r.id).title; return { id: r.id, name: r.name, ...(typeof t === 'string' ? { title: t } : {}) } })
     return {
-      stages: (['reference', 'production', 'runtime'] as const).map(id => ({ id, name: STAGE_NAMES[id] })),
-      reviews: (['pending', 'approved', 'rejected', 'exempt'] as const).map(id => ({ id, name: REVIEW_NAMES[id] })),
+      stages: (['reference', 'production', 'runtime'] as const).map(id => ({ id, name: STAGE_NAMES[id], description: STAGE_MEANINGS[id] })),
+      reviews: (['pending', 'approved', 'rejected', 'exempt'] as const).map(id => ({ id, name: REVIEW_NAMES[id], description: REVIEW_MEANINGS[id] })),
       formats,
       relationTypes,
       tags: (db.prepare('SELECT tag name, COUNT(DISTINCT asset_id) count FROM tags WHERE ai = 0 GROUP BY tag ORDER BY count DESC, tag').all() as Array<{ name: string; count: number }>),
       methods: (db.prepare('SELECT method id, COUNT(*) count FROM assets WHERE method IS NOT NULL GROUP BY method ORDER BY count DESC').all() as Array<{ id: string; count: number }>),
       actors: (db.prepare('SELECT created_by id, COUNT(*) count FROM assets GROUP BY created_by ORDER BY count DESC').all() as Array<{ id: string; count: number }>),
       templates: (this._plugins?.templates() ?? []).map(t => ({ id: t.template.id, displayName: t.template.displayName, plugin: t.pluginId })),
-      designObjects
+      designObjects,
+      ...(opts.conventions ? { conventions: await this.conventions() } : {})
     }
+  }
+
+  /**
+   * What the library expects of its assets, read from the library itself (ADR-090): the fallback stage, the folders
+   * that set defaults or carry a note (with what applies there after inheritance), and what the scanner skips.
+   */
+  private async conventions(): Promise<NonNullable<Vocabulary['conventions']>> {
+    const folders: NonNullable<Vocabulary['conventions']>['folders'] = []
+    const walk = (n: FolderNode): void => {
+      if (n.isBundle) return
+      if (n.defaults || n.description) {
+        folders.push({
+          path: n.path, ...(n.description ? { description: n.description } : {}), ...(n.defaults ? { defaults: n.defaults } : {}),
+          effective: n.effectiveDefaults as NonNullable<Vocabulary['conventions']>['folders'][number]['effective'], count: n.count
+        })
+      }
+      for (const c of n.children) walk(c)
+    }
+    walk(await this.folders())
+    let rules: string[] = []
+    try {
+      rules = (await fsp.readFile(this.fs.absolute(IGNORE_FILE), 'utf8')).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+    } catch { /* no .bbignore */ }
+    return { defaultStage: this.core.defaultStage(), folders, ignore: { builtin: [...BUILTIN_IGNORES], rules } }
+  }
+
+  /**
+   * What a write assumed about the stage (ADR-091), or undefined when there is nothing to say: no stage was given
+   * and the file gets its first information now (the stage is a default's), or a stage was given and the folder the
+   * asset is in sets another one. The library's `defaultStage` is a fallback, never something to differ from.
+   */
+  private async stageNote(p: string, value: Stage, given: boolean, fresh: boolean, defaults: DefaultsResolver): Promise<StageNote | undefined> {
+    const eff = await defaults.of(dirOf(p))
+    const def: StageNote['default'] = eff.stage ? { stage: eff.stage, from: 'folder', folder: eff.from.stage ?? '' } : { stage: this.core.defaultStage(), from: 'library' }
+    if (given ? def.from === 'folder' && def.stage !== value : fresh) return { value, given, fresh, default: def }
+    return undefined
   }
 
   /* ───────────── search & read ───────────── */
@@ -603,7 +662,8 @@ export class LibraryServiceImpl implements LibraryService {
       const p = fields.path ?? (file?.kind === 'library' ? file.path : undefined)
       if (!p) throw new CoreError('validation_failed', '需要上传文件，或给出资产库内的路径')
       const res = await this.applyOne({ ...item, path: p }, ctx, { dryRun: false, plugin: o.plugin })
-      return { asset: await this.detail(res.id!), skipped: false, newTags: this.newTags(res.addedTags, knownTags) }
+      const stage = await this.stageNote(res.path!, res.stage, !!fields.stage, res.fresh, new DefaultsResolver(this.fs))
+      return { asset: await this.detail(res.id!), skipped: false, newTags: this.newTags(res.addedTags, knownTags), ...(stage ? { stage } : {}) }
     }
 
     this.prepareRelations(fields.relations ?? [], null) // validate before writing anything
@@ -626,7 +686,8 @@ export class LibraryServiceImpl implements LibraryService {
       if (mode === 'replace' && occupied) {
         await this.doReplaceContent(occupied, file, undefined, by)
         const res = await this.applyOne({ ...item, id: occupied.id }, ctx, { dryRun: false, plugin: o.plugin })
-        return { asset: await this.detail(occupied.id), skipped: false, newTags: this.newTags(res.addedTags, knownTags) }
+        const stage = await this.stageNote(p, res.stage, !!fields.stage, res.fresh, new DefaultsResolver(this.fs))
+        return { asset: await this.detail(occupied.id), skipped: false, newTags: this.newTags(res.addedTags, knownTags), ...(stage ? { stage } : {}) }
       }
       if (mode === 'keep-both') {
         const dir = dirOf(p)
@@ -654,7 +715,8 @@ export class LibraryServiceImpl implements LibraryService {
     this.emit('asset.created', { id: meta.id, path: p, by })
     for (const r of meta.relations ?? []) this.emit('relation.updated', { from: meta.id, type: r.type, to: r.to, op: 'added' })
     await this.pairPending(new Set([meta.id]))
-    return { asset: await this.detail(meta.id), skipped: false, newTags: this.newTags(addedTags, knownTags) }
+    const stage = await this.stageNote(p, meta.stage, !!fields.stage, true, new DefaultsResolver(this.fs))
+    return { asset: await this.detail(meta.id), skipped: false, newTags: this.newTags(addedTags, knownTags), ...(stage ? { stage } : {}) }
   }
 
   private existsSync(rel: string): boolean {
@@ -712,12 +774,15 @@ export class LibraryServiceImpl implements LibraryService {
     const known = this.store.knownTags()
     const results: ApplyResponse['results'] = []
     const added = new Set<string>()
+    const defaults = new DefaultsResolver(this.fs)
     const run = async () => {
       for (const [index, item] of req.items.entries()) {
         try {
           const r = await this.applyOne(item, ctx, { dryRun })
           for (const t of r.addedTags) added.add(t)
-          results.push({ index, id: r.id, path: r.path, changed: r.changes.length > 0, changes: r.changes })
+          // a first write without a stage records a default's; a write that changes nothing assumes nothing
+          const stage = r.path !== null && (item.stage || r.changes.length) ? await this.stageNote(r.path, r.stage, !!item.stage, r.fresh, defaults) : undefined
+          results.push({ index, id: r.id, path: r.path, changed: r.changes.length > 0, changes: r.changes, ...(stage ? { stage } : {}) })
         } catch (e) {
           const err = e instanceof CoreError ? { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } : { code: 'internal', message: String((e as Error)?.message ?? e) }
           results.push({ index, id: item.id ?? null, path: item.path ?? null, changed: false, changes: [], error: err })
@@ -734,22 +799,30 @@ export class LibraryServiceImpl implements LibraryService {
    * A `path` that the index does not know yet is taken in first: a file with its own .bmeta as it is, a bare file
    * as a seen asset (it gets its .bmeta only when there is something to write).
    */
-  private async applyOne(item: ApplyItem, ctx: CallContext, o: { dryRun: boolean; plugin?: string; quiet?: boolean }): Promise<{ id: Guid | null; path: string | null; changes: ApplyChange[]; addedTags: string[] }> {
+  private async applyOne(item: ApplyItem, ctx: CallContext, o: { dryRun: boolean; plugin?: string; quiet?: boolean; keepVerdict?: boolean }): Promise<{ id: Guid | null; path: string | null; changes: ApplyChange[]; addedTags: string[]; stage: Stage; fresh: boolean }> {
     const by = this.actor(ctx)
     let row = item.id ? this.row404(item.id) : await this.rowAtPath(item.path, o.dryRun)
     if (!row) {
       // dry run on a file the index has not taken in yet: compare with what a fresh asset would be
       const p = normRel(item.path ?? '')
       const blank = await this.blankMeta(p, by)
-      const { changes, addedTags } = this.wanted(blank, item, by, null, o.plugin)
-      return { id: null, path: p, changes, addedTags }
+      const { next, changes, addedTags } = this.wanted(blank, item, by, null, o.plugin)
+      return { id: null, path: p, changes, addedTags, stage: next.stage, fresh: true }
     }
     if (item.id && item.path && normRel(item.path) !== row.path) throw new CoreError('validation_failed', `id 与路径指的不是同一个资产：${item.path}`, { id: item.id, path: item.path })
     if (row.missing) throw new CoreError('conflict', `${row.name} 的文件不见了，先在完整性里处理`, { id: row.id })
     const cur = o.dryRun ? { row, meta: this.store.meta(row) } : await this.freshRow(row)
     row = cur.row
+    // a folder default never replaces a verdict (ADR-091); checked again on the record just read, which may be newer
+    // than the index the caller decided from (a .bmeta synced in from elsewhere, not scanned yet)
+    if (o.keepVerdict && item.review === 'exempt' && (cur.meta.review?.status === 'approved' || cur.meta.review?.status === 'rejected')) {
+      const { review: _verdictStays, ...rest } = item
+      item = rest
+    }
+    // `fresh`: the library had only seen this file — whatever is recorded now is the first information about it
+    const fresh = !row.sidecar
     const { next, changes, addedTags } = this.wanted(cur.meta, item, by, row.id, o.plugin)
-    if (!changes.length || o.dryRun) return { id: row.id, path: row.path, changes, addedTags }
+    if (!changes.length || o.dryRun) return { id: row.id, path: row.path, changes, addedTags, stage: next.stage, fresh }
     await this.save(row, next, by)
     const fields = [...new Set(changes.map(c => c.field.split('.')[0]!))]
     if (fields.some(f => f === 'tags' || f === 'description' || f === 'stage' || f === 'provenance')) this.core.hooks.enqueue(row.id, ['index'], { reason: 'apply' })
@@ -762,7 +835,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     this.core.hooks.changed([row.path], by, 'metadata')
     if (!o.quiet) this.emit('asset.updated', { id: row.id, fields, by })
-    return { id: row.id, path: row.path, changes, addedTags }
+    return { id: row.id, path: row.path, changes, addedTags, stage: next.stage, fresh }
   }
 
   /** The asset at a library path, taking a file the index has not seen yet in (ADR-067); null only on a dry run. */
@@ -1947,6 +2020,156 @@ export class LibraryServiceImpl implements LibraryService {
         rel = target
       }
     })
+  }
+
+  /**
+   * Read or set the defaults a folder gives new assets and — only when asked — bring the assets already inside in
+   * line with the defaults in effect where each one is (ADR-091). Folder settings and assets go through one write;
+   * a dry run compares against the defaults as they would be and writes nothing. With neither `set` nor
+   * `applyToExisting` this only reads.
+   */
+  async folderDefaults(req: FolderDefaultsRequest, ctx: CallContext): Promise<FolderDefaultsResponse> {
+    const dryRun = !!req.dryRun
+    const rel = normRel(req.path)
+    if (rel && isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', `路径不合法：${req.path}`, { path: req.path })
+    const st = await this.fs.stat(rel)
+    if (!st?.isDir) throw new CoreError('not_found', `文件夹不存在：${req.path}`, { path: req.path })
+    for (const a of ancestors(rel)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', `${a} 是一个资产，不是文件夹`, { path: a })
+    if (rel && this.fs.ignored(rel, true)) throw new CoreError('validation_failed', `这个文件夹被忽略规则跳过了：${rel}`, { path: rel })
+    const set = req.set ?? {}
+    const only = new Set<string>(req.only?.length ? req.only : FOLDER_DEFAULT_ITEMS)
+    const changes: ApplyChange[] = []
+    let own: FolderDefaults | null = null
+    let resolver = new DefaultsResolver(this.fs)
+    let existing: FolderDefaultsResponse['existing']
+    const run = async () => {
+      const fm = await this.fs.readFolderMeta(rel)
+      const before: FolderDefaults = { ...(fm?.defaults ?? {}) }
+      const after: FolderDefaults = { ...before }
+      for (const k of ['stage', 'review'] as const) {
+        if (set[k] === undefined || (set[k] ?? undefined) === before[k]) continue
+        changes.push({ field: k, before: before[k] ?? null, after: set[k] })
+        if (set[k]) (after as Record<string, unknown>)[k] = set[k]
+        else delete after[k]
+      }
+      if (set.tags !== undefined) {
+        const want = uniqTags(set.tags ?? [])
+        if (JSON.stringify(want) !== JSON.stringify(uniqTags(before.tags))) {
+          changes.push({ field: 'tags', before: before.tags ?? null, after: want.length ? want : null })
+          if (want.length) after.tags = want
+          else delete after.tags
+        }
+      }
+      own = Object.keys(after).length ? after : null
+      if (changes.length && !dryRun) {
+        const next: FolderMeta = { ...(fm ?? { bb: FORMAT_VERSION }) }
+        if (own) next.defaults = own
+        else delete next.defaults
+        await this.fs.writeFolderMeta(rel, Object.keys(next).some(k => k !== 'bb') ? next : null)
+        this.core.folderMetaChanged(rel)
+        this.emit('folder.updated', { path: rel })
+      }
+      // the defaults as they are after this call (dry run: as they would be)
+      resolver = new DefaultsResolver(this.fs, new Map([[rel, own]]))
+      if (req.applyToExisting) existing = await this.applyDefaultsToExisting(rel, resolver, only, ctx, dryRun)
+    }
+    const writes = !dryRun && (Object.values(set).some(v => v !== undefined) || !!req.applyToExisting)
+    if (writes) await this.write('folder.defaults', ctx, { path: rel, set: Object.keys(set), applyToExisting: !!req.applyToExisting }, run)
+    else await run()
+    const diff = await this.differences({ rel, limit: 0 }, resolver)
+    const eff = await resolver.of(rel)
+    const assets = (this.store.prep(`SELECT COUNT(*) n FROM assets WHERE missing = 0 AND ${rel ? UNDER_FOLDER : '1 = 1'}`).get(...underFolder(rel)) as { n: number }).n
+    return {
+      path: rel, dryRun, defaults: own, effective: eff, libraryStage: this.core.defaultStage(), changes, assets, differing: diff.total,
+      ...(existing ? { existing } : {})
+    }
+  }
+
+  /**
+   * Each asset under `rel` takes the defaults in effect in its own folder (ADR-091): the stage becomes the default;
+   * default tags are added, none removed; `exempt` marks assets nobody ever gave a verdict (one given for earlier
+   * content counts as given), `pending` drops an exemption.
+   * Items no folder sets are left alone. Every asset goes through the wanted-state comparison (ADR-068), so only
+   * differences are written and one failure never stops the others.
+   */
+  private async applyDefaultsToExisting(rel: string, resolver: DefaultsResolver, only: ReadonlySet<string>, ctx: CallContext, dryRun: boolean): Promise<NonNullable<FolderDefaultsResponse['existing']>> {
+    const rows = this.store.prep(`SELECT id, path, folder, stage, review_status FROM assets WHERE missing = 0 AND ${rel ? UNDER_FOLDER : '1 = 1'} ORDER BY path`)
+      .all(...underFolder(rel)) as Array<{ id: string; path: string; folder: string; stage: string; review_status: string | null }>
+    const results: NonNullable<FolderDefaultsResponse['existing']>['results'] = []
+    let changed = 0
+    let failed = 0
+    let n = 0
+    for (const row of rows) {
+      if (++n % 500 === 0) await new Promise<void>(r => setImmediate(r))
+      const eff = await resolver.of(row.folder)
+      const item: ApplyItem = { id: row.id }
+      if (only.has('stage') && eff.stage && eff.stage !== row.stage) item.stage = eff.stage
+      if (only.has('tags') && eff.tags?.length) item.tags = { add: eff.tags }
+      if (only.has('review')) {
+        // A verdict a person gave (approved / rejected) is never replaced by a folder default. The stored status
+        // decides: after the content changed the effective status is `pending` again, but the verdict and its note
+        // are still the record the next review starts from.
+        const stored = row.review_status ?? 'pending'
+        if (eff.review === 'exempt' && stored === 'pending') item.review = 'exempt'
+        else if (eff.review === 'pending' && stored === 'exempt') item.review = 'pending'
+      }
+      if (Object.keys(item).length === 1) continue
+      try {
+        const r = await this.applyOne(item, ctx, { dryRun, keepVerdict: true })
+        if (r.changes.length) { changed++; results.push({ id: row.id, path: row.path, changes: r.changes }) }
+      } catch (e) {
+        failed++
+        const err = e instanceof CoreError ? e : new CoreError('internal', String((e as Error)?.message ?? e))
+        results.push({ id: row.id, path: row.path, changes: [], error: { code: err.code, message: err.message } })
+      }
+    }
+    return { total: rows.length, changed, failed, results }
+  }
+
+  /**
+   * Assets whose stage is not the default in effect in their folder (ADR-092): a hint worked out of the index when
+   * asked. Nothing is stored, no asset is marked and no write is ever refused because of it.
+   */
+  async stageDifferences(q: FolderDifferingQuery): Promise<StageDifferences> {
+    if (q.assetId) this.row404(q.assetId)
+    const rel = normRel(q.path ?? '')
+    if (rel && !(await this.fs.stat(rel))?.isDir) throw new CoreError('not_found', `文件夹不存在：${q.path}`, { path: q.path })
+    return this.differences({ rel, ...(q.assetId ? { assetId: q.assetId } : {}), limit: q.limit ?? DIFFERING_LIMIT }, new DefaultsResolver(this.fs))
+  }
+
+  /** Grouped by the folder that sets the default; only stage defaults a folder sets count, never `defaultStage`. */
+  private async differences(q: { rel: string; assetId?: Guid; limit: number }, resolver: DefaultsResolver): Promise<StageDifferences> {
+    const scope = ['missing = 0']
+    const args: Array<string | number> = []
+    if (q.rel) { scope.push(UNDER_FOLDER); args.push(...underFolder(q.rel)) }
+    if (q.assetId) { scope.push('id = ?'); args.push(q.assetId) }
+    const counts = this.store.prep(`SELECT folder, stage, COUNT(*) n FROM assets WHERE ${scope.join(' AND ')} GROUP BY folder, stage ORDER BY folder, stage`).all(...args) as Array<{ folder: string; stage: string; n: number }>
+    type Group = StageDifferences['groups'][number] & { places: Array<{ folder: string; stage: string }> }
+    const groups = new Map<string, Group>()
+    for (const c of counts) {
+      const eff = await resolver.of(c.folder)
+      if (!eff.stage || eff.stage === c.stage) continue
+      const from = eff.from.stage ?? ''
+      let g = groups.get(from)
+      if (!g) { g = { from, stage: eff.stage, count: 0, stages: {}, assets: [], places: [] }; groups.set(from, g) }
+      g.count += c.n
+      g.stages[c.stage] = (g.stages[c.stage] ?? 0) + c.n
+      g.places.push({ folder: c.folder, stage: c.stage })
+    }
+    const list = this.store.prep(`SELECT id, path, stage FROM assets WHERE missing = 0 AND folder = ? AND stage = ?${q.assetId ? ' AND id = ?' : ''} ORDER BY path LIMIT ?`)
+    let total = 0
+    let truncated = false
+    const out: StageDifferences['groups'] = []
+    for (const g of [...groups.values()].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0))) {
+      for (const p of g.places) {
+        if (g.assets.length >= q.limit) break
+        g.assets.push(...(list.all(p.folder, p.stage, ...(q.assetId ? [q.assetId] : []), q.limit - g.assets.length) as Group['assets']))
+      }
+      total += g.count
+      if (g.assets.length < g.count) truncated = true
+      out.push({ from: g.from, stage: g.stage, count: g.count, stages: g.stages, assets: g.assets })
+    }
+    return { total, groups: out, truncated }
   }
 
   /**

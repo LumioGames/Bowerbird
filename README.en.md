@@ -117,8 +117,8 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 | Feature | Details |
 |---------|---------|
 | HTTP API | `/api/v1`, multiple libraries, one error model; SSE event stream for changes |
-| MCP | Fifteen tools: search, get, trace, add, apply, tag, retarget, export, render, health, changes, rescan, create, action, vocabulary; none deletes |
-| CLI | `bb search / get / trace / add / apply / tag / retarget / export / health / resolve / changes / rescan / rm / untrack / create / action / vocabulary`, generated from the same definitions as MCP, plus `init / serve / plugin / mcp`; all with `--json`; work without a running server |
+| MCP | Sixteen tools: search, get, trace, add, apply, tag, retarget, export, render, health, changes, rescan, create, action, vocabulary (with the library's conventions), folder (folder defaults); none deletes |
+| CLI | `bb search / get / trace / add / apply / tag / retarget / export / health / resolve / changes / rescan / rm / untrack / create / action / vocabulary / folder`, generated from the same definitions as MCP, plus `init / serve / plugin / mcp`; all with `--json`; work without a running server |
 | Audit trail | Every write records its actor; agent searches can be limited to approved assets |
 | Wanted-state writes | Say what an asset should have and only the difference is written: one manifest for a batch, `--dry-run` to preview, safe to re-run |
 | Creation | AI services plug in as plugins; their output is registered with provenance and source relations |

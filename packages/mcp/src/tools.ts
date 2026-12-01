@@ -64,7 +64,7 @@ export function capContext(o: { baseUrl: string; actor?: string; library?: strin
 export function createMcpServer(opts: McpOptions): McpServer {
   const actor = decodeURIComponentSafe(agentActor(opts.actor))
   const server = new McpServer({ name: 'bowerbird', version: '0.1.0' }, {
-    instructions: 'Bowerbird 游戏资产库。登记之前先搜索（bb_search）、查看（bb_get）；起新标签之前先看 bb_vocabulary。说出资产应有的信息用 bb_apply：同样的内容重跑不会多写，dryRun 先看会改什么。每个结果都带物料阶段（reference / production / runtime）和校验状态（pending / approved / rejected / exempt）。Agent 不能删除资产。'
+    instructions: 'Bowerbird 游戏资产库。登记之前先搜索（bb_search）、查看（bb_get）；登记之前、起新标签之前先看 bb_vocabulary：词表和这个库的规范（默认阶段、各文件夹的默认值、忽略规则）都在里面。说出资产应有的信息用 bb_apply：同样的内容重跑不会多写，dryRun 先看会改什么。每个结果都带物料阶段（reference / production / runtime）和校验状态（pending / approved / rejected / exempt）。阶段说的是用途，不是验收结果：通过与否看校验状态。没给阶段时回复会说按哪个默认值记成了什么。收工前用 bb_health 自查。Agent 不能删除资产。'
   })
   for (const cap of CAPABILITIES) {
     if (cap.mcp === false) continue

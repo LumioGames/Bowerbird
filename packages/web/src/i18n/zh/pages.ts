@@ -119,8 +119,6 @@ const zh: Record<string, string> = {
   'ver.lfs.sub': '适合已经在用 Git 的团队',
   'ver.current': '当前',
   'ver.noContent': '未保存内容',
-  'ver.noContentTip': '安装版本插件之前的版本，没有保存内容',
-  'ver.beforePlugin': '这个版本在安装版本插件之前，没有保存内容',
   'ver.filter': '显示',
   'ver.filter.all': '全部',
   'ver.filter.content': '内容',
@@ -610,6 +608,17 @@ const zh: Record<string, string> = {
   'set.t.retryAll': '全部重试',
   'set.t.retriedAll': '{n} 个任务已重新排队',
   'set.t.retried': '{name} 已重新排队',
-  'set.t.noFailed': '没有失败的任务'
+  'set.t.noFailed': '没有失败的任务',
+  'ver.noContentTip': '这一版的内容没有保存，或不在这台电脑上',
+  'ver.beforePlugin': '这一版的内容没有保存，或不在这台电脑上，不能预览',
+  'ver.restoreUnsaved': '当前内容没有保存在版本历史里，恢复后找不回来。',
+  'graph.legend': '关系类型',
+  'graph.legend.reference.near': '仅中心',
+  'graph.legend.reference.all': '一路追',
+  'graph.legend.reference.nearTip': '只画中心资产自己的参考。点一下，沿参考继续追',
+  'graph.legend.reference.allTip': '正在沿参考一路追。点一下，不画参考',
+  'graph.legend.reference.offTip': '没有画参考。点一下，画出中心资产自己的参考',
+  'graph.legend.hideTip': '点一下，不画这种关系',
+  'graph.legend.showTip': '点一下，画出这种关系'
 }
 export default zh

@@ -529,6 +529,100 @@ describe('index rebuild', () => {
   })
 })
 
+describe('what a scan calls new (ADR-084)', () => {
+  type Ev = { type: string; data: { id: string; path?: string; existing?: boolean; fields?: string[]; by?: string; version?: number } }
+  const created = (t: TestLib) => (t.hub.events as unknown as { history: Ev[] }).history.filter(e => e.type === 'asset.created')
+    .map(e => `${e.data.path}${e.data.existing ? ' (existing)' : ''}`).sort()
+
+  it('a file that appears is new; one that arrives with its .bmeta is an existing asset taken into the index', async () => {
+    const t = await lib()
+    t.write('a.png', PNG('a'))
+    await t.scan()
+    expect(created(t)).toEqual(['a.png'])
+    // b.png comes with a .bmeta written elsewhere (another machine, a sync)
+    const other = await lib()
+    other.write('b.png', PNG('b'))
+    await other.scan()
+    await other.keep('b.png')
+    fs.copyFileSync(other.abs('b.png'), t.abs('b.png'))
+    fs.copyFileSync(other.abs('b.png.bmeta'), t.abs('b.png.bmeta'))
+    await t.scan()
+    expect(created(t)).toEqual(['a.png', 'b.png (existing)'])
+  })
+
+  it('a rebuilt index takes everything in as existing — with or without a .bmeta — and files that appear later are new again', async () => {
+    const t = await lib()
+    t.write('kept.png', PNG('kept'))
+    t.write('seen.png', PNG('seen'))
+    await t.scan()
+    await t.keep('kept.png')
+    await t.reopen({ dropIndex: true })
+    await t.svc.scanner.idle()
+    expect(created(t)).toEqual(['kept.png (existing)', 'seen.png (existing)'])
+    t.write('later.png', PNG('later'))
+    await t.scan()
+    expect(created(t)).toEqual(['kept.png (existing)', 'later.png', 'seen.png (existing)'])
+  })
+
+  it('an interrupted rebuild is still a rebuild when it goes on', async () => {
+    const t = await lib()
+    t.write('a.png', PNG('a'))
+    t.write('b.png', PNG('b'))
+    await t.scan()
+    await t.reopen({ dropIndex: true })
+    await t.svc.scanner.idle()
+    // as if the first scan of the new index had stopped half way: one asset in, no full scan noted yet
+    const db = t.svc.store.db
+    db.prepare("DELETE FROM meta WHERE key = 'full_scan_at'").run()
+    db.prepare("INSERT INTO meta(key, value) VALUES('index_filling', '1')").run()
+    t.svc.store.deleteAsset(t.idOf('b.png'))
+    const before = created(t).length
+    await t.scan()
+    expect(created(t).slice(0).length).toBe(before + 1)
+    expect((t.hub.events as unknown as { history: Ev[] }).history.filter(e => e.type === 'asset.created').at(-1)!.data).toMatchObject({ path: 'b.png', existing: true })
+    expect(db.prepare("SELECT value FROM meta WHERE key = 'index_filling'").get()).toBeUndefined()
+    expect(db.prepare("SELECT value FROM meta WHERE key = 'full_scan_at'").get()).toBeTruthy()
+  })
+
+  it('files put into a new, empty library are new', async () => {
+    const t = await lib()
+    await t.scan()
+    t.write('first.png', PNG('first'))
+    await t.scan()
+    expect(created(t)).toEqual(['first.png'])
+  })
+
+  it('an index written before the note existed counts as scanned: a new file is new', async () => {
+    const t = await lib()
+    t.write('a.png', PNG('a'))
+    await t.scan()
+    t.svc.store.db.prepare("DELETE FROM meta WHERE key IN ('full_scan_at', 'index_filling')").run()
+    t.write('b.png', PNG('b'))
+    await t.scan()
+    expect(created(t)).toEqual(['a.png', 'b.png'])
+  })
+
+  it('R4 tells which files changed: asset.updated with `content`, by the scanner, and the new version number', async () => {
+    const t = await lib()
+    t.write('kept.png', PNG('v1'))
+    t.write('seen.png', PNG('v1'))
+    await t.scan()
+    await t.keep('kept.png')
+    t.write('kept.png', PNG('version two'))
+    t.write('seen.png', PNG('version two'))
+    await t.scan()
+    const changed = (t.hub.events as unknown as { history: Ev[] }).history
+      .filter(e => e.type === 'asset.updated' && e.data.fields?.includes('content'))
+      .map(e => ({ id: e.data.id, by: e.data.by, version: e.data.version }))
+    expect(changed).toEqual(expect.arrayContaining([
+      { id: t.idOf('kept.png'), by: 'system:scanner', version: 2 },
+      // a file the library only sees has no .bmeta to keep versions in: its one version follows the file
+      { id: t.idOf('seen.png'), by: 'system:scanner', version: 1 }
+    ]))
+    expect(changed).toHaveLength(2)
+  })
+})
+
 describe('first open of a folder with files (ADR-033)', () => {
   it('reports what will be registered, registers on initialize and can stop and resume', async () => {
     const files: Record<string, string> = { 'a.png': 'a', 'sub/b.png': 'b', 'sub/c.skel': 'c', 'sub/deep/d.xyz': 'd', '.DS_Store': 'x' }

@@ -6,7 +6,8 @@
 // Builds (or reuses) the deterministic 100k-asset library from fixtures/scripts/generate-100k.mjs, runs the real
 // `bb serve` on it with a fresh BOWERBIRD_HOME, and measures:
 //   server: full index build (first open with sidecars), incremental start scan (no change), resident memory,
-//           single file change → asset.updated event, pure filter query, keyword query (HTTP round trip)
+//           single file change → asset.updated event, pure filter query (also with exclusions and file names),
+//           keyword query (HTTP round trip)
 //   web:    first screen visible, grid scroll frame rate, folder switch, quick look of an image
 // Prints a table and writes tests/perf/results.json. Requires `pnpm build` and Playwright's chromium.
 import { spawn, execFileSync } from 'node:child_process'
@@ -111,6 +112,10 @@ async function main() {
   results.server.rssAfterBuildMB = rssMB(srv.child.pid)
   results.server.filterQuery = await timeQuery(srv, { filter: { stage: ['runtime'], format: ['image'] }, sort: 'modified', limit: 100 })
   results.server.filterFolderQuery = await timeQuery(srv, { filter: { folder: 'props/chest', review: ['pending', 'approved'] }, limit: 100 })
+  // exclusions and file names are pure filters too (search.md「排除条件」, ADR-082): same 100 ms target
+  results.server.excludeQuery = await timeQuery(srv, { filter: { not: { stage: ['reference'], format: ['doc'], folder: ['props/chest', 'ui'] } }, limit: 100 })
+  results.server.nameQuery = await timeQuery(srv, { filter: { name: ['chest'], not: { name: ['_1'] } }, limit: 100 })
+  results.server.excludeTextQuery = await timeQuery(srv, { q: '-folder:props/ -format:image -name:*.md', limit: 100 })
   results.server.keywordQuery = await timeQuery(srv, { q: '宝箱 木质', limit: 100 })
   results.server.keywordShort = await timeQuery(srv, { q: '药', limit: 100 })
   results.server.facetQuery = await timeQuery(srv, { filter: { stage: ['production'] }, facets: true, limit: 100 }, 10)
@@ -201,7 +206,7 @@ async function main() {
   await stop(srv)
 
   fs.writeFileSync(path.join(REPO, 'tests/perf/results.json'), JSON.stringify(results, null, 2) + '\n')
-  const T = { fullIndexBuildMs: '以指纹计算速度为上限', incrementalStartScanMs: '< 30000', fileChangeToEventMs: '< 3000', rssSteadyMB: '< 500', filterQuery: '< 100', keywordQuery: '< 200', firstScreenMs: '< 1000', scroll: '60 fps', folderSwitchMs: '< 300', quickLookImageMs: '< 200' }
+  const T = { fullIndexBuildMs: '以指纹计算速度为上限', incrementalStartScanMs: '< 30000', fileChangeToEventMs: '< 3000', rssSteadyMB: '< 500', filterQuery: '< 100', excludeQuery: '< 100', nameQuery: '< 100', excludeTextQuery: '< 100', keywordQuery: '< 200', firstScreenMs: '< 1000', scroll: '60 fps', folderSwitchMs: '< 300', quickLookImageMs: '< 200' }
   console.log(JSON.stringify(results, null, 2))
   console.log('targets:', T)
   if (!args.includes('--keep')) fs.rmSync(HOME, { recursive: true, force: true })

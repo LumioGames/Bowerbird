@@ -10,7 +10,7 @@ import {
 } from '@bowerbird/schema'
 import type { IdSet, ScoredHit, SearchDoc } from '@bowerbird/plugin-sdk'
 import { CoreError, type CreateQueryEngine, type QueryEngine, type SearchOptions } from '../contracts.js'
-import { andWhere, buildWhere, hasReviewCondition, mergeFilters, normalizeFolder, normalizeTime, type Where } from './filter.js'
+import { andWhere, buildWhere, hasReviewCondition, mergeFilters, nameMatcher, normalizeFolder, normalizeTime, type Where } from './filter.js'
 import { cursorOffset, decodeCursor, encodeCursor, keysetCursor, keysetWhere, orderBy, resolveSort, sortSelect, type SortSpec } from './sort.js'
 import { fuse, type FusedHit } from './fusion.js'
 import { fallbackSnippet, queryWords, substringSql } from './fallback.js'
@@ -219,11 +219,25 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
     const any = (filter.tags?.any ?? []).map(normalizeTag)
     const none = (filter.tags?.none ?? []).map(normalizeTag)
     const ids = filter.ids ? new Set(filter.ids) : null
+    const not = filter.not ?? {}
+    const notFolders = (not.folder ?? []).map(normalizeFolder)
+    const names = (filter.name ?? []).filter(Boolean).map(nameMatcher)
+    const notNames = (not.name ?? []).filter(Boolean).map(nameMatcher)
+    const isActor = (who: string, actor: string) => (who.includes(':') ? actor === who : actor.startsWith(who + ':'))
     return ({ s }) => {
       const tagPool = filter.humanTagsOnly ? s.tags : [...s.tags, ...s.autoTags]
       if (filter.stage?.length && !filter.stage.includes(s.stage)) return false
+      if (not.stage?.includes(s.stage)) return false
       if (filter.format?.length && !filter.format.includes(s.format)) return false
+      if (not.format?.includes(s.format)) return false
       if (filter.review?.length && !filter.review.includes(s.review)) return false
+      if (not.review?.includes(s.review)) return false
+      if (names.some(m => !m(s.name)) || notNames.some(m => m(s.name))) return false
+      if (notFolders.length) {
+        const f = dirOf(s.path)
+        if (notFolders.some(x => x === '' || f === x || f.startsWith(x + '/'))) return false
+      }
+      if (not.by?.some(who => isActor(who, s.createdBy))) return false
       if (all.some(t => !tagPool.includes(t))) return false
       if (any.length && !any.some(t => tagPool.includes(t))) return false
       if (none.some(t => tagPool.includes(t))) return false

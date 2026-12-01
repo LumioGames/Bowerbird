@@ -103,10 +103,15 @@
 | [ADR-070](ADR-070-provenance-lives-in-bmeta.md) | 出处写在资产自己的元数据文件里，可以改；取消单独的生产记录文件 | Accepted |
 | [ADR-071](ADR-071-one-definition-for-cli-and-mcp.md) | 每个能力只定义一次，命令行与 MCP 都从这份定义生成 | Accepted |
 | [ADR-072](ADR-072-no-undo-list-by-last-modifier.md) | 内核不做撤销；「我这次改了什么」按最后修改者与时间查 | Accepted |
-| [ADR-073](ADR-073-builtin-reference-relation.md) | 内置关系增加「参考」，对方变了不提醒 | Accepted |
+| [ADR-073](ADR-073-builtin-reference-relation.md) | 内置关系增加「参考」，对方变了不提醒 | Accepted（关系图里怎么画参考由 ADR-083 修订） |
 | [ADR-074](ADR-074-implementation-details-067-073.md) | ADR-067 至 ADR-073 的实现细则 | 提议 |
 | [ADR-075](ADR-075-library-looks-and-custom-shaders.md) | 模型查看器按 LookDev 出画面：内置一套默认 PBR，资产库文件与插件都能自定义 | Accepted |
 | [ADR-076](ADR-076-shader-files-run-in-webgl.md) | 资产库里的着色文件可以在查看器的 WebGL 里运行 | Accepted |
 | [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
 | [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |
 | [ADR-079](ADR-079-lookdev-implementation-details.md) | LookDev（ADR-075 至 ADR-078）的实现细则 | 提议 |
+| [ADR-080](ADR-080-return-to-last-location.md) | 到达资产库首页时回到上次的位置，按浏览器、按资产库各记一份 | 生效（提议） |
+| [ADR-081](ADR-081-finished-only-switch.md) | 「只看成品」是外壳里的开关，按物料阶段筛；文件夹默认值可以套用到已有文件 | 生效（提议） |
+| [ADR-082](ADR-082-exclusion-and-file-name-filters.md) | 筛选增加对称的排除部分 `not`，文本语法里减号对有意义的键都生效；增加按文件名筛选 | 生效（提议） |
+| [ADR-083](ADR-083-relation-graph-type-switches.md) | 关系图的图例做成类型开关；默认只沿来源追到顶，参考只画中心一层；「适应」缩到整张图放得下 | 生效（提议） |
+| [ADR-084](ADR-084-scan-end-report.md) | 扫描结束的提示把「新增」「收进索引」「内容变了」分开说；`asset.created` 带 `existing` 标记 | 生效（提议） |

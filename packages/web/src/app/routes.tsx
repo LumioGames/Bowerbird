@@ -1,7 +1,7 @@
 import { createBrowserRouter } from 'react-router'
 import { RootRedirect } from '../shell/RootRedirect'
 import { ShellLayout } from '../shell/ShellLayout'
-import { BrowsePage } from '../browse/BrowsePage'
+import { BrowseHome } from '../browse/BrowsePage'
 
 /**
  * Pages (web-shell.md「页面清单」). Every page belongs to a library: `/libraries/<lib>/…`.
@@ -16,7 +16,7 @@ export const router = createBrowserRouter([
     path: '/libraries/:lib',
     element: <ShellLayout />,
     children: [
-      { index: true, element: <BrowsePage /> },
+      { index: true, element: <BrowseHome /> },
       // every other page is its own chunk, loaded when first visited
       { path: 'asset/:id', lazy: () => import('../detail/DetailPage').then(m => ({ Component: m.DetailPage })) },
       { path: 'compare', lazy: () => import('../compare/ComparePage').then(m => ({ Component: m.ComparePage })) },

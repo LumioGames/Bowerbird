@@ -19,6 +19,36 @@ export function normalizeFolder(folder: string): string {
   return folder.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
 }
 
+/**
+ * A `name` entry as a LIKE pattern (escape character `\`): a plain word matches anywhere in the name; with `*` or `?`
+ * the entry is a pattern for the whole name. LIKE folds the case of Latin letters only, like the rest of the index.
+ */
+export function nameLike(entry: string): string {
+  const esc = entry.replace(/[\\%_]/g, c => '\\' + c)
+  return /[*?]/.test(entry) ? esc.replace(/\*/g, '%').replace(/\?/g, '_') : `%${esc}%`
+}
+
+/** The same match in memory (the trash is filtered there). */
+export function nameMatcher(entry: string): (name: string) => boolean {
+  const esc = entry.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  const re = /[*?]/.test(entry) ? new RegExp('^' + esc.replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'is') : null
+  const word = entry.toLowerCase()
+  return name => (re ? re.test(name) : name.toLowerCase().includes(word))
+}
+
+/** A folder and everything below it, as a condition on `a.folder`; null for the library root (everything). */
+function underFolder(folderIn: string): { sql: string; params: unknown[] } | null {
+  const folder = normalizeFolder(folderIn)
+  if (folder === '') return null
+  // '0' is the character after '/': the range covers every sub folder and stays index-friendly.
+  return { sql: '(a.folder = ? OR (a.folder >= ? AND a.folder < ?))', params: [folder, folder + '/', folder + '0'] }
+}
+
+/** `agent` matches every agent; `agent:modeler` only that one (schema actorMatches). */
+function actorCond(col: string, who: string): { sql: string; params: unknown[] } {
+  return who.includes(':') ? { sql: `${col} = ?`, params: [who] } : { sql: `(${col} >= ? AND ${col} < ?)`, params: [who + ':', who + ';'] }
+}
+
 /** ISO time for comparison with stored UTC ISO strings; unparseable values are passed through. */
 export function normalizeTime(value: string): string {
   const t = Date.parse(value)
@@ -36,8 +66,11 @@ export function buildWhere(f: Filter): Where {
   let defaults = 0
   const add = (sql: string, ...p: unknown[]): void => { conds.push(sql); params.push(...p) }
 
+  const not = f.not ?? {}
   if (nonEmpty(f.stage)) add(`a.stage IN (${ph(f.stage.length)})`, ...f.stage)
+  if (nonEmpty(not.stage)) add(`a.stage NOT IN (${ph(not.stage.length)})`, ...not.stage)
   if (nonEmpty(f.format)) add(`a.format IN (${ph(f.format.length)})`, ...f.format)
+  if (nonEmpty(not.format)) add(`a.format NOT IN (${ph(not.format.length)})`, ...not.format)
 
   if (f.tags) {
     const ai = f.humanTagsOnly ? ' AND ai = 0' : ''
@@ -50,16 +83,21 @@ export function buildWhere(f: Filter): Where {
   }
 
   if (f.folder !== undefined) {
-    const folder = normalizeFolder(f.folder)
-    if (f.folderExact) add('a.folder = ?', folder)
-    // '0' is the character after '/': the range covers every sub folder and stays index-friendly.
-    else if (folder !== '') add('(a.folder = ? OR (a.folder >= ? AND a.folder < ?))', folder, folder + '/', folder + '0')
+    if (f.folderExact) add('a.folder = ?', normalizeFolder(f.folder))
+    else { const u = underFolder(f.folder); if (u) add(u.sql, ...u.params) }
   }
+  // leaving out the library root leaves out everything
+  for (const folder of not.folder ?? []) { const u = underFolder(folder); if (u) add(`NOT ${u.sql}`, ...u.params); else add('0') }
+
+  for (const n of f.name ?? []) if (n) add("a.name LIKE ? ESCAPE '\\'", nameLike(n))
+  for (const n of not.name ?? []) if (n) add("a.name NOT LIKE ? ESCAPE '\\'", nameLike(n))
 
   if (nonEmpty(f.review)) add(`a.review IN (${ph(f.review.length)})`, ...f.review)
+  if (nonEmpty(not.review)) add(`a.review NOT IN (${ph(not.review.length)})`, ...not.review)
   if (f.hasIssues === true) add('a.issue_level >= 2')
   else if (f.hasIssues === false) add('a.issue_level < 2')
   if (nonEmpty(f.issue)) add(`a.id IN (SELECT asset_id FROM issues WHERE asset_id IS NOT NULL AND type IN (${ph(f.issue.length)}))`, ...f.issue)
+  if (nonEmpty(not.issue)) add(`a.id NOT IN (SELECT asset_id FROM issues WHERE asset_id IS NOT NULL AND type IN (${ph(not.issue.length)}))`, ...not.issue)
 
   for (const [rawKey, c] of Object.entries(f.tech ?? {})) {
     const key = TECH_ALIASES[rawKey] ?? rawKey
@@ -92,14 +130,17 @@ export function buildWhere(f: Filter): Where {
     if (range?.before) add(`${col} < ?`, normalizeTime(range.before))
   }
 
-  // `agent` matches every agent; `agent:modeler` only that one (schema actorMatches).
   for (const [col, who] of [['a.created_by', f.by], ['a.modified_by', f.modifiedBy]] as const) {
     if (!who) continue
-    if (who.includes(':')) add(`${col} = ?`, who)
-    else add(`(${col} >= ? AND ${col} < ?)`, who + ':', who + ';')
+    const c = actorCond(col, who)
+    add(c.sql, ...c.params)
   }
+  for (const who of not.by ?? []) { const c = actorCond('a.created_by', who); add(`NOT ${c.sql}`, ...c.params) }
+  // nobody has changed a file without a .bmeta: it is not this actor's either
+  for (const who of not.modifiedBy ?? []) { const c = actorCond('a.modified_by', who); add(`(a.modified_by IS NULL OR NOT ${c.sql})`, ...c.params) }
 
   if (nonEmpty(f.method)) add(`a.method IN (${ph(f.method.length)})`, ...f.method)
+  if (nonEmpty(not.method)) add(`(a.method IS NULL OR a.method NOT IN (${ph(not.method.length)}))`, ...not.method)
   if (f.batch) add('a.batch = ?', f.batch)
 
   if (f.ids) {
@@ -124,14 +165,15 @@ export function andWhere(w: Where, sql: string, ...params: unknown[]): Where {
 /**
  * Merge the filter parsed from the search box text with the request's explicit filter. Rule: per field the
  * explicit filter wins (the filter panel is authoritative when both say something about the same field); fields only
- * in the text are added. `tags` merges per sub-key (all / any / none) and `tech` per key, the explicit side winning
- * on the same sub-key — so `tag:宝箱` in the text and `tags.none` in the filter both apply.
+ * in the text are added. `tags` merges per sub-key (all / any / none), `not` per list and `tech` per key, the explicit
+ * side winning on the same sub-key — so `tag:宝箱` in the text and `tags.none` in the filter both apply.
  */
 export function mergeFilters(fromText: Filter, explicit: Filter): Filter {
   const out: Filter = { ...fromText }
   for (const [key, value] of Object.entries(explicit) as Array<[keyof Filter, unknown]>) {
     if (value === undefined) continue
     if (key === 'tags') out.tags = { ...(fromText.tags ?? {}), ...(value as NonNullable<Filter['tags']>) }
+    else if (key === 'not') out.not = { ...(fromText.not ?? {}), ...(value as NonNullable<Filter['not']>) }
     else if (key === 'tech') out.tech = { ...(fromText.tech ?? {}), ...(value as NonNullable<Filter['tech']>) }
     else (out as Record<string, unknown>)[key] = value
   }

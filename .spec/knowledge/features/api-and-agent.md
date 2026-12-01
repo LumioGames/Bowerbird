@@ -240,7 +240,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 | 事件 | 含义 |
 |------|------|
-| `asset.created`、`asset.updated`、`asset.removed` | 资产的新增、变化、移除；`asset.updated` 带上变了哪些字段，`asset.removed` 带原因（回收站、缺失、彻底删除、只被看见的文件不在了、移出资产库） |
+| `asset.created`、`asset.updated`、`asset.removed` | 资产的新增、变化、移除；`asset.created` 带 `existing` 时不是新文件，而是已有的资产被收进索引（ADR-084，见 sync-and-integrity.md「扫描结束时说什么」）；`asset.updated` 带上变了哪些字段，`asset.removed` 带原因（回收站、缺失、彻底删除、只被看见的文件不在了、移出资产库） |
 | `asset.thumbnail` | 缩略图就绪 |
 | `relation.updated` | 关系的新增、更换、删除、确认已复核 |
 | `tags.updated` | 标签定义的变化 |

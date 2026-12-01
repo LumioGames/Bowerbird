@@ -119,8 +119,6 @@ const ko: Record<string, string> = {
   'ver.lfs.sub': '이미 Git을 쓰는 팀에 적합',
   'ver.current': '현재',
   'ver.noContent': '내용 저장 안 됨',
-  'ver.noContentTip': '버전 플러그인을 설치하기 전의 버전이라 내용이 저장되지 않았어요',
-  'ver.beforePlugin': '버전 플러그인을 설치하기 전의 버전이라 내용이 저장되지 않았어요',
   'ver.filter': '표시',
   'ver.filter.all': '전체',
   'ver.filter.content': '내용',
@@ -610,7 +608,18 @@ const ko: Record<string, string> = {
   'set.t.retryAll': '모두 다시 시도',
   'set.t.retriedAll': '작업 {n}개를 다시 대기열에 넣었어요',
   'set.t.retried': '{name} 작업을 다시 대기열에 넣었어요',
-  'set.t.noFailed': '실패한 작업이 없어요'
+  'set.t.noFailed': '실패한 작업이 없어요',
+  'ver.noContentTip': '이 버전의 내용은 저장되지 않았거나 이 컴퓨터에 없어요',
+  'ver.beforePlugin': '이 버전의 내용은 저장되지 않았거나 이 컴퓨터에 없어서 미리 볼 수 없어요',
+  'ver.restoreUnsaved': ' 현재 내용은 버전 기록에 저장되어 있지 않아, 복원하면 되돌릴 수 없어요.',
+  'graph.legend': '관계 유형',
+  'graph.legend.reference.near': '중심만',
+  'graph.legend.reference.all': '끝까지',
+  'graph.legend.reference.nearTip': '중심 에셋의 참고만 그려요. 누르면 참고를 계속 따라가요',
+  'graph.legend.reference.allTip': '참고를 끝까지 따라가는 중이에요. 누르면 참고를 그리지 않아요',
+  'graph.legend.reference.offTip': '참고를 그리지 않아요. 누르면 중심 에셋의 참고를 그려요',
+  'graph.legend.hideTip': '누르면 이 관계를 그리지 않아요',
+  'graph.legend.showTip': '누르면 이 관계를 그려요'
 }
 
 export default ko

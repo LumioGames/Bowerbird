@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { LineageEdge, Provenance } from '@bowerbird/schema'
-import { buildGraph, cyclePath, readingOrder, GROUP_MEMBERS, GROUP_SIBLINGS, type GraphInput } from './build'
+import {
+  buildGraph, chainTypes, cyclePath, DEFAULT_GRAPH_TYPES, fitView, fitZoom, mergeLineage, minZoom, nextReference, readingOrder, GROUP_MEMBERS, GROUP_SIBLINGS,
+  ZOOM_FLOOR, ZOOM_MIN, ZOOM_OPEN_MIN, ZOOM_THUMBS, type GraphInput, type GraphTypes
+} from './build'
 import { gid, lineage, relation, summary } from '../pages/shared/test/fake'
 
 const tr = (k: string, p?: Record<string, string | number>) => (p ? `${k}:${JSON.stringify(p)}` : k)
@@ -160,5 +163,164 @@ describe('loops of source relations (循环关系阻止)', () => {
   it('lets a relation through when there is no loop, and stops relating an asset to itself', () => {
     expect(cyclePath(edges, G.id, C.id)).toBeNull()
     expect(cyclePath(edges, G.id, G.id)).toEqual([G.id])
+  })
+})
+
+describe('the legend’s type switches (ADR-083)', () => {
+  const ref = (from: string, to: string, o: Partial<LineageEdge> = {}): LineageEdge => src(from, to, { type: 'reference', ...o })
+  /* chest.glb ← made from chest_high.blend ← made from the turnaround; the glb looked at a mood board, which itself
+     looked at a photo; the blend looked at a sketch; a banner looked at the glb, and a poster looked at the banner */
+  const mood = summary({ id: gid(301), name: 'mood.png' })
+  const photo = summary({ id: gid(302), name: 'photo.jpg' })
+  const sketch = summary({ id: gid(303), name: 'sketch.png' })
+  const banner = summary({ id: gid(304), name: 'banner.png' })
+  const poster = summary({ id: gid(305), name: 'poster.png' })
+  const tex = summary({ id: gid(306), name: 'chest_basecolor.png' })
+  const doc = summary({ id: gid(307), name: 'chest.md', format: 'doc' })
+  const upEdges = [src(G.id, B.id), src(B.id, T.id), ref(G.id, mood.id), ref(mood.id, photo.id), ref(B.id, sketch.id)]
+  const downEdges = [src(I1.id, G.id), ref(banner.id, G.id), ref(poster.id, banner.id)]
+  const rels = {
+    outgoing: [relation({ type: 'uses', from: G.id, to: tex.id, target: tex, slot: 'basecolor.png' }), relation({ type: 'belongs', from: G.id, to: doc.id, target: doc })],
+    incoming: []
+  }
+  const input = (): GraphInput => ({
+    center: G,
+    up: lineage(G.id, [B, T, mood, photo, sketch], upEdges),
+    down: lineage(G.id, [I1, banner, poster], downEdges),
+    relations: rels
+  })
+  const shown = (g: ReturnType<typeof buildGraph>) => [...g.nodes.values()].filter(n => n.kind === 'asset').map(n => n.asset!.name).sort()
+  const build = (types: Partial<GraphTypes> = {}) => buildGraph(input(), { down: 2, open: {}, types: { ...DEFAULT_GRAPH_TYPES, ...types } }, tr)
+
+  it('by default follows sources to the top and draws only the centre’s own references, one level, both ways', () => {
+    const g = buildGraph(input(), { down: 2, open: {} }, tr)
+    expect(shown(g)).toEqual(['banner.png', 'chest.glb', 'chest.md', 'chest_basecolor.png', 'chest_high.blend', 'chest_icon.png', 'chest_turnaround.png', 'mood.png'])
+    // not the references of anything else: what the mood board looked at, what the blend looked at, who looked at the banner
+    for (const a of [photo, sketch, poster]) expect(g.nodes.has(a.id)).toBe(false)
+    expect(g.nodes.get(mood.id)!.col).toBe(-1)
+    expect(g.nodes.get(banner.id)!.col).toBe(1)
+    expect(g.edges.filter(e => e.type === 'reference').map(e => `${e.from}>${e.to}`).sort()).toEqual([`${G.id}>${banner.id}`, `${mood.id}>${G.id}`].sort())
+    // nothing waits behind「+N」on a reference that is not followed
+    expect(g.nodes.get(banner.id)!.more).toBeUndefined()
+  })
+
+  it('switched on, references are followed like sources, up and down', () => {
+    const g = build({ reference: 'all' })
+    for (const a of [mood, photo, sketch, banner, poster]) expect(g.nodes.has(a.id), a.name).toBe(true)
+    expect(g.nodes.get(photo.id)!.col).toBe(-2)
+    expect(g.nodes.get(sketch.id)!.col).toBe(-2)
+    expect(g.nodes.get(poster.id)!.col).toBe(2)
+  })
+
+  it('switched off, no reference is drawn; the source chain stays', () => {
+    const g = build({ reference: 'off' })
+    expect(shown(g)).toEqual(['chest.glb', 'chest.md', 'chest_basecolor.png', 'chest_high.blend', 'chest_icon.png', 'chest_turnaround.png'])
+    expect(g.edges.some(e => e.type === 'reference')).toBe(false)
+  })
+
+  it('来源 off: only the centre’s references and what is around it; with 参考 followed, reference chains only', () => {
+    expect(shown(build({ source: false }))).toEqual(['banner.png', 'chest.glb', 'chest.md', 'chest_basecolor.png', 'mood.png'])
+    const g = build({ source: false, reference: 'all' })
+    expect(shown(g)).toEqual(['banner.png', 'chest.glb', 'chest.md', 'chest_basecolor.png', 'mood.png', 'photo.jpg', 'poster.png'])
+    expect(g.edges.some(e => e.type === 'source' && e.rel)).toBe(false)
+  })
+
+  it('引用 and 归属 each hide their lines and the nodes only they hold', () => {
+    const noUses = build({ uses: false })
+    expect(noUses.nodes.has(tex.id)).toBe(false)
+    expect(noUses.nodes.has(doc.id)).toBe(true)
+    const noBelongs = build({ belongs: false })
+    expect(noBelongs.nodes.has(doc.id)).toBe(false)
+    expect(noBelongs.nodes.has(tex.id)).toBe(true)
+    const bare = build({ source: false, reference: 'off', uses: false, belongs: false })
+    expect([...bare.nodes.keys()]).toEqual([G.id])
+    expect(bare.edges).toEqual([])
+  })
+
+  it('how an asset without a drawn upstream was made still sits before it; not when neither chain type is drawn', () => {
+    const made: GraphInput = { center: G, up: lineage(G.id, [], [], { provenance: { [G.id]: prov('ai-generate') } }), down: lineage(G.id, [], []), relations: { outgoing: [], incoming: [] } }
+    expect(buildGraph(made, { down: 2, open: {} }, tr).nodes.has(`rec:${G.id}`)).toBe(true)
+    expect(buildGraph(made, { down: 2, open: {}, types: { ...DEFAULT_GRAPH_TYPES, source: false, reference: 'off' } }, tr).nodes.has(`rec:${G.id}`)).toBe(false)
+  })
+
+  it('a reference drawn for one level is where the graph stops: nothing above it, not its provenance either', () => {
+    /* the centre looked at mood.png, which was itself made by a run (it has a provenance) from assets this graph did
+       not ask about: drawing that provenance as its origin would read as「made from nothing」 */
+    const one: GraphInput = {
+      center: G,
+      up: lineage(G.id, [B, mood], [src(G.id, B.id), ref(G.id, mood.id)], { provenance: { [mood.id]: prov('ai-generate'), [B.id]: prov('manual') } }),
+      down: lineage(G.id, [], []),
+      relations: { outgoing: [], incoming: [] }
+    }
+    const near = buildGraph(one, { down: 2, open: {} }, tr)
+    expect(near.nodes.has(mood.id)).toBe(true)
+    expect(near.nodes.has(`rec:${mood.id}`)).toBe(false)
+    // the top of the source chain still says how it was made
+    expect(near.nodes.has(`rec:${B.id}`)).toBe(true)
+    // followed, the reference's own upstream is known: no input above it → its provenance is its origin
+    const all = buildGraph(one, { down: 2, open: {}, types: { ...DEFAULT_GRAPH_TYPES, reference: 'all' } }, tr)
+    expect(all.nodes.has(`rec:${mood.id}`)).toBe(true)
+  })
+
+  it('the 参考 switch goes round one level → followed → off; the lineage requests follow the chain types', () => {
+    expect(nextReference('near')).toBe('all')
+    expect(nextReference('all')).toBe('off')
+    expect(nextReference('off')).toBe('near')
+    expect(chainTypes(DEFAULT_GRAPH_TYPES)).toEqual(['source'])
+    expect(chainTypes({ ...DEFAULT_GRAPH_TYPES, reference: 'all' })).toEqual(['source', 'reference'])
+    expect(chainTypes({ ...DEFAULT_GRAPH_TYPES, source: false })).toEqual([])
+  })
+
+  it('the centre’s own references, asked for apart, merge into the chains without doubles', () => {
+    const chains = lineage(G.id, [B, T], [src(G.id, B.id), src(B.id, T.id)], { provenance: { [B.id]: prov('manual') } })
+    const near = lineage(G.id, [mood, B], [ref(G.id, mood.id), src(G.id, B.id)], { provenance: { [mood.id]: prov('ai-generate') } })
+    const m = mergeLineage(chains, near)
+    expect(m.nodes.map(n => n.id).sort()).toEqual([B.id, T.id, mood.id].sort())
+    expect(m.edges).toHaveLength(3)
+    expect(Object.keys(m.provenance).sort()).toEqual([B.id, mood.id].sort())
+    expect(mergeLineage(null, null)).toEqual({ nodes: [], edges: [], missing: [], provenance: {} })
+  })
+})
+
+describe('fitting the graph into the view (ADR-083)', () => {
+  const small = { x0: -200, y0: -100, x1: 200, y1: 100 }
+  /* 40 columns of nodes: 9 000 px wide */
+  const huge = { x0: -6000, y0: -900, x1: 3000, y1: 900 }
+  const W = 900, H = 600
+  const inside = (b: typeof small, v: { z: number; tx: number; ty: number }) =>
+    b.x0 * v.z + v.tx >= 0 && b.x1 * v.z + v.tx <= W && b.y0 * v.z + v.ty >= 0 && b.y1 * v.z + v.ty <= H
+
+  it('a graph that fits opens centred at 100 %', () => {
+    const v = fitView(small, W, H, 0, false)
+    expect(v.z).toBe(1)
+    expect(inside(small, v)).toBe(true)
+    expect(fitView(small, W, H, 0, true)).toEqual(v)
+  })
+
+  it('a large graph opens readable — 55 %, the centre asset at 62 % of the width — and is panned', () => {
+    const v = fitView(huge, W, H, 0, false)
+    expect(v.z).toBe(ZOOM_OPEN_MIN)
+    expect(v.tx).toBeCloseTo(W * 0.62)
+    expect(inside(huge, v)).toBe(false)
+  })
+
+  it('「适应」shrinks until the whole graph is inside, however large', () => {
+    const v = fitView(huge, W, H, 0, true)
+    expect(v.z).toBeLessThan(0.1)
+    expect(v.z).toBeCloseTo(W / (9000 + 80))
+    expect(inside(huge, v)).toBe(true)
+    // taller than wide: the height decides
+    const tall = { x0: -100, y0: -4000, x1: 100, y1: 4000 }
+    expect(inside(tall, fitView(tall, W, H, 0, true))).toBe(true)
+  })
+
+  it('the zoom controls reach 35 %, or as far out as the whole graph needs', () => {
+    expect(minZoom(small, W, H)).toBe(ZOOM_MIN)
+    expect(minZoom(huge, W, H)).toBeCloseTo(fitZoom(huge, W, H))
+    expect(minZoom(huge, W, H)).toBeLessThan(ZOOM_MIN)
+    // never to nothing, and a view without a size yet does not divide by zero
+    expect(fitZoom({ x0: -1e7, y0: 0, x1: 1e7, y1: 0 }, W, H)).toBe(ZOOM_FLOOR)
+    expect(fitZoom(huge, 0, 0)).toBe(1)
+    expect(ZOOM_THUMBS).toBeLessThan(ZOOM_OPEN_MIN)
   })
 })

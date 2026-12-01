@@ -44,7 +44,8 @@ test('正常：从左到右的生产链、上游追到顶、设计对象在上�
   // under a used texture: what it is for (graph.js shows the note); the centre shows version · note · day and time
   await expect(node(page, 'chest_basecolor.png').locator('.w2-gn__sub')).toHaveText('基础色')
   await expect(page.locator('.w2-gn--center .w2-gn__sub')).toHaveText(/^v2 · 修正包边比例 · \d+ 日 \d\d:\d\d$/)
-  await expect(graph(page).locator('.w2-rg__legend')).toHaveText(/来源\s*参考\s*引用\s*归属\s*上游已更新\s*断链/)
+  // the legend is the type switches (ADR-083): 参考 says how far it goes — by default the centre's own, one level
+  await expect(graph(page).locator('.w2-rg__legend')).toHaveText(/来源\s*参考\s*仅中心\s*引用\s*归属\s*上游已更新\s*断链/)
   // stale upstream mark on chest.glb → chest_icon.png
   await expect(graph(page).getByRole('button', { name: '上游已更新' })).toBeVisible()
   await expect(graph(page).getByRole('group', { name: '版本' })).toHaveCount(0)

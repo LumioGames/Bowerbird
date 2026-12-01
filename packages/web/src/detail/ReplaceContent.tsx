@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { AssetDetail } from '@bowerbird/schema'
+import type { AssetDetail, VersionsResponse } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { openDialog } from '../overlays/dialogs'
@@ -13,8 +13,17 @@ import { guardedUndo } from '../pages/shared/undo'
 /**
  * 替换为新版本… / 替换内容… (copy.md 版本「替换为新版本」; the stale banner opens the same dialog). Same file name and
  * GUID, the new content becomes v{n}, review goes back to pending. With a version plugin the toast can undo
- * (by restoring the previous content as one more version).
+ * (by restoring the previous content as one more version) — when the store really holds the content that was
+ * replaced: a store that only reads (it never committed that content), or content from before the plugin, cannot
+ * give it back, and an「撤销」that fails is worse than none.
  */
+export function canUndoReplace(versions: VersionsResponse | null | undefined, replacedHash: string): boolean {
+  if (!versions?.store) return false
+  // the replaced content is the newest record with that hash that is no longer current
+  const replaced = [...versions.versions].reverse().find(v => !v.current && v.hash === replacedHash)
+  return !!replaced?.hasContent
+}
+
 export function openReplaceContent(lib: string, asset: AssetDetail, _o: { fromStale?: boolean } = {}): Promise<unknown> {
   return openDialog(close => <ReplaceBody lib={lib} asset={asset} close={close} />)
 }
@@ -35,11 +44,11 @@ function ReplaceBody({ lib, asset, close }: { lib: string; asset: AssetDetail; c
       await api.assets.replaceContent(lib, asset.id, file, note.trim() || undefined)
       close(true)
       void qc.invalidateQueries({ queryKey: ['lib', lib, 'asset', asset.id] })
-      const info = await api.libraries.get(lib).catch(() => null)
+      const versions = await api.assets.versions(lib, asset.id).catch(() => null)
       toast({
         kind: 'success',
         title: t('w2.replace.done', { name: asset.name }),
-        undo: info?.versionStore ? guardedUndo(async () => { await api.assets.restoreVersion(lib, asset.id, prevHash); void qc.invalidateQueries({ queryKey: ['lib', lib, 'asset', asset.id] }) }) : undefined
+        undo: canUndoReplace(versions, prevHash) ? guardedUndo(async () => { await api.assets.restoreVersion(lib, asset.id, prevHash); void qc.invalidateQueries({ queryKey: ['lib', lib, 'asset', asset.id] }) }) : undefined
       })
     } catch (e) { toast({ kind: 'error', title: errText(e) }); setBusy(false) }
   }

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Navigate, useNavigate } from 'react-router'
+import * as React from 'react'
+import { useNavigate } from 'react-router'
 import type { LibrariesResponse } from '@bowerbird/schema'
 import { Button, Toaster } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
@@ -12,6 +13,7 @@ import { Icon } from '../components/Icon'
 import { DialogHost } from '../overlays/dialogs'
 import { LibraryChoices, newLibraryFlow, openFolderFlow, type LibraryChoice } from '../flows/library'
 import { libPath } from './runtime'
+import { expectArrival } from '../browse/place'
 import './shell.css'
 
 /**
@@ -30,7 +32,14 @@ export function RootRedirect() {
   const libs = useQuery({ queryKey: qk.libraries(), queryFn: () => api.libraries.list() })
   const navigate = useNavigate()
   const theme = useResolvedTheme()
-  if (libs.isLoading) return <div className="grid h-full place-items-center text-ink-3"><Icon name="loader" className="bb-spin" /></div>
+  const id = libs.data ? pickLibrary(libs.data, lastLibrary()) : null
+  // arriving at the library: its home goes back to where this browser last was in it (ADR-080)
+  React.useEffect(() => {
+    if (!id) return
+    expectArrival(libPath(id))
+    void navigate(libPath(id), { replace: true })
+  }, [id, navigate])
+  if (libs.isLoading || id) return <div className="grid h-full place-items-center text-ink-3"><Icon name="loader" className="bb-spin" /></div>
   if (libs.isError) {
     return (
       <div className="grid h-full place-items-center">
@@ -39,8 +48,6 @@ export function RootRedirect() {
       </div>
     )
   }
-  const id = libs.data ? pickLibrary(libs.data, lastLibrary()) : null
-  if (id) return <Navigate to={libPath(id)} replace />
   const pick = (k: LibraryChoice) => void (k === 'open' ? openFolderFlow : newLibraryFlow)(p => navigate(p)).then(() => void libs.refetch())
   return (
     <div className="h-full overflow-auto bg-surface-canvas">

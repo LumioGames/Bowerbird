@@ -133,3 +133,65 @@ describe('syntax completion', () => {
     expect(input().value).toBe('')
   })
 })
+
+describe('leaving things out in the panel and the box (ADR-082)', () => {
+  const filter = () => JSON.parse(screen.getByTestId('filter').textContent!)
+  const chip = (text: string) => screen.getAllByRole('button').find(b => b.textContent?.includes(text) && b.hasAttribute('aria-pressed'))!
+
+  it('⌥-click on a panel chip leaves that value out: a `-format:` chip in the box, the panel chip struck out', () => {
+    render(<Harness />)
+    fireEvent.click(chip('模型'), { altKey: true })
+    expect(filter()).toEqual({ not: { format: ['model'] } })
+    expect(chipTexts()).toContain('-format:model')
+    expect(chip('模型').getAttribute('aria-pressed')).toBe('mixed')
+    expect(chip('模型').hasAttribute('data-excluded')).toBe(true)
+    // a plain click on a value that is left out puts it back to neither
+    fireEvent.click(chip('模型'))
+    expect(filter()).toEqual({})
+    expect(chipTexts()).not.toContain('-format:model')
+  })
+
+  it('typed in the box, `-stage:reference` strikes the panel chip out; its × clears both', () => {
+    render(<Harness />)
+    fireEvent.change(input(), { target: { value: '-stage:reference ', selectionEnd: 17 } })
+    expect(filter()).toEqual({ not: { stage: ['reference'] } })
+    expect(chip('参考').getAttribute('aria-pressed')).toBe('mixed')
+    fireEvent.click(screen.getByRole('button', { name: '移除条件' }))
+    expect(filter()).toEqual({})
+    expect(chip('参考').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('有问题 has the three states too: asked for, left out, neither', () => {
+    render(<Harness />)
+    fireEvent.click(chip('有问题'), { altKey: true })
+    expect(filter()).toEqual({ hasIssues: false })
+    expect(chipTexts()).toContain('-is:issue')
+    fireEvent.click(chip('有问题'), { altKey: true })
+    expect(filter()).toEqual({})
+    fireEvent.click(chip('有问题'))
+    expect(filter()).toEqual({ hasIssues: true })
+  })
+
+  it('file names and folders to leave out are typed in the panel and show as chips in the box', () => {
+    render(<Harness />)
+    const type = (label: string, value: string) => {
+      const box = screen.getByRole('textbox', { name: label })
+      fireEvent.change(box, { target: { value } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+    }
+    type('文件名包含', 'chest')
+    type('文件名不含', '_preview')
+    type('排除文件夹', 'refs/')
+    type('排除文件夹', 'wip')
+    expect(filter()).toEqual({ name: ['chest'], not: { name: ['_preview'], folder: ['refs/', 'wip'] } })
+    expect(chipTexts()).toEqual(['-folder:refs/', '-folder:wip', 'name:chest', '-name:_preview'])
+    // removing the last folder in the box empties that list in the panel
+    fireEvent.click(screen.getAllByRole('button', { name: '移除条件' })[1]!)
+    expect(filter()).toEqual({ name: ['chest'], not: { name: ['_preview'], folder: ['refs/'] } })
+  })
+
+  it('says how to leave a value out', () => {
+    render(<Harness />)
+    expect(document.querySelector('[data-exclude-hint]')!.textContent).toMatch(/点一下是排除/)
+  })
+})

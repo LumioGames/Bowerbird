@@ -1,10 +1,10 @@
-import { SYNTAX_KEYS, STAGES, REVIEW_STATUSES, type Vocabulary } from '@bowerbird/schema'
+import { NEGATABLE_KEYS, SYNTAX_KEYS, STAGES, REVIEW_STATUSES, type Vocabulary } from '@bowerbird/schema'
 import { t } from '../lib/i18n'
 import { formatName } from '../plugins/text'
 
 /**
  * Search syntax completion (search.md「文本语法」, prototype app.js acOpen): typing a word offers the keys with their
- * Chinese meaning; after `key:` it offers that key's values, taken from the library (formats, tags, folders, actors,
+ * meaning in the interface language; after `key:` it offers that key's values, taken from the library (formats, tags, folders, actors,
  * design objects, methods). ↑↓ choose, Tab / ↵ insert. A finished value becomes a chip.
  */
 export interface Completion {
@@ -32,17 +32,24 @@ export function wordAt(text: string, caret: number): { word: string; start: numb
   return { word: text.slice(start, caret), start, end }
 }
 
+/** What a key means, in the interface language (`ac.key.<key>`); the schema's own wording when a language lacks it. */
 function keyLabel(key: string): string {
-  return SYNTAX_KEYS.find(k => k.key === key)?.label ?? ''
+  const id = 'ac.key.' + key
+  const s = t(id)
+  return s !== id ? s : SYNTAX_KEYS.find(k => k.key === key)?.label ?? ''
 }
 
-export function valuesFor(key: string, src: CompletionSource): Array<[string, string]> {
+/** The values a key offers. A key with a leading minus (`-stage`, ADR-082) offers what its plain form does. */
+export function valuesFor(keyIn: string, src: CompletionSource): Array<[string, string]> {
   const v = src.vocabulary
+  const neg = keyIn.startsWith('-')
+  const key = neg ? keyIn.slice(1) : keyIn
+  if (neg && !NEGATABLE_KEYS.has(key)) return []
   switch (key) {
     case 'stage': return STAGES.map(s => [s, t('stage.short.' + s)])
     case 'review': return REVIEW_STATUSES.map(r => [r, t('ac.review.' + r)])
     case 'format': return (v?.formats ?? []).map(f => [f.id, formatName(f)])
-    case 'tag': case '-tag': return (v?.tags ?? []).map(x => [x.name, ''])
+    case 'tag': return (v?.tags ?? []).map(x => [x.name, ''])
     case 'folder': return (src.folders ?? []).map(f => [f + '/', ''])
     case 'is': return [['issue', t('ac.is.issue')], ['stale', t('ac.is.stale')], ['missing', t('ac.is.missing')]]
     case 'when': case 'created': return (['today', 'week', 'month'] as const).map(w => [w, t('ac.when.' + w)])
@@ -75,8 +82,11 @@ export function complete(text: string, caret: number, src: CompletionSource, max
       .map(([val, d]) => ({ insert: `${key}:${/\s/.test(val) ? `"${val}"` : val}`, label: val, detail: d, done: !val.endsWith('/') }))
   } else {
     const lw = word.toLowerCase()
-    items = SYNTAX_KEYS
-      .filter(k => k.key.startsWith(lw) || k.label.includes(word))
+    // a key that starts with what was typed comes before a key that only means it («ta» is `tag:`, not `stage:`
+    // because「Stage」happens to contain those letters)
+    const byKey = SYNTAX_KEYS.filter(k => k.key.startsWith(lw))
+    const byMeaning = SYNTAX_KEYS.filter(k => !k.key.startsWith(lw) && keyLabel(k.key).toLowerCase().includes(lw))
+    items = [...byKey, ...byMeaning]
       .slice(0, max)
       .map(k => ({ insert: k.key + ':', label: k.key + ':', detail: keyLabel(k.key), done: false }))
   }

@@ -76,7 +76,30 @@ describe('QueryEngine filters', () => {
     ['last editor (ADR-072)', { modifiedBy: 'user:lin' }, ['chest.glb', 'chest_albedo.png', 'open.wav']],
     ['last editor by category', { modifiedBy: 'agent' }, ['chest_concept.png']],
     ['auxiliary included on request', { includeAuxiliary: true, folder: 'props' }, ['chest.bin', 'chest.glb', 'chest_albedo.png']],
-    ['untagged = no human and no AI tags', { untagged: true }, ['chest.md']]
+    ['untagged = no human and no AI tags', { untagged: true }, ['chest.md']],
+    // exclusions (ADR-082): the mirror of the fields above
+    ['not.stage', { not: { stage: ['reference'] } }, ['chest.glb', 'chest_albedo.png', 'open.wav']],
+    ['not.stage, several', { not: { stage: ['reference', 'production'] } }, ['chest.glb', 'open.wav']],
+    ['not.format', { not: { format: ['image', 'doc'] } }, ['chest.glb', 'open.wav']],
+    ['not.folder leaves out sub folders too', { not: { folder: ['props/'] } }, ['chest.md', 'chest_concept.png', 'open.wav']],
+    ['not.folder, several', { not: { folder: ['props/tex', 'audio', 'docs'] } }, ['chest.glb', 'chest_concept.png']],
+    ['not.folder inside a folder', { folder: 'props', not: { folder: ['props/tex'] } }, ['chest.glb']],
+    ['not.folder does not match a folder that only starts the same', { not: { folder: ['prop'] } }, ['chest.glb', 'chest.md', 'chest_albedo.png', 'chest_concept.png', 'open.wav']],
+    ['not.folder of the library root leaves nothing', { not: { folder: ['/'] } }, []],
+    ['not.review', { not: { review: ['pending', 'rejected'] } }, ['chest.glb', 'chest.md']],
+    ['not.issue', { not: { issue: ['stale-upstream', 'broken-reference'] } }, ['chest.glb', 'chest.md', 'chest_albedo.png']],
+    ['not.method keeps assets without a method', { not: { method: ['ai-generate'] } }, ['chest.md', 'chest_albedo.png', 'chest_concept.png', 'open.wav']],
+    ['not.by category', { not: { by: ['agent'] } }, ['chest.md', 'chest_albedo.png', 'open.wav']],
+    ['not.by exact actor', { not: { by: ['agent:painter', 'user:wang'] } }, ['chest.glb', 'chest_albedo.png', 'open.wav']],
+    ['not.modifiedBy keeps assets nobody changed', { not: { modifiedBy: ['user:lin'] } }, ['chest.md', 'chest_concept.png']],
+    ['name: a word anywhere in the file name, either case', { name: ['CHEST_'] }, ['chest_albedo.png', 'chest_concept.png']],
+    ['name: every entry must match', { name: ['chest', 'png'] }, ['chest_albedo.png', 'chest_concept.png']],
+    ['name: a pattern covers the whole name', { name: ['chest.*'] }, ['chest.glb', 'chest.md']],
+    ['name: ? is one character', { name: ['open.wa?'] }, ['open.wav']],
+    ['name: % and _ are ordinary characters', { name: ['chest%'] }, []],
+    ['not.name', { not: { name: ['chest'] } }, ['open.wav']],
+    ['not.name with a pattern', { not: { name: ['*.png', '*.md'] } }, ['chest.glb', 'open.wav']],
+    ['include and exclude together', { stage: ['runtime', 'production'], not: { format: ['audio'], name: ['albedo'] } }, ['chest.glb']]
   ]
   for (const [label, filter, expected] of cases) {
     it(label, async () => {
@@ -117,6 +140,25 @@ describe('QueryEngine filters', () => {
     expect(await names(q, { q: 'tag:道具', filter: { tags: { all: ['宝箱'] } } })).toEqual(['chest.glb', 'chest_concept.png'])
     expect(await q.countFor({ q: 'format:image' })).toBe(2)
     expect(await q.ids({ q: 'stage:reference', sort: 'name' })).toEqual([ids.doc, ids.concept])
+  })
+
+  it('exclusions written in q (ADR-082); the explicit filter wins per list, other lists add up', async () => {
+    expect(await names(q, { q: '-folder:props/ -stage:reference' })).toEqual(['open.wav'])
+    expect(await names(q, { q: '-format:image -format:doc' })).toEqual(['chest.glb', 'open.wav'])
+    expect(await names(q, { q: 'name:chest -name:concept -review:pending' })).toEqual(['chest.glb', 'chest.md'])
+    expect(await names(q, { q: '-is:issue' })).toEqual(['chest.glb', 'chest.md', 'chest_albedo.png'])
+    expect(await names(q, { q: '-is:stale -by:agent' })).toEqual(['chest.md', 'chest_albedo.png'])
+    expect(await names(q, { q: '-method:manual -editor:agent' })).toEqual(['chest.glb', 'chest.md', 'open.wav'])
+    // the free text left over still goes to the search
+    expect(await names(q, { q: '-folder:props/ chest' })).toEqual(['chest.md', 'chest_concept.png'])
+    expect(await names(q, { q: '-stage:runtime', filter: { not: { stage: ['reference'] } } })).toEqual(['chest.glb', 'chest_albedo.png', 'open.wav'])
+    expect(await names(q, { q: '-stage:runtime', filter: { not: { format: ['doc'] } } })).toEqual(['chest_albedo.png', 'chest_concept.png'])
+    expect(await q.countFor({ q: '-stage:runtime' })).toBe(3)
+    expect(await q.ids({ filter: { not: { folder: ['props'] } }, sort: 'name' })).toEqual([ids.doc, ids.concept, ids.sfx])
+    // facets count what is left
+    const r = await q.search({ filter: { not: { stage: ['runtime'] } }, facets: true }, human)
+    expect(r.total).toBe(3)
+    expect(r.facets!.stage).toEqual([{ value: 'reference', count: 2 }, { value: 'production', count: 1 }])
   })
 
   it('relative times in q are resolved when the query runs (saved view「本周新增」)', async () => {
@@ -161,6 +203,11 @@ describe('QueryEngine filters', () => {
     expect(all.items[1]!.thumbnail).toBe(`/t/${gid(900)}/k1`)
     expect(await names(q, { filter: { inTrash: true, tags: { all: ['宝箱'] } } })).toEqual(['old_chest.glb'])
     expect(await names(q, { filter: { inTrash: true, folder: 'docs' } })).toEqual(['note.md'])
+    expect(await names(q, { filter: { inTrash: true, not: { folder: ['docs'] } } })).toEqual(['old_chest.glb'])
+    expect(await names(q, { filter: { inTrash: true, not: { format: ['model'] } } })).toEqual(['note.md'])
+    expect(await names(q, { filter: { inTrash: true, not: { stage: ['runtime'] } } })).toEqual(['note.md'])
+    expect(await names(q, { filter: { inTrash: true, name: ['*.glb'] } })).toEqual(['old_chest.glb'])
+    expect(await names(q, { filter: { inTrash: true, not: { name: ['OLD'] } } })).toEqual(['note.md'])
     expect(await names(q, { q: 'chest', filter: { inTrash: true } })).toEqual(['old_chest.glb'])
     expect(await names(q, {})).not.toContain('old_chest.glb')
     expect(await q.countFor({ filter: { inTrash: true } })).toBe(2)

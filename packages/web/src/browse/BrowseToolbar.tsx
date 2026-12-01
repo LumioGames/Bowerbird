@@ -61,6 +61,11 @@ export function BrowseToolbar(p: {
   currentFolder: string | null
   /** The asset the review queue starts from (the focused one). */
   startId?: string | null
+  /**
+   * 「只看成品」(ADR-081): whether it is on, whether it has a say at this place (not in 未打标签, 待审 or a smart
+   * folder; not when the search names a stage), and the switch.
+   */
+  finished: { on: boolean; applies: boolean; userStage: boolean; onToggle: () => void }
 }) {
   const navigate = useNavigate()
   const prefs = usePrefs()
@@ -117,6 +122,11 @@ export function BrowseToolbar(p: {
         </DropdownMenuTrigger>
         <DropdownMenuContent><MenuEntries kind="dropdown" entries={sortEntries} close={() => {}} /></DropdownMenuContent>
       </DropdownMenu>
+      <ToolbarButton icon="package" label={t('bar.finished')} data-finished-switch pressed={p.finished.on} onClick={p.finished.onToggle}
+        title={p.finished.on && !p.finished.applies ? t(p.finished.userStage ? 'bar.finishedStage' : 'bar.finishedNotHere') : t('bar.finishedTip')}
+        className={cn(p.finished.on && 'aria-pressed:bg-accent-soft aria-pressed:text-accent-ink', p.finished.on && !p.finished.applies && 'opacity-55')}>
+        {fold(FOLD.words) ? null : t('bar.finished')}
+      </ToolbarButton>
       <ToolbarButton icon="list-filter" label={t('bar.filter')} pressed={p.filterOpen} onClick={() => p.onFilterOpen(!p.filterOpen)} />
       <SearchBox state={p.state} onCommit={p.onSearch} source={p.source} inputRef={p.searchRef} narrow={fold(FOLD.search)} />
       <ToolbarSep />

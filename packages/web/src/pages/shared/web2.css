@@ -288,7 +288,22 @@
 .w2-ge__label { position: absolute; transform: translate(-50%, -100%); margin-top: -4px; padding: 0 5px; border-radius: var(--radius-xs); background: var(--surface-well); color: var(--ink-2); font: 10px/14px var(--font-mono); white-space: nowrap; pointer-events: none; }
 .w2-floating { background: var(--material-popover); -webkit-backdrop-filter: blur(var(--blur-popover)); backdrop-filter: blur(var(--blur-popover)); box-shadow: var(--shadow-popover); color: var(--ink-1); }
 .w2-rg__legend { position: absolute; left: var(--space-3); bottom: var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); max-width: calc(100% - 220px); padding: var(--space-1h) var(--space-3); border-radius: var(--radius-md); font-size: 11px; line-height: 14px; cursor: default; }
-.w2-rg__legend span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.w2-rg__legend span, .w2-rg__legend button { display: inline-flex; align-items: center; gap: var(--space-1); }
+/* the relation types are switches (ADR-083): a type that is off is struck out; 参考 says how far it goes */
+.w2-rg__legend button { appearance: none; margin: -1px -4px; padding: 1px 4px; border: 0; border-radius: var(--radius-xs); background: none; color: inherit; font: inherit; cursor: default; outline: none; }
+.w2-rg__legend button:hover { background: var(--fill-rest); }
+.w2-rg__legend button:focus-visible { outline: 2px solid var(--accent-ring); }
+.w2-rg__legend button[aria-pressed="false"] { color: var(--ink-3); text-decoration: line-through; }
+.w2-rg__legend button[aria-pressed="false"] svg { opacity: 0.35; }
+.w2-rg__legend button small { color: var(--ink-3); font-size: 10px; }
+/* far out (below 40 %) a node is only its picture: names and marks would be a few pixels high */
+.w2-rg--far .w2-gn { padding: 0; gap: 0; }
+.w2-rg--far .w2-gn__name, .w2-rg--far .w2-gn__sub, .w2-rg--far .w2-gn .w2-corner, .w2-rg--far .w2-gn__sel, .w2-rg--far .w2-gn__port, .w2-rg--far .w2-gn__more, .w2-rg--far .w2-ge__label { display: none; }
+.w2-rg--far .w2-gn--rec { justify-content: center; padding: 0; }
+.w2-rg--far .w2-gn--rec > div, .w2-rg--far .w2-gm > span { display: none; }
+.w2-rg--far .w2-gn--rec > svg { width: 28px; height: 28px; }
+.w2-rg--far .w2-gn__fhead > * { visibility: hidden; }
+.w2-rg--far .w2-ge__line { vector-effect: non-scaling-stroke; }
 .w2-lg { fill: none; stroke-width: 2; }
 .w2-lg--source { stroke: var(--ink-2); }
 .w2-lg--reference { stroke: var(--ink-2); stroke-dasharray: 3 3; }

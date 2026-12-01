@@ -20,7 +20,7 @@ import { overlayOpen, typing } from '../pages/shared/bridge'
 import { useAsset, useInvalidate, useVersions } from '../pages/shared/queries'
 import { ViewerHost } from '../detail/ViewerHost'
 import { PluginView } from '../detail/PluginView'
-import { confirmRestore } from '../versions/restore'
+import { restoreAsking } from '../versions/restore-note'
 import { MODES, pickMode, resolveModes } from './modes'
 import { deltaMode, techRows, type TechSide } from './tech'
 import { WipeDivider } from './Wipe'
@@ -127,10 +127,10 @@ export function ComparePage() {
   const restorable = sameAsset && !!libInfo.data?.versionStore ? [a, b].filter((s, i, arr) => !s.current && s.version.hasContent && arr.findIndex(x => x.version.n === s.version.n) === i) : []
   const afterRestore = () => { inv.asset(a.asset.id); update({ av: null, bv: null }) }
   const restoreBtn = restorable.length === 1
-    ? <Btn size="sm" icon="undo-2" onClick={() => void confirmRestore(lib, a.asset, a.versions, restorable[0]!.version.n, afterRestore)}>{t('cmp.restoreN', { n: restorable[0]!.version.n })}</Btn>
+    ? <Btn size="sm" icon="undo-2" onClick={() => void restoreAsking(lib, a.asset, a.versions, restorable[0]!.version.n, afterRestore)}>{t('cmp.restoreN', { n: restorable[0]!.version.n })}</Btn>
     : restorable.length > 1
       ? <Menu trigger={<Btn size="sm" icon="undo-2">{t('ver.restore')}<Icon name="chevron-down" size={12} /></Btn>}
-          items={restorable.map(s => ({ icon: 'undo-2', label: t('cmp.restoreN', { n: s.version.n }), kbd: s.version.note, onSelect: () => void confirmRestore(lib, a.asset, a.versions, s.version.n, afterRestore) }))} />
+          items={restorable.map(s => ({ icon: 'undo-2', label: t('cmp.restoreN', { n: s.version.n }), kbd: s.version.note, onSelect: () => void restoreAsking(lib, a.asset, a.versions, s.version.n, afterRestore) }))} />
       : null
 
   const modelImage = (a.asset.format === 'model' && b.asset.format === 'image') || (a.asset.format === 'image' && b.asset.format === 'model')

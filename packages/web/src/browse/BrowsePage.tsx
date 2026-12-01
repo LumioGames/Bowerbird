@@ -2,11 +2,12 @@ import * as React from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import type { FolderNode, SearchResponse } from '@bowerbird/schema'
-import { BowerbirdApiError } from '@bowerbird/schema'
+import { BowerbirdApiError, dirOf } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
+import { fmtInt } from '../lib/format'
 import { isMac } from '../lib/platform'
 import { usePrefs } from '../lib/prefs'
 import { useShortcut } from '../lib/shortcuts'
@@ -31,8 +32,10 @@ import { BrowseToolbar } from './BrowseToolbar'
 import { FilterPanel } from './FilterPanel'
 import { Grid, GridSkeleton, type GridHandle } from './Grid'
 import {
-  buildQuery, chipsOf, effectiveSort, EMPTY_STATE, hasConditions, paramsFromState, removeChip, smartQueryOf, stateFromParams, type BrowseState
+  buildQuery, chipsOf, effectiveSort, EMPTY_STATE, finishedApplies, hasConditions, paramsFromState, removeChip, smartQueryOf, stateFromParams, type BrowseState
 } from './query'
+import { setPlace, usePlace } from './place'
+import { HomeGate } from './Home'
 import { clickMode, marquee, moveFocus, NO_SELECTION, select, selectAll, type Selection } from './selection'
 
 /**
@@ -44,6 +47,16 @@ const FIRST_PAGE = 200
 const NEXT_PAGE = 500
 
 function locKey(s: BrowseState): string { return JSON.stringify(s.loc) }
+
+/** The library's home: arriving there goes back to where this browser last was (browse/Home.tsx, ADR-080). */
+export function BrowseHome() {
+  return <HomeGate waiting={<HomeWaiting />}><BrowsePage /></HomeGate>
+}
+/** While the remembered location is being checked (a moment): the grid's skeleton, no flash of「全部」. */
+function HomeWaiting() {
+  const prefs = usePrefs()
+  return <div className="absolute inset-0 overflow-hidden px-5 pt-[60px]"><GridSkeleton size={prefs.cellSize} /></div>
+}
 
 export function BrowsePage() {
   const lib = useLibraryId()
@@ -61,9 +74,27 @@ export function BrowsePage() {
     const o = vocab.data?.designObjects.find(d => d.id === name || d.name === name || d.name.replace(/\.[^.]+$/, '') === name || d.title === name)
     return o?.id ?? null
   }, [vocab.data])
-  const query = React.useMemo(() => buildQuery(state, smart, resolveBelongs), [state, smart, resolveBelongs])
-  const sort = effectiveSort(state, smart)
   const lk = locKey(state)
+  /* 「只看成品」(ADR-081): on, the grid of「全部」and of folders — searched or not — keeps the runtime stage only;
+     what that hides is counted, and one click shows everything until the person leaves this place */
+  const place = usePlace(lib)
+  const finishedOn = !!place.finishedOnly
+  const finishedHere = finishedApplies(state)
+  const [showAllAt, setShowAllAt] = React.useState<string | null>(null)
+  React.useEffect(() => { setShowAllAt(null) }, [lk])
+  const hiding = finishedOn && finishedHere && showAllAt !== lk
+  const query = React.useMemo(() => buildQuery(state, smart, resolveBelongs, hiding ? 'only' : undefined), [state, smart, resolveBelongs, hiding])
+  const restQuery = React.useMemo(() => buildQuery(state, smart, resolveBelongs, 'rest'), [state, smart, resolveBelongs])
+  const rest = useQuery({
+    queryKey: ['lib', lib, 'browse-facets', 'rest', restQuery],
+    queryFn: ({ signal }) => api.search(lib, { ...restQuery, limit: 1 }, signal),
+    enabled: finishedOn && finishedHere,
+    placeholderData: prev => prev
+  })
+  const hidden = finishedOn && finishedHere ? rest.data?.total ?? 0 : 0
+  const sort = effectiveSort(state, smart)
+  /* where this browser last was in this library (ADR-080): the location only, never the words or the filters */
+  React.useEffect(() => { if (!state.editSmart) setPlace(lib, { loc: state.loc }) }, [lib, lk]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── the pages ── */
   const prevLoc = React.useRef(lk)
@@ -96,6 +127,8 @@ export function BrowsePage() {
   const selectParam = sp.get('select')
   React.useEffect(() => {
     if (!selectParam) return
+    // an address that names one asset to select shows it, finished or not (ADR-081)
+    if (hiding) setShowAllAt(lk)
     setSel({ ids: [selectParam], anchor: selectParam, focus: selectParam })
     const next = new URLSearchParams(spKey); next.delete('select'); setSp(next, { replace: true })
   }, [selectParam]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -118,6 +151,16 @@ export function BrowsePage() {
   const shownRef = React.useRef(0)
   shownRef.current = items.length
   const scanningRef = React.useRef(false)
+  /* what this browser itself just put here (an upload, a copy, something restored) is shown even when it is not
+     finished:「只看成品」stops hiding in this place until the person leaves it (ADR-081) */
+  const hereRef = React.useRef({ hiding, lk, loc: state.loc })
+  hereRef.current = { hiding, lk, loc: state.loc }
+  const showOwn = React.useCallback((path: unknown) => {
+    const { hiding: h, lk: key, loc: at } = hereRef.current
+    if (!h || typeof path !== 'string') return
+    const folder = dirOf(path)
+    if (at.type === 'all' || (at.type === 'folder' && (at.path === '' || folder === at.path || folder.startsWith(at.path + '/')))) setShowAllAt(key)
+  }, [])
   const infoScanning = !!info.data?.scan?.running
   React.useEffect(() => { if (infoScanning) scanningRef.current = true }, [infoScanning])
   const [incoming, setIncoming] = React.useState<string[]>([])
@@ -148,7 +191,8 @@ export function BrowsePage() {
           const mine = () => isOwn(id) || (uploadsRunning() && isMe(d.by))
           // registering this folder's existing files (first open) is this browser's own doing: the grid refreshes
           // when it ends (ClaimPanel), nothing waits behind the pill
-          if (mine() || registering(lib)) return
+          if (mine()) { showOwn(d.path); return }
+          if (registering(lib)) return
           if (shownRef.current === 0 || scanningRef.current) { flowIn(); return }
           setTimeout(() => { if (!mine() && !scanningRef.current) setIncoming(xs => (xs.includes(id) ? xs : [...xs, id])) }, 1500)
           break
@@ -167,7 +211,7 @@ export function BrowsePage() {
       }
     })
     return () => { off(); if (timer) clearTimeout(timer); if (flowTimer) clearTimeout(flowTimer) }
-  }, [lib, qc])
+  }, [lib, qc, showOwn])
   const showIncoming = () => { setIncoming([]); void qc.invalidateQueries({ queryKey: ['lib', lib, 'browse'] }); scroller?.scrollTo({ top: 0 }) }
 
   /* ── rename in place ── */
@@ -311,6 +355,10 @@ export function BrowsePage() {
       action={<Button variant="primary" onClick={() => void pages.refetch()}><Icon name="refresh-cw" />{t('empty.retry')}</Button>} />
   } else if (!pages.data) {
     body = <GridSkeleton size={prefs.cellSize} />
+  } else if (!total && hiding && hidden > 0) {
+    // nothing finished here, but there are files: say so instead of calling the place empty
+    body = <EmptyState className="min-h-[calc(100vh-160px)]" icon="package" title={t('empty.finished', { n: fmtInt(hidden) })} body={t('empty.finishedText')}
+      action={<Button onClick={() => setShowAllAt(lk)}><Icon name="eye" />{t('empty.finishedAction')}</Button>} />
   } else if (!total) {
     const libEmpty = (info.data?.counts.all ?? 1) === 0 && state.loc.type === 'all' && !conditions
     body = libEmpty
@@ -338,7 +386,8 @@ export function BrowsePage() {
       <BrowseToolbar lib={lib} info={info.data} state={state} crumbs={crumbs} sort={sort} filterOpen={filterOpen} onFilterOpen={setFilterOpen}
         onSort={(s, o) => update({ ...state, sort: s, order: o })}
         onSearch={patch => update({ ...stateRef.current, ...patch })}
-        source={source} searchRef={searchRef} currentFolder={state.loc.type === 'folder' ? state.loc.path : ''} startId={focusId} />
+        source={source} searchRef={searchRef} currentFolder={state.loc.type === 'folder' ? state.loc.path : ''} startId={focusId}
+        finished={{ on: finishedOn, applies: finishedHere, userStage: !!(state.filter.stage?.length || state.filter.not?.stage?.length), onToggle: () => { setShowAllAt(null); setPlace(lib, { finishedOnly: !finishedOn }) } }} />
       <AssetContextMenu ids={sel.ids} context="grid">
         <div
           ref={setScroller}
@@ -360,6 +409,15 @@ export function BrowsePage() {
               <button type="button" onClick={showIncoming}
                 className="sticky top-14 z-[4] mx-auto mb-2 flex h-7 cursor-default items-center gap-1.5 rounded-full border-0 bg-accent-fill px-3 text-[12px] font-semibold text-accent-on shadow-popover hover:brightness-105 animate-[bb-rise_var(--duration-settle)_var(--spring-settle)_both]">
                 <Icon name="arrow-up" size={12} />{t('grid.newAssets', { n: incoming.length })}
+              </button>
+            )}
+            {finishedOn && finishedHere && hidden > 0 && total > 0 && (
+              <button type="button" data-finished-note onClick={() => setShowAllAt(hiding ? lk : null)}
+                title={hiding ? t('grid.hiddenTip') : t('grid.hiddenBackTip')}
+                className="mb-2 flex h-6 cursor-default items-center gap-1.5 rounded-sm border-0 bg-transparent px-1.5 text-[12px] text-ink-3 outline-none hover:bg-fill-rest hover:text-ink-1 focus-visible:outline-2 focus-visible:outline-accent-ring">
+                <Icon name={hiding ? 'eye-off' : 'eye'} size={12} />
+                {hiding ? t('grid.hidden', { n: fmtInt(hidden) }) : t('grid.hiddenShown', { n: fmtInt(hidden) })}
+                <span className="text-accent-ink">{hiding ? t('grid.hiddenShow') : t('grid.hiddenBack')}</span>
               </button>
             )}
             {body}

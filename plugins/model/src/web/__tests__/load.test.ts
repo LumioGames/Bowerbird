@@ -3,7 +3,7 @@
  * FBXLoader (units to metres, Phong to standard, roughness / metalness / occlusion not readable), slots,
  * and a missing .bin as a load failure. No WebGL is needed for these.
  */
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { FileSource } from '@bowerbird/plugin-sdk/web'
 import { GltfBuilder, asciiFbx } from '../../__tests__/builders'
 import { loadModel, ModelLoadError } from '../three/load'
@@ -24,6 +24,28 @@ function source(main: Uint8Array | string, slots: Record<string, Uint8Array> = {
     bundleUrl: i => i
   }
 }
+
+/**
+ * In vitest's jsdom environment `AbortController` is jsdom's, while `Request` and `fetch` are Node's own. Newer Node
+ * versions (seen with 26) refuse a signal that is not their own AbortSignal, and three's FileLoader passes one with
+ * every request — so any file a model names failed to load here, as「RequestInit: Expected signal … to be an instance
+ * of AbortSignal」. A browser has one implementation of both. Where the two do not fit, these tests hand the request
+ * over without the signal: nothing in them aborts a FileLoader request.
+ */
+function requestTakesThisSignal(): boolean {
+  try { new Request('data:,', { signal: new AbortController().signal }); return true } catch { return false }
+}
+beforeAll(() => {
+  if (requestTakesThisSignal()) return
+  const Native = globalThis.Request
+  vi.stubGlobal('Request', class extends Native {
+    constructor(input: RequestInfo | URL, init: RequestInit = {}) {
+      const { signal: _dropped, ...rest } = init
+      super(input, rest)
+    }
+  })
+})
+afterAll(() => { vi.unstubAllGlobals() })
 
 describe('loading models for display', () => {
   it('GLB: counts, vertex colour sets, metal-roughness readable, bounds in metres', async () => {

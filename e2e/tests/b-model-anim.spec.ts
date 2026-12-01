@@ -263,6 +263,15 @@ test('模型的片段列表：自带的与动画资产的并在一起；帧数�
   // loop: read from the keys — walk_off ends somewhere else
   await expect(row(page, 'lean').getByRole('switch')).toBeChecked()
   await expect(row(page, 'walk_off').getByRole('switch')).not.toBeChecked()
+  // …which is what the column says; the bar's loop switch is the viewer's and stays on for a clip that does not loop
+  const loopSwitch = bar(page).getByRole('button', { name: '循环' })
+  await row(page, 'walk_off').click()
+  await expect(clipLabel(page)).toHaveText('walk_off')
+  await expect(loopSwitch).toHaveAttribute('aria-pressed', 'true')
+  await loopSwitch.click()
+  await row(page, 'lean').click()
+  await expect(loopSwitch).toHaveAttribute('aria-pressed', 'false')
+  await loopSwitch.click()
   // a clip of another file plays on this model
   const before = (await blueBox(page)).y0
   await row(page, 'jump').click()

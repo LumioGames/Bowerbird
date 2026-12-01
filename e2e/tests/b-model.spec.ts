@@ -209,16 +209,30 @@ test('动作播放：时间轴前进、画面在动，暂停后停住', async ({
   const time = pane(page).getByRole('slider', { name: '时间轴' })
   await expect(time).toBeVisible()
   const play = pane(page).getByRole('button', { name: '播放' })
+  // the loop switch is on whatever the clip: `open` (the lid swinging open) does not end where it starts, and still
+  // plays on until paused (ADR-089) — a clip that ran once and stopped would leave no「暂停」to press
+  const loop = pane(page).getByRole('button', { name: '循环' })
+  await expect(loop).toHaveAttribute('aria-pressed', 'true')
   await play.click()
+  await expect(loop).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(async () => Number(await time.inputValue())).toBeGreaterThan(0)
   const a = await shot(canvas(page))
   await page.waitForTimeout(300)
   const b = await shot(canvas(page))
   expect(b.hash).not.toBe(a.hash)
+  // past the clip's 0.8 s it is still playing
+  await page.waitForTimeout(1200)
+  await expect(pane(page).getByRole('button', { name: '暂停' })).toBeVisible()
   await pane(page).getByRole('button', { name: '暂停' }).click()
   const v = await time.inputValue()
   await page.waitForTimeout(400)
   expect(await time.inputValue()).toBe(v)
+  // with the switch off, a clip plays once and stops on its last frame
+  await loop.click()
+  await expect(loop).toHaveAttribute('aria-pressed', 'false')
+  await play.click()
+  await expect(pane(page).getByRole('button', { name: '播放' })).toBeVisible({ timeout: 10_000 })
+  await expect(time).toHaveValue(await time.getAttribute('max') ?? '')
 })
 
 test('截图另存为图片资产：出处方式 render、来源指向模型（角色 模型）', async ({ page }) => {

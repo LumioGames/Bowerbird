@@ -73,7 +73,7 @@ export function AnimationSection({ st, set, rows, partner, onRename, onLoop, onO
   const [editing, setEditing] = React.useState<number | null>(null)
   const current = rows[st.clip]
   const others = rows.filter(r => r.index !== st.clip)
-  const pick = (i: number) => set({ clip: i, blend: null, ...(rows[i] ? { loop: rows[i]!.loops } : {}) })
+  const pick = (i: number) => set({ clip: i, blend: null })
   const cell = 'px-1 text-right text-[11px] tabular-nums text-ink-2'
   return (
     <>
@@ -160,7 +160,7 @@ export function AnimationSection({ st, set, rows, partner, onRename, onLoop, onO
                   <span className="inline-grid w-4 place-items-center">{!st.blend && <Icon name="check" size={14} />}</span>{tr('blendNone')}
                 </DropdownMenuItem>
                 {others.map(r => (
-                  <DropdownMenuItem key={r.index} onSelect={() => set({ blend: { to: r.index, fade: st.blend?.fade ?? FADE_DEFAULT }, loop: true })}>
+                  <DropdownMenuItem key={r.index} onSelect={() => set({ blend: { to: r.index, fade: st.blend?.fade ?? FADE_DEFAULT } })}>
                     <span className="inline-grid w-4 place-items-center">{st.blend?.to === r.index && <Icon name="check" size={14} />}</span>{r.label}
                   </DropdownMenuItem>
                 ))}

@@ -390,10 +390,14 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     return () => c.removeEventListener('wheel', wheel)
   }, [])
 
-  /** Play or pause; from the rest pose, playing starts the first clip (ADR-085). */
+  /**
+   * Play or pause; from the rest pose, playing starts the first clip (ADR-085). The bar's loop switch is the
+   * viewer's, not the clip's: the「循环」column says whether a clip's ends meet, and most clips straight out of a tool
+   * do not quite, though the game loops them — so the switch stays as the person set it (on to begin with, ADR-089).
+   */
   const togglePlay = () => {
     if (!clips.length) return
-    if (st.clip < 0) set({ clip: 0, blend: null, play: true, loop: clips[0]!.loops })
+    if (st.clip < 0) set({ clip: 0, blend: null, play: true })
     else set({ play: !st.play })
   }
   const stepFrame = (n: number) => { if (st.play) set({ play: false }); engineRef.current?.stepFrame(n) }
@@ -441,10 +445,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       shell.toast({ title: tr('noteSaveFailed'), description: (e as Error).message, kind: 'error' })
     }
   }
-  const setClipLoop = (row: ClipRow, loops: boolean) => {
-    if (row.index === st.clip && !st.blend) set({ loop: loops })
-    void saveNote(row, { loop: loops })
-  }
+  const setClipLoop = (row: ClipRow, loops: boolean) => { void saveNote(row, { loop: loops }) }
 
   /* an animation's model, chosen by hand: the relation keeps its slot, so the next probe leaves it alone (ADR-088) */
   const pickModel = async () => {
@@ -491,7 +492,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           <span className="inline-grid w-4 place-items-center">{stRef.current.clip < 0 && <Icon name="check" size={14} />}</span>{tr('restPose')}
         </DropdownMenuItem>
         {clips.map((c, i) => (
-          <DropdownMenuItem key={i} onSelect={() => set({ clip: i, blend: null, loop: c.loops })}>
+          <DropdownMenuItem key={i} onSelect={() => set({ clip: i, blend: null })}>
             <span className="inline-grid w-4 place-items-center">{i === stRef.current.clip && <Icon name="check" size={14} />}</span>{c.label} · {tr('seconds', { s: c.duration.toFixed(1) })}
           </DropdownMenuItem>
         ))}

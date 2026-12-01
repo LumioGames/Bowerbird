@@ -49,14 +49,24 @@ describe.skipIf(!BUILT)('LookDev reads its preset and shader files after the doc
     api = createApiClient({ baseUrl: server.url, actor: 'user:test' })
     // every file indexed, and each one the document plugin reads probed (its type mark is there)
     const deadline = Date.now() + 90_000
+    const late = (what: string, data: unknown) => { if (Date.now() > deadline) throw new Error(`the sample library was not processed in time (${what}): ${JSON.stringify(data)}`) }
     for (;;) {
       const items = (await api.search(lib, { limit: 200 })).items
       byPath.clear()
       for (const a of items) byPath.set(a.path, a)
       const ready = files.every(f => { const a = byPath.get(f.path); return !!a && (f.as ? a.badge === f.as : true) }) && byPath.get('looks/crate.glb')?.format === 'model'
       if (ready) break
-      if (Date.now() > deadline) throw new Error('the sample library was not processed in time: ' + JSON.stringify(items.map(a => [a.path, a.format, a.badge])))
+      late('probe', items.map(a => [a.path, a.format, a.badge]))
       await new Promise(r => setTimeout(r, 100))
+    }
+    // the full-text index is a later stage than the probe: wait until every text file has been through it
+    for (const f of files.filter(x => x.as)) {
+      for (;;) {
+        const stages = (await api.assets.get(lib, byPath.get(f.path)!.id)).stages
+        if (stages.some(s => s.stage === 'index' && s.status === 'done')) break
+        late(`index of ${f.path}`, stages)
+        await new Promise(r => setTimeout(r, 100))
+      }
     }
   }, 120_000)
 

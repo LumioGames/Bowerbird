@@ -14,11 +14,18 @@ export class NoWebGLError extends Error {
   constructor() { super('WebGL is not available'); this.name = 'NoWebGLError' }
 }
 
+/** A render came out with nothing in it: the file has no mesh and no bones to draw (ADR-087). Never retried. */
+export class BlankRenderError extends Error {
+  readonly retryable = false
+  constructor() { super('nothing was drawn'); this.name = 'BlankRenderError' }
+}
+
 /** `raw`: the detail is the loader's own message (shown in monospace), not one of ours. */
 export interface FailureText { title: string; detail: string | null; raw?: boolean }
 
 export function describeFailure(e: unknown, tr: T): FailureText {
   if (e instanceof NoWebGLError) return { title: tr('noWebgl'), detail: tr('noWebglHint') }
+  if (e instanceof BlankRenderError) return { title: tr('blank'), detail: null }
   if (e instanceof ModelLoadError) {
     switch (e.reason) {
       case 'draco': return { title: tr('draco'), detail: null }
@@ -40,7 +47,7 @@ export class RenderFailure extends Error {
 
 export function toRenderFailure(e: unknown, tr: T): RenderFailure {
   const { title, detail } = describeFailure(e, tr)
-  const retryable = e instanceof NoWebGLError ? false : e instanceof ModelLoadError ? e.retryable : true
-  const message = e instanceof ModelLoadError || e instanceof NoWebGLError ? (detail ? `${title}: ${detail}` : title) : (detail ?? title)
+  const retryable = e instanceof NoWebGLError || e instanceof BlankRenderError ? false : e instanceof ModelLoadError ? e.retryable : true
+  const message = e instanceof ModelLoadError || e instanceof NoWebGLError || e instanceof BlankRenderError ? (detail ? `${title}: ${detail}` : title) : (detail ?? title)
   return new RenderFailure(message, retryable)
 }

@@ -2,12 +2,19 @@
  * The viewer's render loop: orbit camera, animation time, panel offset, channel passes, captures.
  * React owns the controls and hands the whole view state over; per-frame overlays (size lines, view cube)
  * are updated through `onFrame` without going through React.
+ *
+ * What is posed (ADR-085, ADR-089): the rest pose (`clip` −1), a clip, or a transition from the clip to another
+ * (`blend`). Each has a timeline — a clip its length, a transition lead + fade + tail — that play, seek and frame
+ * steps share. The camera looks at the volume the timeline sweeps; the size box follows the frame on screen.
  */
 import * as THREE from 'three'
 import type { RenderHub } from '../three/hub'
 import type { ModelStage, Region, StagePass } from '../three/stage'
 import { Orbit } from '../three/orbit'
 import { initialStrips } from '../lib/channels'
+import { stepFrames, transitionPlan, type Transition } from '../anim/clips'
+import { DEFAULT_FPS } from '../../shared/anim'
+import type { Framed } from '../three/bounds'
 import type { StageLooks } from '../lookdev/looks'
 
 export type SplitMode = 'single' | 'wipe' | 'strips'
@@ -29,20 +36,24 @@ export interface ViewState {
   hiddenMeshes: string[]
   hiddenMats: string[]
   solo: { kind: 'mesh' | 'material'; id: string } | null
+  /** The clip posed; −1 is the rest pose. */
   clip: number
+  /** A transition from `clip` to another clip, `fade` seconds long; null: the clip alone. */
+  blend: { to: number; fade: number } | null
   play: boolean
   loop: boolean
   speed: number
   panel: boolean
 }
 
-export function initialState(compact: boolean, look = 'builtin:studio'): ViewState {
+/** `clip`: the clip a viewer opens on — none (the rest pose) for a model, the first for an animation (ADR-085). */
+export function initialState(compact: boolean, look = 'builtin:studio', clip = -1): ViewState {
   return {
     mode: 'single', ch: 'full', wipe: { ch: ['full', 'base'], x: 0.5, y: 0.5, ang: 0 }, strips: initialStrips('full'),
     look, ortho: false, fov: 35,
     ground: true, grid: false, dims: !compact, skel: false, turn: compact,
     hiddenMeshes: [], hiddenMats: [], solo: null,
-    clip: 0, play: false, loop: true, speed: 1, panel: false
+    clip, blend: null, play: false, loop: true, speed: 1, panel: false
   }
 }
 
@@ -81,6 +92,9 @@ export class ViewerEngine {
   private raf = 0
   private last = 0
   private dirty = true
+  /** The pose changed since the size box was measured; `exact`: the last measurement read every vertex. */
+  private poseDirty = false
+  private exact = true
   private turnBeforeDrag = false
   looks: StageLooks | null = null
 
@@ -88,27 +102,87 @@ export class ViewerEngine {
     this.st = initial
   }
 
+  private homeFor(f: Framed): number { return f.radius / Math.sin((this.st.fov * Math.PI) / 360) * 1.25 }
+
   attach(stage: ModelStage): void {
     this.stage = stage
-    const { radius, center } = stage.info
-    const fov = this.st.fov
-    const home = radius / Math.sin((fov * Math.PI) / 360) * 1.25
-    this.orbit = new Orbit(home, center)
     this.time = 0
-    stage.pose(this.st.clip, 0)
+    const f = this.volume()
+    stage.focus = f
+    this.orbit = new Orbit(this.homeFor(f), f.center)
+    this.applyPose()
     this.applyState()
     this.start()
+  }
+
+  /** Look at what the timeline sweeps now: the camera glides there, the shadow covers it. */
+  private refocus(): void {
+    const s = this.stage
+    if (!s) return
+    const f = this.volume()
+    s.focus = f
+    this.orbit?.retarget(this.homeFor(f), f.center)
+  }
+
+  /** The transition on the timeline, when one is set and both clips exist. */
+  private plan(): Transition | null {
+    const s = this.stage, b = this.st.blend
+    const A = s?.entries[this.st.clip], B = b ? s?.entries[b.to] : undefined
+    return A && B && b ? transitionPlan(A.duration, B.duration, b.fade) : null
+  }
+
+  /** Length of the timeline in seconds: the transition's, else the clip's; 0 in the rest pose. */
+  span(): number { return this.plan()?.length ?? this.stage?.entries[this.st.clip]?.duration ?? 0 }
+
+  /** Frames per second of the timeline (the clip's; a transition counts in its first clip's frames). */
+  fps(): number { return this.stage?.entries[this.st.clip]?.fps ?? DEFAULT_FPS }
+
+  /** The volume the timeline sweeps — what the camera frames (ADR-085). */
+  private volume(): Framed {
+    const s = this.stage!
+    const restore = () => this.applyPose()
+    const b = this.st.blend
+    if (b && this.plan()) return s.transitionBounds(this.st.clip, b.to, b.fade, restore)
+    return this.st.clip >= 0 ? s.clipBounds(this.st.clip, restore) : s.rest
+  }
+
+  /** Put the scene in the pose of `this.time`. */
+  private applyPose(): void {
+    const s = this.stage
+    if (!s) return
+    const plan = this.plan()
+    if (plan && this.st.blend) s.poseTransition(this.st.clip, this.st.blend.to, plan, this.time)
+    else s.pose(this.st.clip, this.time)
+    this.poseDirty = true
+    this.dirty = true
   }
 
   setState(st: ViewState): void {
     const prev = this.st
     this.st = st
-    if (prev.clip !== st.clip) { this.time = 0; this.stage?.pose(st.clip, 0) }
-    if (st.play && !prev.play && this.stage) {
-      const clip = this.stage.clips[st.clip]
-      if (clip && !st.loop && this.time >= clip.duration - 1e-3) this.time = 0
+    const reposed = prev.clip !== st.clip || prev.blend?.to !== st.blend?.to || prev.blend?.fade !== st.blend?.fade
+    if (reposed && this.stage) {
+      this.time = 0
+      this.applyPose()
+      this.refocus()
+      this.opts.onTime?.(0, st.play)
     }
+    if (st.play && !prev.play && this.stage && !st.loop && this.time >= this.span() - 1e-3) { this.time = 0; this.applyPose() }
     this.applyState()
+  }
+
+  /**
+   * Clips were added to the stage (an animation asset finished loading). Nothing on screen changes — unless the
+   * clip the state names has only now arrived: then it is posed and framed.
+   */
+  clipsChanged(arrived: number[] = []): void {
+    const b = this.st.blend
+    if (this.stage && (arrived.includes(this.st.clip) || (b && arrived.includes(b.to)))) {
+      this.applyPose()
+      this.refocus()
+      this.opts.onTime?.(this.time, this.st.play)
+    }
+    this.dirty = true
   }
 
   private applyState(): void {
@@ -165,6 +239,12 @@ export class ViewerEngine {
     const wd = Math.round(this.W * dpr), hd = Math.round(this.H * dpr)
     const cam = this.place(this.W, this.H, this.pw)
     const { list, region } = this.channels()
+    // the size box follows the frame on screen: an estimate while it moves, every vertex once it stands still
+    if (s.getDisplay().box && (this.poseDirty || (!this.st.play && !this.exact))) {
+      s.refreshBounds(this.st.play)
+      this.exact = !this.st.play
+      this.poseDirty = false
+    }
     this.hub.draw(this.canvas, wd, hd, r => {
       r.toneMapping = THREE.ACESFilmicToneMapping
       r.toneMappingExposure = 1
@@ -184,16 +264,16 @@ export class ViewerEngine {
       const s = this.stage
       const st = this.st
       if (s && st.play) {
-        const clip = s.clips[st.clip]
-        if (clip) {
+        const span = this.span()
+        if (span > 0) {
           let t = this.time + dt * st.speed
-          if (t >= clip.duration) {
-            if (st.loop) t = clip.duration > 0 ? t % clip.duration : 0
-            else { t = clip.duration; this.opts.onTime?.(t, false) }
+          if (t >= span) {
+            if (st.loop) t %= span
+            else { t = span; this.opts.onTime?.(t, false) }
           }
           this.time = t
-          s.pose(st.clip, t)
-          this.opts.onTime?.(t, st.play && (st.loop || t < clip.duration))
+          this.applyPose()
+          this.opts.onTime?.(t, st.play && (st.loop || t < span))
           moving = true
         }
       }
@@ -211,10 +291,15 @@ export class ViewerEngine {
   /* ───────────── time ───────────── */
 
   setTime(t: number): void {
-    this.time = t
-    this.stage?.pose(this.st.clip, t)
-    this.opts.onTime?.(t, false)
-    this.dirty = true
+    this.time = Math.min(Math.max(0, t), this.span())
+    this.applyPose()
+    this.opts.onTime?.(this.time, false)
+  }
+
+  /** `frames` whole frames forward (negative: back), landing on the frame grid; at the ends it stays. */
+  stepFrame(frames: number): void {
+    const span = this.span()
+    if (span > 0) this.setTime(stepFrames(this.time, frames, this.fps(), span))
   }
 
   /* ───────────── input ───────────── */

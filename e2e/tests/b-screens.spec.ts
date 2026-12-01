@@ -211,6 +211,14 @@ const F_MODEL_TECH: Matcher[] = ['目标尺寸', '# × # × # m', '源文件']
 const MODEL_PANEL_EXTRA: Matcher[] = ['色调', 'ACES', 'AgX', '中性', '无', 'radiogroup "色调映射"', /^radio "(ACES|AgX|中性|无)"$/, 'slider "主光方向"']
 
 /**
+ * ADR-085, ADR-089: a model opens in its rest pose (the animation bar says「静止姿态」where the prototype names the first
+ * clip), and the panel's「动作」list is a table — 片段, 帧数, 循环 (a switch per clip), 来源 — where the prototype lists
+ * each clip with its seconds.
+ */
+const MODEL_ANIMATION_APP: Matcher[] = ['静止姿态', '片段', '帧数', '循环', '来源', '自带', 'table "动作"', /^columnheader "(片段|帧数|循环|来源)"$/, /^switch ".+ 循环播放"$/]
+const MODEL_ANIMATION_PROTO: Matcher[] = ['# 秒']
+
+/**
  * ADR-070: what the prototype calls「生产记录」is the asset's own 出处 in the product; a relation row's second line
  * names the input's role (源文件, 模型) and the 出处 note line shows its date. The prototype keeps the old words until
  * it is redrawn.
@@ -224,8 +232,8 @@ const KNOWN: Record<string, Known> = {
   browse: { onlyApp: [...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
   inspector: { onlyApp: [...RENDERING, ...DATA, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...RENDERING, ...DATA, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
   detail: {
-    onlyApp: [...MODEL_PANEL_EXTRA], onlyProto: [],
-    rolesOnlyApp: [...MODEL_PANEL_EXTRA],
+    onlyApp: [...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP], onlyProto: [...MODEL_ANIMATION_PROTO],
+    rolesOnlyApp: [...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP],
     // the prototype's detail bar is a toolbar; the product's bar holds a tablist and links and is not one
     rolesOnlyProto: ['toolbar "详情"']
   },
@@ -235,7 +243,7 @@ const KNOWN: Record<string, Known> = {
     rolesOnlyProto: ['toolbar "详情"']
   },
   'compare-sheet': { onlyApp: ['chest.glb · chest_turnaround.png · 正', ...RENDERING], rolesOnlyApp: [...NAMED_ROLES] },
-  review: { onlyApp: [...MODEL_PANEL_EXTRA, ...DATA, ...RENDERING, ...PROVENANCE_APP], onlyProto: [...DATA, ...PROVENANCE_PROTO], rolesOnlyApp: [...MODEL_PANEL_EXTRA, ...PROVENANCE_APP], rolesOnlyProto: [...PROVENANCE_PROTO] },
+  review: { onlyApp: [...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...DATA, ...RENDERING, ...PROVENANCE_APP], onlyProto: [...DATA, ...PROVENANCE_PROTO, ...MODEL_ANIMATION_PROTO], rolesOnlyApp: [...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...PROVENANCE_APP], rolesOnlyProto: [...PROVENANCE_PROTO] },
   integrity: {
     // the HTML document's 36 px row thumbnail is its text card (title, first lines of the page) where the prototype
     // shows a document icon (web-1 AssetThumb); the card no longer shows the page source (plugins/doc excerpt)

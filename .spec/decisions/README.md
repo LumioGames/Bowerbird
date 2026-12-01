@@ -119,6 +119,11 @@
 | [ADR-082](ADR-082-exclusion-and-file-name-filters.md) | 筛选增加对称的排除部分 `not`，文本语法里减号对有意义的键都生效；增加按文件名筛选 | 生效（提议） |
 | [ADR-083](ADR-083-relation-graph-type-switches.md) | 关系图的图例做成类型开关；默认只沿来源追到顶，参考只画中心一层；「适应」缩到整张图放得下 | 生效（提议） |
 | [ADR-084](ADR-084-scan-end-report.md) | 扫描结束的提示把「新增」「收进索引」「内容变了」分开说；`asset.created` 带 `existing` 标记 | 生效（提议） |
+| [ADR-085](ADR-085-framing-follows-the-pose-shown.md) | 模型查看器的包围盒与取景跟着画面里的姿态走；模型打开时是静止姿态 | 生效（提议） |
+| [ADR-086](ADR-086-animation-format-in-the-model-plugin.md) | 模型插件多声明一个格式「动画」，认领只有骨骼动画、没有网格的文件 | 生效（提议） |
+| [ADR-087](ADR-087-skeleton-thumbnails-and-blank-renders-fail.md) | 没有网格的文件画骨骼；动画的缩略图拍片段中间一帧；画出来是空的算失败 | 生效（提议） |
+| [ADR-088](ADR-088-animations-pair-with-models-through-uses.md) | 动画用内置的引用关系指向它要用的模型，第一次配对借位置名的规则 | 生效（提议） |
+| [ADR-089](ADR-089-animation-playback-details.md) | 动画播放的细则——逐帧、帧号与帧率、带刻度的时间轴、调速、片段列表、过渡预览、显示名 | 生效（提议） |
 | [ADR-090](ADR-090-library-tells-agents-its-conventions.md) | 资产库自己把规范告诉 Agent，并让它能自查：写入时回话、定义写进工具、词汇表给出规范、文件夹默认值给 Agent 用 | 生效（提议） |
 | [ADR-091](ADR-091-folder-defaults-capability-and-reply-details.md) | 文件夹默认值的能力、套用到已有文件的规则，以及回话与词汇表的细则 | 生效（提议） |
 | [ADR-092](ADR-092-stage-vs-folder-default-is-a-computed-hint.md) | 阶段和文件夹默认值不同，是按需算出的提示，不是完整性问题 | 生效（提议） |

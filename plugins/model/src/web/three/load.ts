@@ -13,8 +13,10 @@ import { inflateBounded } from './inflate'
 import type { FileSource } from '@bowerbird/plugin-sdk/web'
 import { embeddedImageSlot, isImageName, slotCandidates, uriSlot } from '../../shared/slots'
 import { imageRoles, MAX_GLTF_JSON_BYTES, readGltfContainer, type ImageRole } from '../../shared/gltf'
-import { fbxArraysSound, fbxInfo, parseFbx, type FbxInfo } from '../../shared/fbx'
+import { fbxAnimInfo, fbxArraysSound, fbxInfo, parseFbx, type FbxInfo } from '../../shared/fbx'
 import { missingTextureUrl } from './materials'
+import { buildArmature } from './armature'
+import { isDrawn } from './bounds'
 
 export type ModelKind = 'gltf' | 'fbx'
 
@@ -50,6 +52,10 @@ export interface LoadedModel {
   fbx?: FbxInfo
   /** The texture each three Texture came from (slot name), for「ORM · G」labels. */
   textureSlot: Map<THREE.Texture, string>
+  /** Frames per second the file states for its clips (FBX); null: read it from the keys. */
+  frameRate: number | null
+  /** The file draws nothing (no mesh, line or points): `root` shows its nodes as bones (three/armature.ts, ADR-087). */
+  skeletonOnly: boolean
   dispose(): void
 }
 
@@ -83,6 +89,8 @@ export interface LoadOptions {
   onProgress?(loaded: number, total: number | null, phase: 'download' | 'parse'): void
   /** Expected size (from the asset) when the server sends no Content-Length. */
   sizeHint?: number
+  /** False: do not build bones for a file without a mesh (its clips are played on another model). */
+  armature?: boolean
 }
 
 export function kindOf(name: string): ModelKind | null {
@@ -204,6 +212,23 @@ function toStandard(m: THREE.Material): THREE.Material {
   return s
 }
 
+/**
+ * What every loaded scene gets before it is shown: skinned meshes are never frustum-culled (three measures their
+ * culling sphere once, in the pose of that moment — a clip that carries the model away would make it vanish,
+ * ADR-085), and a scene with nothing drawn in it — no mesh, line or points — gets its bones to look at. Returns
+ * whether it is such a scene.
+ */
+function finishScene(root: THREE.Object3D, armature: boolean): boolean {
+  let drawn = 0
+  root.traverse(o => {
+    if (isDrawn(o)) drawn++
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
+  })
+  if (drawn > 0) return false
+  if (armature) buildArmature(root)
+  return true
+}
+
 function disposeObject(root: THREE.Object3D): void {
   const textures = new Set<THREE.Texture>()
   root.traverse(o => {
@@ -288,8 +313,14 @@ export async function loadModel(source: FileSource, name: string, opts: LoadOpti
       }
     })
     const root = gltf.scene
+    // a clip the file does not name has no name here either: GLTFLoader would call it `animation_<n>`, a name nobody
+    // wrote, which could then be the key of a display name (ADR-089) while the server part lists it as「动画 n」
+    const defs: any[] = Array.isArray(json.animations) ? json.animations : []
+    gltf.animations.forEach((clip, i) => { if (!(typeof defs[i]?.name === 'string' && defs[i].name)) clip.name = '' })
+    const skeletonOnly = finishScene(root, opts.armature !== false)
     return {
       kind, root, animations: gltf.animations, missing: [...missing].filter(isImageName), textures, fromPhong: false, textureSlot,
+      frameRate: null, skeletonOnly,
       dispose: () => disposeObject(root)
     }
   }
@@ -297,6 +328,7 @@ export async function loadModel(source: FileSource, name: string, opts: LoadOpti
   // FBX
   let root: THREE.Group
   let info: FbxInfo | undefined
+  let frameRate: number | null = null
   // The bounded reader goes first: a file whose offsets or arrays are not what they say (a loop, a decompression
   // bomb) is refused here, before FBXLoader — which trusts them — ever sees it (review P1-1, P1-2).
   let doc
@@ -307,6 +339,7 @@ export async function loadModel(source: FileSource, name: string, opts: LoadOpti
   }
   if (!fbxArraysSound(doc)) throw new ModelLoadError('decode', 'an FBX array does not match its declared size', 'fbxArrays')
   info = fbxInfo(doc)
+  frameRate = fbxAnimInfo(doc).frameRate
   try {
     root = new FBXLoader(manager).parse(buffer, '')
   } catch (e) {
@@ -350,8 +383,10 @@ export async function loadModel(source: FileSource, name: string, opts: LoadOpti
     seen.add(t.slot)
     textures.push({ slot: t.slot, label: t.slot, index: textures.length, roles: [], embedded: t.embedded, ...(t.width ? { width: t.width, height: t.height } : {}), missing: missing.has(t.slot) })
   }
+  const skeletonOnly = finishScene(root, opts.armature !== false)
   return {
     kind, root, animations: root.animations ?? [], missing: [...missing].filter(isImageName), textures, fromPhong, fbx: info, textureSlot,
+    frameRate, skeletonOnly,
     dispose: () => disposeObject(root)
   }
 }

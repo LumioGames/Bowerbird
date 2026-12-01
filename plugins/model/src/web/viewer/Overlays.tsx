@@ -11,6 +11,8 @@ import { ChannelMenu } from './ChannelMenu'
 import { Icon } from '../icons'
 import { floatPill } from './ui'
 import { useT } from '../i18n'
+import { frameAt, rulerSteps } from '../anim/clips'
+import { lastFrame } from '../../shared/anim'
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
@@ -153,48 +155,108 @@ export function StripsOverlay({ W, H, pw, strips, caps, onPick, onRemove, onAdd 
 
 export interface TimelineHandle { setTime(t: number): void }
 
+/** Half the width of the range input's thumb: its centre travels between the ends inset by this much. */
+const THUMB_INSET = 8
+
+/** Ticks under the slider: one per `minor` frames, longer and numbered every `major`; the blended stretch of a transition is shaded. */
+function Ruler({ last, width, zone, span }: { last: number; width: number; zone: { from: number; to: number } | null; span: number }) {
+  if (!(last > 0) || !(width > THUMB_INSET * 2)) return <svg className="block h-3.5 w-full" aria-hidden />
+  const w = width - THUMB_INSET * 2
+  const { minor, major } = rulerSteps(last, w)
+  const x = (f: number) => THUMB_INSET + (f / last) * w
+  const ticks: React.ReactNode[] = []
+  for (let f = 0; f <= last; f += minor) {
+    const long = f % major === 0
+    ticks.push(<line key={f} x1={x(f)} x2={x(f)} y1={0} y2={long ? 5 : 3} stroke="currentColor" strokeOpacity={long ? 0.7 : 0.35} strokeWidth={1} />)
+    // the last label would run into the end of the bar
+    if (long && x(f) < width - 14) ticks.push(<text key={'t' + f} x={x(f)} y={13} textAnchor="middle" fontSize={8} fill="currentColor" fillOpacity={0.7}>{f}</text>)
+  }
+  const sx = (t: number) => THUMB_INSET + (span > 0 ? t / span : 0) * w
+  return (
+    <svg className="block h-3.5 w-full text-ink-2" width={width} height={14} aria-hidden data-ruler data-minor={minor} data-major={major}>
+      {zone && <rect data-blend-zone x={sx(zone.from)} y={0} width={Math.max(1, sx(zone.to) - sx(zone.from))} height={5} fill="var(--accent-fill)" fillOpacity={0.45} rx={1} />}
+      {ticks}
+    </svg>
+  )
+}
+
+/**
+ * The animation bar (ADR-089): play, one frame back and forward, the clip, the frame and second read-outs, loop,
+ * and under them the time slider on a ruler of frames. The slider counts whole frames (its arrow keys step one).
+ * `rest`: nothing is on the timeline yet (the rest pose) — play starts the first clip.
+ */
 export const Timeline = React.forwardRef<TimelineHandle, {
   pw: number
-  clips: Array<{ name: string; duration: number }>
-  clip: number
+  /** The clip's name, a transition's「a → b」, or「静止姿态」. */
+  label: string
+  rest: boolean
+  /** Length of the timeline in seconds, its frame rate. */
+  span: number
+  fps: number
+  /** The blended stretch of a transition (seconds from its start). */
+  zone: { from: number; to: number } | null
   playing: boolean
   loop: boolean
   onPlay(): void
   onLoop(): void
-  onClip(i: number): void
   onSeek(t: number): void
+  onStep(frames: number): void
   ClipMenu: React.ComponentType<{ children: React.ReactElement }>
-}>(function Timeline({ pw, clips, clip, playing, loop, onPlay, onLoop, onSeek, ClipMenu }, ref) {
+}>(function Timeline({ pw, label, rest, span, fps, zone, playing, loop, onPlay, onLoop, onSeek, onStep, ClipMenu }, ref) {
   const tr = useT()
   const slider = React.useRef<HTMLInputElement>(null)
-  const label = React.useRef<HTMLSpanElement>(null)
-  const dur = clips[clip]?.duration ?? 0
-  React.useImperativeHandle(ref, () => ({
-    setTime(t: number) {
-      if (slider.current && document.activeElement !== slider.current) slider.current.value = String(dur > 0 ? Math.round((t / dur) * 1000) : 0)
-      if (label.current) label.current.textContent = `${t.toFixed(2)} / ${dur.toFixed(2)}`
-    }
-  }), [dur])
+  const frames = React.useRef<HTMLSpanElement>(null)
+  const seconds = React.useRef<HTMLSpanElement>(null)
+  const track = React.useRef<HTMLDivElement>(null)
+  const [width, setWidth] = React.useState(0)
+  const last = lastFrame(span, fps)
+  const fpsText = String(Math.round(fps * 100) / 100)
+  const write = React.useCallback((t: number) => {
+    const f = Math.min(last, frameAt(t, fps))
+    if (slider.current && document.activeElement !== slider.current) slider.current.value = String(f)
+    if (frames.current) frames.current.textContent = tr('frameInfo', { f, n: last, fps: fpsText })
+    if (seconds.current) seconds.current.textContent = `${t.toFixed(2)} / ${span.toFixed(2)}`
+  }, [last, fps, fpsText, span, tr])
+  React.useImperativeHandle(ref, () => ({ setTime: write }), [write])
+  React.useLayoutEffect(() => {
+    const el = track.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const step = 'grid size-6 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-hover hover:text-ink-1 disabled:opacity-40 disabled:hover:bg-transparent'
   return (
-    <div className={cn('pointer-events-auto absolute bottom-3 flex -translate-x-1/2 items-center gap-2 py-1 pr-2 pl-1', floatPill)}
-      style={{ left: `calc(50% - ${pw / 2}px)`, width: `min(420px, calc(100% - ${pw}px - 32px))` }}>
-      <button type="button" aria-label={playing ? tr('pause') : tr('play')} title={tr('playKey')} onClick={onPlay}
-        className="grid size-7 shrink-0 place-items-center rounded-full text-ink-1 hover:bg-fill-hover">
-        <Icon name={playing ? 'pause' : 'play'} size={14} />
-      </button>
-      <ClipMenu>
-        <button type="button" className="inline-flex shrink-0 items-center gap-1 px-1 font-mono text-xs text-ink-1">
-          {clips[clip]?.name ?? ''}<Icon name="chevron-down" size={12} className="text-ink-2" />
+    <div data-timeline className="pointer-events-auto absolute bottom-3 grid -translate-x-1/2 gap-0.5 rounded-xl bg-material-popover px-2 pt-1 pb-1.5 text-ink-1 shadow-popover backdrop-popover"
+      style={{ left: `calc(50% - ${pw / 2}px)`, width: `min(560px, calc(100% - ${pw}px - 32px))` }}>
+      <div className="flex min-w-0 items-center gap-1">
+        <button type="button" aria-label={playing ? tr('pause') : tr('play')} title={tr('playKey')} onClick={onPlay}
+          className="grid size-7 shrink-0 place-items-center rounded-full text-ink-1 hover:bg-fill-hover">
+          <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
-      </ClipMenu>
-      <input ref={slider} type="range" min={0} max={1000} defaultValue={0} aria-label={tr('timeline')}
-        className="h-1 min-w-0 flex-1 cursor-pointer accent-[var(--accent-fill)]"
-        onInput={e => onSeek((Number((e.target as HTMLInputElement).value) / 1000) * dur)} />
-      <span ref={label} className="w-[76px] shrink-0 whitespace-nowrap text-right font-mono text-[11px] tabular-nums text-ink-2">{`0.00 / ${dur.toFixed(2)}`}</span>
-      <button type="button" aria-label={tr('loop')} title={tr('loop')} aria-pressed={loop} onClick={onLoop}
-        className={cn('grid size-6 shrink-0 place-items-center rounded-md hover:bg-fill-hover', loop ? 'text-accent-ink' : 'text-ink-2')}>
-        <Icon name="repeat" size={12} />
-      </button>
+        <button type="button" aria-label={tr('prevFrame')} title={tr('prevFrameKey')} disabled={rest} onClick={() => onStep(-1)} className={step}><Icon name="frame-back" size={12} /></button>
+        <button type="button" aria-label={tr('nextFrame')} title={tr('nextFrameKey')} disabled={rest} onClick={() => onStep(1)} className={step}><Icon name="frame-forward" size={12} /></button>
+        <ClipMenu>
+          <button type="button" aria-label={tr('clip')} className="inline-flex min-w-0 items-center gap-1 px-1 text-xs text-ink-1">
+            <span className="min-w-0 truncate" data-clip-label>{label}</span><Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
+          </button>
+        </ClipMenu>
+        <span className="flex-1" />
+        {!rest && <span ref={frames} data-frames className={cn('shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-2', width > 0 && width < 400 && 'hidden')}>{tr('frameInfo', { f: 0, n: last, fps: fpsText })}</span>}
+        {!rest && <span ref={seconds} className="w-[76px] shrink-0 whitespace-nowrap text-right font-mono text-[11px] tabular-nums text-ink-2">{`0.00 / ${span.toFixed(2)}`}</span>}
+        <button type="button" aria-label={tr('loop')} title={tr('loop')} aria-pressed={loop} onClick={onLoop}
+          className={cn('grid size-6 shrink-0 place-items-center rounded-md hover:bg-fill-hover', loop ? 'text-accent-ink' : 'text-ink-2')}>
+          <Icon name="repeat" size={12} />
+        </button>
+      </div>
+      <div ref={track} className="grid min-w-0">
+        <input ref={slider} type="range" min={0} max={Math.max(1, last)} step={1} defaultValue={0} disabled={rest} aria-label={tr('timeline')}
+          className="h-3 w-full min-w-0 cursor-pointer accent-[var(--accent-fill)] disabled:cursor-default disabled:opacity-40"
+          onInput={e => onSeek(Number((e.target as HTMLInputElement).value) / fps)} />
+        <Ruler last={rest ? 0 : last} width={width} zone={zone} span={span} />
+      </div>
     </div>
   )
 })

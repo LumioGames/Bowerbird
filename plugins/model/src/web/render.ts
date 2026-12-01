@@ -3,10 +3,11 @@
  *   lookdev     built-in name, library path or plugin preset; default the library's default
  *   view        front | three-quarter | side | back | top (default three-quarter)
  *   projection  ortho | persp (default: ortho for front / side / back / top, persp for three-quarter)
- *   clip, time  animation clip (name or index) and time in seconds (default none, 0)
+ *   clip, time  animation clip (its name in the file, its display name, or its index) and time in seconds
+ *               (default: none for a model, the middle of the first clip for an animation)
  *   channel     a channel key (default full render)
  *   background  lookdev (default) | transparent
- * Pixel ratio 1; waits for the model, its textures and every file of the LookDev. A bad parameter or a LookDev that
+ * The camera frames the pose that is drawn (ADR-085). Pixel ratio 1; waits for the model, its textures and every file of the LookDev. A bad parameter or a LookDev that
  * does not load throws a sentence saying what is wrong.
  */
 import * as THREE from 'three'
@@ -14,6 +15,8 @@ import type { AssetDetail } from '@bowerbird/schema'
 import type { FileSource, RenderOptions } from '@bowerbird/plugin-sdk/web'
 import { getHub, canvasToBlob } from './three/hub'
 import { prepare, frame } from './thumbnail'
+import { framed } from './three/bounds'
+import { clipNotes } from './anim/clips'
 import { HOME } from './three/orbit'
 import { VIEW_DIR, viewExtent } from './lib/turnaround'
 import { CHANNEL_ORDER } from './lib/channels'
@@ -54,16 +57,26 @@ export async function renderModel(asset: AssetDetail, source: FileSource, option
   if (!Number.isFinite(time) || time < 0) throw new RenderParamError(t('render.badParam', { name: 'time', allowed: '≥ 0' }))
   const W = Math.max(1, Math.round(options.width)), H = Math.max(1, Math.round(options.height))
 
-  const p = await prepare(source, asset.name, options.signal)
+  const p = await prepare(source, asset, options.signal, shell)
   let look: LookdevScene | null = null
   try {
     /* animation */
     const clips = p.stage.clips
     if (pr.clip !== undefined && pr.clip !== '') {
-      const byName = clips.findIndex(c => c.name === String(pr.clip))
-      const idx = byName >= 0 ? byName : /^\d+$/.test(String(pr.clip)) ? Number(pr.clip) : -1
-      if (idx < 0 || idx >= clips.length) throw new RenderParamError(t('render.noClip', { clip: String(pr.clip), clips: clips.map(c => c.name || '—').join(', ') || t('none') }))
+      const want = String(pr.clip)
+      const notes = clipNotes(asset.fields)
+      const byName = clips.findIndex(c => c.name === want)
+      const byTitle = byName >= 0 ? byName : clips.findIndex(c => !!c.name && notes[c.name]?.title === want)
+      const idx = byTitle >= 0 ? byTitle : /^\d+$/.test(want) ? Number(want) : -1
+      if (idx < 0 || idx >= clips.length) throw new RenderParamError(t('render.noClip', { clip: want, clips: clips.map(c => c.name || '—').join(', ') || t('none') }))
       p.stage.pose(idx, time)
+      p.shot = framed(p.stage.bounds())
+      p.stage.focus = p.shot
+    } else if (pr.time !== undefined && clips.length && p.stage.entries[0]) {
+      // a time without a clip: the first clip at that time
+      p.stage.pose(0, time)
+      p.shot = framed(p.stage.bounds())
+      p.stage.focus = p.shot
     }
     p.stage.setDisplay({ ground: background !== 'transparent' && projection === 'persp' })
     /* LookDev */
@@ -73,8 +86,8 @@ export async function renderModel(asset: AssetDetail, source: FileSource, option
       const r = await lookdevStore.get(shell ?? ({ library: { id: '' }, api: { search: () => Promise.reject(new Error(id)), assets: { fileUrl: () => '' } }, lookdevContributions: () => [] } as never), id)
       look = await LookdevScene.create(hub, p.stage, r, { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, shell?.lookdevContributions?.() ?? [], options.signal)
     } catch (e) { throw new RenderParamError(describeLookdevError(e, t)) }
-    /* camera */
-    const info = p.info
+    /* camera: on what is drawn — the rest pose, or the frame just posed */
+    const info = p.shot
     let cam: THREE.Camera
     if (view === 'three-quarter' && projection === 'persp') cam = frame(info, HOME.th, HOME.ph, W / H).camera
     else {

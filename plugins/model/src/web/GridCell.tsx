@@ -2,6 +2,7 @@
  * The grid cell of a model (ADR-022, web-shell.md「网格」): its thumbnail; resting the pointer on it for about
  * half a second loads the model and turns it live; leaving stops it at once. One turntable at a time, drawn with
  * the page's single WebGL context and copied into the cell. Touch screens do not turn (ADR-032).
+ * An animation does not turn: it plays its first clip in a loop, seen from the thumbnail's angle (ADR-087).
  */
 import * as React from 'react'
 import * as THREE from 'three'
@@ -10,7 +11,8 @@ import { frame, prepare, renderStill, thumbnailLook, type Prepared } from './thu
 import { rememberShell } from './lookdev/shell'
 import { pixelRatio } from './three/hub'
 import { HOME } from './three/orbit'
-import type { ModelAnalysis } from './three/analyze'
+import type { Framed } from './three/bounds'
+import { isAnimationAsset, pairedModel } from './anim/partners'
 import { modelSettings } from './settings'
 import { ensureStyles } from './viewer/styles'
 import { Icon } from './icons'
@@ -48,7 +50,7 @@ const UP = new THREE.Vector3(0, 1, 0)
  * One fixed camera for the whole turn, as in the prototype's turntable: at the thumbnail's angle, zoomed and centred
  * so the bounding box fits at every rotation about the vertical axis through its centre (no zoom breathing).
  */
-export function spinCamera(info: ModelAnalysis, steps = 24, fill = 0.88): THREE.PerspectiveCamera {
+export function spinCamera(info: Pick<Framed, 'bounds' | 'center' | 'radius'>, steps = 24, fill = 0.88): THREE.PerspectiveCamera {
   const cam = frame(info, HOME.th, HOME.ph, 1, fill).camera
   cam.clearViewOffset(); cam.zoom = 1; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true)
   const b = info.bounds, c = info.center, q = new THREE.Quaternion(), v = new THREE.Vector3()
@@ -88,8 +90,8 @@ function spin(p: Prepared, canvas: HTMLCanvasElement, edge: number): () => void 
   stopCurrent?.()
   const px = Math.max(16, Math.round(edge * pixelRatio(modelSettings().maxPixelRatio)))
   const t0 = performance.now()
-  const cam = spinCamera(p.info)
-  const root = p.stage.root, p0 = root.position.clone(), q0 = root.quaternion.clone(), c = p.info.center.clone()
+  const cam = spinCamera(p.shot)
+  const root = p.stage.root, p0 = root.position.clone(), q0 = root.quaternion.clone(), c = p.shot.center.clone()
   let raf = 0
   const tick = (now: number) => {
     turnAbout(root, c, p0, q0, ((now - t0) / 1000) * 1.1)
@@ -100,6 +102,35 @@ function spin(p: Prepared, canvas: HTMLCanvasElement, edge: number): () => void 
   const stop = () => {
     cancelAnimationFrame(raf)
     root.position.copy(p0); root.quaternion.copy(q0); root.updateMatrixWorld(true)
+    if (stopCurrent === stop) stopCurrent = null
+  }
+  stopCurrent = stop
+  return stop
+}
+
+/**
+ * Play a prepared animation's first clip in `canvas`, in a loop, until the returned stop is called: one fixed
+ * camera at the thumbnail's angle, sized to everything the clip sweeps, so nothing leaves the picture.
+ */
+function playClip(p: Prepared, canvas: HTMLCanvasElement, edge: number): () => void {
+  stopCurrent?.()
+  const px = Math.max(16, Math.round(edge * pixelRatio(modelSettings().maxPixelRatio)))
+  const clip = p.stage.entries[0]!
+  const sweep = p.stage.clipBounds(0, () => {})
+  p.stage.focus = sweep
+  const cam = frame(sweep, HOME.th, HOME.ph, 1).camera
+  const t0 = performance.now()
+  let raf = 0
+  const tick = (now: number) => {
+    p.stage.pose(0, clip.duration > 0 ? ((now - t0) / 1000) % clip.duration : 0)
+    renderStill(p, px, px, cam, canvas)
+    raf = requestAnimationFrame(tick)
+  }
+  raf = requestAnimationFrame(tick)
+  const stop = () => {
+    cancelAnimationFrame(raf)
+    p.stage.pose(0, clip.duration / 2)
+    p.stage.focus = p.shot
     if (stopCurrent === stop) stopCurrent = null
   }
   stopCurrent = stop
@@ -123,9 +154,9 @@ export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) 
         const detail = await shell.api.assets.get(shell.library.id, asset.id)
         if (ac.signal.aborted) return
         const source = shell.fileSource(detail)
-        const p = await cached(`${asset.id}:${detail.hash}`, async () => { const x = await prepare(source, asset.name); await thumbnailLook(x, detail, 'thumb'); return x })
+        const p = await cached(`${asset.id}:${detail.hash}:${pairedModel(detail)?.to ?? ''}`, async () => { const x = await prepare(source, detail, undefined, shell); await thumbnailLook(x, detail, 'thumb'); return x })
         if (ac.signal.aborted || !canvasRef.current) return
-        stop = spin(p, canvasRef.current, size)
+        stop = isAnimationAsset(detail) && p.stage.entries[0] ? playClip(p, canvasRef.current, size) : spin(p, canvasRef.current, size)
         setSpinning(true)
       } catch { /* the thumbnail stays */ }
     }, HOVER_DELAY_MS)

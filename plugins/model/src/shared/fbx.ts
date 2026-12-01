@@ -457,3 +457,92 @@ export function fbxInfo(doc: FbxDocument): FbxInfo {
     textureList
   }
 }
+
+/* ───────────── animation (ADR-086, ADR-088) ───────────── */
+
+/** FBX time: 1 second = 46 186 158 000 KTime. */
+export const FBX_KTIME = 46186158000
+
+/** `GlobalSettings.TimeMode` → frames per second (14 is custom: `CustomFrameRate`). */
+const TIME_MODE_FPS: Record<number, number> = {
+  1: 120, 2: 100, 3: 60, 4: 50, 5: 48, 6: 30, 7: 30, 8: 29.97, 9: 29.97, 10: 25, 11: 24, 12: 1000, 13: 23.976, 15: 96, 16: 72, 17: 59.94
+}
+
+function prop70(n: FbxNode | undefined, name: string): number | undefined {
+  for (const p of childrenNamed(child(n, 'Properties70'), 'P')) {
+    if (p.props[0] !== name) continue
+    const v = p.props[4]
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+  }
+  return undefined
+}
+
+/**
+ * Object counts from `Definitions` (the section that comes before `Objects`, so the first kilobytes of a file hold
+ * it): `Geometry`, `AnimationStack`… Null when the document has none.
+ */
+export function fbxDefinitions(doc: FbxDocument): Record<string, number> | null {
+  const defs = doc.nodes.find(n => n.name === 'Definitions')
+  if (!defs) return null
+  const out: Record<string, number> = {}
+  for (const t of childrenNamed(defs, 'ObjectType')) {
+    const name = typeof t.props[0] === 'string' ? t.props[0] : ''
+    const count = child(t, 'Count')?.props[0]
+    if (name && typeof count === 'number') out[name] = count
+  }
+  return out
+}
+
+export interface FbxClip { name: string; duration: number }
+
+export interface FbxAnimInfo {
+  /** `Geometry` objects of type Mesh. */
+  meshGeometries: number
+  clips: FbxClip[]
+  /** Frames per second the file says (TimeMode / CustomFrameRate); null when it says nothing usable. */
+  frameRate: number | null
+  /** Names of every Model node (bones, nulls, meshes). */
+  nodeNames: string[]
+  /** Names of the Model nodes animation curves are connected to; all bone names when no connection says. */
+  targets: string[]
+  bones: number
+  complete: boolean
+}
+
+/** What an FBX holds besides geometry: its clips with their lengths, the frame rate, and which nodes are animated. */
+export function fbxAnimInfo(doc: FbxDocument): FbxAnimInfo {
+  const objects = doc.nodes.find(n => n.name === 'Objects')
+  const gs = doc.nodes.find(n => n.name === 'GlobalSettings')
+  const meshGeometries = childrenNamed(objects, 'Geometry').filter(g => g.props[2] === 'Mesh' || g.props.length < 3).length
+  const mode = prop70(gs, 'TimeMode')
+  const custom = prop70(gs, 'CustomFrameRate')
+  const frameRate = mode === 14 ? (custom && custom > 0 ? custom : null) : mode !== undefined ? TIME_MODE_FPS[mode] ?? null : null
+  const span = (prop70(gs, 'TimeSpanStop') ?? 0) - (prop70(gs, 'TimeSpanStart') ?? 0)
+  const clips: FbxClip[] = childrenNamed(objects, 'AnimationStack').map((s, i) => {
+    const local = (prop70(s, 'LocalStop') ?? NaN) - (prop70(s, 'LocalStart') ?? 0)
+    const ref = (prop70(s, 'ReferenceStop') ?? NaN) - (prop70(s, 'ReferenceStart') ?? 0)
+    const ticks = Number.isFinite(local) && local > 0 ? local : Number.isFinite(ref) && ref > 0 ? ref : span > 0 ? span : 0
+    return { name: fbxObjectName(s.props[1]) || `动画 ${i + 1}`, duration: ticks / FBX_KTIME }
+  })
+  const models = childrenNamed(objects, 'Model')
+  const nameOf = new Map<number, string>()
+  for (const m of models) if (typeof m.props[0] === 'number') nameOf.set(m.props[0], fbxObjectName(m.props[1]))
+  const curveNodes = new Set<number>()
+  for (const c of childrenNamed(objects, 'AnimationCurveNode')) if (typeof c.props[0] === 'number') curveNodes.add(c.props[0])
+  const targets = new Set<string>()
+  for (const c of childrenNamed(doc.nodes.find(n => n.name === 'Connections'), 'C')) {
+    if (c.props[0] !== 'OP' || typeof c.props[1] !== 'number' || typeof c.props[2] !== 'number') continue
+    if (!curveNodes.has(c.props[1])) continue
+    const name = nameOf.get(c.props[2])
+    if (name) targets.add(name)
+  }
+  const boneModels = models.filter(m => m.props[2] === 'LimbNode' || m.props[2] === 'Limb' || m.props[2] === 'Root')
+  const boneNames = boneModels.map(m => fbxObjectName(m.props[1])).filter(Boolean)
+  return {
+    meshGeometries, clips, frameRate,
+    nodeNames: models.map(m => fbxObjectName(m.props[1])).filter(Boolean),
+    targets: targets.size ? [...targets] : boneNames,
+    bones: boneModels.length,
+    complete: !doc.truncated
+  }
+}

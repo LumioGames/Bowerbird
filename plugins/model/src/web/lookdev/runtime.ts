@@ -23,6 +23,8 @@ export interface StageLike {
   scene: THREE.Scene
   root: THREE.Object3D
   info: { center: THREE.Vector3; radius: number }
+  /** What is looked at now (a clip's volume, ADR-085); absent: `info`, the rest pose. */
+  focus?: { center: THREE.Vector3; radius: number }
   meshes: Array<THREE.Mesh & { isSkinnedMesh?: boolean }>
   originalsOf(m: THREE.Mesh): THREE.Material[]
   /** Fill the `bbVcol` attribute with the first vertex colour set (or white) before a LookDev pass. */
@@ -331,11 +333,21 @@ void main() { ${body} }`,
 
   /** Lights placed from their directions (following the camera when asked). */
   private place(): void {
-    const { center, radius } = this.stage.info
+    // the sun aims at what is on screen and its shadow covers that: a clip may carry the model out of the rest pose's box
+    const { center, radius } = this.stage.focus ?? this.stage.info
     for (const { light, def } of this.suns) {
       if (def.type === 'sun') {
         const d = this.lightValue(def.id + '.direction', 'linear') as THREE.Vector3
-        light.position.copy(center).addScaledVector(d, -radius * 4)
+        const sun = light as THREE.DirectionalLight
+        sun.position.copy(center).addScaledVector(d, -radius * 4)
+        sun.target.position.copy(center)
+        const c = sun.shadow.camera
+        if (c.right !== radius * 1.6) {
+          c.left = c.bottom = -radius * 1.6
+          c.right = c.top = radius * 1.6
+          c.near = radius * 0.05; c.far = radius * 10
+          c.updateProjectionMatrix()
+        }
       } else if (def.type === 'point' || def.type === 'spot') {
         light.position.copy(this.lightValue(def.id + '.position', 'linear') as THREE.Vector3)
         if (def.type === 'spot') {

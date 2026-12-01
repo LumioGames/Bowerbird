@@ -1,11 +1,15 @@
 /**
  * What the loaded model contains, read from the three.js scene: the technical information (the complete set
  * for FBX, returned with the thumbnail as `RenderedSet.tech`), the structure lists, and which channels the
- * file can show. The bounding box is the rest pose (review A-26).
+ * file can show. The bounding box is the rest pose (review A-26) — the pose the scene has when this runs, before
+ * any clip is applied; what a clip does to it is `posedBounds` (three/bounds.ts, ADR-085). The bones drawn for a
+ * file without a mesh (three/armature.ts) are in the bounds and in none of the counts.
  */
 import * as THREE from 'three'
 import { packedLabels, type ModelCaps } from '../lib/channels'
 import type { LoadedModel } from './load'
+import { isArmature } from './armature'
+import { framed, posedBounds } from './bounds'
 
 /** `name` null: the file gives none (the panel shows「网格 n」/「材质 n」, n = `index` + 1, in the shell's language). */
 export interface MeshEntry { id: string; name: string | null; index: number; triangles: number; materials: string[] }
@@ -54,7 +58,7 @@ export function analyze(model: LoadedModel): ModelAnalysis {
   root.traverse(o => {
     if ((o as THREE.Bone).isBone) bones.add(o.uuid)
     const m = o as THREE.Mesh
-    if (!m.isMesh) return
+    if (!m.isMesh || isArmature(m)) return
     n++
     const g = m.geometry
     const t = trianglesOf(g)
@@ -82,11 +86,7 @@ export function analyze(model: LoadedModel): ModelAnalysis {
     const parentName = m.parent && !(m.parent as THREE.Scene).isScene && m.parent !== root ? m.parent.name : ''
     meshes.push({ id: m.uuid, name: m.name || parentName || null, index: n - 1, triangles: t, materials: list.map(x => x.uuid) })
   })
-  const bounds = new THREE.Box3().setFromObject(root)
-  if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5))
-  const size = bounds.getSize(new THREE.Vector3())
-  const center = bounds.getCenter(new THREE.Vector3())
-  const radius = Math.max(1e-3, size.length() / 2)
+  const { bounds, size, center, radius } = framed(posedBounds(root))
   const slotOf = (t: THREE.Texture | null) => (t ? model.textureSlot.get(t) ?? t.name ?? '' : null)
   const caps: ModelCaps = {
     pbr, ao, uv: hasUV, textures: anyTexture, vcolSets: sets,

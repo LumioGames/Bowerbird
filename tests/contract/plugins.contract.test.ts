@@ -21,6 +21,8 @@ import {
   fbxBackwardsEnd, fbxDeepAscii, fbxHugeArray, fbxNestedBackwards, fbxZlibBomb, gltfChildCycle, gltfChildFanout, gltfIbmBomb
 } from '../../plugins/model/src/__tests__/hostile.js'
 import { probeIsolated } from '../../plugins/model/src/__tests__/isolated.js'
+// @ts-expect-error — the rig sample generator is plain JS (fixtures/scripts/lib/rig.mjs)
+import { animationGlb } from '../../fixtures/scripts/lib/rig.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
 const XINGLUO = path.join(ROOT, 'fixtures/xingluo')
@@ -63,6 +65,7 @@ beforeAll(async () => {
     { name: 'Hat', size: [30, 10, 30], texture: 'hat.png', embed: png(8, 4) }
   ], { animation: 'walk', limbs: 3 }))
   S.fbxBinary = files.write('hero_bin.fbx', sampleBinaryFbx(png(16, 32)))
+  S.anim = files.write('salute.glb', animationGlb({ clips: ['bow'] }))
   S.md = files.write('chest.md', SAMPLE_MARKDOWN)
   S.html = files.write('shop.html', SAMPLE_HTML)
   S.txt = files.write('changelog.txt', SAMPLE_TEXT)
@@ -124,11 +127,13 @@ const PLUGINS: Record<string, PluginCase> = {
   },
   'bowerbird.model': {
     dir: 'plugins/model',
-    registers: { formats: ['model', 'gltf-buffer'], validators: ['size-vs-design'] },
+    registers: { formats: ['model', 'animation', 'gltf-buffer'], validators: ['size-vs-design'] },
     samples: () => [
       { file: S.glb!, format: 'model', tech: { triangles: 1, vertices: 3, meshes: 1, materials: 1 }, techKeys: ['boundsX', 'boundsY', 'boundsZ'] },
       { file: S.gltf!, format: 'model', tech: { triangles: 1 }, references: ['chest.bin'] },
       { file: S.bin!, format: 'gltf-buffer' },
+      // clips and no mesh: an animation, with the clip count and length as its badge (ADR-086)
+      { file: S.anim!, format: 'animation', tech: { animations: 1, duration: 1.5, bones: 12, frameRate: 30 }, badge: '1 段 · 1.5 秒', summary: /片段 bow：1\.50 秒 · 46 帧/ },
       { file: S.fbxAscii!, format: 'model', tech: { triangles: 24, vertices: 16, meshes: 2, materials: 2, bones: 3, animations: 1, hasUV: true }, references: ['hero_basecolor.png', 'hat.png'], badge: '24 面', summary: /walk/ },
       { file: S.fbxBinary!, format: 'model', tech: { triangles: 12, vertices: 8, meshes: 1, materials: 2, bones: 2, animations: 1, vertexColorSets: 2 }, references: ['hero_skin.png', 'hero_cloth.png'], badge: '12 面' }
     ]

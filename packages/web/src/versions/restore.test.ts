@@ -50,6 +50,16 @@ describe('恢复为当前版本…', () => {
     expect(after).toHaveBeenCalledTimes(2)
   })
 
+  it('offers no undo when the content being replaced is not saved in the version store (read-only store, ADR-096)', async () => {
+    setConfirmImpl(async () => true)
+    fakeApi.assets.restoreVersion.mockResolvedValue({ asset: glb, version: 4, staleDownstream: 0 })
+    const unsaved = [version(1), version(2), version(3, { current: true, hasContent: false })]
+    await expect(confirmRestore('lib1', glb, unsaved, 1)).resolves.toBe(4)
+    const t = vi.mocked(toast).mock.calls[0]![0]
+    expect(t.title).toBe('chest.glb 已恢复为 v1 的内容，记为 v4')
+    expect(t.undo).toBeUndefined()
+  })
+
   it('does nothing when cancelled', async () => {
     setConfirmImpl(async () => false)
     await expect(confirmRestore('lib1', glb, versions, 2)).resolves.toBeNull()

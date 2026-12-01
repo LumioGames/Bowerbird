@@ -404,11 +404,22 @@ export interface VersionPoint { id: VersionPointId; at: string; actor: string; m
 export interface SyncResult { pushed: number; pulled: number; conflicts: string[] }
 export interface VersionStore {
   id: string
+  /**
+   * Called every time the store becomes the library's version store or its plugin's settings change: when the
+   * library is opened, when the plugin is enabled, after a settings save (ADR-095). It may be called many times and
+   * must only set up what is missing; a store that keeps nothing of its own does nothing here.
+   */
   init(library: LibraryInfoLite): Promise<void>
   status(): Promise<VersionStoreStatus>
-  commit(changes: ChangeSet, meta: CommitMeta): Promise<VersionPoint>
+  /**
+   * Save a batch of changes as one version point. `null`: no version point was recorded: a store that only reads
+   * a history kept by someone else (ADR-095), or nothing in the batch differed from what is already saved.
+   */
+  commit(changes: ChangeSet, meta: CommitMeta): Promise<VersionPoint | null>
+  /** Version points of one path, newest first; `hash` is the content fingerprint the point holds for that path. */
   history(path: string, opts?: { limit?: number }): Promise<VersionPoint[]>
   read(path: string, point: VersionPointId): Promise<ReadableStream>
+  /** Whether the content with this fingerprint can be read for this path right now. */
   has(path: string, hash: string): Promise<boolean>
   sync?(): Promise<SyncResult>
 }

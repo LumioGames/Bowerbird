@@ -1,0 +1,104 @@
+{
+  "name": "@bowerbird/plugin-version-git",
+  "version": "0.1.0",
+  "description": "Old versions of asset files from Git and Git LFS: preview, compare and restore",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LumioGames/Bowerbird.git",
+    "directory": "plugins-optional/version-git"
+  },
+  "homepage": "https://github.com/LumioGames/Bowerbird#readme",
+  "bugs": {
+    "url": "https://github.com/LumioGames/Bowerbird/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "bowerbird": {
+    "id": "bowerbird.version-git",
+    "displayName": "Git LFS",
+    "description": "从 Git 与 Git LFS 的提交历史里读出旧版本的内容，用来预览、对比和恢复",
+    "apiVersion": 1,
+    "server": "./dist/server.js",
+    "contributes": {
+      "versionStore": {
+        "id": "git",
+        "displayName": "Git LFS"
+      },
+      "settings": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "title": "方式",
+            "description": "只读：不提交、不推送，只从仓库已有的提交里读旧内容；资产库是别的仓库里的一个文件夹时只能用这种。托管：资产库文件夹自己就是仓库，由插件建立并在每次改动后提交，不自动推送。",
+            "scope": "library",
+            "enum": [
+              "readonly",
+              "managed"
+            ],
+            "enumNames": [
+              "只读已有仓库",
+              "托管仓库"
+            ],
+            "default": "readonly"
+          },
+          "fetchLfs": {
+            "type": "boolean",
+            "title": "取回本机没有的 LFS 对象",
+            "description": "读旧版本时，这台电脑上没有的 Git LFS 对象从远端取回。要联网，用的是这台电脑上 Git 的凭据。",
+            "scope": "machine",
+            "default": false
+          }
+        }
+      }
+    },
+    "requires": {
+      "tools": [
+        "git"
+      ]
+    },
+    "l10n": {
+      "en": {
+        "Git LFS": "Git LFS",
+        "从 Git 与 Git LFS 的提交历史里读出旧版本的内容，用来预览、对比和恢复": "Reads the content of old versions from the Git and Git LFS commit history, to preview, compare and restore",
+        "方式": "Mode",
+        "只读：不提交、不推送，只从仓库已有的提交里读旧内容；资产库是别的仓库里的一个文件夹时只能用这种。托管：资产库文件夹自己就是仓库，由插件建立并在每次改动后提交，不自动推送。": "Read-only: never commits or pushes, only reads old content from the commits already in the repository; the only mode when the library is a folder inside another repository. Managed: the library folder is the repository itself; the plugin creates it and commits after every change, and never pushes by itself.",
+        "只读已有仓库": "Read an existing repository",
+        "托管仓库": "Managed repository",
+        "取回本机没有的 LFS 对象": "Fetch LFS objects this computer lacks",
+        "读旧版本时，这台电脑上没有的 Git LFS 对象从远端取回。要联网，用的是这台电脑上 Git 的凭据。": "When an old version is read, Git LFS objects this computer does not have are fetched from the remote. Needs a network connection and uses this computer's Git credentials."
+      },
+      "ja": {
+        "Git LFS": "Git LFS",
+        "从 Git 与 Git LFS 的提交历史里读出旧版本的内容，用来预览、对比和恢复": "Git と Git LFS のコミット履歴から以前のバージョンの内容を読み出し、プレビュー・比較・復元に使います",
+        "方式": "モード",
+        "只读：不提交、不推送，只从仓库已有的提交里读旧内容；资产库是别的仓库里的一个文件夹时只能用这种。托管：资产库文件夹自己就是仓库，由插件建立并在每次改动后提交，不自动推送。": "読み取り専用：コミットもプッシュもせず、リポジトリに既にあるコミットから以前の内容を読むだけです。ライブラリが別のリポジトリ内のフォルダーである場合はこのモードだけが使えます。管理：ライブラリのフォルダー自体がリポジトリで、プラグインが作成し、変更のたびにコミットします。自動ではプッシュしません。",
+        "只读已有仓库": "既存のリポジトリを読むだけ",
+        "托管仓库": "リポジトリを管理する",
+        "取回本机没有的 LFS 对象": "このコンピューターにない LFS オブジェクトを取得",
+        "读旧版本时，这台电脑上没有的 Git LFS 对象从远端取回。要联网，用的是这台电脑上 Git 的凭据。": "以前のバージョンを読むとき、このコンピューターにない Git LFS オブジェクトをリモートから取得します。ネットワーク接続が必要で、このコンピューターの Git の認証情報を使います。"
+      },
+      "ko": {
+        "Git LFS": "Git LFS",
+        "从 Git 与 Git LFS 的提交历史里读出旧版本的内容，用来预览、对比和恢复": "Git과 Git LFS의 커밋 기록에서 이전 버전의 내용을 읽어 미리 보기, 비교, 복원에 사용해요",
+        "方式": "방식",
+        "只读：不提交、不推送，只从仓库已有的提交里读旧内容；资产库是别的仓库里的一个文件夹时只能用这种。托管：资产库文件夹自己就是仓库，由插件建立并在每次改动后提交，不自动推送。": "읽기 전용: 커밋도 푸시도 하지 않고, 저장소에 이미 있는 커밋에서 이전 내용을 읽기만 해요. 라이브러리가 다른 저장소 안의 폴더일 때는 이 방식만 쓸 수 있어요. 관리: 라이브러리 폴더 자체가 저장소이고, 플러그인이 저장소를 만들어 변경할 때마다 커밋해요. 자동으로 푸시하지는 않아요.",
+        "只读已有仓库": "기존 저장소 읽기 전용",
+        "托管仓库": "저장소 관리",
+        "取回本机没有的 LFS 对象": "이 컴퓨터에 없는 LFS 객체 가져오기",
+        "读旧版本时，这台电脑上没有的 Git LFS 对象从远端取回。要联网，用的是这台电脑上 Git 的凭据。": "이전 버전을 읽을 때 이 컴퓨터에 없는 Git LFS 객체를 원격에서 가져와요. 네트워크 연결이 필요하고, 이 컴퓨터의 Git 인증 정보를 사용해요."
+      }
+    }
+  },
+  "devDependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*",
+    "@bowerbird/schema": "workspace:*"
+  }
+}

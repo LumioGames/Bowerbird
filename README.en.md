@@ -139,7 +139,7 @@ The kernel knows no file format, AI service or version-control system; all of th
 
 ## Known limitations
 
-- Without a version-store plugin, overwriting a file loses the old content; the kernel keeps only the version record. The Lore and Git LFS version plugins come after phase one.
+- Without a version-store plugin, overwriting a file loses the old content; the kernel keeps only the version record. The Git LFS version plugin is optional: install and enable it separately (see "版本插件：Git LFS" in the [usage guide](docs/usage.md)); when it only reads an existing repository, content that was never committed is lost just the same. The Lore version plugin is not built yet.
 - Video playback depends on the browser: formats such as ProRes show "this browser can't play this video".
 - OBJ, `.hdr` and other formats have no plugin in phase one; they show as unknown formats but can still be registered, tagged and related.
 - The UI is in Simplified Chinese, English, Japanese and Korean; the asset summaries written for agents and the CLI and MCP output are Chinese only for now.

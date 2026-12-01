@@ -64,6 +64,8 @@ bowerbird/
 │   ├── model/
 │   ├── doc/
 │   └── search-keyword/
+├── plugins-optional/      自家的可选插件：不随主包打包，不自动加载，按路径或包名安装（ADR-097）
+│   └── version-git/       Git LFS 版本插件
 ├── fixtures/              样例资产库与生成脚本；plugins/forge 是只用于测试的创建插件
 ├── tests/                 插件契约测试（contract/）与性能基准（perf/）
 ├── scripts/               仓库级脚本：按构建结果生成第三方组件通知（third-party-notices.mjs）、打包时复制许可文件（copy-legal.mjs）
@@ -275,5 +277,5 @@ bowerbird/
 
 - 包与模块对应的功能设计：[`overview.md`](overview.md) 的模块地图。
 - 插件开发包的接口：[`plugin-system.md`](plugin-system.md)。
-- 决策：ADR-002、ADR-003、ADR-010、ADR-016、ADR-021、ADR-022、ADR-024、ADR-025、ADR-026、ADR-028、ADR-030、ADR-031、ADR-049、ADR-050、ADR-051、ADR-052、ADR-066、ADR-069、ADR-071、ADR-074、ADR-077。
+- 决策：ADR-002、ADR-003、ADR-010、ADR-016、ADR-021、ADR-022、ADR-024、ADR-025、ADR-026、ADR-028、ADR-030、ADR-031、ADR-049、ADR-050、ADR-051、ADR-052、ADR-066、ADR-069、ADR-071、ADR-074、ADR-077、ADR-097。
 - 已有答案的原待解决项：SQLite 绑定见 ADR-031；内置环境在代码里生成、不带 HDRI 文件，见 ADR-056；样例素材全部由脚本生成。

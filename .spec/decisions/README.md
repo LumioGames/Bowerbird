@@ -110,3 +110,6 @@
 | [ADR-077](ADR-077-bb-render-with-local-headless-browser.md) | `bb render` 用这台电脑上的无界面浏览器出图 | Accepted |
 | [ADR-078](ADR-078-bundled-cc0-hdri.md) | 模型插件内置六张真实的 CC0 HDR 环境图，取代代码生成的环境 | Accepted |
 | [ADR-079](ADR-079-lookdev-implementation-details.md) | LookDev（ADR-075 至 ADR-078）的实现细则 | 提议 |
+| [ADR-095](ADR-095-version-store-init-and-optional-commit.md) | 版本存储扩展点补三处：`init` 每次都调用，`commit` 可以不记版本点，覆盖内容之前先交出等着的改动 | 生效（提议） |
+| [ADR-096](ADR-096-git-plugin-read-only-or-managed.md) | Git LFS 版本插件有两种方式：默认只读已有仓库，托管仓库要使用者明确选 | 生效 |
+| [ADR-097](ADR-097-git-plugin-implementation-details.md) | Git LFS 版本插件的实现细则，以及可选的自家插件放在 `plugins-optional/` | 生效（提议） |

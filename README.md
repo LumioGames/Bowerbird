@@ -6,6 +6,8 @@
 
 [English](README.en.md) · [使用说明](docs/usage.md) · [插件开发](docs/plugin-development.md) · [设计文档](.spec/knowledge/features/overview.md) · [更新记录](CHANGELOG.md)
 
+[![npm version](https://img.shields.io/npm/v/bowerbird?style=flat-square)](https://www.npmjs.com/package/bowerbird) [![Bowerbird MCP server](https://glama.ai/mcp/servers/LumioGames/Bowerbird/badges/score.svg)](https://glama.ai/mcp/servers/LumioGames/Bowerbird)
+
 </div>
 
 ## Bowerbird 是什么
@@ -193,6 +195,30 @@ Bowerbird 源码公开，采用 [PolyForm Shield 1.0.0](https://polyformproject.
 想把 Bowerbird 集成进你自己的引擎、开发工具或资产管理产品，请先通过 [Lumio Games 官网（lumiogames.cn）](https://lumiogames.cn/) 联系我们，单独授权。以 LICENSE 里的英文原文为准，这里的中文只是帮助理解。
 
 打包在发布包里的第三方组件（React、Radix UI、three.js、markdown-it 等）按各自的许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## MCP 目录与在线检查
+
+Bowerbird 已发布至 [npm（`bowerbird`）](https://www.npmjs.com/package/bowerbird)、[Official MCP Registry（`io.github.LumioGames/bowerbird`）](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.LumioGames%2Fbowerbird/versions/latest)、[Glama MCP 目录](https://glama.ai/mcp/servers/LumioGames/Bowerbird) 与 [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/LumioGames/Bowerbird)。
+
+[![Bowerbird MCP server](https://glama.ai/mcp/servers/LumioGames/Bowerbird/badges/score.svg)](https://glama.ai/mcp/servers/LumioGames/Bowerbird)
+
+在安装前，你可以前往 [Glama 上的 Bowerbird MCP 列表页](https://glama.ai/mcp/servers/LumioGames/Bowerbird)：
+
+- 浏览全部 16 个无删除风险工具的定义并查看质量评分；
+- 使用 [MCP Inspector](https://glama.ai/mcp/inspector) 在线测试和检查 MCP 协议交互。
+
+通用 MCP 客户端配置示例（Claude Code / Codex / Cursor / OpenCode / DeepSeek Harness）：
+
+```json
+{
+  "mcpServers": {
+    "bowerbird": {
+      "command": "npx",
+      "args": ["-y", "bowerbird", "mcp", "--name", "modeler"]
+    }
+  }
+}
+```
 
 ## Lumio Games 生态
 

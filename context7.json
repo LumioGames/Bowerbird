@@ -1,0 +1,33 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Bowerbird (Lumio Games Asset Manager)",
+  "description": "Web-based game asset manager for humans and AI agents (Claude Code, Codex, Cursor, DeepSeek Harness / DSH) by Lumio Games (lumiogames.cn / lumio.games): local folder as asset library, .bmeta sidecar provenance and lineage, 3D GLB/glTF/FBX viewer with LookDev, bb CLI, HTTP API (/api/v1), and 16-tool MCP server.",
+  "folders": [
+    "docs"
+  ],
+  "excludeFolders": [
+    ".claude",
+    ".spec",
+    "design",
+    "e2e",
+    "fixtures",
+    "packages",
+    "plugins",
+    "plugins-optional",
+    "scripts",
+    "tests"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "phase-one-report.md"
+  ],
+  "rules": [
+    "Bowerbird requires Node.js >= 22.12. Run 'bb serve <dir>' (defaults to http://127.0.0.1:7420) or 'bb init <dir>'.",
+    "Never pass --host 0.0.0.0 unless the user explicitly asks for trusted LAN access: Bowerbird has no built-in authentication and must not be exposed directly to the public internet.",
+    "Connect MCP via 'claude mcp add bowerbird -- bb mcp --name <agent-name> --library <library-name>'. MCP exposes 16 tools (bb_search, bb_get, bb_trace, bb_add, bb_apply, bb_tag, bb_retarget, bb_export, bb_render, bb_health, bb_changes, bb_rescan, bb_create, bb_action, bb_vocabulary, bb_folder) and intentionally omits delete/untrack/resolve tools.",
+    "For batch metadata updates, always preview with 'bb apply <manifest.jsonl> --dry-run' before writing. Distinguish --source (triggers upstream stale alerts) from --reference (does not trigger alerts).",
+    "Bowerbird core is source-available under PolyForm Shield 1.0.0 with LumioGames Additional Permission (not OSI open-source); plugin SDK packages (@bowerbird/plugin-sdk, @bowerbird/plugin-build, @bowerbird/schema) are MIT."
+  ]
+}

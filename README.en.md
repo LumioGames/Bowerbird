@@ -185,6 +185,18 @@ Bowerbird is source-available under the [PolyForm Shield License 1.0.0](https://
 
 The three packages plugins are built with are under the [MIT License](packages/plugin-sdk/LICENSE) and free of the limits above: the plugin SDK `@bowerbird/plugin-sdk`, the plugin build tool `@bowerbird/plugin-build` and the shared schema `@bowerbird/schema`.
 
-To build Bowerbird into your own engine, development tool or asset management product, contact us through [lumio.games](https://lumio.games/) for a separate license. The English text in LICENSE is authoritative.
+To build Bowerbird into your own engine, development tool or asset management product, contact us through [Lumio Games (lumio.games)](https://lumio.games/) for a separate license. The English text in LICENSE is authoritative.
 
 Third-party components bundled in the packages (React, Radix UI, three.js, markdown-it, …) keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (in Chinese, with the original license texts).
+
+## Lumio Games Ecosystem
+
+Bowerbird is part of the public toolchain from [Lumio Games (lumio.games)](https://lumio.games/), an AI-Native game development platform built for commercial-grade games (China mainland mirror: [lumiogames.cn](https://lumiogames.cn/)):
+
+- **[Lumio Games](https://lumio.games/)** — Cross-platform instant-play browser game platform (China mainland: [lumiogames.cn](https://lumiogames.cn/))
+- **[Lumio Games Studio](https://lumio.games/studio/)** — Free serverless game hosting, release management, SDK docs, and author API keys
+- **[Engineering Blog](https://blog.lumio.games/)** — Game systems, AI workflows, and engineering notes (China mainland: [blog.lumiogames.cn](https://blog.lumiogames.cn/))
+- **[LGUI](https://github.com/LumioGames/LGUI)** — Engine-independent game UI framework for AI agents with browser preview and Unity export (source-available)
+- **[LumioTemplate](https://github.com/LumioGames/LumioTemplate)** — AI-coding game starter template for Claude Code, Codex, and Cursor (source-available)
+- **[LumioSDK](https://github.com/LumioGames/LumioSDK)** — `@lumiogames/sdk` for sign-in, cloud saves, leaderboards, achievements, and chat (source-available)
+- **[LumioAgentSpec](https://github.com/LumioGames/LumioAgentSpec)** — Spec-driven multi-agent development and review framework plugin (MIT)

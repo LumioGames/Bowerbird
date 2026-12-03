@@ -13,6 +13,19 @@
     "url": "https://github.com/LumioGames/Bowerbird/issues"
   },
   "type": "module",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "game-asset-manager",
+    "game-assets",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "gamedev",
+    "bowerbird",
+    "lumio-games"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

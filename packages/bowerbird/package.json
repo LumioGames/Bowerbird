@@ -15,11 +15,21 @@
   "type": "module",
   "keywords": [
     "game assets",
+    "game-asset-manager",
     "asset manager",
     "digital asset management",
-    "mcp",
+    "gamedev",
+    "indie-game",
+    "3d-viewer",
     "gltf",
-    "fbx"
+    "glb",
+    "fbx",
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "lumio-games"
   ],
   "engines": {
     "node": ">=22.12"

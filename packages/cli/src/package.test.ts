@@ -20,8 +20,9 @@ describe('bowerbird package manifest', () => {
   it('is the public main package with bb and bowerbird commands', () => {
     expect(pkg.name).toBe('bowerbird')
     expect(pkg.private).not.toBe(true)
+    expect(pkg.mcpName).toBe('io.github.lumiogames/bowerbird')
     expect(pkg.bin).toEqual({ bb: 'bin/bb.js', bowerbird: 'bin/bb.js' })
-    expect(pkg.files).toEqual(expect.arrayContaining(['bin', 'plugins', 'web']))
+    expect(pkg.files).toEqual(expect.arrayContaining(['bin', 'dist', 'plugins', 'web', 'THIRD_PARTY_NOTICES.md']))
     expect(pkg.scripts.prepack).toMatch(/stage\.mjs/)
     expect(pkg.type).toBe('module')
     expect(fs.readFileSync(path.join(PKG, 'bin/bb.js'), 'utf8').startsWith('#!/usr/bin/env node')).toBe(true)
@@ -36,11 +37,11 @@ describe('bowerbird package manifest', () => {
       expect(Object.keys(typeof bin === 'string' ? { [dir]: bin } : bin), dir).not.toEqual(expect.arrayContaining(['bowerbird']))
     }
   })
-  it('depends on the runtime @bowerbird packages, never on the private web package', () => {
-    for (const d of ['@bowerbird/cli', '@bowerbird/core', '@bowerbird/server', '@bowerbird/mcp', '@bowerbird/schema', '@bowerbird/plugin-sdk']) {
-      expect(pkg.dependencies[d], d).toBe('workspace:*')
+  it('has zero @bowerbird/* dependencies (bundles internal runtime packages at pack time) and keeps web private', () => {
+    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+      const scoped = Object.keys(pkg[field] ?? {}).filter(d => d.startsWith('@bowerbird/'))
+      expect(scoped, field).toEqual([])
     }
-    expect(pkg.dependencies['@bowerbird/web']).toBeUndefined()
     expect(read(path.join(REPO, 'packages/web/package.json')).private).toBe(true)
   })
   it('lists the six built-in plugins and nothing else', () => {
@@ -48,7 +49,7 @@ describe('bowerbird package manifest', () => {
     expect([...BUILTIN_PLUGINS].sort()).toEqual(dirs.sort())
     expect(BUILTIN_PLUGINS).toHaveLength(6)
   })
-  it('covers every runtime dependency of the built-in plugins with the same version', () => {
+  it('covers every third-party runtime dependency of the internal packages and built-in plugins with the same version', () => {
     expect(checkDependencies({ repo: REPO, pkgDir: PKG })).toEqual([])
   })
 })
@@ -140,12 +141,20 @@ describe('build tools are not installed with bowerbird', () => {
     }
     expect(closure.has('sharp')).toBe(true)
     expect(closure.has('better-sqlite3')).toBe(true)
+    expect(closure.has('fastify')).toBe(true)
+    expect(closure.has('@modelcontextprotocol/sdk')).toBe(true)
+    expect(closure.has('commander')).toBe(true)
+    expect(closure.has('zod')).toBe(true)
   })
-  it('the stage check flags dependencies no plugin needs any more', () => {
+  it('the stage check flags unused dependencies and any @bowerbird/* dependency', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-pkgdeps-'))
     const own = read(path.join(PKG, 'package.json'))
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ ...own, dependencies: { ...own.dependencies, three: '0.180.0' } }))
     expect(checkDependencies({ repo: REPO, pkgDir: tmp })).toEqual(['three is not needed by any built-in plugin or runtime package'])
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ ...own, dependencies: { ...own.dependencies, '@bowerbird/core': 'workspace:*' } }))
+    expect(checkDependencies({ repo: REPO, pkgDir: tmp })).toEqual([
+      '@bowerbird/core must not be listed in dependencies (bowerbird is self-contained and bundles @bowerbird/* at pack time)'
+    ])
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 })
@@ -154,7 +163,7 @@ describe('prepack staging', () => {
   const tmps: string[] = []
   afterEach(() => { for (const t of tmps.splice(0)) fs.rmSync(t, { recursive: true, force: true }) })
 
-  function fakeRepo(opts: { webBuilt?: boolean; builtExcept?: string } = {}) {
+  function fakeRepo(opts: { webBuilt?: boolean; cliBuilt?: boolean; builtExcept?: string } = {}) {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-stage-'))
     tmps.push(repo)
     const write = (rel: string, data: string | object) => {
@@ -162,8 +171,21 @@ describe('prepack staging', () => {
       fs.mkdirSync(path.dirname(p), { recursive: true })
       fs.writeFileSync(p, typeof data === 'string' ? data : JSON.stringify(data))
     }
-    write('packages/schema/package.json', { name: '@bowerbird/schema', version: '0.3.0' })
-    write('packages/plugin-sdk/package.json', { name: '@bowerbird/plugin-sdk', version: '0.3.1' })
+    write('packages/schema/package.json', { name: '@bowerbird/schema', version: '0.3.0', exports: { '.': './dist/index.js', './locale': './dist/locale.js' } })
+    write('packages/schema/dist/index.js', 'export const parseTargetSize = () => null\n')
+    write('packages/schema/dist/locale.js', 'export const LOCALES = []\n')
+    write('packages/plugin-sdk/package.json', { name: '@bowerbird/plugin-sdk', version: '0.3.1', exports: { '.': './dist/index.js' } })
+    write('packages/plugin-sdk/dist/index.js', 'export const defineServerPlugin = p => p\n')
+    write('packages/core/package.json', { name: '@bowerbird/core', version: '0.3.0', exports: { '.': './dist/index.js' } })
+    write('packages/core/dist/index.js', 'import { parseTargetSize } from "@bowerbird/schema"\nexport const createHub = () => parseTargetSize\n')
+    write('packages/server/package.json', { name: '@bowerbird/server', version: '0.3.0', exports: { '.': './dist/index.js' } })
+    write('packages/server/dist/index.js', 'export const startServer = () => null\n')
+    write('packages/mcp/package.json', { name: '@bowerbird/mcp', version: '0.3.0', exports: { '.': './dist/index.js' } })
+    write('packages/mcp/dist/index.js', 'export const runMcpServer = () => null\n')
+    write('packages/cli/package.json', { name: '@bowerbird/cli', version: '0.3.0', exports: { './main': './dist/main.js' } })
+    if (opts.cliBuilt !== false) {
+      write('packages/cli/dist/main.js', 'import { Command } from "commander"\nimport { createHub } from "@bowerbird/core"\nimport { startServer } from "@bowerbird/server"\nimport { runMcpServer } from "@bowerbird/mcp"\nexport function main() { return [Command, createHub, startServer, runMcpServer] }\n')
+    }
     for (const p of BUILTIN_PLUGINS as string[]) {
       write(`plugins/${p}/package.json`, {
         name: `@bowerbird/plugin-${p}`, version: '0.1.0', type: 'module', license: 'MIT', files: ['dist'],
@@ -172,10 +194,11 @@ describe('prepack staging', () => {
         bowerbird: { id: `bowerbird.${p}`, displayName: p, apiVersion: 1, server: './dist/server.js', ...(p === 'search-keyword' ? {} : { web: './dist/web.js' }) }
       })
       if (p !== opts.builtExcept) {
-        write(`plugins/${p}/dist/server.js`, 'export default {}')
+        write(`plugins/${p}/dist/server.js`, 'import sharp from "sharp"\nimport { defineServerPlugin } from "@bowerbird/plugin-sdk"\nimport { parseTargetSize } from "@bowerbird/schema"\nexport default defineServerPlugin({ activate() { return [sharp, parseTargetSize] } })\n')
         write(`plugins/${p}/dist/server.d.ts`, 'export {}')
         write(`plugins/${p}/dist/server.js.map`, '{}')
         if (p !== 'search-keyword') write(`plugins/${p}/dist/web.js`, 'export default {}')
+        if (p === 'model') write(`plugins/${p}/dist/hdri/studio.hdr`, 'HDR')
       }
       write(`plugins/${p}/src/server.ts`, '')
     }
@@ -187,30 +210,41 @@ describe('prepack staging', () => {
     return { repo, pkgDir }
   }
 
-  it('copies the six plugins (manifest + dist, no type declarations) and the web dist', () => {
+  it('bundles the internal runtime and stages the six plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
     const { repo, pkgDir } = fakeRepo()
     fs.mkdirSync(path.join(pkgDir, 'plugins/stale'), { recursive: true })
-    const r = stage({ repo, pkgDir })
+    const r = await stage({ repo, pkgDir })
     expect(r.plugins.sort()).toEqual([...BUILTIN_PLUGINS].sort())
     expect(fs.readdirSync(path.join(pkgDir, 'plugins')).sort()).toEqual([...BUILTIN_PLUGINS].sort())
+    expect(fs.existsSync(path.join(pkgDir, 'dist/main.js'))).toBe(true)
+    expect(fs.existsSync(path.join(pkgDir, 'dist/main.js.map'))).toBe(true)
+    const mainBundle = fs.readFileSync(path.join(pkgDir, 'dist/main.js'), 'utf8')
+    expect(mainBundle).not.toContain('@bowerbird/')
+    expect(mainBundle).toContain('"commander"')
     const img = read(path.join(pkgDir, 'plugins/image/package.json'))
-    expect(img.dependencies).toEqual({ '@bowerbird/plugin-sdk': '0.3.1', '@bowerbird/schema': '0.3.0', sharp: '0.34.5' })
+    expect(img.dependencies).toEqual({ sharp: '0.34.5' })
     expect(img.scripts).toBeUndefined()
     expect(img.devDependencies).toBeUndefined()
     expect(img.bowerbird.id).toBe('bowerbird.image')
-    expect(fs.existsSync(path.join(pkgDir, 'plugins/image/dist/server.js'))).toBe(true)
+    const imgServer = fs.readFileSync(path.join(pkgDir, 'plugins/image/dist/server.js'), 'utf8')
+    expect(imgServer).not.toContain('@bowerbird/')
+    expect(imgServer).toContain('"sharp"')
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/dist/server.js.map'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/dist/server.d.ts'))).toBe(false)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/src'))).toBe(false)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/model/dist/hdri/studio.hdr'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/index.html'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/assets/app-1.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/forge'))).toBe(false)
+    expect([...r.externalPackages].sort()).toEqual(['commander', 'sharp'])
   })
-  it('refuses to stage unbuilt plugins or an unbuilt web shell', () => {
+  it('refuses to stage unbuilt plugins, an unbuilt web shell, or an unbuilt CLI runtime', async () => {
     const a = fakeRepo({ builtExcept: 'model' })
-    expect(() => stage(a)).toThrow(/plugins\/model.*pnpm build/)
+    await expect(stage(a)).rejects.toThrow(/plugins\/model.*pnpm build/)
     const b = fakeRepo({ webBuilt: false })
-    expect(() => stage(b)).toThrow(/packages\/web\/dist.*pnpm build/)
+    await expect(stage(b)).rejects.toThrow(/packages\/web\/dist.*pnpm build/)
+    const c = fakeRepo({ cliBuilt: false })
+    await expect(stage(c)).rejects.toThrow(/packages\/cli\/dist\/main\.js.*pnpm build/)
   })
 })
 

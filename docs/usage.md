@@ -17,29 +17,27 @@ bb serve ~/Art/星落
 npx bowerbird serve ~/Art/星落
 ```
 
-`bowerbird` 包里带着网页外壳和六个内置插件（图片、视频、音频、3D 模型、文档、关键词搜索），内核、服务、命令行与 MCP 服务作为它的依赖（`@bowerbird/*`）一起装上。安装只包含运行要用的东西：网页外壳与插件的网页部分都已构建好，不带构建工具，也不装 React。写插件才需要构建工具 `@bowerbird/plugin-build`，见 [插件开发](plugin-development.md)。
+`bowerbird` 是自包含的单包发布：里面带着内核、服务、命令行、MCP、网页外壳和六个内置插件（图片、视频、音频、3D 模型、文档、关键词搜索），不依赖额外的 `@bowerbird/*` 作用域包。安装只包含运行要用的东西：网页外壳与插件的网页部分都已构建好，不带构建工具，也不装 React。写插件才需要构建工具 `@bowerbird/plugin-build`，见 [插件开发](plugin-development.md)。
 
 ### 发布到 npm 之前：用本地打包的安装
 
-还没发布时，从源码打出安装包，装进一个普通文件夹（不要用 `-g`：全局安装会去 npm 上找还没发布的 `@bowerbird/*` 依赖）：
+还没发布时，从源码打出单个 `bowerbird` 安装包，装进任意文件夹即可：
 
 ```bash
 # 在源码目录
 pnpm install
 pnpm build
 mkdir -p .tmp/pack
-for p in bowerbird @bowerbird/schema @bowerbird/plugin-sdk @bowerbird/core @bowerbird/server @bowerbird/mcp @bowerbird/cli; do
-  pnpm --filter "$p" pack --pack-destination .tmp/pack
-done
+pnpm --filter bowerbird pack --pack-destination .tmp/pack
 
 # 装到任意文件夹
 mkdir -p ~/bowerbird-local && cd ~/bowerbird-local
 npm init -y
-npm install <源码目录>/.tmp/pack/*.tgz
+npm install <源码目录>/.tmp/pack/bowerbird-*.tgz
 npx bb serve ~/Art/星落
 ```
 
-打 `bowerbird` 包时会自动把构建好的六个内置插件与网页外壳复制进去，所以先要 `pnpm build`。
+打 `bowerbird` 包时会自动把运行时包、构建好的六个内置插件与网页外壳打包并复制进去，所以先要 `pnpm build`。
 
 ### 从源码直接运行
 

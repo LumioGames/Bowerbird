@@ -17,6 +17,9 @@ importers:
       '@types/node':
         specifier: 22.20.7
         version: 22.20.7
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -78,24 +81,15 @@ importers:
 
   packages/bowerbird:
     dependencies:
-      '@bowerbird/cli':
-        specifier: workspace:*
-        version: link:../cli
-      '@bowerbird/core':
-        specifier: workspace:*
-        version: link:../core
-      '@bowerbird/mcp':
-        specifier: workspace:*
-        version: link:../mcp
-      '@bowerbird/plugin-sdk':
-        specifier: workspace:*
-        version: link:../plugin-sdk
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../schema
-      '@bowerbird/server':
-        specifier: workspace:*
-        version: link:../server
+      '@fastify/multipart':
+        specifier: 9.4.0
+        version: 9.4.0
+      '@fastify/static':
+        specifier: 8.3.0
+        version: 8.3.0
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
       '@wasm-audio-decoders/flac':
         specifier: 0.2.11
         version: 0.2.11
@@ -105,15 +99,36 @@ importers:
       better-sqlite3:
         specifier: 12.11.1
         version: 12.11.1
+      commander:
+        specifier: 14.0.3
+        version: 14.0.3
+      fastify:
+        specifier: 5.12.8
+        version: 5.12.8
+      ignore:
+        specifier: 7.0.17
+        version: 7.0.17
       mpg123-decoder:
         specifier: 1.0.3
         version: 1.0.3
       ogg-opus-decoder:
         specifier: 1.6.16
         version: 1.6.16
+      playwright-core:
+        specifier: 1.57.0
+        version: 1.57.0
       sharp:
         specifier: 0.34.5
         version: 0.34.5
+      uuid:
+        specifier: 11.1.1
+        version: 11.1.1
+      yazl:
+        specifier: 3.3.1
+        version: 3.3.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/cli:
     dependencies:

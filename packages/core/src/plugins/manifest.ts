@@ -7,10 +7,16 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS, type PluginManifest } from '@bowerbird/schema'
 
-/** Version of this kernel (packages/core/package.json), read at runtime from src/ and dist/ alike. */
+/** Version of this kernel (packages/core/package.json, or the bundled `bowerbird` package.json). */
 export const KERNEL_VERSION: string = (() => {
-  try { return (createRequire(import.meta.url)('../../package.json') as { version?: string }).version ?? '0.0.0' }
-  catch { return '0.0.0' }
+  const req = createRequire(import.meta.url)
+  for (const rel of ['../../package.json', '../package.json']) {
+    try {
+      const pkg = req(rel) as { name?: string; version?: string }
+      if ((pkg.name === '@bowerbird/core' || pkg.name === 'bowerbird') && pkg.version) return pkg.version
+    } catch { /* try next */ }
+  }
+  return '0.0.0'
 })()
 
 function majorMinor(v: string): string { return v.split('.').slice(0, 2).join('.') }

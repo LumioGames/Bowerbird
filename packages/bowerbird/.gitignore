@@ -1,4 +1,5 @@
-# Staged by scripts/stage.mjs at pack time (copies of plugins/*/dist and packages/web/dist).
+# Staged by scripts/stage.mjs at pack time (bundled runtime dist/, built-in plugins/*/dist and packages/web/dist).
+dist/
 plugins/
 web/
 *.tgz

@@ -44,6 +44,7 @@
   },
   "files": [
     "bin",
+    "dist",
     "plugins",
     "web",
     "THIRD_PARTY_NOTICES.md"
@@ -52,17 +53,21 @@
     "prepack": "node scripts/stage.mjs"
   },
   "dependencies": {
-    "@bowerbird/cli": "workspace:*",
-    "@bowerbird/core": "workspace:*",
-    "@bowerbird/mcp": "workspace:*",
-    "@bowerbird/plugin-sdk": "workspace:*",
-    "@bowerbird/schema": "workspace:*",
-    "@bowerbird/server": "workspace:*",
+    "@fastify/multipart": "9.4.0",
+    "@fastify/static": "8.3.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@wasm-audio-decoders/flac": "0.2.11",
     "@wasm-audio-decoders/ogg-vorbis": "0.1.20",
     "better-sqlite3": "12.11.1",
+    "commander": "14.0.3",
+    "fastify": "5.12.8",
+    "ignore": "7.0.17",
     "mpg123-decoder": "1.0.3",
     "ogg-opus-decoder": "1.6.16",
-    "sharp": "0.34.5"
+    "playwright-core": "1.57.0",
+    "sharp": "0.34.5",
+    "uuid": "11.1.1",
+    "yazl": "3.3.1",
+    "zod": "4.6.7"
   }
 }

@@ -20,7 +20,7 @@ describe('bowerbird package manifest', () => {
   it('is the public main package with bb and bowerbird commands', () => {
     expect(pkg.name).toBe('bowerbird')
     expect(pkg.private).not.toBe(true)
-    expect(pkg.mcpName).toBe('io.github.lumiogames/bowerbird')
+    expect(pkg.mcpName).toBe('io.github.LumioGames/bowerbird')
     expect(pkg.bin).toEqual({ bb: 'bin/bb.js', bowerbird: 'bin/bb.js' })
     expect(pkg.files).toEqual(expect.arrayContaining(['bin', 'dist', 'plugins', 'web', 'THIRD_PARTY_NOTICES.md']))
     expect(pkg.scripts.prepack).toMatch(/stage\.mjs/)

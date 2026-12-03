@@ -6,6 +6,8 @@ A web-based game asset manager, source-available. A folder on disk is the librar
 
 [中文](README.md) · [Usage (zh)](docs/usage.md) · [Plugin development (zh)](docs/plugin-development.md) · [Design docs (zh)](.spec/knowledge/features/overview.md) · [Changelog](CHANGELOG.md)
 
+[![npm version](https://img.shields.io/npm/v/bowerbird?style=flat-square)](https://www.npmjs.com/package/bowerbird) [![Bowerbird MCP server](https://glama.ai/mcp/servers/LumioGames/Bowerbird/badges/score.svg)](https://glama.ai/mcp/servers/LumioGames/Bowerbird)
+
 </div>
 
 ## What Bowerbird is
@@ -188,6 +190,30 @@ The three packages plugins are built with are under the [MIT License](packages/p
 To build Bowerbird into your own engine, development tool or asset management product, contact us through [Lumio Games (lumio.games)](https://lumio.games/) for a separate license. The English text in LICENSE is authoritative.
 
 Third-party components bundled in the packages (React, Radix UI, three.js, markdown-it, …) keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (in Chinese, with the original license texts).
+
+## MCP Server Directories & Glama Listing
+
+Bowerbird is published on [npm (`bowerbird`)](https://www.npmjs.com/package/bowerbird), the [Official MCP Registry (`io.github.LumioGames/bowerbird`)](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.LumioGames%2Fbowerbird/versions/latest), [Glama](https://glama.ai/mcp/servers/LumioGames/Bowerbird), and [ModelScope MCP Plaza](https://modelscope.cn/mcp/servers/LumioGames/Bowerbird).
+
+[![Bowerbird MCP server](https://glama.ai/mcp/servers/LumioGames/Bowerbird/badges/score.svg)](https://glama.ai/mcp/servers/LumioGames/Bowerbird)
+
+Before installing locally, visit the [Bowerbird MCP server listing on Glama](https://glama.ai/mcp/servers/LumioGames/Bowerbird) to:
+
+- browse the server's 16 non-destructive tools and check its quality score
+- test the server online using [MCP Inspector](https://glama.ai/mcp/inspector)
+
+Standard stdio MCP client configuration (Claude Code, Codex, Cursor, OpenCode, DeepSeek Harness):
+
+```json
+{
+  "mcpServers": {
+    "bowerbird": {
+      "command": "npx",
+      "args": ["-y", "bowerbird", "mcp", "--name", "modeler"]
+    }
+  }
+}
+```
 
 ## Lumio Games Ecosystem
 

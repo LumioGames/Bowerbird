@@ -190,6 +190,18 @@ Bowerbird 源码公开，采用 [PolyForm Shield 1.0.0](https://polyformproject.
 
 写插件用到的三个包按 [MIT](packages/plugin-sdk/LICENSE) 许可，不受上面的限制：插件开发包 `@bowerbird/plugin-sdk`、插件构建工具 `@bowerbird/plugin-build`、共用数据结构 `@bowerbird/schema`。
 
-想把 Bowerbird 集成进你自己的引擎、开发工具或资产管理产品，请先通过[官网](https://lumio.games/)联系我们，单独授权。以 LICENSE 里的英文原文为准，这里的中文只是帮助理解。
+想把 Bowerbird 集成进你自己的引擎、开发工具或资产管理产品，请先通过 [Lumio Games 官网（lumiogames.cn）](https://lumiogames.cn/) 联系我们，单独授权。以 LICENSE 里的英文原文为准，这里的中文只是帮助理解。
 
 打包在发布包里的第三方组件（React、Radix UI、three.js、markdown-it 等）按各自的许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## Lumio Games 生态
+
+Bowerbird 是 [Lumio Games（lumiogames.cn）](https://lumiogames.cn/) 面向高质量、商业级 AI 游戏研发的公开工具链之一（海外镜像：[lumio.games](https://lumio.games/)）：
+
+- **[Lumio Games 官网](https://lumiogames.cn/)** — 跨平台浏览器即点即玩的 AI Native 游戏平台（海外：[lumio.games](https://lumio.games/)）
+- **[创作中心（Studio）](https://lumiogames.cn/studio/)** — 免费免服务器游戏托管、版本发布、SDK 文档与作者 API 密钥
+- **[技术博客](https://blog.lumiogames.cn/)** — 游戏系统、AI 工作流与工程实践笔记（海外：[blog.lumio.games](https://blog.lumio.games/)）
+- **[LGUI](https://github.com/LumioGames/LGUI)** — 面向 AI Agent 的跨引擎游戏 UI 框架，不依赖引擎、支持浏览器预览并导出至 Unity（源码公开）
+- **[LumioTemplate](https://github.com/LumioGames/LumioTemplate)** — 面向 AI 编程的跨平台游戏开发脚手架（源码公开）
+- **[LumioSDK](https://github.com/LumioGames/LumioSDK)** — `@lumiogames/sdk`，提供登录、云存档、排行榜、成就与聊天能力（源码公开）
+- **[LumioAgentSpec](https://github.com/LumioGames/LumioAgentSpec)** — 面向多 Agent 规范驱动开发与对抗审查的框架插件（MIT）

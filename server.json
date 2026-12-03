@@ -1,0 +1,98 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lumiogames/bowerbird",
+  "title": "Bowerbird",
+  "description": "Local game asset manager MCP server to search, register, tag, trace lineage, and render assets.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/LumioGames/Bowerbird",
+  "repository": {
+    "url": "https://github.com/LumioGames/Bowerbird",
+    "source": "github",
+    "id": "1472897987",
+    "subfolder": "packages/bowerbird"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "bowerbird",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Start the Bowerbird stdio MCP server"
+        },
+        {
+          "type": "named",
+          "name": "--library",
+          "description": "Target asset library ID or name (defaults to the library containing the working directory or the default library)",
+          "isRequired": false,
+          "format": "string",
+          "placeholder": "my-game"
+        },
+        {
+          "type": "named",
+          "name": "--name",
+          "description": "Agent name recorded as actor agent:<name> on write operations (defaults to BOWERBIRD_AGENT)",
+          "isRequired": false,
+          "format": "string",
+          "placeholder": "modeler"
+        },
+        {
+          "type": "named",
+          "name": "--server",
+          "description": "Remote Bowerbird server URL (defaults to BOWERBIRD_URL, a running local server, or opening the library directly)",
+          "isRequired": false,
+          "format": "string",
+          "placeholder": "http://127.0.0.1:7420"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "BOWERBIRD_URL",
+          "description": "Optional Bowerbird server URL to connect to instead of auto-detecting a local server or opening the library directly",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string",
+          "placeholder": "http://127.0.0.1:7420"
+        },
+        {
+          "name": "BOWERBIRD_AGENT",
+          "description": "Optional default agent name recorded as agent:<name> on write operations when --name is not passed",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string",
+          "placeholder": "modeler"
+        },
+        {
+          "name": "BOWERBIRD_HOME",
+          "description": "Optional local Bowerbird data directory for configuration, indexes, logs, and plugins (default ~/.bowerbird)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath",
+          "placeholder": "~/.bowerbird"
+        },
+        {
+          "name": "BOWERBIRD_BROWSER",
+          "description": "Optional path to a local Chrome, Edge, or Chromium executable used by bb_render",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        },
+        {
+          "name": "BOWERBIRD_RENDER_TIMEOUT",
+          "description": "Optional timeout in seconds for bb_render image capture (default 120)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "number",
+          "placeholder": "120"
+        }
+      ]
+    }
+  ]
+}

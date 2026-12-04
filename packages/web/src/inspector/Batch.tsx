@@ -1,11 +1,15 @@
+import { useQuery } from '@tanstack/react-query'
 import type { AssetSummary, ReviewStatus, Stage } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { AssetThumb } from '../components/AssetThumb'
 import { Section, TagChip, TagInput } from '../components/blocks'
 import { Icon } from '../components/Icon'
 import { ReviewMark, StageMark } from '../components/marks'
+import { api } from '../lib/api'
+import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
 import { fmtSize } from '../lib/format'
+import { rt } from '../shell/runtime'
 import * as A from '../flows/actions'
 import { ReviewSelect, StageChips } from './Single'
 
@@ -20,6 +24,8 @@ function mix<K extends string>(as: AssetSummary[], key: (a: AssetSummary) => K):
 }
 
 export function BatchInspector({ assets, ids }: { assets: AssetSummary[]; ids: string[] }) {
+  const { lib } = rt()
+  const tagsQ = useQuery({ queryKey: qk.tags(lib), queryFn: () => api.tags.list(lib), staleTime: 60_000 })
   const st = mix<Stage>(assets, a => a.stage)
   const rv = mix<ReviewStatus>(assets, a => a.review)
   const bytes = assets.reduce((s, a) => s + a.size, 0)
@@ -48,7 +54,7 @@ export function BatchInspector({ assets, ids }: { assets: AssetSummary[]; ids: s
           {tags.map(([tg, c]) => c === n
             ? <TagChip key={tg} text={tg} onRemove={() => void A.editTags(ids, { remove: [tg] })} />
             : <TagChip key={tg} text={tg} partial count={`${c}/${n}`} onClick={() => void A.editTags(ids, { add: [tg] })} />)}
-          <TagInput placeholder={t('insp.addToAll')} label={t('insp.addTagAll')} onAdd={v => void A.editTags(ids, { add: [v] })} />
+          <TagInput placeholder={t('insp.addToAll')} label={t('insp.addTagAll')} suggestions={tagsQ.data?.tags} onAdd={v => void A.editTags(ids, { add: [v] })} />
         </div>
       </Section>
       <Section title={t('insp.stage')} id="batch.stage">

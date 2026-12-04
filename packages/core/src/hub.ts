@@ -3,6 +3,7 @@
  * libraries, and lazily opened LibraryService instances wired to the core-B factories (plugin host, query engine,
  * pipeline). library-format.md「本机数据目录」, ADR-026, ADR-033.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -108,6 +109,16 @@ function takeWriterLock(dataDir: string, root: string): () => void {
   }
 }
 
+/** Canonical path of a folder so symlinks (e.g. macOS /var → /private/var) match the same working copy. */
+function canonicalRoot(p: string): string {
+  try { return fs.realpathSync(p) } catch { return path.resolve(p) }
+}
+
+/** Deterministic per-checkout library id for a second working copy of the same library (ADR-101). */
+export function workingCopyId(libId: string, root: string): string {
+  return `${libId}~${createHash('sha256').update(canonicalRoot(root)).digest('hex').slice(0, 8)}`
+}
+
 /** Machine settings that only take effect when Bowerbird starts. */
 const RESTART_KEYS = ['host', 'port', 'cacheDirs', 'concurrency'] as const
 
@@ -118,6 +129,8 @@ export class HubImpl implements Hub {
   readonly log: CoreLogger
   private cfg: MachineConfig
   private readonly open = new Map<string, Promise<LibraryServiceImpl>>()
+  /** Working copies opened for this process only (`persist: false`, ADR-101): own persistent index, not in config.json. */
+  private readonly ephemeral = new Map<string, { id: string; root: string; name?: string }>()
   private readonly configFile: string
   /** What this process started with (saved config + command-line flags): what a restart-only change is compared to. */
   private readonly started: Pick<MachineConfig, typeof RESTART_KEYS[number]>
@@ -242,32 +255,44 @@ export class HubImpl implements Hub {
     await new LocalLibraryFs(root).writeLibraryJson(lib)
   }
 
-  async addLibrary(root: string, name?: string): Promise<LibraryRef> {
+  async addLibrary(root: string, name?: string, opts?: { persist?: boolean }): Promise<LibraryRef> {
     const abs = path.resolve(root)
-    const existing = this.fresh().libraries.find(l => path.resolve(l.root) === abs)
+    const canon = canonicalRoot(abs)
+    const registered = this.fresh().libraries
+    const existing = registered.find(l => canonicalRoot(l.root) === canon)
     if (existing) return this.refOf(existing)
+    if (opts?.persist === false) {
+      for (const e of this.ephemeral.values()) if (canonicalRoot(e.root) === canon) return this.refOf(e)
+    }
     fs.mkdirSync(abs, { recursive: true })
     const lib = readJson(path.join(abs, LIBRARY_DIR, 'library.json')) as { id?: string; name?: string } | null
     let id: string
     if (lib?.id) {
-      id = lib.id
-      if (this.fresh().libraries.some(l => l.id === id)) throw new CoreError('conflict', '同一个资产库已经登记过了（可能是复制出来的文件夹）', { id })
+      // Primary copy keeps library.json.id; additional working copies at other paths get a deterministic copy id (ADR-101).
+      const alreadyRegistered = registered.some(l => l.id === lib.id && canonicalRoot(l.root) !== canon)
+      id = alreadyRegistered ? workingCopyId(lib.id, canon) : lib.id
     } else {
       // the id is chosen now and written into library.json at initialization, so it never changes (ADR-033)
       id = uuidv7()
       if (!hasUserFiles(abs)) await this.writeLibraryJson(abs, id, name ?? path.basename(abs))
     }
     const entry = { id, root: abs, ...(name ? { name } : {}) }
-    this.mutateConfig(disk => ({ ...disk, libraries: [...disk.libraries.filter(l => l.id !== id && path.resolve(l.root) !== abs), entry] }))
+    if (opts?.persist === false) {
+      this.ephemeral.set(id, entry)
+      return this.refOf(entry)
+    }
+    this.ephemeral.delete(id)
+    this.mutateConfig(disk => ({ ...disk, libraries: [...disk.libraries.filter(l => l.id !== id && canonicalRoot(l.root) !== canon), entry] }))
     this.log.info('write', { op: 'library.add', library: id, root: abs })
     return this.refOf(entry)
   }
 
   async initLibrary(root: string, name?: string): Promise<LibraryRef> {
     const abs = path.resolve(root)
+    const canon = canonicalRoot(abs)
     fs.mkdirSync(abs, { recursive: true })
     const libFile = path.join(abs, LIBRARY_DIR, 'library.json')
-    const entry = this.fresh().libraries.find(l => path.resolve(l.root) === abs)
+    const entry = this.fresh().libraries.find(l => canonicalRoot(l.root) === canon)
     if (!fs.existsSync(libFile)) await this.writeLibraryJson(abs, entry?.id ?? uuidv7(), name ?? path.basename(abs))
     const ref = await this.addLibrary(abs, name)
     const svc = this.open.get(ref.id)
@@ -276,7 +301,7 @@ export class HubImpl implements Hub {
   }
 
   library(id: string): Promise<LibraryService> {
-    const entry = this.fresh().libraries.find(l => l.id === id)
+    const entry = this.fresh().libraries.find(l => l.id === id) ?? this.ephemeral.get(id)
     if (!entry) return Promise.reject(new CoreError('not_found', `资产库不存在：${id}`, { id }))
     let p = this.open.get(id)
     if (!p) {

@@ -29,7 +29,9 @@ import { pluginText } from '../plugins/text'
  * plugin sections.
  */
 export function SingleInspector({ asset: a }: { asset: AssetDetail }) {
+  const { lib } = rt()
   const reg = usePluginRegistry()
+  const tagsQ = useQuery({ queryKey: qk.tags(lib), queryFn: () => api.tags.list(lib), staleTime: 60_000 })
   const pluginSections = reg.ui.inspectorSections.filter(s => { try { return !s.appliesTo || s.appliesTo(a) } catch { return false } })
   const fv = reg.formatView(a.format)
   return (
@@ -69,7 +71,7 @@ export function SingleInspector({ asset: a }: { asset: AssetDetail }) {
           {a.autoTags.filter(x => !a.tags.includes(x)).map(tg => (
             <TagChip key={'ai:' + tg} text={tg} ai onAdopt={() => void A.acceptAiTags(a.id, [tg])} onRemove={() => void A.dismissAiTags(a.id, [tg])} />
           ))}
-          <TagInput placeholder={t('insp.addTag')} onAdd={v => void A.editTags([a.id], { add: [v] })} />
+          <TagInput placeholder={t('insp.addTag')} suggestions={tagsQ.data?.tags} existing={new Set(a.tags)} onAdd={v => void A.editTags([a.id], { add: [v] })} />
         </div>
       </Section>
       <Section title={t('insp.stageReview')} id="insp.stage">

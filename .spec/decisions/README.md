@@ -133,3 +133,8 @@
 | [ADR-096](ADR-096-git-plugin-read-only-or-managed.md) | Git LFS 版本插件有两种方式：默认只读已有仓库，托管仓库要使用者明确选 | 生效 |
 | [ADR-097](ADR-097-git-plugin-implementation-details.md) | Git LFS 版本插件的实现细则，以及可选的自家插件放在 `plugins-optional/` | 生效（提议） |
 | [ADR-098](ADR-098-adr-status-lines-follow-lumio.md) | ADR 的状态行改用 lumio 插件的写法 | 生效 |
+| [ADR-099](ADR-099-lfs-pointer-detection.md) | 扫描器识别未拉取的 Git LFS 指针文件（不改写 `.bmeta`、报 `lfs-pointer`），并区分 `missing-file` 缺失原因 | 生效（提议） |
+| [ADR-100](ADR-100-safe-missing-asset-removal.md) | 缺失与停放资产的删除/移出不得碰触磁盘真文件，路径解析遇同名停放记录时拒绝并要求改用 GUID | 生效（提议） |
+| [ADR-101](ADR-101-library-working-copies.md) | 支持同一个资产库的多个本地工作副本（如 Git worktree），按规范路径隔离索引与写锁 | 生效（提议） |
+| [ADR-102](ADR-102-server-update-restart-notice.md) | 运行中的服务通过 `/health` 检测程序更新或重新构建，网页显示可关闭的重启提示 | 生效（提议） |
+| [ADR-103](ADR-103-tag-governance-improvements.md) | 标签治理补全：空白分隔符归一、非阻塞审核/阶段词提示、检查器补全、`/tags` 疑似重复区与全量合并选择器 | 生效（提议） |

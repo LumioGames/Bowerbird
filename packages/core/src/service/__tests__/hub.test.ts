@@ -43,9 +43,26 @@ describe('hub', () => {
     const init = await hub.initLibrary(path.join(base, 'Full'))
     expect(init.state).toBe('ready')
     expect(init.id).toBe(full.id)
-    // a copied library folder cannot be registered twice
+    // a second working copy of the same library gets a deterministic copy id and its own index (ADR-101)
     fs.cpSync(path.join(base, 'Empty'), path.join(base, 'EmptyCopy'), { recursive: true })
-    await expect(hub.addLibrary(path.join(base, 'EmptyCopy'))).rejects.toMatchObject({ code: 'conflict' })
+    const copy = await hub.addLibrary(path.join(base, 'EmptyCopy'))
+    expect(copy.id).toMatch(new RegExp(`^${empty.id}~[0-9a-f]{8}$`))
+    expect(copy.root).toBe(path.join(base, 'EmptyCopy'))
+    // re-adding the same working copy is idempotent
+    expect(await hub.addLibrary(path.join(base, 'EmptyCopy'))).toEqual(copy)
+    const copySvc = await hub.library(copy.id)
+    expect(copySvc.paths.indexPath).toBe(path.join(home, 'libraries', copy.id, 'index.sqlite'))
+    expect(fs.existsSync(copySvc.paths.indexPath)).toBe(true)
+    // library.json inside the copy keeps the shared library GUID untouched
+    expect(JSON.parse(fs.readFileSync(path.join(base, 'EmptyCopy/.bowerbird/library.json'), 'utf8')).id).toBe(empty.id)
+    // ephemeral working copy (`persist: false`) gets its own index on disk without polluting config.json
+    fs.cpSync(path.join(base, 'Empty'), path.join(base, 'EmptyWorktree'), { recursive: true })
+    const wt = await hub.addLibrary(path.join(base, 'EmptyWorktree'), undefined, { persist: false })
+    expect(wt.id).toMatch(new RegExp(`^${empty.id}~[0-9a-f]{8}$`))
+    expect(wt.id).not.toBe(copy.id)
+    expect(hub.libraries().some(l => l.id === wt.id)).toBe(false)
+    const wtSvc = await hub.library(wt.id)
+    expect(fs.existsSync(wtSvc.paths.indexPath)).toBe(true)
     // an unmounted library is unavailable and never scanned into「文件缺失」
     fs.renameSync(path.join(base, 'Empty'), path.join(base, 'Gone'))
     expect(hub.libraries()[0]?.state).toBe('unavailable')

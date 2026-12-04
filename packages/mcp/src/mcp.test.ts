@@ -14,7 +14,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { AssetDetail, AssetSummary } from '@bowerbird/schema'
 import { agentActor, CAPABILITIES, createMcpServer, TOOL_NAMES } from './index.js'
-import { stageNotesText } from './format.js'
+import { issuesText, newTagsText, stageNotesText } from './format.js'
+import { resolveAssetId } from './resolve.js'
 
 const LIB = '01936b2a-0000-7000-8000-00000000a001'
 const ID1 = '01936b2a-0000-7000-8000-000000000001'
@@ -512,6 +513,30 @@ describe('bb_vocabulary / bb_health', () => {
     expect(r.text).toContain(`[error] missing-file ${ID1} props/chest.glb`)
     expect(r.text).toContain('标识：iss1')
   })
+  it('issuesText explains unpulled Git LFS pointers and sidecar-only missing files (ADR-099)', () => {
+    const out = issuesText({
+      issues: [
+        { id: `lfs-pointer:${ID1}`, type: 'lfs-pointer', level: 'error', assetId: ID1, path: 'ui/btn.png', details: { name: 'btn.png', oid: 'sha256:' + 'a'.repeat(64), expectedSize: 20480 }, foundAt: '2026-12-03T00:00:00Z' },
+        { id: `missing-file:${ID2}`, type: 'missing-file', level: 'error', assetId: ID2, path: 'ui/gone.png', details: { name: 'gone.png', reason: 'sidecar-only' }, foundAt: '2026-12-03T00:00:00Z' }
+      ],
+      assets: { [ID1]: summary({ id: ID1, path: 'ui/btn.png' }), [ID2]: summary({ id: ID2, path: 'ui/gone.png' }) },
+      assetCount: 2,
+      total: 2
+    })
+    expect(out).toContain('git-lfs')
+    expect(out).toContain('git lfs pull')
+    expect(out).toContain('只有 .bmeta')
+  })
+  it('newTagsText includes review and stage field hints (ADR-103)', () => {
+    const lines = newTagsText([
+      { tag: '3D 设定图', similar: ['3D设定图'] },
+      { tag: '待验收', similar: [], hint: 'review' },
+      { tag: '运行时', similar: [], hint: 'stage' }
+    ])
+    expect(lines[0]).toContain('3D设定图')
+    expect(lines[1]).toContain('校验状态')
+    expect(lines[2]).toContain('阶段')
+  })
 })
 
 describe('the tools say what the words mean (ADR-090)', () => {
@@ -700,6 +725,27 @@ describe('bb_health adds the stage hint (ADR-092)', () => {
     seen = []
     await call('bb_health', { ref: ID1 })
     expect(seen.find(s => s.url.includes('/folders/differing'))!.url).toBe(`/libraries/${LIB}/folders/differing?assetId=${ID1}`)
+  })
+})
+
+describe('resolveAssetId parked missing safety (ADR-100)', () => {
+  it('refuses with 409 conflict when a path matches both a live asset and a parked missing asset, and resolves parked-only paths', async () => {
+    const fakeClient = {
+      search: async () => ({ items: [summary({ id: ID1, path: 'ui/icon.png' })], total: 1, cursor: null }),
+      issues: {
+        list: async () => ({
+          issues: [{ id: `missing-file:${ID2}`, type: 'missing-file', level: 'error', assetId: ID2, path: 'ui/icon.png', details: { originalPath: 'ui/icon.png', pathTaken: true }, foundAt: '2026-12-03T00:00:00Z' }],
+          assets: {}, assetCount: 1, total: 1
+        })
+      }
+    } as unknown as import('@bowerbird/schema').ApiClient
+    await expect(resolveAssetId(fakeClient, LIB, 'ui/icon.png')).rejects.toMatchObject({ status: 409, code: 'conflict' })
+
+    const parkedOnlyClient = {
+      search: async () => ({ items: [], total: 0, cursor: null }),
+      issues: fakeClient.issues
+    } as unknown as import('@bowerbird/schema').ApiClient
+    expect(await resolveAssetId(parkedOnlyClient, LIB, 'ui/icon.png')).toBe(ID2)
   })
 })
 

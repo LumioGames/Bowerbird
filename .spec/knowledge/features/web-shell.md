@@ -534,6 +534,9 @@ metadata:
 - 当前资产库与当前查询保存在地址里；布局、缩略图大小、栏宽、名字、语言等界面状态保存在这个浏览器里。选中项不保存。
 - 按资产库分别记在这个浏览器里的有两样：上次所在的位置、「只看成品」开没开（ADR-080、ADR-081）。
 - 写操作采用乐观更新，失败时回滚并用提示条说明。
+- **服务更新提示**（ADR-102）：外壳定期查 `/api/v1/health`，当服务端报告 `updateAvailable` 时在左下角显示可关闭的重启提示条；未更新时不渲染。
+- **Git LFS 指针与缺失原因呈现**（ADR-099）：完整性页、检查器横幅与查看器对 `lfs-pointer` 明确提示先装 `git-lfs` 再执行 `git lfs pull`，对 `missing-file` 按 `reason` 区分仅剩 `.bmeta` 或两者均缺失。
+- **标签治理界面**（ADR-103）：检查器 `TagInput` 输入时按已有标签与别名实时联想补全；近似标签提示带一键「改用」按钮，命中审核/阶段保留词时给出温和提示；`/tags` 页顶部展示「疑似重复的标签」分区，并在超过 30 个标签时提供可搜索的合并目标弹窗。
 
 ### 基础组件
 
@@ -586,5 +589,5 @@ metadata:
 - 新手引导（导览、各页提示、新文件提示）：[`onboarding.md`](onboarding.md)。
 - 界面调用的接口：[`api-and-agent.md`](api-and-agent.md)。
 - 完整性问题的类型与处理：[`sync-and-integrity.md`](sync-and-integrity.md)。
-- 决策：ADR-005、ADR-006、ADR-007、ADR-013、ADR-016、ADR-018、ADR-019、ADR-020、ADR-021、ADR-022、ADR-023、ADR-024、ADR-025、ADR-026、ADR-032、ADR-033、ADR-035、ADR-037、ADR-038、ADR-039、ADR-040、ADR-041、ADR-042、ADR-047、ADR-054、ADR-056、ADR-064、ADR-067、ADR-068、ADR-070、ADR-073、ADR-080、ADR-081、ADR-082、ADR-083、ADR-084。
+- 决策：ADR-005、ADR-006、ADR-007、ADR-013、ADR-016、ADR-018、ADR-019、ADR-020、ADR-021、ADR-022、ADR-023、ADR-024、ADR-025、ADR-026、ADR-032、ADR-033、ADR-035、ADR-037、ADR-038、ADR-039、ADR-040、ADR-041、ADR-042、ADR-047、ADR-054、ADR-056、ADR-064、ADR-067、ADR-068、ADR-070、ADR-073、ADR-080、ADR-081、ADR-082、ADR-083、ADR-084、ADR-099、ADR-102、ADR-103。
 - 已有答案的原待解决项：关系图节点很多时的折叠见上文「关系图」；校验队列的快捷键照 copy.md，见上文「校验队列」；空状态文案见上文「状态呈现」。

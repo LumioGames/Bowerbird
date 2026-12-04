@@ -17,13 +17,14 @@ import {
 type SideInfo = { ok: true; id: Guid; same?: { mtimeMs: number; size: number } } | { ok: false; error: string }
 import { canonicalMetaJson, parkedPath, PARKED_PREFIX, type AssetRow } from '../index/store.js'
 import { IDENTITY_FIELD, issueId, type IdentityNote } from '../integrity/index.js'
+import { LFS_POINTER_MAX_BYTES, type LfsPointer } from '../library/lfs.js'
 import { isUnder, relOf } from '../library/paths.js'
 import { nowIso, type LibraryCore } from '../model/core.js'
 import { LibraryWatcher, type WatchMode, type WatchState } from './watch.js'
 
 export interface Scope { folder: string; recursive: boolean }
 
-interface FileInfo { path: string; isDir: boolean; size: number; mtimeMs: number; birthtimeMs: number; hash: string }
+interface FileInfo { path: string; isDir: boolean; size: number; mtimeMs: number; birthtimeMs: number; hash: string; lfs?: LfsPointer }
 
 export interface ScannerOptions {
   /** A file must keep its size and mtime this long before it is processed (default 2000 ms). */
@@ -289,6 +290,7 @@ export class Scanner {
         if (!st) continue
         if (this.stableMs > 0 && Date.now() - st.mtimeMs < this.stableMs && !this.settled(p, st)) { unstable = true; this.waitingOn ??= p; continue }
         if (this.unstableSeen.size) this.unstableSeen.delete(p)
+        const lfs = !isDir && st.size > 0 && st.size <= LFS_POINTER_MAX_BYTES ? await core.fs.readLfsPointer(p) : null
         const cached = core.store.file(p)
         let hash = cached && cached.size === st.size && cached.mtime_ms === st.mtimeMs ? cached.hash : null
         if (!hash) {
@@ -296,7 +298,7 @@ export class Scanner {
           try { hash = await core.fs.hash(p) } catch (e) { core.log.warn('hash failed', { path: p, error: String(e) }); continue }
           core.store.setFile(p, st.size, st.mtimeMs, hash)
         }
-        present.set(p, { path: p, isDir, size: st.size, mtimeMs: st.mtimeMs, birthtimeMs: st.birthtimeMs, hash })
+        present.set(p, { path: p, isDir, size: st.size, mtimeMs: st.mtimeMs, birthtimeMs: st.birthtimeMs, hash, ...(lfs ? { lfs } : {}) })
         if (done % 50 === 0) this.setProgress({ done })
       }
       if (full && this.unstableSeen.size) for (const k of this.unstableSeen.keys()) if (!files.has(k)) this.unstableSeen.delete(k)
@@ -639,7 +641,8 @@ export class Scanner {
       // other statement run meanwhile (the pipeline writing its jobs) throws «This database connection is busy».
       const candidates: Array<{ id: string; path: string }> = []
       for (const r of lightRows()) {
-        if (r.missing || r.path.includes('\u0000') || r.path.startsWith(PARKED_PREFIX) || !this.inScope(r.path, scopes)) continue
+        if (r.path.includes('\u0000') || r.path.startsWith(PARKED_PREFIX) || !this.inScope(r.path, scopes)) continue
+        if (r.missing && !store.lfsPointer(r.id)) continue
         if (walked.has(r.path) || side.has(r.path) || byId.has(r.id) || missing.has(r.id)) continue
         candidates.push({ id: r.id, path: r.path })
       }
@@ -651,6 +654,7 @@ export class Scanner {
         if (there && core.fs.ignored(row.path, !!row.bundle)) { ignoredNow.push(row.id); continue }
         // written after this scan walked its folder (an upload, a registration meanwhile): the next scan sees it
         if (there) continue
+        store.clearLfsPointer(row.id)
         // the file was only seen: nothing to keep, the index forgets it (ADR-067)
         if (!row.sidecar) { gone.push(row.id); continue }
         missing.set(r.id, { path: r.path, meta: store.meta(row), sidecar: null })
@@ -687,6 +691,18 @@ export class Scanner {
           if (await core.fs.stat(f.path + SIDECAR_SUFFIX)) continue // registered meanwhile
           const known = store.rowByPath(f.path)
           if (known && !known.missing) continue
+          if (f.lfs) {
+            // Unpulled Git LFS pointer without a .bmeta (ADR-099): keep in index as missing, never run pipeline.
+            const fileTime = new Date(Math.min(f.birthtimeMs || f.mtimeMs, f.mtimeMs) || f.mtimeMs).toISOString()
+            const meta = await core.claim(f.path, { hash: f.lfs.oid, size: f.lfs.size, isDir: false }, {
+              by: SCANNER_ACTOR, at: fileTime, versionAt: new Date(f.mtimeMs).toISOString(), indexOnly: true, missing: true
+            })
+            store.setLfsPointer(meta.id, f.lfs)
+            touched.add(meta.id)
+            core.emit('asset.created', { id: meta.id, path: f.path, by: SCANNER_ACTOR, ...(this.filling ? { existing: true } : {}) })
+            n++
+            continue
+          }
           const hit = pool.get(f.hash)?.shift()
           if (hit) {
             await this.reclaim(hit.id, hit.meta, hit.sidecar, f)
@@ -716,8 +732,10 @@ export class Scanner {
       if (!this.stopFlag) {
         for (const [id, v] of missing) {
           if (v.path.includes('\u0000')) continue
+          const hadLfs = !!store.lfsPointer(id)
+          if (hadLfs) store.clearLfsPointer(id)
           const row = store.row(id)
-          if (row && row.missing && row.path === v.path) continue
+          if (row && row.missing && row.path === v.path) { if (hadLfs) touched.add(id); continue }
           const occupant = store.rowByPath(v.path)
           if (occupant && occupant.id !== id) {
             if (!row) store.upsertAsset({ meta: v.meta, path: parkedPath(id, v.path), size: v.meta.versions?.at(-1)?.size ?? 0, mtimeMs: 0, metaMtimeMs: 0, missing: true })
@@ -835,7 +853,15 @@ export class Scanner {
    * nothing to reconcile and the sidecar is not read again; only a changed file stat is noted (what syncAsset would do).
    */
   private async unchanged(p: string, f: FileInfo, row: AssetRow | undefined, side: SideInfo | undefined): Promise<boolean> {
-    if (!row || row.missing || row.path !== p || row.hash !== f.hash || !side?.ok || !side.same) return false
+    if (f.lfs) {
+      if (!row || !row.missing || row.path !== p || !side?.ok || !side.same) return false
+      const cur = this.core.store.lfsPointer(row.id)
+      if (!cur || cur.oid !== f.lfs.oid || cur.expected_size !== f.lfs.size) return false
+      if (row.meta_mtime_ms !== side.same.mtimeMs) return false
+      const sc = await this.core.fs.stat(p + SIDECAR_SUFFIX)
+      return !!sc && sc.mtimeMs === side.same.mtimeMs && sc.size === side.same.size
+    }
+    if (!row || row.missing || this.core.store.lfsPointer(row.id) || row.path !== p || row.hash !== f.hash || !side?.ok || !side.same) return false
     if (row.meta_mtime_ms !== side.same.mtimeMs) return false
     const sc = await this.core.fs.stat(p + SIDECAR_SUFFIX)
     if (!sc || sc.mtimeMs !== side.same.mtimeMs || sc.size !== side.same.size) return false
@@ -858,6 +884,25 @@ export class Scanner {
       return { added: false, content: false, changed: false }
     }
     if (now.meta.id !== expectId) return { added: false, content: false, changed: false }
+    if (f.lfs) {
+      // Unpulled Git LFS pointer (ADR-099): never treat as R4 content change, never rewrite .bmeta, never run pipeline.
+      const m = now.meta
+      this.freePath(p, m.id)
+      const prevLfs = store.lfsPointer(m.id)
+      const same = !!row && row.path === p && !!row.missing && prevLfs?.oid === f.lfs.oid && prevLfs.expected_size === f.lfs.size && row.meta_json === canonicalMetaJson(m)
+      if (same) {
+        const sc = await core.fs.stat(p + SIDECAR_SUFFIX)
+        if (sc && sc.mtimeMs !== row!.meta_mtime_ms) store.setStat(row!.id, { metaMtimeMs: sc.mtimeMs })
+        return { added: false, content: false, changed: false }
+      }
+      store.setLfsPointer(m.id, f.lfs)
+      await core.indexMeta(p, m, { missing: true })
+      core.hooks.forget(m.id)
+      if (!row) core.emit('asset.created', { id: m.id, path: p, by: SCANNER_ACTOR, existing: true })
+      else core.emit('asset.updated', { id: m.id, fields: ['missing'], by: SCANNER_ACTOR })
+      return { added: false, content: false, changed: true }
+    }
+    if (store.lfsPointer(now.meta.id)) store.clearLfsPointer(now.meta.id)
     let m = now.meta
     let content = false
     if (f.hash !== m.hash) {
@@ -906,6 +951,16 @@ export class Scanner {
    */
   private async syncSeen(p: string, row: AssetRow, f: FileInfo): Promise<{ changed: boolean; content: boolean }> {
     const core = this.core
+    if (f.lfs) {
+      const cur = core.store.lfsPointer(row.id)
+      if (row.missing && cur?.oid === f.lfs.oid && cur.expected_size === f.lfs.size) return { changed: false, content: false }
+      core.store.setLfsPointer(row.id, f.lfs)
+      core.store.setStat(row.id, { missing: true, size: f.lfs.size, mtimeMs: f.mtimeMs })
+      core.hooks.forget(row.id)
+      core.emit('asset.updated', { id: row.id, fields: ['missing'], by: SCANNER_ACTOR })
+      return { changed: true, content: false }
+    }
+    if (core.store.lfsPointer(row.id)) core.store.clearLfsPointer(row.id)
     if (row.hash === f.hash && !row.missing) {
       if (row.size !== f.size || row.mtime_ms !== f.mtimeMs) core.store.setStat(row.id, { size: f.size, mtimeMs: f.mtimeMs })
       return { changed: false, content: false }

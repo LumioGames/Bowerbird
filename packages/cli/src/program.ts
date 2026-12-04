@@ -345,21 +345,41 @@ function optionOf(a: ArgSpec, cwd: string): Option {
   return o
 }
 
-/** The library a command opens itself (ADR-069): the named one, the one holding `cwd`, or the machine's default. */
+const realPath = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+
+function readLibraryMeta(root: string): { id?: string; name?: string } | null {
+  try { return JSON.parse(fs.readFileSync(path.join(root, '.bowerbird', 'library.json'), 'utf8')) as { id?: string; name?: string } }
+  catch { return null }
+}
+
+/** Open `dir` via the hub: registered checkouts reuse their entry; additional working copies open ephemerally with their own persistent index (ADR-101). */
+async function openDirLibrary(hub: Hub, dir: string, libs: ReturnType<Hub['libraries']>): Promise<string> {
+  const canon = realPath(dir)
+  const known = libs.find(l => realPath(l.root) === canon)
+  if (known) return known.id
+  const meta = readLibraryMeta(dir)
+  const isExtraWorkingCopy = !!meta?.id && libs.some(l => l.id === meta.id && realPath(l.root) !== canon)
+  return (await hub.addLibrary(dir, undefined, isExtraWorkingCopy ? { persist: false } : undefined)).id
+}
+
+/** The library a command opens itself (ADR-069, ADR-101): the named one, the one holding `cwd`, or the machine's default. */
 async function pickLibrary(hub: Hub, given: string | undefined, cwd: string): Promise<string> {
   const libs = hub.libraries()
+  const localRoot = libraryRootOf(cwd)
   if (given) {
+    // When running inside a working copy of the named library (e.g. `--library 澄湖日记` inside a git worktree),
+    // bind to THIS working copy instead of the main checkout (ADR-101).
+    if (localRoot) {
+      const local = readLibraryMeta(localRoot)
+      if (local && (given === local.id || given === local.name)) {
+        return openDirLibrary(hub, localRoot, libs)
+      }
+    }
     const hit = libs.find(l => l.id === given || l.name === given)
     if (!hit) throw new BowerbirdApiError(404, 'not_found', `这台电脑上没有登记资产库：${given}`)
     return hit.id
   }
-  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, '.bowerbird', 'library.json'))) {
-      const known = libs.find(l => path.resolve(l.root) === dir)
-      return known ? known.id : (await hub.addLibrary(dir)).id
-    }
-    if (path.dirname(dir) === dir) break
-  }
+  if (localRoot) return openDirLibrary(hub, localRoot, libs)
   const id = hub.defaultLibraryId() ?? (libs.length === 1 ? libs[0]!.id : null)
   if (!id) throw new BowerbirdApiError(404, 'not_found', libs.length ? '没有在运行的服务，也不知道要打开哪个资产库：在资产库文件夹里运行，或用 --library 指定' : '没有在运行的服务，这台电脑上也还没有登记资产库：先运行 bb init <文件夹>')
   return id

@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
@@ -29,6 +30,7 @@ import { jsonField, isMultipart, readMultipart } from './multipart.js'
 import { createSseHub, type SseHub } from './sse.js'
 import { libraryReader, type IncomingRequest, type RouteRequest, type RouteResponse } from './reader.js'
 import { assertNewFolder, listFolders } from './folders.js'
+import { createUpdateChecker, type UpdateStatus } from './update-check.js'
 
 export interface AppOptions {
   hub: Hub
@@ -43,6 +45,11 @@ export interface AppOptions {
   /** Disconnect an SSE client that lets more than this much pile up unread (default 1 MiB). */
   sseMaxBufferBytes?: number
   version?: string
+  /** Override self-update detection (tests); defaults to watching package.json + entry + web index.html (ADR-102). */
+  updateCheck?: () => UpdateStatus
+  updatePkgPath?: string
+  updateWatchFiles?: string[]
+  updateCheckThrottleMs?: number
 }
 
 declare module 'fastify' {
@@ -96,6 +103,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { hub } = opts
   const log = hub.log.child('server')
   const version = opts.version ?? readVersion()
+  const selfFile = fileURLToPath(import.meta.url)
+  const checkUpdate = opts.updateCheck ?? createUpdateChecker({
+    startedVersion: version,
+    pkgPath: opts.updatePkgPath ?? fileURLToPath(new URL('../package.json', import.meta.url)),
+    watchFiles: opts.updateWatchFiles ?? [selfFile, ...(opts.webDir ? [path.join(opts.webDir, 'index.html')] : [])],
+    ...(opts.updateCheckThrottleMs !== undefined ? { throttleMs: opts.updateCheckThrottleMs } : {})
+  })
   const policy: OriginPolicy = {
     listenHost: opts.host,
     allowedOrigins: () => [...(opts.allowedOrigins ?? []), ...(safeConfig(hub)?.allowedOrigins ?? [])]
@@ -231,7 +245,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const scan: ScanProgress = l.scan ?? IDLE_SCAN
       return { id: l.id, state: l.state, index: l.index, scan }
     }))
-    return { status: h.status, version, libraries }
+    const upd = checkUpdate()
+    return {
+      status: h.status, version, libraries,
+      ...(upd.updateAvailable ? { updateAvailable: true, ...(upd.latestVersion ? { latestVersion: upd.latestVersion } : {}) } : {})
+    }
   })
 
   on('libraries', async () => ({ libraries: hub.libraries(), defaultId: defaultLibraryId() }))

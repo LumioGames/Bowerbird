@@ -464,8 +464,8 @@ export interface Hub {
   restartPending?(): boolean
   libraries(): LibraryRef[]
   defaultLibraryId(): string | null
-  /** Register a folder as a library (creates nothing on disk until initialized/opened). */
-  addLibrary(root: string, name?: string): Promise<LibraryRef>
+  /** Register a folder as a library (creates nothing on disk until initialized/opened). `persist: false` opens a working copy in memory without writing config.json (ADR-101). */
+  addLibrary(root: string, name?: string, opts?: { persist?: boolean }): Promise<LibraryRef>
   /** Open (lazily) the library service for an id. Throws CoreError('not_found'). */
   library(id: string): Promise<LibraryService>
   /** `bb init`: write .bowerbird/library.json declaring the builtin plugins. */

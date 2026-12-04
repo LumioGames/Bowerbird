@@ -157,8 +157,23 @@ export async function editTags(ids: string[], edit: { add?: string[]; remove?: s
     )
     invalidateLibrary('tags', 'vocabulary', 'views')
     for (const id of ids) void qc.invalidateQueries({ queryKey: ['lib', lib, 'asset', id] })
-    const newTags = Array.isArray(res) ? (res[0] as { newTags?: Array<{ tag: string; similar: string[] }> })?.newTags : undefined
-    if (newTags?.length && newTags[0]!.similar.length) toast({ title: `「${newTags[0]!.tag}」· ${newTags[0]!.similar.join('、')}`, kind: 'info' })
+    const newTags = (Array.isArray(res)
+      ? (res[0] as { newTags?: Array<{ tag: string; similar: string[]; hint?: 'review' | 'stage' }> })?.newTags
+      : (res as { newTags?: Array<{ tag: string; similar: string[]; hint?: 'review' | 'stage' }> } | undefined)?.newTags) ?? []
+    for (const nt of newTags) {
+      if (nt.similar.length) {
+        const best = nt.similar[0]!
+        toast({
+          title: t('tag.similarToast', { tag: nt.tag, list: nt.similar.join('、') }),
+          kind: 'info',
+          durationMs: 8000,
+          action: { label: t('tag.useExisting', { tag: best }), onClick: () => void editTags(ids, { remove: [nt.tag], add: [best] }) }
+        })
+      }
+      if (nt.hint === 'review' || nt.hint === 'stage') {
+        toast({ title: t(nt.hint === 'review' ? 'tag.hintReview' : 'tag.hintStage', { tag: nt.tag }), kind: 'info', durationMs: 8000 })
+      }
+    }
     if (opts.toast || ids.length > 1) {
       toast({
         title: add.length ? t('insp.tagAdded', { n: ids.length, tag: add.join('、') }) : t('insp.tagRemoved', { n: ids.length, tag: remove.join('、') }),

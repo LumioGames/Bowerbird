@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { compactTag, tagSimilarityScore } from '@bowerbird/schema'
 import { cn } from '@bowerbird/plugin-sdk/web'
 import { Icon } from './Icon'
 import { t } from '../lib/i18n'
@@ -213,23 +214,118 @@ export function TagChip({ text, ai, onRemove, onAdopt, count, partial, onClick, 
   )
 }
 
-/** Inline tag input (prototype .taginput): Enter adds, Esc leaves. */
-export function TagInput({ placeholder, onAdd, label, autoFocus }: { placeholder: string; onAdd: (tag: string) => void; label?: string; autoFocus?: boolean }) {
+export interface TagSuggestion { name: string; count: number; aliases?: string[] }
+
+/** Inline tag input (prototype .taginput): Enter adds, Esc leaves; optional autocomplete suggests existing tags (ADR-103). */
+export function TagInput({ placeholder, onAdd, label, autoFocus, suggestions, existing }: {
+  placeholder: string
+  onAdd: (tag: string) => void
+  label?: string
+  autoFocus?: boolean
+  suggestions?: ReadonlyArray<TagSuggestion>
+  existing?: ReadonlySet<string>
+}) {
   const [v, setV] = React.useState('')
+  const [focused, setFocused] = React.useState(false)
+  const [active, setActive] = React.useState(-1)
+  const trimmed = v.trim()
+  const matches = React.useMemo(() => {
+    if (!focused || !trimmed || !suggestions?.length) return []
+    const q = compactTag(trimmed)
+    if (!q) return []
+    const scored: Array<{ tag: TagSuggestion; score: number; viaAlias?: string }> = []
+    for (const s of suggestions) {
+      if (existing?.has(s.name)) continue
+      const cn = compactTag(s.name)
+      let score = 0
+      let viaAlias: string | undefined
+      if (cn === q) score = 5
+      else if (cn.startsWith(q)) score = 4
+      else if (cn.includes(q)) score = 3
+      else score = tagSimilarityScore(trimmed, s.name)
+      if (!score && s.aliases?.length) {
+        for (const al of s.aliases) {
+          const ca = compactTag(al)
+          const aScore = ca === q ? 4 : ca.includes(q) ? 3 : tagSimilarityScore(trimmed, al)
+          if (aScore > score) { score = aScore; viaAlias = al }
+        }
+      }
+      if (score > 0) scored.push({ tag: s, score, viaAlias })
+    }
+    return scored
+      .sort((a, b) => b.score - a.score || b.tag.count - a.tag.count || (a.tag.name < b.tag.name ? -1 : 1))
+      .slice(0, 6)
+  }, [focused, trimmed, suggestions, existing])
+
+  React.useEffect(() => { setActive(-1) }, [trimmed])
+
+  const commit = (tag: string) => {
+    const clean = tag.trim()
+    if (!clean) return
+    onAdd(clean)
+    setV('')
+    setActive(-1)
+  }
+
   return (
-    <input
-      value={v}
-      autoFocus={autoFocus}
-      onChange={e => setV(e.target.value)}
-      onKeyDown={e => {
-        e.stopPropagation()
-        if (e.key === 'Enter' && v.trim()) { onAdd(v.trim()); setV('') }
-        if (e.key === 'Escape') (e.target as HTMLInputElement).blur()
-      }}
-      placeholder={placeholder}
-      aria-label={label ?? placeholder}
-      className="h-[22px] w-[72px] border-0 bg-transparent px-1 text-[12px] text-ink-1 outline-none placeholder:text-ink-3"
-    />
+    <span className="relative inline-flex items-center">
+      <input
+        value={v}
+        autoFocus={autoFocus}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={e => setV(e.target.value)}
+        onKeyDown={e => {
+          e.stopPropagation()
+          if (e.key === 'ArrowDown' && matches.length) {
+            e.preventDefault()
+            setActive(i => (i + 1) % matches.length)
+            return
+          }
+          if (e.key === 'ArrowUp' && matches.length) {
+            e.preventDefault()
+            setActive(i => (i <= 0 ? matches.length - 1 : i - 1))
+            return
+          }
+          if (e.key === 'Enter' && trimmed) {
+            e.preventDefault()
+            const chosen = active >= 0 ? matches[active]?.tag.name : undefined
+            commit(chosen ?? trimmed)
+            return
+          }
+          if (e.key === 'Escape') {
+            if (matches.length) { setV(''); setActive(-1) }
+            else (e.target as HTMLInputElement).blur()
+          }
+        }}
+        placeholder={placeholder}
+        aria-label={label ?? placeholder}
+        className="h-[22px] w-[72px] border-0 bg-transparent px-1 text-[12px] text-ink-1 outline-none placeholder:text-ink-3"
+      />
+      {matches.length > 0 && (
+        <div
+          role="listbox"
+          className="absolute top-full left-0 z-30 mt-1 min-w-[180px] max-w-[260px] rounded-md border border-line-hairline bg-surface-elev p-1 shadow-lg"
+        >
+          {matches.map(({ tag, viaAlias }, idx) => (
+            <div
+              key={tag.name}
+              role="option"
+              aria-selected={idx === active}
+              onMouseDown={e => { e.preventDefault(); commit(tag.name) }}
+              className={cn(
+                'flex cursor-default items-center gap-1.5 rounded-xs px-2 py-1 text-[12px] text-ink-1',
+                idx === active ? 'bg-accent-soft' : 'hover:bg-fill-hover'
+              )}
+            >
+              <span className="truncate">{tag.name}</span>
+              {viaAlias && <small className="truncate text-[11px] text-ink-3">({viaAlias})</small>}
+              <small className="ml-auto shrink-0 tabular-nums text-[11px] text-ink-3">{tag.count}</small>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
   )
 }
 

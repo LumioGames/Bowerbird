@@ -47,6 +47,11 @@ export function libraryRootOf(cwd: string): string | undefined {
 
 const real = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
 
+function readLocalLib(root: string): { id?: string; name?: string } | null {
+  try { return JSON.parse(fs.readFileSync(path.join(root, '.bowerbird', 'library.json'), 'utf8')) as { id?: string; name?: string } }
+  catch { return null }
+}
+
 /** Whether a found server serves the wanted library, and its id there. */
 async function serves(url: string, f: typeof fetch, want: WantedLibrary | undefined): Promise<{ ok: boolean; library?: string }> {
   if (!want?.library && !want?.root) return { ok: true }
@@ -55,7 +60,18 @@ async function serves(url: string, f: typeof fetch, want: WantedLibrary | undefi
     if (!res.ok) return { ok: false }
     const body = await res.json() as { libraries?: Array<{ id: string; name: string; root: string }> }
     const libs = body.libraries ?? []
-    const hit = want.library ? libs.find(l => l.id === want.library || l.name === want.library) : libs.find(l => real(l.root) === real(want.root!))
+    let hit: { id: string; name: string; root: string } | undefined
+    if (want.library) {
+      // If cwd is inside a working copy of the named library (same id or name in library.json), require the server
+      // to serve THIS checkout's root so a worktree never silently writes to the main checkout (ADR-101).
+      const local = want.root ? readLocalLib(want.root) : null
+      const namesLocalCopy = !!local && (want.library === local.id || want.library === local.name)
+      hit = namesLocalCopy
+        ? libs.find(l => real(l.root) === real(want.root!))
+        : libs.find(l => l.id === want.library || l.name === want.library)
+    } else {
+      hit = libs.find(l => real(l.root) === real(want.root!))
+    }
     return hit ? { ok: true, library: hit.id } : { ok: false }
   } catch { return { ok: false } }
 }

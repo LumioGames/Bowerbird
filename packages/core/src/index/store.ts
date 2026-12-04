@@ -67,8 +67,9 @@ export const parkedPath = (id: string, originalPath: string): string => `${PARKE
 
 export class IndexStore {
   constructor(readonly db: IndexDb) {
-    // line core-A's own table (ddl.ts allows owners to add tables): last real path of parked assets
+    // line core-A's own tables (ddl.ts allows owners to add tables): last real path of parked assets; unpulled LFS pointers (ADR-099)
     db.exec('CREATE TABLE IF NOT EXISTS parked (asset_id TEXT PRIMARY KEY, original_path TEXT NOT NULL)')
+    db.exec('CREATE TABLE IF NOT EXISTS lfs_pointers (asset_id TEXT PRIMARY KEY, oid TEXT NOT NULL, expected_size INTEGER NOT NULL)')
   }
 
   private readonly stmts = new Map<string, Database.Statement>()
@@ -97,6 +98,17 @@ export class IndexStore {
   originalPath(id: string): string | null {
     const r = this.prep('SELECT original_path p FROM parked WHERE asset_id = ?').get(id) as { p: string } | undefined
     return r?.p ?? null
+  }
+
+  /** Unpulled Git LFS pointer metadata keyed by asset id (ADR-099). */
+  setLfsPointer(id: string, p: { oid: string; size: number }): void {
+    this.prep('INSERT OR REPLACE INTO lfs_pointers (asset_id, oid, expected_size) VALUES (?, ?, ?)').run(id, p.oid, p.size)
+  }
+  clearLfsPointer(id: string): void {
+    this.prep('DELETE FROM lfs_pointers WHERE asset_id = ?').run(id)
+  }
+  lfsPointer(id: string): { oid: string; expected_size: number } | null {
+    return (this.prep('SELECT oid, expected_size FROM lfs_pointers WHERE asset_id = ?').get(id) as { oid: string; expected_size: number } | undefined) ?? null
   }
 
   tx<T>(fn: () => T): T { return this.db.transaction(fn)() }
@@ -213,6 +225,7 @@ export class IndexStore {
       this.prep('DELETE FROM probe WHERE asset_id = ?').run(id)
       this.prep('DELETE FROM relations WHERE from_id = ?').run(id)
       this.prep('DELETE FROM parked WHERE asset_id = ?').run(id)
+      this.prep('DELETE FROM lfs_pointers WHERE asset_id = ?').run(id)
       this.prep('DELETE FROM assets WHERE id = ?').run(id)
     })
   }

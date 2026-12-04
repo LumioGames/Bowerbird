@@ -13,12 +13,19 @@ import {
 /** Every review state: pass it as `filter.review` for lookups so `agentSearchScope = approved` does not apply. */
 export const ALL_REVIEW = REVIEW_STATUSES
 
+/** True for a library GUID or a working-copy library id `<guid>~<8hex>` (ADR-101). */
+export function isLibraryId(given: string): boolean {
+  if (Guid.safeParse(given).success) return true
+  const tilde = given.indexOf('~')
+  return tilde > 0 && Guid.safeParse(given.slice(0, tilde)).success && /^[0-9a-f]{8}$/i.test(given.slice(tilde + 1))
+}
+
 /**
  * Library id: the given one (an id is used as it is; a name is looked up), else the server's default, else the only
  * one. A known id never lists libraries: listing them opens every library of that server (access control).
  */
 export async function resolveLibrary(client: ApiClient, given?: string): Promise<string> {
-  if (given && Guid.safeParse(given).success) return given
+  if (given && isLibraryId(given)) return given
   const r = await client.libraries.list()
   if (given) {
     const hit = r.libraries.find(l => l.id === given || l.name === given)
@@ -56,14 +63,26 @@ export async function resolveAssetId(client: ApiClient, lib: string, ref: string
   }
   rel = rel.replace(/^\/+/, '').replace(/\/+$/, '')
   const folder = dirOf(rel)
+  const ids = new Set<string>()
   let cursor: string | null | undefined = null
   do {
     // All review states explicitly: a lookup is not a search, the agent search scope must not hide the asset.
     const res = await client.search(lib, { filter: { folder, folderExact: true, includeAuxiliary: true, review: [...ALL_REVIEW] }, sort: 'name', limit: 1000, cursor })
-    const hit = res.items.find(i => i.path === rel)
-    if (hit) return hit.id
+    for (const i of res.items) if (i.path === rel) ids.add(i.id)
     cursor = res.cursor
   } while (cursor)
+  // Also inspect missing-file issues (ADR-100): a parked missing asset keeps its original path on the issue while
+  // living under `.bowerbird/missing/<id>/` in the index; resolving `rel` to a live file at the same path could
+  // accidentally remove the real file.
+  const missing = await client.issues?.list(lib, { type: ['missing-file'] }).catch(() => null)
+  if (missing) {
+    for (const i of missing.issues) if (i.assetId && i.path === rel) ids.add(i.assetId)
+  }
+  const matches = [...ids]
+  if (matches.length === 1) return matches[0]!
+  if (matches.length > 1) {
+    throw new BowerbirdApiError(409, 'conflict', `路径 ${rel} 同时对应磁盘上的现有资产和已缺失的资产记录，请改用 GUID 指定要操作的资产：${matches.join('、')}`, { path: rel, ids: matches })
+  }
   throw new BowerbirdApiError(404, 'not_found', `资产库里没有 ${rel}`)
 }
 

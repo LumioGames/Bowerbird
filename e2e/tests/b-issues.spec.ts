@@ -37,7 +37,7 @@ test('正常：「N 个资产 · M 条问题」；按错误 / 警告 / 提示分
   await expect(row(page, 'broken-reference')).toContainText('potion.glb')
   await expect(row(page, 'broken-reference')).toContainText('potion_basecolor.png，但它已不在资产库（在回收站里）')
   await expect(row(page, 'broken-reference')).toContainText(/props\/potion · 发现于 /)
-  await expect(row(page, 'missing-file')).toContainText('文件 characters/hero/hero_idle.fbx 不见了；它的标签、关系和历史都还在')
+  await expect(row(page, 'missing-file')).toContainText('磁盘上只有 .bmeta 元数据文件，找不到 characters/hero/hero_idle.fbx 本身（可能原文件未提交或已被删）')
   await expect(row(page, 'duplicate-guid')).toContainText('和 btn_buy.png 被当成了同一个资产，系统已把这一个改成独立的新资产，等你确认')
   await expect(row(page, 'metadata-conflict').locator('.w2-it__m > span')).toHaveText("云盘同步留下了冲突副本：shop_prototype.html (lin's conflicted copy 2026-11-24).bmeta，两份的标签不一样")
   await expect(row(page, 'stale-upstream')).toContainText('上游 chest.glb 从 v1 更新到了 v2，这张图还是按 v1 做的')

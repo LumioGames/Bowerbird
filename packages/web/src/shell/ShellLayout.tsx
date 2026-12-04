@@ -26,6 +26,7 @@ import { useRenderWorker } from '../plugins/render-worker'
 import { UploadPanel } from '../flows/upload'
 import { ClaimPanel, firstOpenFlow } from '../flows/library'
 import { Sidebar } from './Sidebar'
+import { UpdateNotice } from './UpdateNotice'
 import { OnboardingHost } from '../onboarding/OnboardingHost'
 import { libPath, setRuntime } from './runtime'
 import { createScanFindings, createScanSummary, scanSummaryText } from './scan-findings'
@@ -235,6 +236,7 @@ function Frame({ lib }: { lib: string }) {
           <OnboardingHost lib={lib} />
           <UploadPanel onHeight={setUploadH} />
           <ClaimPanel go={p => navigate(p)} />
+          <UpdateNotice />
           {/* toasts: bottom right; above the upload panel; above a viewer's timeline and controls (E-28) */}
           <Toaster theme={theme} offset={{ right: 16, bottom: uploadH ? uploadH + 28 : inViewer ? 84 : 16 }} />
         </TooltipProvider>

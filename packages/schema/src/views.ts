@@ -17,6 +17,7 @@ export type IssueLevel = z.infer<typeof IssueLevel>
 export const ISSUE_LEVEL_OF: Readonly<Record<IssueType, IssueLevel>> = {
   'broken-reference': 'error',
   'missing-file': 'error',
+  'lfs-pointer': 'error',
   'duplicate-guid': 'error',
   'metadata-conflict': 'error',
   'stale-upstream': 'warning',
@@ -35,6 +36,7 @@ export const ISSUE_LEVEL_OF: Readonly<Record<IssueType, IssueLevel>> = {
 export const ISSUE_ACTIONS = {
   'broken-reference': ['remove-relation', 'restore-target'],
   'missing-file': ['relocate', 'confirm-deleted'],
+  'lfs-pointer': [],
   'duplicate-guid': ['confirm', 'swap'],
   'metadata-conflict': ['keep-local', 'keep-conflict'],
   'stale-upstream': ['acknowledge'],

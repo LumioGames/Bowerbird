@@ -292,7 +292,7 @@ MyLibrary/
 | `tmp/<插件标识>/` | 插件临时目录，例如创建插件没挑中的候选产出；不进资产库，可随时清理 |
 | `logs/` | 运行日志 |
 
-**多个资产库**：一个 Bowerbird 可以登记多个资产库，在界面上切换。已登记的资产库列在 `config.json` 的 `libraries` 里，索引按库分开存放。
+**多个资产库与多个工作副本**：一个 Bowerbird 可以登记多个资产库，在界面上切换。已登记的资产库列在 `config.json` 的 `libraries` 里，索引按库分开存放。同一个资产库在同一台机器上存在多份检出（如 `git worktree` 或复制出的工作副本，共享同一个 `library.json` GUID）时，首次登记的副本沿用库 GUID，其余副本按规范路径派生确定性副本标识 `<库 GUID>~<规范路径哈希前8位>`，各自拥有独立的 `index.sqlite`、`writer.lock` 与插件数据目录（ADR-101）；命令行在未显式登记的工作副本里运行时，以不写入 `config.json` 的方式复用该副本的持久化索引。
 
 索引数据库不放进资产库，因为数据库文件位于 NAS 或云盘同步目录时容易损坏或产生冲突副本。索引丢失后可以从资产库完整重建。
 
@@ -340,5 +340,5 @@ MyLibrary/
 - 字段语义：[`data-model.md`](data-model.md)。
 - 外部改动如何被收进来：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 缓存的生成与失效：[`pipeline-and-cache.md`](pipeline-and-cache.md)。
-- 决策：ADR-008、ADR-012、ADR-016、ADR-017、ADR-018、ADR-019、ADR-022、ADR-025、ADR-026、ADR-028、ADR-041、ADR-044、ADR-048、ADR-051、ADR-052、ADR-067、ADR-070、ADR-073、ADR-074、ADR-090、ADR-091。
+- 决策：ADR-008、ADR-012、ADR-016、ADR-017、ADR-018、ADR-019、ADR-022、ADR-025、ADR-026、ADR-028、ADR-041、ADR-044、ADR-048、ADR-051、ADR-052、ADR-067、ADR-070、ADR-073、ADR-074、ADR-090、ADR-091、ADR-101。
 - 已有答案的原待解决项：云盘冲突副本的命名见上文与 ADR-051。

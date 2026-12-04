@@ -58,6 +58,15 @@ export function ViewerProblemView({ lib, asset, problem }: { lib: string; asset:
   const inv = useInvalidate(lib)
   const dl = <Btn icon="download" onClick={() => downloadOriginal(lib, asset)}>{t('viewer.download')}</Btn>
   if (problem === 'missing') {
+    const lfs = asset.issues.find(i => i.type === 'lfs-pointer')
+    if (lfs) {
+      return (
+        <div className="relative flex h-full items-center justify-center">
+          {asset.thumbnail && <div className="w2-ghost"><AssetThumb asset={asset} fit="contain" /></div>}
+          <EmptyState icon="hard-drive" title={t('viewer.lfs.title')} body={t('viewer.lfs.body', { size: fmtSize(Number(lfs.details.expectedSize ?? asset.size) || 0) })} />
+        </div>
+      )
+    }
     const issue = asset.issues.find(i => i.type === 'missing-file')
     return (
       <div className="relative flex h-full items-center justify-center">

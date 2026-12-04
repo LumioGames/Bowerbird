@@ -7,12 +7,14 @@ vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
 vi.mock('../components/PageFrame', async () => await import('./shared/test/components'))
 
 import { TagsPage } from './TagsPage'
+import { setConfirmImpl } from '../overlays/dialogs'
+import { DialogHost } from '../overlays/dialogs'
 import { toast } from '../overlays/toast'
 import { renderRoutes } from './shared/test/harness'
 import { fakeApi, resetFakeApi } from './shared/test/fake'
 
 const tag = (o: Partial<TagInfo> & { name: string }): TagInfo => ({ count: 2, aiCount: 0, ...o } as TagInfo)
-const page = [{ path: '/libraries/:lib/tags', element: <TagsPage /> }]
+const page = [{ path: '/libraries/:lib/tags', element: <><TagsPage /><DialogHost /></> }]
 const dt = () => ({ effectAllowed: '', dropEffect: '', setData() {}, getData: () => '' })
 async function drag(name: string, group: string) {
   const row = await screen.findByText(name, { selector: 'b' })
@@ -45,5 +47,42 @@ describe('tags page: groups', () => {
     await drag('岩石', '')
     await waitFor(() => expect(fakeApi.tags.patch).toHaveBeenCalledWith('lib1', { define: { name: '岩石', group: '', color: '#e8a33a', aliases: undefined } }))
     expect(vi.mocked(toast).mock.calls[0]![0].title).toBe('「岩石」移到了未分组')
+  })
+
+  it('surfaces suspected duplicate tag pairs and merges the less-used tag into the popular one (ADR-103)', async () => {
+    setConfirmImpl(async () => true)
+    fakeApi.tags.list.mockResolvedValue({
+      tags: [tag({ name: '3D设定图', count: 14 }), tag({ name: '3D 设定图', count: 2 }), tag({ name: '揭晓鱼卡', count: 8 }), tag({ name: '揭晓与鱼卡', count: 1 })],
+      groups: []
+    })
+    fakeApi.tags.patch.mockResolvedValue({ affected: 2 })
+    renderRoutes(page, ['/libraries/lib1/tags'])
+    const dup = await waitFor(() => {
+      const el = document.querySelector('[data-similar-tags]')
+      expect(el).toBeTruthy()
+      return el as HTMLElement
+    })
+    expect(dup.textContent).toContain('3D 设定图')
+    expect(dup.textContent).toContain('3D设定图')
+    const btn = dup.querySelector('button')!
+    fireEvent.click(btn)
+    await waitFor(() => expect(fakeApi.tags.patch).toHaveBeenCalledWith('lib1', { merge: { from: '3D 设定图', into: '3D设定图' } }))
+  })
+
+  it('supports merging into tags beyond the 30-tag submenu cap via a searchable picker (ADR-103)', async () => {
+    setConfirmImpl(async () => true)
+    const many = Array.from({ length: 40 }, (_, i) => tag({ name: `标签_${String(i + 1).padStart(2, '0')}`, count: 40 - i }))
+    fakeApi.tags.list.mockResolvedValue({ tags: many, groups: [] })
+    fakeApi.tags.patch.mockResolvedValue({ affected: 1 })
+    renderRoutes(page, ['/libraries/lib1/tags'])
+    const row = await screen.findByText('标签_01', { selector: 'b' })
+    expect(row).toBeTruthy()
+    // verify the exported merge-target picker helper renders & filters all 39 other tags
+    const { openMergePicker } = await import('./TagsPage')
+    const picked = openMergePicker(many[0]!, many.filter(x => x.name !== '标签_01'))
+    const search = await screen.findByPlaceholderText('搜索目标标签…')
+    fireEvent.change(search, { target: { value: '标签_38' } })
+    fireEvent.click(await screen.findByRole('button', { name: /标签_38/ }))
+    expect((await picked)?.name).toBe('标签_38')
   })
 })

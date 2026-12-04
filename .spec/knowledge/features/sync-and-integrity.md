@@ -207,6 +207,7 @@ metadata:
   - 接口删除被引用的资产需要显式带上强制参数，否则返回“被引用”错误和引用方列表。
 - 删除后，指向它的关系成为断链问题，不会被自动清除。
 - 缺失资产移入回收站时只有记录（`recordOnly`）。
+- **缺失与停放资产的安全移除**（ADR-100）：对缺失或停放在 `.bowerbird/missing/<id>/` 的资产执行移入回收站、`confirm-deleted` 或 `untrack` 时，内核先核对磁盘上 `.bmeta` 里的 `id` 是否属于该资产；不匹配或处于停放路径时绝不碰触磁盘文件与他人的 `.bmeta`，也不在磁盘创建 `.bowerbird/missing/`，直接把索引中的元数据副本写入 `.bowerbird/trash/`。命令行按路径解析遇到同一路径同时存在现存资产和停放缺失记录时，拒绝操作（`409 conflict`）并要求改用 GUID。
 - **删除文件夹**（ADR-047）：
   - 里面有资产被文件夹外的资产引用时，不带 `force` 返回 `referenced` 并列出引用方。
   - 只把资产与没被忽略的 `_folder.bmeta` 移入回收站，同属一批。被忽略的文件原样留下，文件夹因此不空时保留文件夹，空了的文件夹删除。
@@ -228,7 +229,8 @@ metadata:
 | 类型 | 级别 | 含义 | 可执行的处理 |
 |------|------|------|--------------|
 | `broken-reference` | 错误 | 关系指向不存在的资产 | 重新指定、删除该关系、从回收站恢复对方 |
-| `missing-file` | 错误 | 资产的文件不见了 | 重新定位文件、确认删除 |
+| `missing-file` | 错误 | 资产的文件不见了；`details.reason` 区分 `sidecar-only`（磁盘上只有 `.bmeta`）与 `both-gone`（文件与 `.bmeta` 都不在）（ADR-099） | 重新定位文件、确认删除 |
+| `lfs-pointer` | 错误 | 磁盘上是尚未拉取下来的 Git LFS 指针文件；不走 R4、不改写 `.bmeta`、不进处理管线，拉取后自动恢复（ADR-099） | —（提示安装 `git-lfs` 并执行 `git lfs pull`） |
 | `duplicate-guid` | 错误 | 出现重复身份，已自动处理，待确认 | 确认、对调原件与副本 |
 | `metadata-conflict` | 错误 | 元数据文件损坏（`broken`）、有云盘冲突副本（`copy`）、或位置名不合法（`slot`） | 选择保留哪一份；`slot` 只能保留本地并去掉不合法的位置名 |
 | `stale-upstream` | 警告 | 上游内容在建立来源关系之后变了；参考关系不登记 | 确认已复核、替换本资产内容 |
@@ -274,4 +276,4 @@ metadata:
 - 磁盘格式：[`library-format.md`](library-format.md)。
 - 管线如何重跑：[`pipeline-and-cache.md`](pipeline-and-cache.md)。
 - 界面上的提示与确认流程：[`web-shell.md`](web-shell.md)。
-- 决策：ADR-005、ADR-012、ADR-017、ADR-018、ADR-025、ADR-035、ADR-037、ADR-038、ADR-041、ADR-044、ADR-045、ADR-046、ADR-047、ADR-048、ADR-051、ADR-052、ADR-065、ADR-067、ADR-069、ADR-070、ADR-073、ADR-074、ADR-084、ADR-092。
+- 决策：ADR-005、ADR-012、ADR-017、ADR-018、ADR-025、ADR-035、ADR-037、ADR-038、ADR-041、ADR-044、ADR-045、ADR-046、ADR-047、ADR-048、ADR-051、ADR-052、ADR-065、ADR-067、ADR-069、ADR-070、ADR-073、ADR-074、ADR-084、ADR-092、ADR-099、ADR-100。

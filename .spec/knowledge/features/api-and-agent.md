@@ -95,7 +95,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 | 方法与路径 | 作用 |
 |------------|------|
-| `GET /health` | 健康检查：服务状态、版本，以及每个资产库的状态、索引状态与扫描进度；不过访问控制 |
+| `GET /health` | 健康检查：服务状态、版本、每个资产库的状态/索引/扫描进度，以及检测到程序更新或重新构建时的 `updateAvailable` / `latestVersion`（ADR-102）；不过访问控制 |
 | `GET /libraries` | 已登记的资产库列表与默认库 |
 | `POST /libraries` | 添加资产库：文件夹与名称；`create: true` 表示新建，文件夹已存在且里面有内容时返回 409 `conflict`（`details.reason: not_empty`） |
 | `GET /fs/folders?path=` | 列出服务所在电脑上某个文件夹里的文件夹（选文件夹对话框）：只列文件夹，不读文件；以点开头的不列；标出已是资产库的；最多 2,000 个。只接受本机请求（ADR-049、ADR-063） |
@@ -530,11 +530,12 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 ### 标签治理
 
-为避免同义标签泛滥：
+为避免同义标签泛滥与字段混用（ADR-103）：
 
-- 登记或修改资产时，响应里列出本次新出现的标签，并为每个新标签给出相近的已有标签。
+- 登记、单条修改、`apply` 或批量修改（`BatchResponse.newTags`）资产时，响应列出本次新出现的标签，给出相近的已有标签（比较时忽略大小写、空格与常见分隔符 `·`/`-`/`_`/`/`，同时覆盖 1–2 字拼写差异）；若新标签精确命中审核/定稿词或物料阶段词，附带非阻塞提示 `hint: 'review' | 'stage'`（不拦截写入）。
 - `vocabulary` 让 Agent 在打标签前先了解现有词表与各标签的用量。
-- 界面的标签管理提供改名与合并，合并会更新所有相关资产的元数据文件。
+- 界面的标签管理提供分组、改名、疑似重复汇总与全量可搜索合并，合并会更新所有相关资产的元数据文件。
+- 命令行与 MCP 按路径定位资产时，若路径同时对应现存资产与停放的缺失记录，返回 `409 conflict` 并要求改用 GUID（ADR-100）；在多工作副本（如 `git worktree`）内运行时按当前目录规范路径自动绑定对应副本（ADR-101）。
 
 ### 让 Agent 知道资产库的规范
 
@@ -703,4 +704,4 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 关系与出处的语义：[`data-model.md`](data-model.md)。
 - 复制与删除的行为：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 创建方式、动作、访问控制与插件自己的接口：[`plugin-system.md`](plugin-system.md)。
-- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077、ADR-090、ADR-091、ADR-092。
+- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077、ADR-090、ADR-091、ADR-092、ADR-100、ADR-101、ADR-102、ADR-103。

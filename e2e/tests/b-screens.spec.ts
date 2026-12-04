@@ -266,8 +266,9 @@ const KNOWN: Record<string, Known> = {
     // the HTML document's 36 px row thumbnail is its text card (title, first lines of the page) where the prototype
     // shows a document icon (web-1 AssetThumb); the card no longer shows the page source (plugins/doc excerpt).
     // A row's thumbnail can still be waiting for a browser to render it (RENDERING), as on the other pages.
-    onlyApp: [...DATA, ...RENDERING, '商店界面原型', /^杂货铺/, '全部重试', /^生成(缩略图|( Agent)? ?摘要)失败：这台电脑的浏览器放不了这种视频/, '需要 community.spine', /^需要 community\.spine（community\.spine \^#），本机没有安装$/, 'ui/hud · 发现于 ‹时间›', '和 ui/shop/panel_bg.png 的内容完全相同'],
-    onlyProto: [...DATA, 'axe_old.png.bmeta', /axe_old\.png/, '移入回收站', /^生成缩略图失败：不支持的编码/, /^需要 Spine 插件/, '手动缩略图过时', 'chest_open_preview.mp#', /^手动设的缩略图停在/, '清除手动缩略图', '重新截图', '和 ui/hud/panel_bg.png 的内容完全相同']
+    // ADR-099: missing-file explains when only the .bmeta remains on disk (`reason: 'sidecar-only'`).
+    onlyApp: [...DATA, ...RENDERING, '商店界面原型', /^杂货铺/, '全部重试', /^生成(缩略图|( Agent)? ?摘要)失败：这台电脑的浏览器放不了这种视频/, '需要 community.spine', /^需要 community\.spine（community\.spine \^#），本机没有安装$/, 'ui/hud · 发现于 ‹时间›', '和 ui/shop/panel_bg.png 的内容完全相同', /^磁盘上只有 \.bmeta 元数据文件，找不到 characters\/hero\/hero_idle\.fbx 本身/],
+    onlyProto: [...DATA, 'axe_old.png.bmeta', /axe_old\.png/, '移入回收站', /^生成缩略图失败：不支持的编码/, /^需要 Spine 插件/, '手动缩略图过时', 'chest_open_preview.mp#', /^手动设的缩略图停在/, '清除手动缩略图', '重新截图', '和 ui/hud/panel_bg.png 的内容完全相同', /^文件 characters\/hero\/hero_idle\.fbx 不见了/]
   },
   trash: { rolesOnlyApp: [/^(table "回收站"|columnheader( ".*")?|checkbox "选择 .*")$/], rolesOnlyProto: ['table'] },
   settings: { onlyApp: ['关键词搜索', 'community.spine · 未安装'], onlyProto: ['Lore 版本存储', 'Spine 动画 · 未安装'], rolesOnlyApp: [...NAMED_ROLES], rolesOnlyProto: [...NAMED_ROLES] },

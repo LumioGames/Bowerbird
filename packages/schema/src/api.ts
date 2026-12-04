@@ -113,12 +113,23 @@ export const StageNote = z.object({
 })
 export type StageNote = z.infer<typeof StageNote>
 
+export const TagFieldHint = z.enum(['review', 'stage'])
+export type TagFieldHint = z.infer<typeof TagFieldHint>
+
+export const NewTagNotice = z.object({
+  tag: z.string(),
+  similar: z.array(z.string()),
+  /** Non-blocking hint when a new tag looks like a review status or stage (ADR-103). */
+  hint: TagFieldHint.optional()
+})
+export type NewTagNotice = z.infer<typeof NewTagNotice>
+
 export const RegisterResponse = z.object({
   /** Null when skipped. */
   asset: AssetDetail.nullable(),
   skipped: z.boolean(),
   /** Tags not seen in the library before, each with similar existing tags (tag governance). */
-  newTags: z.array(z.object({ tag: z.string(), similar: z.array(z.string()) })),
+  newTags: z.array(NewTagNotice),
   stage: StageNote.optional()
 })
 export type RegisterResponse = z.infer<typeof RegisterResponse>
@@ -221,7 +232,7 @@ export const ApplyResponse = z.object({
     stage: StageNote.optional()
   })),
   dryRun: z.boolean(),
-  newTags: z.array(z.object({ tag: z.string(), similar: z.array(z.string()) }))
+  newTags: z.array(NewTagNotice)
 })
 export type ApplyResponse = z.infer<typeof ApplyResponse>
 
@@ -293,7 +304,9 @@ export const BatchRequest = z.object({
 export type BatchRequest = z.infer<typeof BatchRequest>
 export const BatchResponse = z.object({
   updated: z.array(Guid),
-  failed: z.array(z.object({ id: Guid, code: z.string(), message: z.string() }))
+  failed: z.array(z.object({ id: Guid, code: z.string(), message: z.string() })),
+  /** New tags introduced by a batch tag edit, with similar-tag / field-overlap hints (ADR-103). */
+  newTags: z.array(NewTagNotice).optional()
 })
 export type BatchResponse = z.infer<typeof BatchResponse>
 
@@ -589,6 +602,10 @@ export const CacheCleanResponse = z.object({ removedBytes: z.number(), removedFi
 export const HealthResponse = z.object({
   status: z.enum(['ok', 'degraded']),
   version: z.string(),
+  /** True when the installed package or built server/web files changed on disk since this process started (ADR-102). */
+  updateAvailable: z.boolean().optional(),
+  /** New version string read from package.json when it differs from the running `version`. */
+  latestVersion: z.string().optional(),
   libraries: z.array(z.object({ id: z.string(), state: z.string(), index: z.enum(['ready', 'building']), scan: ScanProgress }))
 })
 

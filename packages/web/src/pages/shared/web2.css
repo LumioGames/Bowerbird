@@ -575,6 +575,16 @@ button.w2-vtr:hover { background: var(--fill-hover); }
 .w2-tg__r small { color: var(--ink-3); font-size: 11px; }
 .w2-tg__few { color: var(--warning-ink) !important; font-weight: 600; }
 .w2-tg__ai { margin-top: var(--space-4); padding: var(--space-1) var(--space-3) var(--space-3); border-radius: var(--radius-lg); background: var(--surface-panel); box-shadow: 0 0 0 1px var(--line-hairline); }
+.w2-tg__dup { margin-bottom: var(--space-3); padding: var(--space-1) var(--space-3) var(--space-2); border-radius: var(--radius-lg); background: var(--surface-panel); box-shadow: 0 0 0 1px var(--warning-line, var(--line-hairline)); }
+.w2-tg__dup h5 { display: flex; align-items: center; gap: var(--space-1h); margin: var(--space-2) 0 var(--space-1); color: var(--warning-ink, var(--ink-2)); font-size: 12px; }
+.w2-tg__dup h5 > .w2-rq__n { color: var(--ink-3); font-weight: 400; }
+.w2-tg__dup-r { display: flex; align-items: center; gap: var(--space-1h); min-height: 32px; padding: 2px var(--space-1); border-radius: var(--radius-sm); font-size: 12px; }
+.w2-tg__dup-r:hover { background: var(--fill-hover); }
+.w2-tg__pick { max-height: 280px; overflow-y: auto; margin-top: var(--space-2); display: flex; flex-direction: column; gap: 2px; }
+.w2-tg__pick-item { display: flex; align-items: center; gap: var(--space-2); padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-1); font-size: 12px; text-align: left; cursor: default; }
+.w2-tg__pick-item:hover { background: var(--fill-hover); }
+.w2-tg__pick-item small { color: var(--ink-3); font-size: 11px; }
+.w2-tg__pick-empty { margin: var(--space-3) 0; text-align: center; color: var(--ink-3); font-size: 12px; }
 
 /* ── menus (DropdownMenu from plugin-sdk, restyled) ── */
 .w2-menu { z-index: 60; min-width: 208px; padding: var(--space-1); border: 0; border-radius: var(--radius-lg); color: var(--ink-1); background: var(--material-popover); -webkit-backdrop-filter: blur(var(--blur-popover)) saturate(180%); backdrop-filter: blur(var(--blur-popover)) saturate(180%); box-shadow: var(--shadow-popover), inset 0 1px 0 var(--material-edge); font-size: 13px; }

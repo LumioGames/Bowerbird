@@ -27,7 +27,7 @@ export function identityOf(meta: Bmeta): IdentityNote | null {
 const YIELD_EVERY = 500
 const yieldLoop = () => new Promise<void>(r => setImmediate(r))
 
-export const DERIVED_TYPES: ReadonlySet<IssueType> = new Set(['missing-file', 'broken-reference', 'stale-upstream', 'thumbnail-stale', 'duplicate-content', 'plugin-missing', 'duplicate-guid'])
+export const DERIVED_TYPES: ReadonlySet<IssueType> = new Set(['missing-file', 'lfs-pointer', 'broken-reference', 'stale-upstream', 'thumbnail-stale', 'duplicate-content', 'plugin-missing', 'duplicate-guid'])
 
 /** Derived issues are recomputed from the index; the slot-name conflict is a derived metadata-conflict. */
 export function isDerived(r: { type: string; id: string }): boolean {
@@ -45,6 +45,7 @@ export interface IssueDraft {
 
 export const issueId = {
   missingFile: (asset: string) => `missing-file:${asset}`,
+  lfsPointer: (asset: string) => `lfs-pointer:${asset}`,
   broken: (from: string, type: string, to: string, slot: string) => `broken-reference:${from}:${type}:${to}${slot ? ':' + slot : ''}`,
   stale: (from: string, type: string, to: string, slot: string) => `stale-upstream:${from}:${type}:${to}${slot ? ':' + slot : ''}`,
   thumbStale: (asset: string) => `thumbnail-stale:${asset}`,
@@ -71,6 +72,8 @@ export interface IntegrityOptions {
   tracksVersion: (type: string) => boolean
   /** A declared plugin this machine lacks would read this asset (ADR-012, ADR-044). */
   missingPlugin?: (row: AssetRow) => { id: string; range: string; displayName?: string } | null
+  /** Whether a .bmeta sidecar exists on disk for a library-relative asset path (ADR-099 missing-file cause). */
+  hasSidecarOnDisk?: (rel: string) => Promise<boolean>
 }
 
 function rank(level: string): number { return level === 'error' ? ISSUE_RANK.error : level === 'warning' ? ISSUE_RANK.warning : level === 'info' ? ISSUE_RANK.info : 0 }
@@ -188,7 +191,25 @@ export class Integrity {
     let anyStale = false
 
     const originalPath = store.originalPath(id)
-    if (row.missing) want.push({ id: issueId.missingFile(id), type: 'missing-file', assetId: id, path: originalPath ?? row.path, details: { name: row.name, ...(originalPath ? { originalPath, pathTaken: true } : {}) } })
+    if (row.missing) {
+      const lfs = store.lfsPointer(id)
+      if (lfs) {
+        want.push({
+          id: issueId.lfsPointer(id), type: 'lfs-pointer', assetId: id, path: originalPath ?? row.path,
+          details: { name: row.name, oid: lfs.oid, expectedSize: lfs.expected_size }
+        })
+      } else {
+        const hasSidecar = !originalPath && this.o.hasSidecarOnDisk ? await this.o.hasSidecarOnDisk(row.path) : undefined
+        want.push({
+          id: issueId.missingFile(id), type: 'missing-file', assetId: id, path: originalPath ?? row.path,
+          details: {
+            name: row.name,
+            ...(originalPath ? { originalPath, pathTaken: true } : {}),
+            ...(hasSidecar !== undefined ? { reason: hasSidecar ? 'sidecar-only' : 'both-gone' } : {})
+          }
+        })
+      }
+    }
     const identity = identityOf(meta)
     if (identity && identity.confirmed === false) {
       const orig = store.row(identity.copiedFrom)

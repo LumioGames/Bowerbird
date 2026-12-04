@@ -115,6 +115,48 @@ describe('no server running (ADR-069)', () => {
     }
     expect(fs.existsSync(path.join(srvHome, 'server.json'))).toBe(false)
   }, 60_000)
+
+  it('a second working copy of the same library uses its own index without BOWERBIRD_HOME overrides or writing to the main copy (ADR-101)', async () => {
+    const main = path.join(tmp, 'MainArt')
+    fs.mkdirSync(main, { recursive: true })
+    fs.writeFileSync(path.join(main, 'hero.png'), 'hero-main')
+    expect((await bb(['init', '.', '--name', '澄湖日记'], main)).code).toBe(0)
+
+    // clone / git worktree of the exact same library (identical library.json GUID & name)
+    const wt = path.join(tmp, 'WorktreeArt')
+    fs.cpSync(main, wt, { recursive: true })
+    fs.writeFileSync(path.join(wt, 'wt_only.png'), 'wt-only')
+
+    // start a running server on the main checkout in the SAME BOWERBIRD_HOME
+    let served: { server: RunningServer; hub: import('@bowerbird/core').Hub; forget: () => void } | null = null
+    const sharedHome = path.join(tmp, 'home')
+    const srv = await bb(['serve', main, '--port', '0', '--json'], main, { env: { BOWERBIRD_HOME: sharedHome }, onServe: x => { served = x } })
+    expect(srv.code, srv.err).toBe(0)
+    try {
+      await (await served!.hub.library(served!.hub.defaultLibraryId()!)).ready?.()
+
+      // Inside the worktree, both bare commands and `--library 澄湖日记` must target the worktree, NEVER main!
+      const s1 = await bb(['search', '--json'], wt)
+      expect(s1.code, s1.err).toBe(0)
+      expect(s1.json.items.map((i: { path: string }) => i.path).sort()).toEqual(['hero.png', 'wt_only.png'])
+
+      const t1 = await bb(['--library', '澄湖日记', 'tag', 'wt_only.png', '--add', '工作副本'], wt)
+      expect(t1.code, t1.err + t1.out).toBe(0)
+      expect(JSON.parse(fs.readFileSync(path.join(wt, 'wt_only.png.bmeta'), 'utf8')).tags).toEqual(['工作副本'])
+      expect(fs.existsSync(path.join(main, 'wt_only.png.bmeta'))).toBe(false)
+
+      // config.json must NOT be polluted by the ephemeral worktree checkout
+      const cfg = JSON.parse(fs.readFileSync(path.join(sharedHome, 'config.json'), 'utf8')) as { libraries: Array<{ root: string }> }
+      expect(cfg.libraries.map(l => path.resolve(l.root))).toEqual([path.resolve(main)])
+
+      // worktree has its own persistent index directory under libraries/<id>~<hash8>/
+      const dirs = fs.readdirSync(path.join(sharedHome, 'libraries'))
+      expect(dirs.some(d => d.includes('~'))).toBe(true)
+    } finally {
+      served!.forget()
+      await served!.server.close()
+    }
+  }, 60_000)
 })
 
 describe('bb render without a server (ADR-077)', () => {

@@ -1,6 +1,6 @@
 import type { AssetSummary, Issue, IssueLevel, IssueType } from '@bowerbird/schema'
 import { t } from '../../lib/i18n'
-import { baseName, day } from '../shared/text'
+import { baseName, day, fmtSize } from '../shared/text'
 import { pluginText } from '../../plugins/text'
 
 /**
@@ -9,12 +9,12 @@ import { pluginText } from '../../plugins/text'
  */
 export const LEVELS: IssueLevel[] = ['error', 'warning', 'info']
 export const TYPE_ORDER: IssueType[] = [
-  'broken-reference', 'missing-file', 'duplicate-guid', 'metadata-conflict',
+  'broken-reference', 'missing-file', 'lfs-pointer', 'duplicate-guid', 'metadata-conflict',
   'stale-upstream', 'orphan-sidecar', 'pipeline-failed', 'plugin-missing',
   'thumbnail-stale', 'duplicate-content'
 ]
 export const TYPE_ICON: Record<IssueType, string> = {
-  'broken-reference': 'unlink', 'missing-file': 'file-question', 'duplicate-guid': 'copy', 'metadata-conflict': 'git-compare-arrows',
+  'broken-reference': 'unlink', 'missing-file': 'file-question', 'lfs-pointer': 'hard-drive', 'duplicate-guid': 'copy', 'metadata-conflict': 'git-compare-arrows',
   'stale-upstream': 'circle-arrow-up', 'orphan-sidecar': 'file-question', 'pipeline-failed': 'triangle-alert', 'plugin-missing': 'puzzle',
   'thumbnail-stale': 'image', 'duplicate-content': 'copy'
 }
@@ -35,6 +35,7 @@ export type RowAction =
 export const ROW_ACTIONS: Record<IssueType, RowAction[]> = {
   'broken-reference': ['relink', 'remove-relation', 'restore-target'],
   'missing-file': ['relocate', 'confirm-deleted'],
+  'lfs-pointer': [],
   'duplicate-guid': ['swap-dialog', 'confirm'],
   'metadata-conflict': ['keep-dialog'],
   'stale-upstream': ['compare', 'replace', 'acknowledge'],
@@ -115,7 +116,13 @@ export function issueText(i: Issue, assets: Record<string, AssetSummary>, inTras
   switch (i.type) {
     case 'broken-reference':
       return t('iss.text.broken', { verb: t(VERB[i.relation?.type ?? ''] ?? 'w2.rel.type.other'), name: otherName(i, assets) }) + (inTrash ? t('iss.text.inTrash') : '')
-    case 'missing-file': return t('iss.text.missing', { path: i.path ?? a?.path ?? '' })
+    case 'missing-file': {
+      const path = i.path ?? a?.path ?? ''
+      if (d.reason === 'sidecar-only') return t('iss.text.missingSidecarOnly', { path })
+      if (d.reason === 'both-gone') return t('iss.text.missingBothGone', { path })
+      return t('iss.text.missing', { path })
+    }
+    case 'lfs-pointer': return t('iss.text.lfs', { path: i.path ?? a?.path ?? '', size: fmtSize(Number(d.expectedSize ?? a?.size) || 0) })
     case 'duplicate-guid': return t('iss.text.identity', { name: otherName(i, assets) })
     /* the file name only, as in copy.md / the prototype; the folder is on the row's second line */
     case 'metadata-conflict': return t('iss.text.conflict', { file: baseName(str(d.conflictPath) || i.path || '') })

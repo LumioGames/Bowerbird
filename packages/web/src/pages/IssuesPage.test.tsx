@@ -55,6 +55,15 @@ describe('integrity model', () => {
     expect(issueText(dup, { ...assets, [bg.id]: bg }, false)).toBe('和 ui/shop/panel_bg.png 的内容完全相同')
     expect(issueText(issue({ id: 'i8', type: 'duplicate-content', level: 'info', assetId: bg.id, details: { otherName: 'btn_buy.png', otherPath: 'ui/shop/btn_buy.png' } }), { [bg.id]: bg }, false)).toBe('和 btn_buy.png 的内容完全相同')
     expect(issueText(conflict, assets, false)).toBe("云盘同步留下了冲突副本：shop_prototype.html (lin's conflicted copy 2026-11-24).bmeta，两份的标签不一样")
+    // ADR-099: Git LFS pointer and missing-file cause details
+    const lfs = issue({ id: 'i9', type: 'lfs-pointer', level: 'error', assetId: bg.id, path: 'ui/hud/panel_bg.png', details: { name: 'panel_bg.png', oid: 'sha256:' + 'a'.repeat(64), expectedSize: 2048 } })
+    expect(issueText(lfs, { [bg.id]: bg }, false)).toContain('git-lfs')
+    expect(issueText(lfs, { [bg.id]: bg }, false)).toContain('git lfs pull')
+    expect(groupIssues([lfs])[0]!.types.map(x => x.type)).toEqual(['lfs-pointer'])
+    const mfSidecar = issue({ id: 'i10', type: 'missing-file', level: 'error', assetId: bg.id, path: 'ui/hud/panel_bg.png', details: { name: 'panel_bg.png', reason: 'sidecar-only' } })
+    const mfBoth = issue({ id: 'i11', type: 'missing-file', level: 'error', assetId: bg.id, path: 'ui/hud/panel_bg.png', details: { name: 'panel_bg.png', reason: 'both-gone' } })
+    expect(issueText(mfSidecar, { [bg.id]: bg }, false)).toContain('.bmeta')
+    expect(issueText(mfBoth, { [bg.id]: bg }, false)).toContain('都已不在磁盘')
   })
 })
 

@@ -68,7 +68,12 @@ export function detailText(d: AssetDetail, summary?: SummaryResponse | null): st
   if (d.views) lines.push(`四视图：${d.views.rows}×${d.views.cols} ${d.views.cells.map(c => c ?? '-').join(',')}`)
   if (d.targetSize) lines.push(`目标尺寸：${d.targetSize.w}×${d.targetSize.h}×${d.targetSize.d} 米（来自 ${d.targetSize.from}）`)
   if (d.flags.length) lines.push(`标记=${d.flags.join(',')}`)
-  for (const i of d.issues) lines.push(`问题：[${i.level}] ${i.type}${i.relation ? ` ${i.relation.type}→${i.relation.to}` : ''}${i.path ? ` ${i.path}` : ''}`)
+  for (const i of d.issues) {
+    const extra = i.type === 'lfs-pointer' ? '（未拉取的 Git LFS 指针，请先安装 git-lfs 再 git lfs pull）'
+      : i.type === 'missing-file' && i.details?.reason === 'sidecar-only' ? '（磁盘上只有 .bmeta，找不到原文件）'
+        : ''
+    lines.push(`问题：[${i.level}] ${i.type}${i.relation ? ` ${i.relation.type}→${i.relation.to}` : ''}${i.path ? ` ${i.path}` : ''}${extra}`)
+  }
   for (const c of d.checks) if (c.verdict !== 'pass') lines.push(`检查：[${c.verdict}] ${c.rule} ${c.message}`)
   if (d.provenance) lines.push(`出处：${provenanceLine(d.provenance)}`)
   for (const r of d.relations.outgoing) {
@@ -119,7 +124,12 @@ export function lineageText(l: Lineage): string {
 }
 
 export function newTagsText(newTags: RegisterResponse['newTags']): string[] {
-  return newTags.map(t => `新标签 ${JSON.stringify(t.tag)}${t.similar.length ? `，已有相近的：${t.similar.join('、')}` : ''}`)
+  return newTags.map(t => {
+    const sim = t.similar.length ? `，已有相近的：${t.similar.join('、')}` : ''
+    const hint = t.hint === 'review' ? '；提示：审核/定稿状态建议改用校验状态（review）字段，而不是标签'
+      : t.hint === 'stage' ? '；提示：物料用途建议改用阶段（stage）字段，而不是标签' : ''
+    return `新标签 ${JSON.stringify(t.tag)}${sim}${hint}`
+  })
 }
 
 const STAGE_NAMES: Record<string, string> = { reference: '参考素材', production: '生产物料', runtime: '运行时物料' }
@@ -192,13 +202,26 @@ export function applyText(r: ApplyResponse): string {
 
 export function issuesText(r: IssuesResponse): string {
   const lines = [`${r.assetCount} 个资产上共 ${r.total} 条问题`]
+  let lfsCount = 0
   for (const i of r.issues) {
     const a = i.assetId ? r.assets[i.assetId] : undefined
     const where = a ? `${a.id} ${quoteIfSpace(a.path)}` : (i.path ?? '')
     lines.push(`[${i.level}] ${i.type} ${where}`.trimEnd())
     if (i.relation) lines.push(`  关系：${relName(i.relation.type)}${i.relation.slot ? `(${i.relation.slot})` : ''} → ${i.relation.to}`)
+    if (i.type === 'lfs-pointer') {
+      lfsCount++
+      const sz = typeof i.details?.expectedSize === 'number' ? `，原文件约 ${i.details.expectedSize} 字节` : ''
+      lines.push(`  说明：这是还没有拉取下来的 Git LFS 指针文件${sz}；请先安装 git-lfs 再运行 git lfs pull`)
+    } else if (i.type === 'missing-file' && i.details?.reason === 'sidecar-only') {
+      lines.push('  说明：磁盘上只有 .bmeta 元数据文件，找不到原文件（可能原文件未提交进仓库或已被删）')
+    } else if (i.type === 'missing-file' && i.details?.reason === 'both-gone') {
+      lines.push('  说明：原文件和 .bmeta 都已不在磁盘，但索引里仍保留它的关系和记录')
+    }
     if (Object.keys(i.details ?? {}).length) lines.push(`  详情：${clip(JSON.stringify(i.details), 160)}`)
     lines.push(`  标识：${i.id}`)
+  }
+  if (lfsCount > 0) {
+    lines.push(`提示：以上 ${lfsCount} 个文件是未拉取的 Git LFS 指针，请先安装 git-lfs，再在仓库目录运行 git lfs pull，随后重新扫描`)
   }
   return lines.join('\n')
 }

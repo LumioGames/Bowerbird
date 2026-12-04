@@ -27,7 +27,7 @@ import {
   type IndexDb, type IssueResolution, type LibraryHandle, type LibraryPaths, type LibraryPlugins, type LibraryService, type Pipeline,
   type PipelineDeps, type PluginHost, type PluginRegisterContext, type QueryEngine, type RegisterInput
 } from '../contracts.js'
-import { IndexStore, canonicalMetaJson, rowToSummary, uniqTags, type AssetRow } from '../index/store.js'
+import { IndexStore, PARKED_PREFIX, canonicalMetaJson, rowToSummary, uniqTags, type AssetRow } from '../index/store.js'
 import { IDENTITY_FIELD, Integrity, identityOf, issueId } from '../integrity/index.js'
 import { DefaultsResolver, ancestors, effectiveDefaults } from '../library/defaults.js'
 import { LocalLibraryFs } from '../library/fs.js'
@@ -37,7 +37,7 @@ import { LibraryCore, newBatchId, newId, nowIso } from '../model/core.js'
 import { Scanner, type Scope } from '../scanner/index.js'
 import { planExport } from './export.js'
 import { createHandle } from './handle.js'
-import { similarTags, similarity } from './similar.js'
+import { similarTags, similarity, tagFieldHint } from './similar.js'
 import { VersionCommitter } from './versions.js'
 import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
 
@@ -167,7 +167,8 @@ export class LibraryServiceImpl implements LibraryService {
       ignored: () => new Set(this.core.lib?.settings?.ignoredIssues ?? []),
       thumbMtime: name => this.fs.thumbMtime(name),
       tracksVersion: t => this.core.tracksVersion(t),
-      missingPlugin: row => this.missingPluginOf(row)
+      missingPlugin: row => this.missingPluginOf(row),
+      hasSidecarOnDisk: p => (p.startsWith(PARKED_PREFIX) ? Promise.resolve(false) : this.fs.exists(p + SIDECAR_SUFFIX))
     })
     core = this.core = new LibraryCore(o.id, this.fs, this.store, integrity, o.events, o.log)
     this.committer = new VersionCommitter(() => this._plugins, o.log)
@@ -764,7 +765,10 @@ export class LibraryServiceImpl implements LibraryService {
       const raw = JSON.parse(fsSync.readFileSync(path.join(this.fs.metaDir, 'tags.json'), 'utf8')) as { tags?: Record<string, { aliases?: string[] }> }
       for (const [name, def] of Object.entries(raw.tags ?? {})) for (const a of def.aliases ?? []) aliases.set(a, name)
     } catch { /* no tags.json */ }
-    return fresh.map(tag => ({ tag, similar: similarTags(tag, counts, aliases) }))
+    return fresh.map(tag => {
+      const hint = tagFieldHint(tag)
+      return { tag, similar: similarTags(tag, counts, aliases), ...(hint ? { hint } : {}) }
+    })
   }
 
   /* ───────────── wanted state (ADR-068) ───────────── */
@@ -1039,30 +1043,53 @@ export class LibraryServiceImpl implements LibraryService {
     })
   }
 
+  /** Whether `<rel>.bmeta` on disk exists and belongs to `id` (never true for parked internal paths, ADR-100). */
+  private async sidecarBelongsTo(rel: string, id: Guid): Promise<boolean> {
+    if (rel.startsWith(PARKED_PREFIX)) return false
+    const r = await this.fs.readSidecar(rel)
+    return !!r && r.ok && r.meta.id === id
+  }
+
   /** The library lets go of an asset: its .bmeta to the trash (restorable), the file stays; the index forgets it. */
   private async doUntrack(row: AssetRow, by: string): Promise<string | null> {
+    const parked = row.path.startsWith(PARKED_PREFIX)
     const trashId = await this.trashSidecarOf(row, by)
     const referrers = this.store.referrers(row.id)
     this.store.deleteAsset(row.id)
     this.core.integrity.removeAsset(row.id)
     this.core.hooks.forget(row.id)
     this.core.hooks.removeDocs([row.id])
-    this.core.hooks.changed([row.path], by, 'untrack')
+    if (!parked) this.core.hooks.changed([row.path], by, 'untrack')
     await this.core.integrity.refresh(referrers)
     this.emit('asset.removed', { id: row.id, reason: 'untracked' })
     // the file is still there: the next scan sees it again, as a file nobody said anything about
-    this.scanAfterWrite({ folder: dirOf(row.path), recursive: false })
+    if (!parked && !row.missing) this.scanAfterWrite({ folder: dirOf(row.path), recursive: false })
     return trashId
   }
 
   /**
-   * Move an asset's .bmeta to the trash (restorable). When the index knows a .bmeta the disk no longer has, the
-   * index copy is written out first, so the information still ends up in the trash instead of nowhere.
+   * Move an asset's .bmeta to the trash (restorable). When the index knows a .bmeta that is no longer on disk,
+   * parked, or now belongs to another asset, write the index copy straight into trash without touching disk outside
+   * `.bowerbird/trash/` (ADR-100).
    */
   private async trashSidecarOf(row: AssetRow, by: string): Promise<string | null> {
     if (!row.sidecar) return null
-    if (!(await this.fs.exists(row.path + SIDECAR_SUFFIX))) await this.fs.writeSidecar(row.path, this.store.meta(row))
-    return this.trashLoose(row.path + SIDECAR_SUFFIX, by, { kind: 'sidecar', assetId: row.id })
+    if (await this.sidecarBelongsTo(row.path, row.id)) {
+      return this.trashLoose(row.path + SIDECAR_SUFFIX, by, { kind: 'sidecar', assetId: row.id })
+    }
+    const meta = this.store.meta(row)
+    const originalPath = (this.store.originalPath(row.id) ?? row.path) + SIDECAR_SUFFIX
+    const trashId = newId()
+    const name = baseOf(originalPath)
+    await this.fs.writeAbsAtomic(this.fs.trashAbs(trashId, name), serializeBmeta(meta))
+    const info = {
+      bb: FORMAT_VERSION, id: trashId, assetId: row.id, name, originalPath,
+      deletedAt: new Date(this.now()).toISOString(), deletedBy: by, recordOnly: true, kind: 'sidecar' as const
+    } as TrashInfo
+    await this.fs.writeTrashInfo(info)
+    this.store.insertTrash(info, meta, 0, 'unknown')
+    this.log.info('moved sidecar copy to trash', { path: originalPath, trashId, assetId: row.id })
+    return trashId
   }
 
   /** Scanner hook: assets with a .bmeta now matched by an ignore rule (inside the scan's lock). */
@@ -1103,10 +1130,11 @@ export class LibraryServiceImpl implements LibraryService {
     const meta = this.store.meta(row)
     const trashId = newId()
     const name = row.name
+    const parked = row.path.startsWith(PARKED_PREFIX)
     const originalPath = this.store.originalPath(row.id) ?? row.path
-    const fileThere = !o.recordOnly && !row.missing && !!(await this.fs.stat(row.path))
+    const fileThere = !o.recordOnly && !row.missing && !parked && !!(await this.fs.stat(row.path))
     if (fileThere) await this.fs.moveIntoTrash(row.path, trashId, name)
-    if (await this.fs.exists(row.path + SIDECAR_SUFFIX)) await this.fs.moveIntoTrash(row.path + SIDECAR_SUFFIX, trashId, name + SIDECAR_SUFFIX)
+    if (await this.sidecarBelongsTo(row.path, row.id)) await this.fs.moveIntoTrash(row.path + SIDECAR_SUFFIX, trashId, name + SIDECAR_SUFFIX)
     else await this.fs.writeAbsAtomic(this.fs.trashAbs(trashId, name + SIDECAR_SUFFIX), serializeBmeta(meta))
     const info: TrashInfo = {
       bb: FORMAT_VERSION, id: trashId, assetId: row.id, name, originalPath, deletedAt: new Date(this.now()).toISOString(), deletedBy: by,
@@ -1118,11 +1146,11 @@ export class LibraryServiceImpl implements LibraryService {
     this.store.insertTrash(info, meta, row.size, row.format)
     this.core.integrity.removeAsset(row.id)
     this.store.deleteAsset(row.id)
-    this.store.deleteFile(row.path)
+    if (!row.missing && !parked) this.store.deleteFile(row.path)
     this.core.hooks.forget(row.id)
     this.core.hooks.removeDocs([row.id])
     await this.core.integrity.refresh([row.id])
-    this.core.hooks.changed([row.path], by, 'trash')
+    if (!parked) this.core.hooks.changed([row.path], by, 'trash')
     this.emit('asset.removed', { id: row.id, reason: 'trash' })
     return trashId
   }
@@ -1726,6 +1754,8 @@ export class LibraryServiceImpl implements LibraryService {
     const updated: Guid[] = []
     const failed: BatchResponse['failed'] = []
     const by = this.actor(ctx)
+    const known = req.patch.tags ? this.store.knownTags() : null
+    const addedTags = uniqTags(req.patch.tags?.add ?? req.patch.tags?.set)
     await this.write('asset.batch', ctx, { count: ids.length, ops: Object.keys(req.patch) }, async () => {
       const p = req.patch
       for (const id of ids) {
@@ -1751,7 +1781,10 @@ export class LibraryServiceImpl implements LibraryService {
       }
       if (p.trash) this.emit('trash.updated', {})
     })
-    return { updated, failed }
+    const newTags = known && updated.length && addedTags.length
+      ? this.newTags(addedTags, known).filter(x => x.similar.length > 0 || x.hint)
+      : []
+    return { updated, failed, ...(newTags.length ? { newTags } : {}) }
   }
 
   /* ───────────── relations ───────────── */
@@ -2499,7 +2532,7 @@ export class LibraryServiceImpl implements LibraryService {
       case 'missing-file:confirm-deleted': {
         const a = this.store.row(row.asset_id!)
         if (!a) throw new CoreError('not_found', '资产已经不在了')
-        await this.trashRow(a, by, {})
+        await this.trashRow(a, by, { recordOnly: true })
         this.emit('trash.updated', {})
         break
       }

@@ -20,7 +20,7 @@ export const TimeRange = z.object({ after: z.string().optional(), before: z.stri
 export type TimeRange = z.infer<typeof TimeRange>
 
 export const ISSUE_TYPES = [
-  'broken-reference', 'missing-file', 'duplicate-guid', 'metadata-conflict', 'stale-upstream',
+  'broken-reference', 'missing-file', 'lfs-pointer', 'duplicate-guid', 'metadata-conflict', 'stale-upstream',
   'orphan-sidecar', 'pipeline-failed', 'plugin-missing', 'thumbnail-stale', 'duplicate-content'
 ] as const
 export const IssueType = z.enum(ISSUE_TYPES)
@@ -270,7 +270,7 @@ export function parseQueryText(text: string, now: Date = new Date()): ParsedQuer
           break
         }
         case 'is': {
-          const type = value === 'stale' ? 'stale-upstream' : value === 'missing' ? 'missing-file' : null
+          const type = value === 'stale' ? 'stale-upstream' : value === 'missing' ? 'missing-file' : value === 'lfs' ? 'lfs-pointer' : null
           if (value === 'issue') filter.hasIssues = !neg
           else if (!type) words.push(token)
           else if (neg) exclude(filter, 'issue', type)
@@ -335,8 +335,10 @@ export function filterChips(filter: Filter, extras: { when?: WhenValue; createdW
   if (filter.hasIssues === false) out.push({ key: '-is', value: 'issue' })
   if (filter.issue?.includes('stale-upstream')) out.push({ key: 'is', value: 'stale' })
   if (filter.issue?.includes('missing-file')) out.push({ key: 'is', value: 'missing' })
+  if (filter.issue?.includes('lfs-pointer')) out.push({ key: 'is', value: 'lfs' })
   if (not.issue?.includes('stale-upstream')) out.push({ key: '-is', value: 'stale' })
   if (not.issue?.includes('missing-file')) out.push({ key: '-is', value: 'missing' })
+  if (not.issue?.includes('lfs-pointer')) out.push({ key: '-is', value: 'lfs' })
   if (filter.folder) out.push({ key: 'folder', value: filter.folder })
   not.folder?.forEach(v => out.push({ key: '-folder', value: v }))
   filter.name?.forEach(v => out.push({ key: 'name', value: v }))

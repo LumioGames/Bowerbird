@@ -5,7 +5,7 @@ import { Banner } from '../components/Banner'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
-import { fmtActor, fmtDateTime } from '../lib/format'
+import { fmtActor, fmtDateTime, fmtSize } from '../lib/format'
 import { toast, toastError } from '../overlays/toast'
 import { confirm } from '../overlays/dialogs'
 import { libPath, rt } from '../shell/runtime'
@@ -85,6 +85,12 @@ function OneIssue({ asset, issue }: { asset: AssetDetail; issue: Issue }) {
         </Banner>
       )
     }
+    case 'lfs-pointer':
+      return (
+        <Banner tone="danger" icon="hard-drive" title={t('issue.lfs-pointer')}>
+          {t('fix.lfs.text', { size: fmtSize(Number(d.expectedSize ?? asset.size) || 0) })}
+        </Banner>
+      )
     case 'missing-file':
     case 'orphan-sidecar':
       return (
@@ -96,7 +102,7 @@ function OneIssue({ asset, issue }: { asset: AssetDetail; issue: Issue }) {
               if (ok) await resolve('confirm-deleted')
             })
           ]}>
-          {t('fix.missing.text')}
+          {d.reason === 'sidecar-only' ? t('fix.missingSidecarOnly.text') : t('fix.missing.text')}
         </Banner>
       )
     case 'pipeline-failed': {

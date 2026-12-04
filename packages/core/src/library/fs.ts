@@ -9,6 +9,7 @@ import {
 import type { LibraryFs, SidecarBroken, SidecarRead } from '../contracts.js'
 import { bundleEntries, bundleStat, hashBundle, hashFile } from './hash.js'
 import { IgnoreRules } from './ignore.js'
+import { LFS_POINTER_MAX_BYTES, parseLfsPointer, type LfsPointer } from './lfs.js'
 import { normRel } from './paths.js'
 
 export interface LibraryFsOptions {
@@ -297,6 +298,14 @@ export class LocalLibraryFs implements LibraryFs {
       const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
       return buf.subarray(0, bytesRead)
     } finally { await fh.close() }
+  }
+
+  /** Detect whether a small regular file on disk is an unpulled Git LFS pointer (ADR-099). */
+  async readLfsPointer(rel: string): Promise<LfsPointer | null> {
+    try {
+      const buf = await this.readHead(rel, LFS_POINTER_MAX_BYTES + 1)
+      return parseLfsPointer(buf)
+    } catch { return null }
   }
 
   async mkdir(rel: string): Promise<void> {

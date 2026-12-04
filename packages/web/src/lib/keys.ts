@@ -21,5 +21,6 @@ export const qk = {
   creators: (lib: string) => ['lib', lib, 'creators'] as const,
   cache: (lib: string) => ['lib', lib, 'cache'] as const,
   plugins: () => ['plugins'] as const,
-  config: () => ['config'] as const
+  config: () => ['config'] as const,
+  health: () => ['health'] as const
 }

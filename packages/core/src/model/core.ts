@@ -110,8 +110,8 @@ export class LibraryCore {
    * Keep an asset's meta in the index only (ADR-067): a file nobody said anything about, or what the pipeline works
    * out of one (format, auxiliary, slot pairing). Nothing is written into the library folder.
    */
-  async indexOnly(path: string, meta: Bmeta): Promise<void> {
-    await this.indexMeta(path, meta, { missing: false, sidecar: false })
+  async indexOnly(path: string, meta: Bmeta, opts: { missing?: boolean } = {}): Promise<void> {
+    await this.indexMeta(path, meta, { missing: opts.missing ?? false, sidecar: false })
   }
 
   /** Whether the asset has a .bmeta on disk (index flag). */
@@ -167,10 +167,10 @@ export class LibraryCore {
    * the file is only seen — its meta stays in the index, no .bmeta is written; otherwise (registration with
    * information) the .bmeta is written.
    */
-  async claim(path: string, info: { hash: string; size: number; isDir: boolean }, o: ClaimOptions & { indexOnly?: boolean }): Promise<Bmeta> {
+  async claim(path: string, info: { hash: string; size: number; isDir: boolean }, o: ClaimOptions & { indexOnly?: boolean; missing?: boolean }): Promise<Bmeta> {
     const meta = await this.newMeta(path, info, o)
-    if (o.indexOnly) await this.indexOnly(path, meta)
-    else await this.writeMeta(path, meta)
+    if (o.indexOnly) await this.indexOnly(path, meta, { missing: o.missing })
+    else await this.writeMeta(path, meta, { missing: o.missing })
     return meta
   }
 

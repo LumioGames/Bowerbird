@@ -809,7 +809,32 @@ const ja: Record<string, string> = {
   'scan.changes.title': '内容が変わったファイル（{n} 個）',
   'scan.changes.text': 'これらのファイルは Bowerbird の外で変更されました。スキャンでフィンガープリントを更新し、メタデータファイルがあるものには新しいバージョンを記録して、レビュー済みのものはレビュー待ちに戻しました。',
   'scan.changes.more': 'ほかに {n} 個あります',
-  'scan.changes.none': 'これらのファイルはもうありません'
+  'scan.changes.none': 'これらのファイルはもうありません',
+  'bar.newCanvas': '新規キャンバス',
+  'canvas.invalidDraft': '保存したキャンバスの形式が正しくありません。',
+  'canvas.editImageMissing': '元画像を読み込めません。再生成するか、別の候補を選んでください。',
+  'canvas.cycle': 'この接続は循環を作ります。',
+  'canvas.minimap': 'キャンバスのミニマップ',
+  'canvas.changedInput': '入力の選択が変更されました',
+  'canvas.regenerate': '再生成',
+  'canvas.arrange': '自動整列',
+  'canvas.disconnect': '接続を解除',
+  'canvas.connection': '{from} → {to}',
+  'canvas.missingInput': '先に「{name}」に素材を追加または生成してください',
+  'canvas.previewCandidate': '候補 #{n} をプレビュー',
+  'canvas.pickCandidate': '候補 #{n} を採用',
+  'canvas.unsupportedFile': '未対応のファイル：{name}',
+  'ql.transparency': '完全透明ピクセル',
+  'ql.seam': '継ぎ目比 X / Y',
+  'ql.triangles': '三角形',
+  'ql.materials': 'マテリアル',
+  'ql.topology': 'トポロジー',
+  'ql.download': 'ダウンロード',
+  'ql.pick': '採用',
+  'ql.localEdit': '部分編集',
+  'ql.tiling': '3×3 タイル',
+  'ql.turnaround': '4面分割',
+  'ql.annotate': '注釈'
 }
 
 export default ja

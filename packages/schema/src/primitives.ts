@@ -66,10 +66,20 @@ export const PIPELINE_STAGES = ['identify', 'probe', 'derive', 'thumbnail', 'sum
 export const PipelineStage = z.enum(PIPELINE_STAGES)
 export type PipelineStage = z.infer<typeof PipelineStage>
 
-/** Job status (pipeline-and-cache.md「任务状态」). */
-export const JOB_STATUSES = ['queued', 'running', 'waiting-renderer', 'done', 'skipped', 'failed', 'cancelled'] as const
+/** Job status (pipeline-and-cache.md「任务状态」, ADR-106). */
+export const JOB_STATUSES = ['queued', 'running', 'waiting-renderer', 'waiting-pick', 'done', 'skipped', 'failed', 'cancelled'] as const
 export const JobStatus = z.enum(JOB_STATUSES)
 export type JobStatus = z.infer<typeof JobStatus>
+
+/** High-level media kinds for creator I/O routing (ADR-105). */
+export const MEDIA_KINDS = ['text', 'image', 'model', 'video', 'audio', 'vfx'] as const
+export const MediaKind = z.enum(MEDIA_KINDS)
+export type MediaKind = z.infer<typeof MediaKind>
+
+/** Creator delivery gate (ADR-106): stage candidates for human pick or auto-register to pending review. */
+export const CREATE_DELIVERIES = ['pick', 'auto'] as const
+export const CreateDelivery = z.enum(CREATE_DELIVERIES)
+export type CreateDelivery = z.infer<typeof CreateDelivery>
 
 /** Compare modes (plugin-system.md). */
 export const COMPARE_MODES = ['side', 'wipe', 'overlay', 'diff'] as const

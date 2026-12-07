@@ -367,7 +367,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 任务可以带一个后续操作（按钮文字与插件页面），外壳据此把人带到插件页面，例如挑选候选（ADR-042）。
 - 执行者记发起的人或 Agent；是哪个插件做的，看出处的 `plugin`。
 - Agent 可以调用库内的创建插件，也可以照旧在库外生成后调用 `POST /assets` 登记，两种方式留下的出处结构相同。
-- 第一期不带任何创建插件，`GET /creators` 返回空列表。
+- 第二期随包附带两个默认关闭的可选内置创建插件（`bowerbird.gen-image`、`bowerbird.gen-model`，ADR-104），并新增动态参数接口 `GET /creators/{id}/schema`、多候选暂存与挑选接口 `GET /jobs/{id}/candidates` / `GET /jobs/{id}/candidates/{cid}/file` / `POST /jobs/{id}/pick` / `DELETE /jobs/{id}/candidates`、本机画布草稿 `GET/PUT /canvases/{workspaceId}` 与环境诊断 `POST /plugins/{id}/diagnose`（ADR-105 ~ ADR-108，详见 [`generation-pipelines.md`](generation-pipelines.md)）。
 
 插件动作作用于选中的资产：`GET /actions?ids=…` 列出适用的动作，`POST /actions/{id}/runs` 执行，结果是一个 `kind` 为 `action` 的任务，一次运行的产出共用一个批次号（ADR-052、ADR-070）。
 
@@ -428,7 +428,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `rescan` | `path` | 扫描资产库或其中一个文件夹 | 有 |
 | `rm` | `refs`、`force` | 移入回收站；被引用时需要 `force` | 无 |
 | `untrack` | `refs` | 移出资产库、不动文件（ADR-067） | 无 |
-| `create` | `creator`、`param`、`params`、`input`（`角色=资产`）、`folder`；或 `job` | 不给创建方式时列出可用的；给出时发起一次运行；给出 `job` 时查看那次运行 | 有 |
+| `create` | `creator`、`param`、`params`、`input`（`角色=资产`）、`folder`、`delivery`（`auto`/`pick`）、`replace`、`dryRun`、`wait`、`pick`、`discardOthers`；或 `job` | 不给创建方式时列出可用的；给出时发起一次运行（支持 `waiting-pick` 候选挑选、`replace` 覆盖版本与 `dryRun` 预演）；给出 `job` 时查看或挑选那次运行 | 有 |
 | `action` | `action`、`refs`、`param`、`params` | 不给动作时列出选中资产能用的；给出时发起一次运行 | 有 |
 | `vocabulary` | 无 | 词汇与规范：阶段与校验状态各指什么、格式、关系类型、带用量的标签、生产方式、设计对象；资产库的默认阶段、各文件夹的默认值、忽略规则 | 有 |
 | `folder` | `path`、`stage`、`review`、`tags`、`clear`、`applyToExisting`、`only`、`dryRun` | 一个文件夹的默认值：只给文件夹时读；给出默认值时设；`applyToExisting` 把里面已有的资产也改成默认值；`dryRun` 只比较（ADR-091） | 有 |

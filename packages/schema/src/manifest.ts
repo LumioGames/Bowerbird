@@ -36,6 +36,8 @@ export const PluginManifest = z.object({
   displayName: z.string(),
   description: z.string().optional(),
   apiVersion: z.number().int(),
+  /** Shipped inside built-in plugins/ but disabled until enabled per library (ADR-104). */
+  optionalBuiltin: z.boolean().optional(),
   /** Server entry (ES module exporting a ServerPlugin as default). */
   server: z.string().optional(),
   /** Web entry (ES module exporting a WebPlugin as default). */
@@ -88,4 +90,4 @@ export const EXTENSION_POINT_KEYS = [
 export type ExtensionPointKey = (typeof EXTENSION_POINT_KEYS)[number]
 
 /** Kernel-reserved path segments under /plugins/{id}/ (plugin routes may not use them). */
-export const RESERVED_PLUGIN_PATHS = ['web', 'settings', 'update', 'enable', 'disable'] as const
+export const RESERVED_PLUGIN_PATHS = ['web', 'settings', 'update', 'enable', 'disable', 'diagnose'] as const

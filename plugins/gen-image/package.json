@@ -1,0 +1,122 @@
+{
+  "name": "@bowerbird/plugin-gen-image",
+  "version": "0.1.0",
+  "description": "Multi-gateway game image and texture generation (OpenAI gpt-image-2.6-sunburst/flare/1.5, Google Gemini/Imagen, Diffusion)",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LumioGames/Bowerbird.git",
+    "directory": "plugins/gen-image"
+  },
+  "homepage": "https://github.com/LumioGames/Bowerbird#readme",
+  "bugs": {
+    "url": "https://github.com/LumioGames/Bowerbird/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "bowerbird": {
+    "id": "bowerbird.gen-image",
+    "displayName": "生图与贴图",
+    "description": "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Gemini、Diffusion）",
+    "apiVersion": 1,
+    "optionalBuiltin": true,
+    "server": "./dist/server.js",
+    "rateLimit": 30,
+    "contributes": {
+      "creators": [
+        { "id": "generate" }
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "title": "生图网关配置",
+            "scope": "machine",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "protocol": { "type": "string", "enum": ["openai-images", "openai-compatible", "google-gemini", "diffusion-http"] },
+                "baseUrl": { "type": "string" },
+                "apiKey": { "type": "string", "scope": "machine", "writeOnly": true },
+                "models": { "type": "array", "items": { "type": "string" } }
+              }
+            },
+            "default": [
+              {
+                "id": "openai-images",
+                "name": "OpenAI Images",
+                "protocol": "openai-images",
+                "baseUrl": "https://api.openai.com/v1",
+                "models": ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-1.5"]
+              },
+              {
+                "id": "studio-gateway",
+                "name": "团队聚合网关",
+                "protocol": "diffusion-http",
+                "baseUrl": "https://api.lumio.games/v1",
+                "models": ["flux-1.1-pro"]
+              },
+              {
+                "id": "google-gemini",
+                "name": "Google Gemini / Imagen",
+                "protocol": "google-gemini",
+                "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+                "models": ["gemini-2.5-flash-image", "imagen-3.0-generate-002"]
+              }
+            ]
+          },
+          "defaultProfileId": {
+            "type": "string",
+            "title": "默认网关",
+            "scope": "library",
+            "default": "openai-images"
+          },
+          "defaultModel": {
+            "type": "string",
+            "title": "默认模型",
+            "scope": "library",
+            "default": "gpt-image-2.6-sunburst"
+          },
+          "styleAnchor": {
+            "type": "string",
+            "title": "项目画风锚点",
+            "description": "原样追加到每次出图提示词末尾，用于保持项目视觉一致性",
+            "scope": "library",
+            "default": ""
+          },
+          "defaultTurnaroundGrid": {
+            "type": "string",
+            "title": "默认四视图网格",
+            "scope": "library",
+            "enum": ["2x2", "1x4"],
+            "enumNames": ["2×2（正 / 侧 / 背 / 顶）", "1×4 横排"],
+            "default": "2x2"
+          }
+        }
+      }
+    },
+    "l10n": {
+      "en": {
+        "生图与贴图": "Image & Texture Generation",
+        "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Gemini、Diffusion）": "Multi-gateway concept art, turnaround sheets, seamless textures and transparent sprites (OpenAI gpt-image-2.6 / 1.5, Gemini, Diffusion)",
+        "生成图片": "Generate Image"
+      }
+    }
+  },
+  "dependencies": {
+    "@bowerbird/pipeline-kit": "workspace:*",
+    "@bowerbird/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@bowerbird/schema": "workspace:*"
+  }
+}

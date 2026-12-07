@@ -46,6 +46,10 @@ const LIMITS = { side: [180, 360], insp: [280, 480] } as const
 
 function rubber(over: number, dim: number, c = 0.55): number { return (over * dim * c) / (dim + c * Math.abs(over)) }
 
+export function usesFullWorkspace(rest: string, canvasInspector: boolean): boolean {
+  return canvasInspector || /^\/(canvas|compare|review|issues|trash|tags|settings|plugins)(\/|$)/.test(rest)
+}
+
 export function ShellLayout() {
   const lib = useLibraryId()
   const navigate = useNavigate()
@@ -97,13 +101,14 @@ function Frame({ lib }: { lib: string }) {
   const prefs = usePrefs()
   const [toolbarEl, setToolbarEl] = React.useState<HTMLElement | null>(null)
   const [pageEl, setPageEl] = React.useState<HTMLElement | null>(null)
-  const hosts = React.useMemo(() => ({ toolbar: toolbarEl, page: pageEl }), [toolbarEl, pageEl])
+  const [canvasInspector, setCanvasInspector] = React.useState(false)
+  const hosts = React.useMemo(() => ({ toolbar: toolbarEl, page: pageEl, setCanvasInspector }), [toolbarEl, pageEl])
   const [uploadH, setUploadH] = React.useState(0)
   const inViewer = /\/(asset\/[^/]+|compare)\/?$/.test(loc.pathname)
   // Whole pages (compare, review queue, integrity, trash, tags, settings, plugin pages) cover the browse area and
   // hide the inspector; the detail page keeps it.
   const rest = loc.pathname.slice(libPath(lib).length)
-  const fullPage = /^\/(compare|review|issues|trash|tags|settings|plugins)(\/|$)/.test(rest)
+  const fullPage = usesFullWorkspace(rest, canvasInspector)
 
   /* panel widths: 1:1 with the pointer, rubber-band past the limits, snap back on release */
   const [live, setLive] = React.useState<{ side: number; insp: number } | null>(null)
@@ -130,7 +135,7 @@ function Frame({ lib }: { lib: string }) {
 
   /* page-wide shortcuts (copy.md 快捷键) */
   useShortcut('mod+\\', () => setPrefs({ sideClosed: !prefs.sideClosed }), { inInput: true })
-  useShortcut('mod+i', () => setPrefs({ inspClosed: !prefs.inspClosed }), { inInput: true })
+  useShortcut('mod+i', () => setPrefs({ inspClosed: !prefs.inspClosed }), { inInput: true, enabled: !fullPage })
   /* the detail page's「检查器」button talks to the shell through window events (web-2 pages/shared/bridge.ts) */
   React.useEffect(() => {
     const on = () => setPrefs({ inspClosed: !getPrefs().inspClosed })
@@ -209,11 +214,11 @@ function Frame({ lib }: { lib: string }) {
             <main className="relative min-h-0 min-w-0 overflow-clip">
               <Outlet />
             </main>
-            <aside aria-label={t('insp.label')} className="relative min-h-0 min-w-0 overflow-clip bg-surface-panel shadow-[inset_1px_0_0_var(--line-hairline)]">
+            {!fullPage && <aside aria-label={t('insp.label')} className="relative min-h-0 min-w-0 overflow-clip bg-surface-panel shadow-[inset_1px_0_0_var(--line-hairline)]">
               <div className="h-full min-w-[280px] overflow-x-hidden overflow-y-auto pt-12 bb-scroll-thin">
                 <Inspector />
               </div>
-            </aside>
+            </aside>}
             {/* the tool bar spans content and inspector; pages fill it */}
             <div ref={setToolbarEl} className={cn('bb-chrome bb-chrome-fade absolute top-0 right-0 z-[5] h-12 empty:hidden', !live && 'transition-[left] duration-settle ease-settle')} style={{ left: sideW }} />
             {/* whole pages cover content and inspector */}

@@ -1,0 +1,462 @@
+/*
+ * Unified Lineage Creation Canvas (ADR-108):
+ * Studio 3-zone layout (44px left rail · infinite dot-grid canvas · collapsible 300px right inspector).
+ * Strictly inherits Bowerbird design-system tokens for both dark & light themes.
+ */
+
+.bb-cv-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface-canvas);
+  color: var(--ink-1);
+  overflow: hidden;
+  user-select: none;
+}
+
+.bb-cv-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--line-hairline);
+  background: var(--surface-panel);
+  z-index: 6;
+}
+
+.bb-cv-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-well);
+  border: 1px solid var(--line-hairline);
+}
+
+.bb-cv-ver-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bb-cv-ver-btn:hover {
+  color: var(--ink-1);
+  background: var(--fill-hover);
+}
+
+.bb-cv-ver-btn--active {
+  background: var(--surface-raised);
+  color: var(--ink-1);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.bb-cv-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 44px left studio tool rail */
+.bb-cv-rail {
+  position: relative;
+  width: 46px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  border-right: 1px solid var(--line-hairline);
+  background: var(--surface-panel);
+  z-index: 8;
+}
+
+.bb-cv-rail-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+
+.bb-cv-rail-btn:hover,
+.bb-cv-rail-btn--active {
+  background: var(--fill-hover);
+  color: var(--ink-1);
+}
+
+.bb-cv-flyout {
+  position: absolute;
+  top: 10px;
+  left: 52px;
+  width: 244px;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line-control);
+  background: var(--material-popover);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(var(--blur-chrome)) saturate(1.5);
+  padding: 8px;
+  z-index: 18;
+}
+
+/* Infinite dot-grid viewport */
+.bb-cv-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--surface-canvas);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink-3) 26%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  cursor: grab;
+}
+
+.bb-cv-stage--panning {
+  cursor: grabbing;
+}
+
+.bb-cv-world {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+.bb-cv-edges {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.bb-cv-edge-path {
+  fill: none;
+  stroke-width: 2;
+  pointer-events: stroke;
+  cursor: pointer;
+  transition: stroke 120ms, stroke-width 120ms;
+}
+
+.bb-cv-edge-path:hover,
+.bb-cv-edge-path--hl {
+  stroke-width: 3;
+}
+
+/* Canvas Node Tile */
+.bb-cv-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--line-control);
+  background: var(--surface-raised);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 12%), 0 8px 20px rgb(0 0 0 / 8%);
+  transition: border-color 120ms, box-shadow 120ms;
+}
+
+.bb-cv-node:hover {
+  border-color: color-mix(in srgb, var(--ink-2) 45%, transparent);
+}
+
+.bb-cv-node--selected {
+  border-color: var(--accent-fill);
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 20px rgb(0 0 0 / 16%);
+}
+
+.bb-cv-node--empty {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--surface-raised) 82%, transparent);
+}
+
+.bb-cv-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--ink-2);
+  cursor: grab;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.bb-cv-node-head:active {
+  cursor: grabbing;
+}
+
+.bb-cv-node-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 0 0 10px 10px;
+}
+
+/* Hover action pills above a node */
+.bb-cv-node-actions {
+  position: absolute;
+  top: -34px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--line-control);
+  background: var(--material-popover);
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms;
+  z-index: 6;
+}
+
+.bb-cv-node:hover .bb-cv-node-actions,
+.bb-cv-node--selected .bb-cv-node-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.bb-cv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bb-cv-pill:hover {
+  background: var(--fill-hover);
+}
+
+/* Node I/O ports */
+.bb-cv-port {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--line-control);
+  background: var(--surface-panel);
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: crosshair;
+  z-index: 5;
+  transition: transform 120ms, border-color 120ms, background 120ms, color 120ms;
+}
+
+.bb-cv-port:hover,
+.bb-cv-port--active {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-on);
+  transform: translateY(-50%) scale(1.12);
+}
+
+.bb-cv-port--in {
+  left: -12px;
+}
+
+.bb-cv-port--out {
+  right: -12px;
+}
+
+/* Bottom floating canvas zoom & hint bar */
+.bb-cv-hud {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line-hairline);
+  background: var(--material-popover);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(var(--blur-chrome));
+  font-size: 11px;
+  color: var(--ink-2);
+  z-index: 6;
+}
+
+/* Right dynamic inspector */
+.bb-cv-inspector {
+  width: clamp(240px, 24vw, 296px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line-hairline);
+  background: var(--surface-panel);
+  overflow: hidden;
+  z-index: 7;
+  user-select: text;
+}
+
+.bb-cv-inspector-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bb-cv-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 5px;
+}
+
+.bb-cv-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bb-cv-seg-btn {
+  flex: 1 0 auto;
+  min-width: 44px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line-hairline);
+  border-radius: 6px;
+  background: var(--fill-rest);
+  color: var(--ink-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bb-cv-seg-btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink-1);
+}
+
+.bb-cv-seg-btn--active {
+  border-color: var(--accent-fill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.bb-cv-select,
+.bb-cv-input,
+.bb-cv-textarea {
+  width: 100%;
+  border-radius: 7px;
+  border: 1px solid var(--line-control);
+  background: var(--surface-well);
+  color: var(--ink-1);
+  font-size: 12px;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.bb-cv-select:focus,
+.bb-cv-input:focus,
+.bb-cv-textarea:focus {
+  border-color: var(--accent-fill);
+}
+
+.bb-cv-textarea {
+  resize: vertical;
+  min-height: 82px;
+  line-height: 1.5;
+  font-family: inherit;
+}
+
+.bb-cv-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-control);
+  background: var(--surface-well);
+  color: var(--ink-1);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bb-cv-ref-chip:hover {
+  border-color: var(--accent-fill);
+  background: var(--accent-soft);
+}
+
+.bb-cv-node:focus-within .bb-cv-node-actions { opacity: 1; pointer-events: auto; }
+.bb-cv-port { opacity: 0; transition: opacity 120ms, transform 120ms; }
+.bb-cv-node:is(:hover, :focus-within, .bb-cv-node--selected) .bb-cv-port,
+.bb-cv-world:has(.bb-cv-edges > path) .bb-cv-port--in { opacity: 1; }
+.bb-cv-candidate { position: relative; min-width: 0; min-height: 0; }
+.bb-cv-candidate-index, .bb-cv-candidate-pick {
+  position: absolute; top: 5px; background: rgb(12 16 23 / 76%); color: white;
+  line-height: 1; font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.bb-cv-candidate-index { left: 5px; padding: 4px 5px; border-radius: 4px; pointer-events: none; }
+.bb-cv-candidate[data-active] .bb-cv-candidate-index { background: var(--accent-fill); color: var(--accent-on); }
+.bb-cv-candidate-pick {
+  right: 5px; width: 24px; height: 24px; display: grid; place-items: center;
+  border: 1px solid rgb(255 255 255 / 65%); border-radius: 50%; opacity: 0;
+}
+.bb-cv-candidate:is(:hover, :focus-within) .bb-cv-candidate-pick,
+.bb-cv-candidate-pick[data-picked] { opacity: 1; }
+.bb-cv-candidate-pick:is(:hover, [data-picked]) { background: var(--accent-fill); color: var(--accent-on); }
+.bb-cv-minimap {
+  position: absolute; right: 12px; bottom: 12px; width: min(140px, 24%); height: 82px;
+  background: var(--material-popover); border: 1px solid var(--line-control); border-radius: 8px;
+  box-shadow: var(--shadow-popover); cursor: crosshair; touch-action: none;
+}
+.bb-cv-minimap rect { fill: var(--ink-3); }
+.bb-cv-minimap rect[data-active="true"] { fill: var(--accent-fill); }
+.bb-cv-minimap line { stroke: var(--ink-3); vector-effect: non-scaling-stroke; }
+.bb-cv-minimap .bb-cv-minimap-view { fill: var(--accent-soft); stroke: var(--accent-fill); vector-effect: non-scaling-stroke; }
+.bb-cv-stage[data-drag-files] { box-shadow: inset 0 0 0 2px var(--accent-fill); }
+.bb-cv-edges g[data-selected] .bb-cv-edge-path { stroke-width: 4; }
+.bb-cv-hud button { padding: 3px 5px; border-radius: 4px; }
+.bb-cv-hud button:hover { background: var(--fill-hover); }
+.bb-cv-hud button:disabled { opacity: .45; }
+@media (hover: none) {
+  .bb-cv-candidate-pick, .bb-cv-port { opacity: 1; }
+}
+
+.bb-cv-root[data-finalized] :is(.bb-cv-port, .bb-cv-candidate-pick, .bb-cv-rail, .bb-cv-node-actions) { display: none; }
+.bb-cv-root[data-finalized] .bb-cv-node-head { cursor: default; }

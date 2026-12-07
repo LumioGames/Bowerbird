@@ -130,6 +130,7 @@ export function createApiClient(opts: ClientOptions = {}) {
       putMachineSettings: (id: string, values: Record<string, unknown>) => json<Out<typeof A.PluginSettingsResponse>>('PUT', `/plugins/${enc(id)}/settings`, { body: { values } }),
       librarySettings: (lib: string, id: string) => json<Out<typeof A.PluginSettingsResponse>>('GET', `${L(lib)}/plugins/${enc(id)}/settings`),
       putLibrarySettings: (lib: string, id: string, values: Record<string, unknown>) => json<Out<typeof A.PluginSettingsResponse>>('PUT', `${L(lib)}/plugins/${enc(id)}/settings`, { body: { values } }),
+      diagnose: (id: string, library?: string) => json<Out<typeof A.PluginDiagnoseResponse>>('POST', `/plugins/${enc(id)}/diagnose`, { query: { library }, body: {} }),
       webUrl: (id: string) => `${base}/plugins/${enc(id)}/web`,
       routeUrl: (id: string, path: string) => `${base}/plugins/${enc(id)}/${path.replace(/^\//, '')}`
     },
@@ -236,14 +237,27 @@ export function createApiClient(opts: ClientOptions = {}) {
 
     creators: {
       list: (lib: string) => json<Out<typeof A.CreatorsResponse>>('GET', `${L(lib)}/creators`),
+      schema: (lib: string, id: string, q: Partial<In<typeof A.CreatorSchemaQuery>> = {}) =>
+        json<Out<typeof A.CreatorSchemaResponse>>('GET', `${L(lib)}/creators/${enc(id)}/schema`, {
+          query: { model: q.model, inputKinds: q.inputKinds?.join(','), inputCount: q.inputCount, route: q.route }
+        }),
       run: (lib: string, id: string, body: In<typeof A.CreateRunRequest>) => json<Out<typeof A.JobResponse>>('POST', `${L(lib)}/creators/${enc(id)}/runs`, { body })
     },
 
     jobs: {
       overview: (lib: string) => json<Out<typeof A.JobsResponse>>('GET', `${L(lib)}/jobs`),
       get: (lib: string, id: string) => json<Out<typeof A.JobResponse>>('GET', `${L(lib)}/jobs/${enc(id)}`),
+      candidates: (lib: string, id: string) => json<Out<typeof A.JobCandidatesResponse>>('GET', `${L(lib)}/jobs/${enc(id)}/candidates`),
+      candidateUrl: (lib: string, id: string, cid: string) => `${base}${L(lib)}/jobs/${enc(id)}/candidates/${enc(cid)}`,
+      pick: (lib: string, id: string, body: In<typeof A.PickCandidatesRequest>) => json<Out<typeof A.PickCandidatesResponse>>('POST', `${L(lib)}/jobs/${enc(id)}/pick`, { body }),
+      discardCandidates: (lib: string, id: string) => json<void>('DELETE', `${L(lib)}/jobs/${enc(id)}/candidates`),
       cancel: (lib: string, id: string) => json<void>('DELETE', `${L(lib)}/jobs/${enc(id)}`),
       retry: (lib: string, body: In<typeof A.JobsRetryRequest>) => json<void>('POST', `${L(lib)}/jobs/retry`, { body })
+    },
+
+    canvases: {
+      get: (lib: string, workspaceId: string) => json<Out<typeof A.CanvasResponse>>('GET', `${L(lib)}/canvases/${enc(workspaceId)}`),
+      put: (lib: string, workspaceId: string, body: In<typeof A.CanvasPutRequest>) => json<Out<typeof A.CanvasResponse>>('PUT', `${L(lib)}/canvases/${enc(workspaceId)}`, { body })
     },
 
     exports: {

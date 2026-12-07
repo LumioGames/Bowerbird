@@ -156,6 +156,8 @@ export interface RenderedSet {
 
 export interface FormatView {
   Viewer: ComponentType<ViewerProps>
+  /** Read-only preview for a staged file that has no library asset or dependency slots yet. */
+  CandidateViewer?: ComponentType<{ name: string; url: string }>
   /** Without it the shell shows two Viewers side by side. The wipe divider is the shell's. */
   Compare?: ComponentType<CompareProps>
   /**

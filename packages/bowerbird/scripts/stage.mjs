@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 /** Directories under `<repo>/plugins/` that ship with the main package. */
-export const BUILTIN_PLUGINS = ['image', 'video', 'audio', 'model', 'doc', 'search-keyword']
+export const BUILTIN_PLUGINS = ['image', 'video', 'audio', 'model', 'doc', 'search-keyword', 'gen-image', 'gen-model']
 /** Internal `@bowerbird/<pkg>` packages bundled into the `bowerbird` package at pack time (never published as deps). */
 export const RUNTIME_PACKAGES = [
   '@bowerbird/cli',
@@ -22,7 +22,8 @@ export const RUNTIME_PACKAGES = [
   '@bowerbird/server',
   '@bowerbird/mcp',
   '@bowerbird/schema',
-  '@bowerbird/plugin-sdk'
+  '@bowerbird/plugin-sdk',
+  '@bowerbird/pipeline-kit'
 ]
 
 const RUNTIME_SET = new Set(RUNTIME_PACKAGES)

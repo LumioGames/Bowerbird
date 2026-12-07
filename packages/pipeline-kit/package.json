@@ -1,0 +1,25 @@
+{
+  "name": "@bowerbird/pipeline-kit",
+  "version": "0.1.0",
+  "description": "Shared server-side pipeline helpers for official Bowerbird generation plugins (OpenAI Images client, PNG inspection, sharp ops, MCP client, diagnostics)",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "@bowerbird/schema": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "sharp": "0.34.5"
+  }
+}

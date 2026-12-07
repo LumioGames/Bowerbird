@@ -6,9 +6,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { CreatorInfo, MachineConfig, PluginManifest, RelationTypeContribution } from '@bowerbird/schema'
-import type { AssetChange, FileRef, ServerPlugin } from '@bowerbird/plugin-sdk'
-import type { CoreLogger, CreatorEntry, IdentifyResult, LibraryHandle, LibraryPlugins, LoadedFormat } from '../contracts.js'
+import type { CreatorInfo, DiagnosticReport, DynamicParamSchema, MachineConfig, PluginManifest, RelationTypeContribution } from '@bowerbird/schema'
+import type { AssetChange, DynamicParamQuery, FileRef, ServerPlugin } from '@bowerbird/plugin-sdk'
+import { CoreError, type CoreLogger, type CreatorEntry, type IdentifyResult, type LibraryHandle, type LibraryPlugins, type LoadedFormat } from '../contracts.js'
 import { createPluginContext, emptyRegistrations, findOnPath, type Registrations } from './context.js'
 
 export interface KnownPlugin {
@@ -52,7 +52,7 @@ export interface HostInternals {
   markMissingTool(pluginId: string, tool: string): void
 }
 
-interface Active { k: KnownPlugin; readonly regs: Registrations; readonly plugin: ServerPlugin | null; readonly stamp: string }
+interface Active { k: KnownPlugin; ctx?: ReturnType<typeof createPluginContext>; readonly regs: Registrations; readonly plugin: ServerPlugin | null; readonly stamp: string }
 
 /** Dynamic import of a plugin's server entry (a built ES module); the query string busts the module cache on update. */
 const nativeImport = (specifier: string): Promise<Record<string, unknown>> => import(/* @vite-ignore */ specifier) as Promise<Record<string, unknown>>
@@ -90,7 +90,9 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
   }
 
   shouldBeActive(k: KnownPlugin): boolean {
-    return !k.error && !!k.manifest && (k.source === 'builtin' || this.declared(k.id))
+    if (k.error || !k.manifest) return false
+    const alwaysOn = k.source === 'builtin' && !k.manifest.optionalBuiltin
+    return alwaysOn || this.declared(k.id)
   }
 
   /** Bring the active set in line with discovery + library.json; `force` re-activates those ids. */
@@ -138,6 +140,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     for (const tool of manifest.requires.tools) if (!findOnPath(tool)) this.host.markMissingTool(k.id, tool)
     const regs = emptyRegistrations()
     let plugin: ServerPlugin | null = null
+    let ctx: ReturnType<typeof createPluginContext> | undefined
     if (manifest.server) {
       const file = path.resolve(k.dir, manifest.server)
       if (!fs.existsSync(file)) {
@@ -149,12 +152,12 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
         const candidate = (mod.default ?? mod) as Partial<ServerPlugin>
         if (!candidate || typeof candidate.activate !== 'function') throw new Error('服务端入口没有导出 activate')
         plugin = candidate as ServerPlugin
-        const ctx = createPluginContext({
+        ctx = createPluginContext({
           pluginId: k.id, pluginVersion: k.version ?? '0.0.0', manifest, library: this.handle, machineConfig: () => this.host.machineConfig(),
           log: this.host.log.child(`plugin.${k.id}`), regs, subscribers: this.subscribers, onMissingTool: t => this.host.markMissingTool(k.id, t)
         })
-        const p = plugin
-        await this.invoke(k.id, 'activate', async () => { await p.activate(ctx) })
+        const p = plugin, context = ctx
+        await this.invoke(k.id, 'activate', async () => { await p.activate(context) })
       } catch (e) {
         this.activationErrors.set(k.id, `启动失败：${errorMessage(e)}`)
         this.log.error('plugin activation failed', { plugin: k.id, error: errorMessage(e) })
@@ -165,7 +168,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     for (const h of regs.formats) {
       if (!declaredFormats.has(h.id)) this.log.warn('format registered without a manifest entry; ignored', { plugin: k.id, format: h.id })
     }
-    this.active.set(k.id, { k, regs, plugin, stamp: k.stamp })
+    this.active.set(k.id, { k, ctx, regs, plugin, stamp: k.stamp })
     this.formatsCache = null
   }
 
@@ -176,7 +179,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     this.formatsCache = null
     const plugin = a.plugin
     if (plugin?.deactivate) {
-      try { await this.invoke(id, 'deactivate', async () => { await plugin.deactivate!() }) }
+      try { await this.invoke(id, 'deactivate', async () => { await plugin.deactivate!(a.ctx) }) }
       catch { /* logged by invoke */ }
     }
   }
@@ -286,8 +289,38 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
       displayName: e.creator.displayName,
       params: e.creator.params ?? {},
       inputs: (e.creator.inputs ?? []).map(i => ({ role: i.role, required: i.required, ...(i.formats ? { formats: i.formats } : {}), ...(i.views ? { views: true } : {}) })),
-      ...(e.creator.page ? { page: e.creator.page } : {})
+      ...(e.creator.page ? { page: e.creator.page } : {}),
+      ...(e.creator.ioRoutes?.length ? { ioRoutes: e.creator.ioRoutes } : {}),
+      ...(typeof e.creator.getParams === 'function' ? { dynamicParams: true } : {})
     }))
+  }
+
+  async creatorSchema(id: string, query: DynamicParamQuery): Promise<DynamicParamSchema> {
+    const all = this.creators()
+    const entry = all.find(e => creatorKey(e.pluginId, e.creator.id) === id)
+      ?? (() => { const bare = all.filter(e => e.creator.id === id); return bare.length === 1 ? bare[0] : undefined })()
+    if (!entry) throw new CoreError('not_found', `没有这个创建方式：${id}`, { id })
+    if (typeof entry.creator.getParams !== 'function') {
+      return { schema: entry.creator.params ?? {} }
+    }
+    return this.invoke(entry.pluginId, `creatorSchema:${entry.creator.id}`, async () => await entry.creator.getParams!(query))
+  }
+
+  async diagnose(pluginId: string): Promise<DiagnosticReport> {
+    const a = this.active.get(pluginId)
+    if (!a) throw new CoreError('not_found', `插件未在当前资产库启用：${pluginId}`, { id: pluginId })
+    if (typeof a.plugin?.diagnose !== 'function') {
+      return {
+        state: 'ready',
+        summary: `${a.k.displayName} 已启用，无需额外环境诊断`,
+        steps: [{ id: 'active', label: '插件状态', status: 'pass', detail: `v${a.k.version ?? '0.0.0'} 已激活` }]
+      }
+    }
+    return this.invoke(pluginId, 'diagnose', async () => await a.plugin!.diagnose!(a.ctx))
+  }
+
+  hasDiagnose(pluginId: string): boolean {
+    return typeof this.active.get(pluginId)?.plugin?.diagnose === 'function'
   }
 
   relationTypes(): Array<RelationTypeContribution & { plugin: string | null }> {

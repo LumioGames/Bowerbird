@@ -2,7 +2,7 @@
  * Rows of the `jobs` table (ddl.ts, owned by the pipeline) and their API shape, plus the pipeline's own
  * bookkeeping table of what each stage last ran with (to find work after plugin or reference changes).
  */
-import { PIPELINE_STAGES, type JobAction, type JobInfo, type PipelineStage } from '@bowerbird/schema'
+import { PIPELINE_STAGES, type CreateDelivery, type Guid, type JobAction, type JobInfo, type PipelineStage } from '@bowerbird/schema'
 
 export interface JobRow {
   id: string
@@ -21,10 +21,28 @@ export interface JobRow {
   retryable: number
   outputs_json: string
   params_json: string | null
+  candidates_json?: string | null
+  checkpoint_json?: string | null
+  delivery?: string | null
+  replace_asset_id?: string | null
   by: string | null
   created_at: string
   updated_at: string
   run_after: number
+}
+
+/** Idempotently add Phase 2 generation columns to an existing SQLite `jobs` table (ADR-106, ADR-107). */
+export function ensureJobColumns(db: { pragma(s: string): unknown; exec(s: string): unknown }): void {
+  const cols = new Set((db.pragma('table_info(jobs)') as Array<{ name: string }>).map(c => c.name))
+  const add: Array<[string, string]> = [
+    ['candidates_json', 'TEXT'],
+    ['checkpoint_json', 'TEXT'],
+    ['delivery', 'TEXT'],
+    ['replace_asset_id', 'TEXT']
+  ]
+  for (const [name, type] of add) {
+    if (!cols.has(name)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`)
+  }
 }
 
 /** What each stage of each asset last ran with: content hash, referenced hashes, plugin id@version list. */
@@ -111,6 +129,12 @@ export function toJobInfo(r: JobRow, extra: { assetName?: string | null; creator
   if (action) info.action = action
   if (r.error) info.error = r.error
   if (r.error || r.status === 'failed') info.retryable = r.retryable !== 0
+  if (r.delivery === 'pick' || r.delivery === 'auto') info.delivery = r.delivery as CreateDelivery
+  if (r.replace_asset_id) info.replaceAssetId = r.replace_asset_id as Guid
+  if (r.candidates_json) {
+    const cands = parseJson<unknown[]>(r.candidates_json, [])
+    if (cands.length > 0) info.candidateCount = cands.length
+  }
   if (r.by) info.by = r.by
   return info
 }

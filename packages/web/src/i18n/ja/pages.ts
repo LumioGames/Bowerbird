@@ -630,7 +630,9 @@ const ja: Record<string, string> = {
   'graph.legend.reference.allTip': '参考を最後までたどっています。押すと参考を描きません',
   'graph.legend.reference.offTip': '参考は描いていません。押すと中心のアセット自身の参考を描きます',
   'graph.legend.hideTip': '押すとこの関係を描きません',
-  'graph.legend.showTip': '押すとこの関係を描きます'
+  'graph.legend.showTip': '押すとこの関係を描きます',
+  'set.p.optionalBuiltin': 'オプション内蔵',
+  'detail.tab.canvas': 'キャンバス'
 }
 
 export default ja

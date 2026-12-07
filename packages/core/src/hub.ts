@@ -239,10 +239,10 @@ export class HubImpl implements Hub {
 
   defaultLibraryId(): string | null { return this.fresh().libraries[0]?.id ?? null }
 
-  /** Declarations of every built-in plugin (`^<version>`) for a new library.json. */
+  /** Declarations of every always-on built-in plugin (`^<version>`) for a new library.json (ADR-104 excludes optionalBuiltin). */
   private builtinDeclarations(): Record<string, string> {
     const out: Record<string, string> = {}
-    try { for (const p of this.plugins.list()) if (p.builtin && p.version) out[p.id] = `^${p.version}` } catch { /* none */ }
+    try { for (const p of this.plugins.list()) if (p.builtin && !p.optionalBuiltin && p.version) out[p.id] = `^${p.version}` } catch { /* none */ }
     return out
   }
 

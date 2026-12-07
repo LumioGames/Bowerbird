@@ -1,9 +1,9 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { LibraryInfo, PluginInfo } from '@bowerbird/schema'
+import type { DiagnosticReport, DiagnosticStep, LibraryInfo, PluginInfo } from '@bowerbird/schema'
 import { cn, Switch } from '@bowerbird/plugin-sdk/web'
-import { api } from '../../lib/api'
+import { api, apiFetch } from '../../lib/api'
 import { t } from '../../lib/i18n'
 import { qk } from '../../lib/keys'
 import { Icon } from '../../components/Icon'
@@ -29,10 +29,10 @@ export function pluginIcon(p: Pick<PluginInfo, 'formats' | 'contributes' | 'id'>
   return 'puzzle'
 }
 
-/** Whether a plugin has a settings page here: a settings schema with properties, or its own settings pages. */
+/** Whether a plugin has a settings page here: a settings schema with properties, diagnostics, or its own settings pages. */
 export function hasSettings(p: PluginInfo, pages: Array<{ pluginId: string }>): boolean {
   const props = (p.settings as { properties?: Record<string, unknown> } | null)?.properties
-  return p.status === 'enabled' && (!!(props && Object.keys(props).length) || pages.some(x => x.pluginId === p.id))
+  return p.status === 'enabled' && (!!(props && Object.keys(props).length) || !!p.hasDiagnose || pages.some(x => x.pluginId === p.id))
 }
 
 /**
@@ -111,7 +111,7 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
             <div key={p.id} ref={focused ? focusRef : undefined} className={cn('w2-pl', focused && 'w2-pl--focus')} data-plugin={p.id}>
               <span className="w2-pl__ic"><Icon name={pluginIcon(p)} /></span>
               <div className="w2-pl__m">
-                <b>{pluginText(p.id, p.displayName)}{p.builtin && <Tag small>{t('set.p.builtin')}</Tag>}</b>
+                <b>{pluginText(p.id, p.displayName)}{p.builtin && <Tag small>{p.optionalBuiltin ? t('set.p.optionalBuiltin') : t('set.p.builtin')}</Tag>}</b>
                 <small className="w2-mono">{p.id}{p.version ? ` · ${p.version}` : p.required ? ` · ${p.required}` : ''}</small>
                 {(p.formats.length > 0 || p.contributes.length > 0) && (
                   <div className="w2-pl__caps">{(p.formats.length ? p.formats.flatMap(f => f.extensions.map(x => x.slice(1).toUpperCase())) : p.contributes).map(c => <span key={c}>{c}</span>)}</div>
@@ -127,7 +127,7 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
                 {st === 'failed' && <Btn size="sm" onClick={() => void act(p, 'reload')}>{t('set.p.reload')}</Btn>}
                 {(st === 'enabled' || st === 'disabled') && <>
                   {p.update && <Btn size="sm" onClick={() => void act(p, 'update')}>{t('set.p.updateTo', { v: p.update.version })}</Btn>}
-                  {!p.builtin && <Switch checked={st === 'enabled'} onCheckedChange={() => void act(p, 'toggle')} aria-label={t('set.p.toggle', { name: pluginText(p.id, p.displayName) })} />}
+                  {(!p.builtin || p.optionalBuiltin) && <Switch checked={st === 'enabled'} onCheckedChange={() => void act(p, 'toggle')} aria-label={t('set.p.toggle', { name: pluginText(p.id, p.displayName) })} />}
                   {hasSettings(p, reg.ui.settingsPages) && <Btn size="sm" variant="ghost" onClick={() => navigate(`/libraries/${encodeURIComponent(lib)}/settings/${encodeURIComponent(p.id)}`)}>{t('set.p.settings')}</Btn>}
                 </>}
               </div>
@@ -139,7 +139,22 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
   )
 }
 
-interface Prop { key: string; title: string; description?: string; type: string; enum?: unknown[]; enumNames?: string[]; minimum?: number; maximum?: number; format?: string; scope: 'library' | 'machine'; secret: boolean; required: boolean; default?: unknown }
+interface Prop {
+  key: string
+  title: string
+  description?: string
+  type: string
+  enum?: unknown[]
+  enumNames?: string[]
+  minimum?: number
+  maximum?: number
+  format?: string
+  items?: { type?: string; properties?: Record<string, Record<string, unknown>> }
+  scope: 'library' | 'machine'
+  secret: boolean
+  required: boolean
+  default?: unknown
+}
 
 /** Properties of a plugin settings JSON Schema; credentials are always machine-only (plugin-system.md 设置). */
 export function schemaProps(schema: Record<string, unknown> | null): Prop[] {
@@ -150,6 +165,7 @@ export function schemaProps(schema: Record<string, unknown> | null): Prop[] {
     return {
       key, title: String(p.title ?? key), description: p.description as string | undefined, type: String(p.type ?? 'string'),
       enum: p.enum as unknown[] | undefined, enumNames: (p.enumNames ?? p['x-enumNames']) as string[] | undefined, minimum: p.minimum as number | undefined, maximum: p.maximum as number | undefined, format: p.format as string | undefined,
+      items: p.items as Prop['items'],
       scope: secret ? 'machine' : p.scope === 'library' ? 'library' : 'machine', secret, required: req.has(key), default: p.default
     }
   })
@@ -166,9 +182,334 @@ export function validateProp(p: Prop, raw: string): string | null {
   return null
 }
 
+function isMaskedSecret(v: unknown): boolean {
+  return !!v && typeof v === 'object' && (v as { set?: unknown }).set === true
+}
+
+interface GatewayProfileItem {
+  id: string
+  name: string
+  protocol: string
+  baseUrl: string
+  apiKey?: unknown
+  models: string[]
+}
+
+const PROTOCOL_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'openai-images', label: 'OpenAI Images (gpt-image-2.6 / 1.5)' },
+  { value: 'openai-compatible', label: 'OpenAI 兼容网关' },
+  { value: 'google-gemini', label: 'Google Gemini / Imagen' },
+  { value: 'diffusion-http', label: 'Diffusion 网关 (Flux / SDXL)' }
+]
+
+function ProfilesEditor({
+  pluginId,
+  value,
+  onSave
+}: {
+  pluginId: string
+  value: GatewayProfileItem[]
+  onSave: (next: GatewayProfileItem[]) => Promise<void>
+}) {
+  const [items, setItems] = React.useState<GatewayProfileItem[]>(value)
+  const [keyEdits, setKeyEdits] = React.useState<Record<string, string>>({})
+  const [dirty, setDirty] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [testing, setTesting] = React.useState<Record<string, string>>({})
+
+  React.useEffect(() => {
+    setItems(value)
+    setKeyEdits({})
+    setDirty(false)
+  }, [value])
+
+  const patchItem = (idx: number, patch: Partial<GatewayProfileItem>) => {
+    setItems(prev => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)))
+    setDirty(true)
+  }
+
+  const addProfile = () => {
+    const id = `gw-${Date.now().toString(36)}`
+    setItems(prev => [...prev, { id, name: '自定义网关', protocol: 'openai-images', baseUrl: 'https://api.openai.com/v1', models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] }])
+    setDirty(true)
+  }
+
+  const removeProfile = (idx: number) => {
+    setItems(prev => prev.filter((_, i) => i !== idx))
+    setDirty(true)
+  }
+
+  const commit = async () => {
+    setSaving(true)
+    try {
+      const payload = items.map(it => {
+        const typed = keyEdits[it.id]
+        const apiKey = typed !== undefined
+          ? (typed.trim() ? typed.trim() : undefined)
+          : it.apiKey
+        return { ...it, apiKey }
+      })
+      await onSave(payload)
+      setDirty(false)
+      setKeyEdits({})
+      toast({ kind: 'success', title: '已保存网关配置（密钥仅存本机）' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const testProfile = async (profileId: string) => {
+    if (dirty) await commit()
+    setTesting(prev => ({ ...prev, [profileId]: '测试中…' }))
+    try {
+      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/test-profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId })
+      })
+      const data = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` })) as { ok?: boolean; message?: string }
+      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${data.message ?? '连通正常'}` : `✕ ${data.message ?? '连接失败'}` }))
+    } catch (e) {
+      setTesting(prev => ({ ...prev, [profileId]: `✕ ${errText(e)}` }))
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3 py-1" data-testid="profiles-editor">
+      {items.map((it, idx) => {
+        const keyStored = isMaskedSecret(it.apiKey)
+        const keyVal = keyEdits[it.id] ?? (typeof it.apiKey === 'string' ? it.apiKey : '')
+        return (
+          <div key={it.id} className="rounded-lg border border-line-hairline bg-surface-well/60 p-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <input
+                className="w2-st__in min-w-[140px] flex-1 font-medium"
+                value={it.name}
+                aria-label={`网关名称 ${idx + 1}`}
+                placeholder="网关名称"
+                onChange={e => patchItem(idx, { name: e.target.value })}
+              />
+              <select
+                className="w2-st__in"
+                value={it.protocol}
+                aria-label={`协议 ${it.name}`}
+                onChange={e => patchItem(idx, { protocol: e.target.value })}
+              >
+                {PROTOCOL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <Btn size="sm" variant="ghost" onClick={() => void testProfile(it.id)}>测试连通</Btn>
+              {items.length > 1 && (
+                <Btn size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={`删除网关 ${it.name}`} onClick={() => removeProfile(idx)} />
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-[11px] text-ink-3">
+                <span>Base URL</span>
+                <input
+                  className="w2-st__in font-mono text-[12px]"
+                  value={it.baseUrl}
+                  placeholder="https://api.openai.com/v1"
+                  onChange={e => patchItem(idx, { baseUrl: e.target.value })}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-ink-3">
+                <span>API Key（只在本机，不进资产库）</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  className="w2-st__in font-mono text-[12px]"
+                  value={keyVal}
+                  placeholder={keyStored ? '已保存本机密钥（留空保持不变）' : 'sk-...'}
+                  onChange={e => { setKeyEdits(prev => ({ ...prev, [it.id]: e.target.value })); setDirty(true) }}
+                />
+              </label>
+            </div>
+            <label className="mt-2 flex flex-col gap-1 text-[11px] text-ink-3">
+              <span>可用模型（逗号分隔，例如 gpt-image-2.6-sunburst, gpt-image-2.6-flare）</span>
+              <input
+                className="w2-st__in font-mono text-[12px]"
+                value={(it.models ?? []).join(', ')}
+                onChange={e => patchItem(idx, { models: e.target.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean) })}
+              />
+            </label>
+            {testing[it.id] && (
+              <p className="mt-1.5 mb-0 text-[12px] text-ink-2">{testing[it.id]}</p>
+            )}
+          </div>
+        )
+      })}
+      <div className="flex items-center gap-2">
+        <Btn size="sm" icon="plus" onClick={addProfile}>新增网关</Btn>
+        <span className="flex-1" />
+        <Btn size="sm" variant="primary" disabled={!dirty || saving} onClick={() => void commit()}>
+          {saving ? '保存中…' : '保存网关配置'}
+        </Btn>
+      </div>
+    </div>
+  )
+}
+
+interface ScannedMcpServer {
+  source: string
+  name: string
+  transport: 'mcp-stdio' | 'mcp-http'
+  command?: string
+  args?: string[]
+  url?: string
+  hasEnvKey?: boolean
+}
+
+function LocalMcpScanCard({
+  pluginId,
+  onImport
+}: {
+  pluginId: string
+  onImport: (entry: ScannedMcpServer) => Promise<void>
+}) {
+  const [scanning, setScanning] = React.useState(false)
+  const [servers, setServers] = React.useState<ScannedMcpServer[] | null>(null)
+
+  const scan = async () => {
+    setScanning(true)
+    try {
+      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/scan-local-mcp`, { method: 'POST' })
+      const data = await res.json().catch(() => ({ servers: [] })) as { servers?: ScannedMcpServer[] }
+      setServers(data.servers ?? [])
+    } catch (e) {
+      toast({ kind: 'error', title: errText(e) })
+    } finally {
+      setScanning(false)
+    }
+  }
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-2 pb-2">
+        <div>
+          <h3 className="w2-st__h3 m-0">复用本机已有 MCP 配置</h3>
+          <p className="m-0 mt-0.5 text-[12px] text-ink-3">只读扫描 Claude Code / Cursor / Codex 本机配置中的 Tripo MCP，不修改原文件、不自动安装外部工具</p>
+        </div>
+        <Btn size="sm" icon="scan-search" disabled={scanning} onClick={() => void scan()}>
+          {scanning ? '扫描中…' : '扫描本机 MCP'}
+        </Btn>
+      </div>
+      {servers && (
+        servers.length === 0
+          ? <p className="m-0 text-[12px] text-ink-3">未在本机常见客户端配置中发现 Tripo MCP 条目，可直接填写上方参数或使用远程 MCP / REST。</p>
+          : (
+            <div className="flex flex-col gap-2">
+              {servers.map((s, i) => (
+                <div key={`${s.source}-${s.name}-${i}`} className="flex items-center gap-2 rounded-md border border-line-hairline bg-surface-well/60 px-3 py-2 text-[12px]">
+                  <div className="min-w-0 flex-1">
+                    <b className="font-medium text-ink-1">{s.name}</b>
+                    <span className="ml-2 text-ink-3">来自 {s.source}</span>
+                    <div className="truncate font-mono text-[11px] text-ink-2">
+                      {s.transport === 'mcp-http' ? s.url : `${s.command ?? ''} ${(s.args ?? []).join(' ')}`.trim()}
+                    </div>
+                  </div>
+                  <Btn size="sm" variant="primary" onClick={() => void onImport(s)}>填入配置</Btn>
+                </div>
+              ))}
+            </div>
+          )
+      )}
+    </Card>
+  )
+}
+
+const DIAG_ICON: Record<DiagnosticStep['status'], { icon: string; cls: string }> = {
+  pass: { icon: 'check', cls: 'text-emerald-400' },
+  warn: { icon: 'triangle-alert', cls: 'text-amber-400' },
+  fail: { icon: 'circle-alert', cls: 'text-rose-400' },
+  skipped: { icon: 'clock', cls: 'text-ink-3' }
+}
+
+function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
+  const [running, setRunning] = React.useState(false)
+  const [report, setReport] = React.useState<DiagnosticReport | null>(null)
+  const [err, setErr] = React.useState<string | null>(null)
+
+  const run = async () => {
+    setRunning(true)
+    setErr(null)
+    try {
+      const r = await api.plugins.diagnose(pluginId, lib)
+      setReport(r)
+    } catch (e) {
+      setErr(errText(e))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const copyCmd = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd)
+      toast({ kind: 'success', title: t('set.copied') })
+    } catch {
+      toast({ kind: 'error', title: t('set.copyFailed') })
+    }
+  }
+
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-2 pb-2" data-testid="plugin-diagnostics">
+        <div>
+          <h3 className="w2-st__h3 m-0">运行环境与连通诊断</h3>
+          <p className="m-0 mt-0.5 text-[12px] text-ink-3">分步检查配置、本机运行器、接口握手与凭据状态；缺失工具仅给安装指引，不静默安装</p>
+        </div>
+        <Btn size="sm" icon="activity" disabled={running} onClick={() => void run()}>
+          {running ? '检测中…' : '立即检测'}
+        </Btn>
+      </div>
+      {err && <p className="m-0 text-[12px] text-danger-ink">{err}</p>}
+      {report && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 text-[12px]">
+            <Tag small>{report.state === 'ready' ? '就绪' : '需要处理'}</Tag>
+            <span className="text-ink-2">{report.summary}</span>
+          </div>
+          {report.steps.map(step => {
+            const st = DIAG_ICON[step.status] ?? DIAG_ICON.skipped
+            return (
+              <div key={step.id} className="rounded-md border border-line-hairline bg-surface-well/50 px-3 py-2 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span className={st.cls}><Icon name={st.icon} size={12} /></span>
+                  <b className="font-medium text-ink-1">{step.label}</b>
+                  {step.latencyMs != null && <span className="ml-auto font-mono text-[11px] text-ink-3">{step.latencyMs} ms</span>}
+                </div>
+                {step.detail && <p className="m-0 mt-1 text-ink-2">{step.detail}</p>}
+                {step.remediationCmd && (
+                  <div className="mt-2 flex items-center gap-2 rounded bg-surface-canvas px-2 py-1.5 font-mono text-[11px] text-ink-1">
+                    <code className="min-w-0 flex-1 overflow-x-auto">{step.remediationCmd}</code>
+                    <Btn size="sm" variant="ghost" icon="copy" onClick={() => void copyCmd(step.remediationCmd!)}>{t('set.copy')}</Btn>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {report.discoveredTools && report.discoveredTools.length > 0 && (
+            <div className="pt-1">
+              <div className="mb-1 text-[11px] text-ink-3">发现的 MCP 工具（{report.discoveredTools.length}）</div>
+              <div className="flex flex-wrap gap-1.5">
+                {report.discoveredTools.map(tool => (
+                  <span key={tool.name} className="rounded bg-fill-rest px-2 py-0.5 font-mono text-[11px] text-ink-1">
+                    {tool.name}{tool.role ? ` · ${tool.role}` : ''}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 /**
  * 插件设置: a form generated from the manifest's JSON Schema; each item says where it is kept —「随资产库」or
- * 「只在本机」— and credentials only ever on this machine; then the plugin's own settings pages.
+ * 「只在本机」— and credentials only ever on this machine; then diagnostics, multi-gateway profile editors,
+ * and the plugin's own settings pages.
  */
 export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId: string }) {
   const qc = useQueryClient()
@@ -185,28 +526,70 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
   const props = schemaProps(pluginSchema(p.id, p.settings))
   const pages = reg.ui.settingsPages.filter(x => x.pluginId === pluginId)
   const valueOf = (x: Prop) => ((x.scope === 'library' ? library.data?.values : machine.data?.values) ?? {})[x.key] ?? x.default
+  const saveMany = async (scope: 'library' | 'machine', patch: Record<string, unknown>) => {
+    const cur = { ...((scope === 'library' ? library.data?.values : machine.data?.values) ?? {}), ...patch }
+    if (scope === 'library') {
+      await api.plugins.putLibrarySettings(lib, pluginId, cur)
+      void qc.invalidateQueries({ queryKey: ['lib', lib, 'plugin-settings', pluginId] })
+    } else {
+      await api.plugins.putMachineSettings(pluginId, cur)
+      void qc.invalidateQueries({ queryKey: ['plugins', pluginId, 'settings'] })
+    }
+    void qc.invalidateQueries({ queryKey: ['lib', lib, 'creators'] })
+  }
   const save = async (x: Prop, v: unknown) => {
-    const cur = { ...((x.scope === 'library' ? library.data?.values : machine.data?.values) ?? {}), [x.key]: v }
     try {
-      if (x.scope === 'library') { await api.plugins.putLibrarySettings(lib, pluginId, cur); void qc.invalidateQueries({ queryKey: ['lib', lib, 'plugin-settings', pluginId] }) }
-      else { await api.plugins.putMachineSettings(pluginId, cur); void qc.invalidateQueries({ queryKey: ['plugins', pluginId, 'settings'] }) }
+      await saveMany(x.scope, { [x.key]: v })
       setErrs(e => ({ ...e, [x.key]: null }))
     } catch (e) { const m = t('set.saveFailed', { reason: errText(e) }); setErrs(s => ({ ...s, [x.key]: m })); toast({ kind: 'error', title: m }) }
   }
   const commitText = (x: Prop) => {
     const raw = draft[x.key]
     if (raw === undefined) return
+    if (x.secret && !raw.trim() && isMaskedSecret(valueOf(x))) return
     const err = validateProp(x, raw)
     if (err) { setErrs(e => ({ ...e, [x.key]: err })); return }
     void save(x, x.type === 'number' || x.type === 'integer' ? (raw.trim() ? Number(raw) : undefined) : raw)
   }
+  const arrayProps = props.filter(x => x.type === 'array' && x.items?.type === 'object')
+  const scalarProps = props.filter(x => !(x.type === 'array' && x.items?.type === 'object'))
+
   return (
     <>
       <Heading icon={<Icon name={pluginIcon(p)} />} title={pluginText(p.id, p.displayName)} sub={<Mono>{p.id} {p.version ?? ''}</Mono>} />
-      {props.length > 0 && (
+      {p.hasDiagnose && <DiagnosticsCard pluginId={pluginId} lib={lib} />}
+      {arrayProps.map(x => {
+        const list = (Array.isArray(valueOf(x)) ? valueOf(x) : (Array.isArray(x.default) ? x.default : [])) as GatewayProfileItem[]
+        return (
+          <Card key={x.key}>
+            <div className="mb-2 flex items-center gap-2">
+              <h3 className="w2-st__h3 m-0">{x.title}</h3>
+              <Tag small>{t(x.scope === 'library' ? 'set.scope.library' : 'set.scope.machine')}</Tag>
+            </div>
+            <ProfilesEditor pluginId={pluginId} value={list} onSave={next => save(x, next)} />
+          </Card>
+        )
+      })}
+      {pluginId === 'bowerbird.gen-model' && (
+        <LocalMcpScanCard
+          pluginId={pluginId}
+          onImport={async entry => {
+            const patch: Record<string, unknown> = { transport: entry.transport }
+            if (entry.transport === 'mcp-http' && entry.url) patch.httpUrl = entry.url
+            if (entry.transport === 'mcp-stdio') {
+              if (entry.command) patch.command = entry.command
+              if (entry.args) patch.args = entry.args.join(' ')
+            }
+            await saveMany('machine', patch)
+            toast({ kind: 'success', title: `已填入来自 ${entry.source} 的 ${entry.name} 配置` })
+          }}
+        />
+      )}
+      {scalarProps.length > 0 && (
         <Card>
-          {props.map(x => {
+          {scalarProps.map(x => {
             const v = valueOf(x)
+            const secretSet = x.secret && isMaskedSecret(v)
             let control: React.ReactNode
             if (x.type === 'boolean') control = <Switch checked={!!v} onCheckedChange={c => void save(x, c)} aria-label={x.title} />
             else if (x.enum) control = (
@@ -216,7 +599,8 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
             )
             else control = (
               <input className={cn('w2-st__in', (x.type === 'number' || x.type === 'integer') && 'w2-st__in--num')} type={x.secret ? 'password' : 'text'} aria-label={x.title}
-                value={draft[x.key] ?? (v == null ? '' : String(v))} aria-invalid={errs[x.key] ? true : undefined} autoComplete={x.secret ? 'new-password' : 'off'}
+                value={draft[x.key] ?? (secretSet || v == null ? '' : String(v))} placeholder={secretSet ? '已保存本机密钥（留空保留）' : undefined}
+                aria-invalid={errs[x.key] ? true : undefined} autoComplete={x.secret ? 'new-password' : 'off'}
                 onChange={e => { setDraft(d => ({ ...d, [x.key]: e.target.value })); if (errs[x.key]) setErrs(s => ({ ...s, [x.key]: validateProp(x, e.target.value) })) }}
                 onBlur={() => commitText(x)} onKeyDown={e => { if (e.key === 'Enter') commitText(x) }} />
             )

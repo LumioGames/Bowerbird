@@ -19,6 +19,8 @@ export const router = createBrowserRouter([
       { index: true, element: <BrowseHome /> },
       // every other page is its own chunk, loaded when first visited
       { path: 'asset/:id', lazy: () => import('../detail/DetailPage').then(m => ({ Component: m.DetailPage })) },
+      { path: 'canvas/new', lazy: () => import('../canvas/CanvasPage').then(m => ({ Component: m.CanvasPage })) },
+      { path: 'canvas/:workspaceId', lazy: () => import('../canvas/CanvasPage').then(m => ({ Component: m.CanvasPage })) },
       { path: 'compare', lazy: () => import('../compare/ComparePage').then(m => ({ Component: m.ComparePage })) },
       { path: 'review', lazy: () => import('../review/ReviewQueuePage').then(m => ({ Component: m.ReviewQueuePage })) },
       { path: 'issues', lazy: () => import('../pages/IssuesPage').then(m => ({ Component: m.IssuesPage })) },

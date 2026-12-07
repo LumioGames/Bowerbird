@@ -405,6 +405,7 @@ export interface JobContext {
 - 需要使用者挑选时，`progress()` 带上 `action`，外壳在任务列表、顶栏后台处理与提示条上显示这个按钮，点了打开插件页面；挑中的由插件调用 `register` 登记。
 - 需要自己界面的创建方式（例如无限画布）用界面扩展点登记页面，页面里调用的是同一个发起接口。
 - 插件创作的文件也是普通资产。例如画布插件把画布存成库里的一个文件，并作为格式插件认领它：新建走登记，之后每次保存走替换内容的接口。替换内容后出处原样保留（ADR-074）。
+- **第二期扩展（ADR-104 ~ ADR-107）**：插件清单支持 `optionalBuiltin: true`（随主包分发但默认关闭、可按库启停，如 `bowerbird.gen-image`、`bowerbird.gen-model`）；`ServerPlugin` 支持可选 `diagnose()` 返回分步环境诊断；`Creator` 支持 `ioRoutes` 与 `getParams(query)` 动态参数 Schema；`CreateRequest` 支持 `delivery`（`auto` / `pick`）、`replaceAssetId` 与 `dryRun`；`JobContext` 支持 `stageCandidates`、`saveCheckpoint` 与 `replaceAsset`；详见 [`generation-pipelines.md`](generation-pipelines.md)。
 
 **访问控制**
 

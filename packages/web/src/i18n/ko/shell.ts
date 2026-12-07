@@ -809,7 +809,32 @@ const ko: Record<string, string> = {
   'scan.changes.title': '내용이 바뀐 파일({n}개)',
   'scan.changes.text': '이 파일들은 Bowerbird 밖에서 수정됐어요. 스캔이 지문을 갱신했고, 메타데이터 파일이 있는 것은 새 버전을 기록했으며 검토를 마친 것은 다시 검토 대기로 돌아갔어요.',
   'scan.changes.more': '{n}개가 더 있어요',
-  'scan.changes.none': '이 파일들은 더 이상 없어요'
+  'scan.changes.none': '이 파일들은 더 이상 없어요',
+  'bar.newCanvas': '새 캔버스',
+  'canvas.invalidDraft': '저장된 캔버스 초안의 형식이 올바르지 않습니다.',
+  'canvas.editImageMissing': '원본 이미지를 불러올 수 없습니다. 다시 생성하거나 다른 후보를 선택하세요.',
+  'canvas.cycle': '이 연결은 순환을 만듭니다.',
+  'canvas.minimap': '캔버스 미니맵',
+  'canvas.changedInput': '입력 선택이 변경되었습니다',
+  'canvas.regenerate': '다시 생성',
+  'canvas.arrange': '자동 정렬',
+  'canvas.disconnect': '연결 해제',
+  'canvas.connection': '{from} → {to}',
+  'canvas.missingInput': '먼저 {name}에 미디어를 생성하거나 추가하세요',
+  'canvas.previewCandidate': '후보 #{n} 미리 보기',
+  'canvas.pickCandidate': '후보 #{n} 선택',
+  'canvas.unsupportedFile': '지원하지 않는 파일: {name}',
+  'ql.transparency': '완전 투명 픽셀',
+  'ql.seam': '이음새 비율 X / Y',
+  'ql.triangles': '삼각형',
+  'ql.materials': '재질',
+  'ql.topology': '토폴로지',
+  'ql.download': '다운로드',
+  'ql.pick': '선택',
+  'ql.localEdit': '부분 편집',
+  'ql.tiling': '3×3 타일',
+  'ql.turnaround': '4면 분할',
+  'ql.annotate': '주석'
 }
 
 export default ko

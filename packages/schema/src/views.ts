@@ -3,7 +3,7 @@
  * These are derived views; the source of truth stays in the library folder.
  */
 import { z } from 'zod'
-import { Actor, CompareMode, Guid, Hash, IsoTime, JobStatus, PipelineStage, ReviewStatus, Stage, ThumbVariant, ViewGrid } from './primitives.js'
+import { Actor, CompareMode, CreateDelivery, Guid, Hash, IsoTime, JobStatus, MediaKind, PipelineStage, ReviewStatus, Stage, ThumbVariant, ViewGrid } from './primitives.js'
 import { AutoInfo, FolderDefaults, LibrarySettings, Provenance, Review, VersionEntry } from './disk.js'
 import { IssueType, Query } from './query.js'
 
@@ -344,6 +344,12 @@ export const JobInfo = z.object({
   retryable: z.boolean().optional(),
   attempts: z.number().int(),
   outputs: z.array(Guid),
+  /** Delivery gate for create jobs (ADR-106). */
+  delivery: CreateDelivery.optional(),
+  /** Target asset id to replace on pick/auto delivery (ADR-106). */
+  replaceAssetId: Guid.optional(),
+  /** Staged candidate count when status is `waiting-pick` (ADR-106). */
+  candidateCount: z.number().int().optional(),
   createdAt: IsoTime,
   updatedAt: IsoTime,
   by: Actor.optional()
@@ -391,6 +397,76 @@ export type ActionInfo = z.infer<typeof ActionInfo>
 export const CreatorInput = z.object({ role: z.string(), formats: z.array(z.string()).optional(), views: z.boolean().optional(), required: z.boolean() })
 export type CreatorInput = z.infer<typeof CreatorInput>
 
+/** Creator I/O route declaration for canvas auto-derivation (ADR-105). */
+export const IoRouteSlot = z.object({
+  kind: MediaKind,
+  views: z.boolean().optional(),
+  min: z.number().int().min(0).optional(),
+  max: z.number().int().min(1).optional()
+})
+export type IoRouteSlot = z.infer<typeof IoRouteSlot>
+
+export const IoRouteRule = z.object({
+  id: z.string().min(1),
+  accepts: z.array(IoRouteSlot),
+  produces: MediaKind,
+  modeLabel: z.string(),
+  supportsEditMask: z.boolean().optional()
+})
+export type IoRouteRule = z.infer<typeof IoRouteRule>
+
+/** Dynamic parameter schema returned per model & input count (ADR-105). */
+export const DynamicParamSchema = z.object({
+  schema: z.record(z.string(), z.unknown()),
+  endpointLabel: z.string().optional(),
+  refControlMode: z.enum(['prompt-ref', 'adapter-weight', 'none']).optional(),
+  editMaskMode: z.enum(['markup-png', 'alpha-mask', 'mask-denoise', 'none']).optional(),
+  hints: z.record(z.string(), z.string()).optional()
+})
+export type DynamicParamSchema = z.infer<typeof DynamicParamSchema>
+
+/** One candidate staged in `waiting-pick` (ADR-106). */
+export const CandidateFileView = z.object({
+  cid: z.string(),
+  fileName: z.string().optional(),
+  label: z.string(),
+  mime: z.string(),
+  kind: MediaKind,
+  size: z.number().int().optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+  pickedAssetId: Guid.optional()
+})
+export type CandidateFileView = z.infer<typeof CandidateFileView>
+
+/** Stepwise plugin environment & connectivity diagnostics (ADR-105). */
+export const DiagnosticStep = z.object({
+  id: z.string(),
+  label: z.string(),
+  status: z.enum(['pass', 'warn', 'fail', 'skipped']),
+  detail: z.string(),
+  remediationCmd: z.string().optional(),
+  latencyMs: z.number().optional()
+})
+export type DiagnosticStep = z.infer<typeof DiagnosticStep>
+
+export const DiagnosticReport = z.object({
+  state: z.enum(['ready', 'unconfigured', 'missing-dependency', 'error']),
+  summary: z.string(),
+  steps: z.array(DiagnosticStep),
+  discoveredTools: z.array(z.object({ name: z.string(), role: z.string().optional() })).optional()
+})
+export type DiagnosticReport = z.infer<typeof DiagnosticReport>
+
+/** Machine-local creation canvas workspace draft (ADR-108). */
+export const CanvasWorkspace = z.looseObject({
+  id: z.string().min(1),
+  focalAssetId: Guid.nullable().optional(),
+  activeVersionId: z.string().optional(),
+  updatedAt: IsoTime.optional(),
+  versions: z.array(z.record(z.string(), z.unknown())).default([])
+})
+export type CanvasWorkspace = z.infer<typeof CanvasWorkspace>
+
 export const CreatorInfo = z.object({
   id: z.string(),
   pluginId: z.string(),
@@ -400,7 +476,11 @@ export const CreatorInfo = z.object({
   params: z.record(z.string(), z.unknown()),
   inputs: z.array(CreatorInput),
   /** Creator opens its own plugin page instead of the generated form. */
-  page: z.string().optional()
+  page: z.string().optional(),
+  /** Declared I/O routes for canvas derivation and context menus (ADR-105). */
+  ioRoutes: z.array(IoRouteRule).optional(),
+  /** Supports dynamic per-model schema queries via `GET /creators/:id/schema` (ADR-105). */
+  dynamicParams: z.boolean().optional()
 })
 export type CreatorInfo = z.infer<typeof CreatorInfo>
 
@@ -413,6 +493,10 @@ export const PluginInfo = z.object({
   displayName: z.string(),
   description: z.string().optional(),
   builtin: z.boolean(),
+  /** Shipped inside built-in plugins/ but toggleable per library (ADR-104). */
+  optionalBuiltin: z.boolean().optional(),
+  /** Plugin implements `diagnose()` for environment & connectivity checks (ADR-105). */
+  hasDiagnose: z.boolean().optional(),
   status: z.enum(PLUGIN_STATUSES),
   /** Why it failed to load / why it is missing. */
   reason: z.string().optional(),

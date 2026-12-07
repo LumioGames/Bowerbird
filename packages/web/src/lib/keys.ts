@@ -18,9 +18,13 @@ export const qk = {
   issues: (lib: string, q?: unknown) => ['lib', lib, 'issues', q ?? {}] as const,
   trash: (lib: string) => ['lib', lib, 'trash'] as const,
   jobs: (lib: string) => ['lib', lib, 'jobs'] as const,
+  jobCandidates: (lib: string, jobId: string) => ['lib', lib, 'jobs', jobId, 'candidates'] as const,
   creators: (lib: string) => ['lib', lib, 'creators'] as const,
+  creatorSchema: (lib: string, id: string, q?: unknown) => ['lib', lib, 'creators', id, 'schema', q ?? {}] as const,
+  canvas: (lib: string, workspaceId: string) => ['lib', lib, 'canvas', workspaceId] as const,
   cache: (lib: string) => ['lib', lib, 'cache'] as const,
   plugins: () => ['plugins'] as const,
+  pluginDiagnose: (pluginId: string, lib?: string) => ['plugins', pluginId, 'diagnose', lib ?? ''] as const,
   config: () => ['config'] as const,
   health: () => ['health'] as const
 }

@@ -630,7 +630,9 @@ const ko: Record<string, string> = {
   'graph.legend.reference.allTip': '참고를 끝까지 따라가는 중이에요. 누르면 참고를 그리지 않아요',
   'graph.legend.reference.offTip': '참고를 그리지 않아요. 누르면 중심 에셋의 참고를 그려요',
   'graph.legend.hideTip': '누르면 이 관계를 그리지 않아요',
-  'graph.legend.showTip': '누르면 이 관계를 그려요'
+  'graph.legend.showTip': '누르면 이 관계를 그려요',
+  'set.p.optionalBuiltin': '선택 기본 내장',
+  'detail.tab.canvas': '캔버스'
 }
 
 export default ko

@@ -12,10 +12,10 @@ import fastifyStatic from '@fastify/static'
 import yazl from 'yazl'
 import {
   API_BASE, ENDPOINTS, Guid, RESERVED_PLUGIN_PATHS, THUMB_VARIANTS, ThumbVariant,
-  AssetPatch, BatchRequest, BundleRequest, CacheCleanRequest, ConfigPatchRequest, ContentReplaceFields, CopyRequest,
-  CreateRunRequest, ExportRequest, FolderCreateRequest, FolderDefaultsRequest, FolderDeleteRequest, FolderDifferingQuery, FolderPatchRequest, IssueBatchResolveRequest,
+  AssetPatch, BatchRequest, BundleRequest, CacheCleanRequest, CanvasPutRequest, ConfigPatchRequest, ContentReplaceFields, CopyRequest,
+  CreateRunRequest, CreatorSchemaQuery, ExportRequest, FolderCreateRequest, FolderDefaultsRequest, FolderDeleteRequest, FolderDifferingQuery, FolderPatchRequest, IssueBatchResolveRequest,
   IssueResolveRequest, IssuesQuery, JobsRetryRequest, LibraryAddRequest, LibraryPatchRequest, LibraryTagRequest,
-  LineageQuery, MoveRequest, PluginInstallRequest, PluginSettingsPut, PluginToggleRequest, PrecheckRequest, ApplyRequest,
+  LineageQuery, MoveRequest, PickCandidatesRequest, PluginInstallRequest, PluginSettingsPut, PluginToggleRequest, PrecheckRequest, ApplyRequest,
   RegisterFields, RelationAckRequest, RelationInput, RelationRef, RelationReplaceRequest,
   RenderResultFields, RescanRequest, RetargetRequest, ReviewRequest, SearchRequest, TagNamesRequest, TagsPatchRequest,
   TrashRestoreRequest, ViewPutRequest, ActionRunRequest,
@@ -24,7 +24,7 @@ import {
 import type { CallContext, Hub, LibraryService } from '@bowerbird/core'
 import { HttpError, notFound, onlyGiven, parse, toHttpError } from './errors.js'
 import { checkRequestOrigin, isLocalRequest, originError, parseActor, sameBundleSubresource, type OriginPolicy } from './security.js'
-import { maskSecrets, restoreSecrets, writeOnlyKeys } from './secrets.js'
+import { maskSecretsWithSchema, restoreSecretsWithSchema } from './secrets.js'
 import { SENT, contentDisposition, safeJoin, sendFile, sendStream, thumbnailMime, webAssetMime, withCharset, type Sent } from './files.js'
 import { jsonField, isMultipart, readMultipart } from './multipart.js'
 import { createSseHub, type SseHub } from './sse.js'
@@ -266,7 +266,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const svc = await lib(request)
     if (req.settings?.plugins) {
       const current = (await svc.info(ctx)).settings?.plugins ?? {}
-      req.settings.plugins = Object.fromEntries(Object.entries(req.settings.plugins).map(([id, v]) => [id, restoreSecrets(v, current[id], secretKeys(id))]))
+      req.settings.plugins = Object.fromEntries(Object.entries(req.settings.plugins).map(([id, v]) => [id, restoreSecretsWithSchema(v, current[id], pluginSchema(id))]))
     }
     return maskInfo(await svc.patchLibrary(req, ctx))
   })
@@ -290,7 +290,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const patch = onlyGiven(parse(ConfigPatchRequest, body(request)), body(request))
     if (patch.plugins) {
       const current = hub.config().plugins ?? {}
-      patch.plugins = Object.fromEntries(Object.entries(patch.plugins).map(([id, v]) => [id, restoreSecrets(v, current[id], secretKeys(id))]))
+      patch.plugins = Object.fromEntries(Object.entries(patch.plugins).map(([id, v]) => [id, restoreSecretsWithSchema(v, current[id], pluginSchema(id))]))
     }
     const res = await hub.patchConfig(patch)
     return { ...res, config: maskConfig(res.config) }
@@ -300,18 +300,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { config: maskConfig(hub.config()), dataDir: hub.home, restartRequired: hub.restartPending?.() ?? false }
   }
 
-  /** `writeOnly` keys of a plugin's settings; null when the plugin is unknown (then every value is masked). */
-  function secretKeys(pluginId: string): string[] | null {
-    try { return writeOnlyKeys(hub.plugins.settingsSchema(pluginId)) } catch { return null }
+  /** Settings schema of a plugin; null when the plugin is unknown (then every value is masked). */
+  function pluginSchema(pluginId: string): Record<string, unknown> | null {
+    try { return hub.plugins.settingsSchema(pluginId) } catch { return null }
   }
   function maskConfig(config: MachineConfig): MachineConfig {
-    const plugins = Object.fromEntries(Object.entries(config.plugins ?? {}).map(([id, v]) => [id, maskSecrets(v, secretKeys(id))]))
+    const plugins = Object.fromEntries(Object.entries(config.plugins ?? {}).map(([id, v]) => [id, maskSecretsWithSchema(v, pluginSchema(id))]))
     return { ...config, plugins }
   }
   function maskInfo(info: LibraryInfo): LibraryInfo {
     const plugins = info.settings?.plugins
     if (!plugins) return info
-    return { ...info, settings: { ...info.settings!, plugins: Object.fromEntries(Object.entries(plugins).map(([id, v]) => [id, maskSecrets(v, secretKeys(id))])) } }
+    return { ...info, settings: { ...info.settings!, plugins: Object.fromEntries(Object.entries(plugins).map(([id, v]) => [id, maskSecretsWithSchema(v, pluginSchema(id))])) } }
   }
 
   /**
@@ -380,14 +380,21 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   }
   on('pluginSettings', async request => {
     const id = param(request, 'id')
-    return { values: maskSecrets(hub.plugins.machineSettings(id), secretKeys(id)), schema: hub.plugins.settingsSchema(id) }
+    const schema = pluginSchema(id)
+    return { values: maskSecretsWithSchema(hub.plugins.machineSettings(id), schema), schema }
   })
   on('pluginSettingsPut', async request => {
     const id = param(request, 'id')
     const req = parse(PluginSettingsPut, body(request))
-    const keys = secretKeys(id)
-    await hub.plugins.setMachineSettings(id, restoreSecrets(req.values, hub.plugins.machineSettings(id), keys))
-    return { values: maskSecrets(hub.plugins.machineSettings(id), keys), schema: hub.plugins.settingsSchema(id) }
+    const schema = pluginSchema(id)
+    await hub.plugins.setMachineSettings(id, restoreSecretsWithSchema(req.values, hub.plugins.machineSettings(id), schema))
+    return { values: maskSecretsWithSchema(hub.plugins.machineSettings(id), schema), schema }
+  })
+  on('pluginDiagnose', async request => {
+    const id = param(request, 'id')
+    if (!hub.plugins.diagnose) throw new HttpError(501, 'unsupported', '当前内核版本不支持插件诊断')
+    const libId = one(q(request).library)
+    return hub.plugins.diagnose(id, libId)
   })
   on('pluginWeb', async (request, reply) => {
     const id = param(request, 'id')
@@ -670,6 +677,23 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return job
   })
   on('creators', async request => ({ creators: await (await lib(request)).creators() }))
+  on('creatorSchema', async request => {
+    const svc = await lib(request)
+    if (!svc.creatorSchema) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持动态参数 Schema')
+    const qs = q(request)
+    const parsed = parse(CreatorSchemaQuery, {
+      model: one(qs.model),
+      inputKinds: list(qs.inputKinds) ?? [],
+      inputCount: one(qs.inputCount) !== undefined ? Number(one(qs.inputCount)) : 0,
+      route: one(qs.route)
+    }, 'query')
+    return svc.creatorSchema(param(request, 'id'), {
+      ...(parsed.model ? { modelId: parsed.model } : {}),
+      inputKinds: parsed.inputKinds,
+      inputCount: parsed.inputCount,
+      ...(parsed.route ? { routeId: parsed.route } : {})
+    })
+  })
   on('createRun', async (request, reply, ctx) => {
     const req = parse(CreateRunRequest, body(request))
     reply.code(202)
@@ -677,10 +701,43 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   })
   on('jobs', async request => (await lib(request)).jobs())
   on('job', async request => (await lib(request)).job(param(request, 'id')))
+  on('jobCandidates', async request => {
+    const svc = await lib(request)
+    if (!svc.jobCandidates) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持候选池')
+    return svc.jobCandidates(param(request, 'id'))
+  })
+  on('jobCandidateFile', async (request, reply) => {
+    const svc = await lib(request)
+    if (!svc.jobCandidateFile) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持候选文件流')
+    const f = await svc.jobCandidateFile(param(request, 'id'), param(request, 'cid'))
+    return sendFile(request, reply, { absPath: f.absPath, name: f.name, mime: f.mime }, { cacheControl: 'private, no-cache', download: one(q(request).download) === '1' })
+  })
+  on('jobPick', async (request, _r, ctx) => {
+    const svc = await lib(request)
+    if (!svc.pickJobCandidates) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持挑选候选')
+    const req = parse(PickCandidatesRequest, body(request))
+    return svc.pickJobCandidates(param(request, 'id'), req, ctx)
+  })
+  on('jobDiscardCandidates', async (request, _r, ctx) => {
+    const svc = await lib(request)
+    if (!svc.discardJobCandidates) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持清理候选')
+    await svc.discardJobCandidates(param(request, 'id'), ctx)
+  })
   on('jobCancel', async (request, _r, ctx) => { await (await lib(request)).cancelJob(param(request, 'id'), ctx) })
   on('jobsRetry', async (request, _r, ctx) => {
     const req = parse(JobsRetryRequest, body(request))
     await (await lib(request)).retryJobs(req, ctx)
+  })
+  on('canvasGet', async request => {
+    const svc = await lib(request)
+    if (!svc.canvas) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持画布草稿')
+    return { workspace: await svc.canvas(param(request, 'workspaceId')) }
+  })
+  on('canvasPut', async (request, _r, ctx) => {
+    const svc = await lib(request)
+    if (!svc.saveCanvas) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持画布草稿')
+    const req = parse(CanvasPutRequest, body(request))
+    return { workspace: await svc.saveCanvas(param(request, 'workspaceId'), req, ctx) }
   })
 
   /* ───────────── export ───────────── */
@@ -737,15 +794,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   on('libraryPluginSettings', async request => {
     const id = param(request, 'id')
-    return { values: maskSecrets(await (await lib(request)).pluginLibrarySettings(id), secretKeys(id)), schema: hub.plugins.settingsSchema(id) }
+    const schema = pluginSchema(id)
+    return { values: maskSecretsWithSchema(await (await lib(request)).pluginLibrarySettings(id), schema), schema }
   })
   on('libraryPluginSettingsPut', async (request, _r, ctx) => {
     const id = param(request, 'id')
     const req = parse(PluginSettingsPut, body(request))
     const svc = await lib(request)
-    const keys = secretKeys(id)
-    await svc.setPluginLibrarySettings(id, restoreSecrets(req.values, await svc.pluginLibrarySettings(id), keys), ctx)
-    return { values: maskSecrets(await svc.pluginLibrarySettings(id), keys), schema: hub.plugins.settingsSchema(id) }
+    const schema = pluginSchema(id)
+    await svc.setPluginLibrarySettings(id, restoreSecretsWithSchema(req.values, await svc.pluginLibrarySettings(id), schema), ctx)
+    return { values: maskSecretsWithSchema(await svc.pluginLibrarySettings(id), schema), schema }
   })
 
   /* ───────────── events ───────────── */

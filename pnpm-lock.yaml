@@ -189,6 +189,18 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/pipeline-kit:
+    dependencies:
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
+      sharp:
+        specifier: 0.34.5
+        version: 0.34.5
+
   packages/plugin-build:
     dependencies:
       '@bowerbird/plugin-sdk':
@@ -454,6 +466,32 @@ importers:
       react-dom:
         specifier: 19.2.9
         version: 19.2.9(react@19.2.9)
+
+  plugins/gen-image:
+    dependencies:
+      '@bowerbird/pipeline-kit':
+        specifier: workspace:*
+        version: link:../../packages/pipeline-kit
+      '@bowerbird/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+    devDependencies:
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+
+  plugins/gen-model:
+    dependencies:
+      '@bowerbird/pipeline-kit':
+        specifier: workspace:*
+        version: link:../../packages/pipeline-kit
+      '@bowerbird/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+    devDependencies:
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
 
   plugins/image:
     dependencies:

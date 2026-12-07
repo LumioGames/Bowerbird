@@ -616,6 +616,8 @@ const en: Record<string, string> = {
   'graph.legend.reference.allTip': 'References are followed all the way. Click to hide references',
   'graph.legend.reference.offTip': 'References are hidden. Click to draw the centre asset\'s own references',
   'graph.legend.hideTip': 'Click to hide this relation type',
-  'graph.legend.showTip': 'Click to draw this relation type'
+  'graph.legend.showTip': 'Click to draw this relation type',
+  'set.p.optionalBuiltin': 'Optional built-in',
+  'detail.tab.canvas': 'Canvas'
 }
 export default en

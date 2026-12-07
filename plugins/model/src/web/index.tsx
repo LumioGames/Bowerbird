@@ -7,6 +7,7 @@
  */
 import { defineWebPlugin, type FormatView } from '@bowerbird/plugin-sdk/web'
 import type { AssetDetail } from '@bowerbird/schema'
+import { CandidateViewer } from './viewer/CandidateViewer'
 import { ModelViewer } from './viewer/Viewer'
 import { ModelGridCell } from './GridCell'
 import { ModelCompareView } from './compare/CompareView'
@@ -54,6 +55,7 @@ export function modelTechRows(asset: AssetDetail, tr: T): Array<[string, string]
 
 export const modelFormat: FormatView = {
   Viewer: ModelViewer,
+  CandidateViewer,
   Compare: ModelCompareView,
   compareModes: (left, right) => compareModes(left, right),
   GridCell: ModelGridCell,

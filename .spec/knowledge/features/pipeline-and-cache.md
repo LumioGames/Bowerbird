@@ -260,6 +260,7 @@ inputs:["path:<资产库内路径>=<内容指纹>", "value:<值>", …]
 
 - 格式插件各阶段的接口：[`plugin-system.md`](plugin-system.md)。
 - 各内置格式具体生成什么：[`builtin-plugins.md`](builtin-plugins.md)。
+- 多模态生成、多候选挑选（`waiting-pick`）与断点续传（`checkpoint`）：[`generation-pipelines.md`](generation-pipelines.md)。
 - 完整性问题：[`sync-and-integrity.md`](sync-and-integrity.md)。
-- 决策：ADR-008、ADR-016、ADR-018、ADR-019、ADR-020、ADR-025、ADR-028、ADR-042、ADR-051、ADR-052、ADR-055、ADR-056、ADR-065、ADR-067、ADR-070、ADR-074、ADR-075、ADR-077。
+- 决策：ADR-008、ADR-016、ADR-018、ADR-019、ADR-020、ADR-025、ADR-028、ADR-042、ADR-051、ADR-052、ADR-055、ADR-056、ADR-065、ADR-067、ADR-070、ADR-074、ADR-075、ADR-077、ADR-105。
 - 已有答案的原待解决项：打包在文件内的贴图能否替换，见 ADR-056（glTF/GLB 可以，FBX 不能）；创建任务取消后的状态与是否自动重试，见 ADR-052。

@@ -192,6 +192,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   retryable   INTEGER NOT NULL DEFAULT 1,
   outputs_json TEXT NOT NULL DEFAULT '[]',
   params_json TEXT,
+  candidates_json TEXT,                       -- staged candidates for waiting-pick (ADR-106)
+  checkpoint_json TEXT,                       -- remote task checkpoint for restart resume (ADR-107)
+  delivery    TEXT,                           -- pick | auto (ADR-106)
+  replace_asset_id TEXT,                      -- target asset GUID to replace on pick/auto (ADR-106)
   by          TEXT,
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,

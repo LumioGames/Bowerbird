@@ -48,13 +48,13 @@ export function encodeActorHeader(actor: string): string {
 }
 
 /** A capability context for one call on one connection. */
-export function capContext(o: { baseUrl: string; actor?: string; library?: string; fetch?: typeof fetch; cwd?: string; surface: 'cli' | 'mcp'; renderer?: Renderer }): CapContext & { client: ApiClient } {
+export function capContext(o: { baseUrl: string; actor?: string; library?: string; fetch?: typeof fetch; cwd?: string; surface: 'cli' | 'mcp'; temporaryService?: boolean; renderer?: Renderer }): CapContext & { client: ApiClient } {
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const actorHeader = o.actor ? encodeActorHeader(o.actor) : undefined
   const client = createApiClient({ baseUrl: o.baseUrl, actor: actorHeader, fetch: f })
   let lib: Promise<string> | null = null
   return {
-    client, baseUrl: o.baseUrl, fetch: f, actorHeader, actor: o.actor, cwd: o.cwd ?? process.cwd(), surface: o.surface,
+    client, baseUrl: o.baseUrl, fetch: f, actorHeader, actor: o.actor, cwd: o.cwd ?? process.cwd(), surface: o.surface, temporaryService: o.temporaryService,
     ...(o.renderer ? { renderer: o.renderer } : {}),
     library: () => { lib ??= resolveLibrary(client, o.library).catch(e => { lib = null; throw e }); return lib }
   }
@@ -78,7 +78,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
           want: { ...(opts.library ? { library: opts.library } : {}), ...(root ? { root } : {}) }
         })
         const library = conn.library ?? opts.library
-        const ctx = capContext({ baseUrl: conn.baseUrl, actor, ...(library ? { library } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.renderer ? { renderer: opts.renderer } : {}), surface: 'mcp' })
+        const ctx = capContext({ baseUrl: conn.baseUrl, temporaryService: conn.local, actor, ...(library ? { library } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.renderer ? { renderer: opts.renderer } : {}), surface: 'mcp' })
         const r = await cap.run(ctx, args ?? {})
         const content: CallToolResult['content'] = [{ type: 'text', text: r.text }]
         for (const img of r.images ?? []) content.push({ type: 'image', data: img.data, mimeType: img.mimeType })

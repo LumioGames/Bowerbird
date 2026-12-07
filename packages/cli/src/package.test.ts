@@ -44,10 +44,10 @@ describe('bowerbird package manifest', () => {
     }
     expect(read(path.join(REPO, 'packages/web/package.json')).private).toBe(true)
   })
-  it('lists the six built-in plugins and nothing else', () => {
+  it('lists the eight built-in plugins (6 core + 2 optional generation) and nothing else', () => {
     const dirs = fs.readdirSync(path.join(REPO, 'plugins')).filter(d => fs.existsSync(path.join(REPO, 'plugins', d, 'package.json')))
     expect([...BUILTIN_PLUGINS].sort()).toEqual(dirs.sort())
-    expect(BUILTIN_PLUGINS).toHaveLength(6)
+    expect(BUILTIN_PLUGINS).toHaveLength(8)
   })
   it('covers every third-party runtime dependency of the internal packages and built-in plugins with the same version', () => {
     expect(checkDependencies({ repo: REPO, pkgDir: PKG })).toEqual([])
@@ -182,6 +182,8 @@ describe('prepack staging', () => {
     write('packages/server/dist/index.js', 'export const startServer = () => null\n')
     write('packages/mcp/package.json', { name: '@bowerbird/mcp', version: '0.3.0', exports: { '.': './dist/index.js' } })
     write('packages/mcp/dist/index.js', 'export const runMcpServer = () => null\n')
+    write('packages/pipeline-kit/package.json', { name: '@bowerbird/pipeline-kit', version: '0.1.0', exports: { '.': './dist/index.js' } })
+    write('packages/pipeline-kit/dist/index.js', 'export const SOLID_ALPHA = 250\n')
     write('packages/cli/package.json', { name: '@bowerbird/cli', version: '0.3.0', exports: { './main': './dist/main.js' } })
     if (opts.cliBuilt !== false) {
       write('packages/cli/dist/main.js', 'import { Command } from "commander"\nimport { createHub } from "@bowerbird/core"\nimport { startServer } from "@bowerbird/server"\nimport { runMcpServer } from "@bowerbird/mcp"\nexport function main() { return [Command, createHub, startServer, runMcpServer] }\n')

@@ -211,7 +211,7 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
     try {
       // the id the server knows (a --library given by name is resolved by connect / pickLibrary)
       const library = conn.library ?? g.library
-      const ctx = capContext({ baseUrl: conn.baseUrl, actor: actor(), ...(library ? { library } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), cwd: io.cwd, surface: 'cli', renderer: renderer() })
+      const ctx = capContext({ baseUrl: conn.baseUrl, temporaryService: conn.local, actor: actor(), ...(library ? { library } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), cwd: io.cwd, surface: 'cli', renderer: renderer() })
       const r = await cap.run(ctx, args)
       print(cmd, r.data, r.text)
       if (r.failed) state.exitCode = 1

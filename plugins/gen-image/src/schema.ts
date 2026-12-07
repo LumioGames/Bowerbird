@@ -1,0 +1,261 @@
+/**
+ * Dynamic parameter schema builder strictly aligned with real model APIs (ADR-105):
+ * - OpenAI gpt-image-2.6-sunburst / gpt-image-2.6-flare: quality (auto..max), complexity (low/medium/high),
+ *   size (presets + custom WxH), background, output_format (png/jpeg/webp/gif), output_compression, markup;
+ *   NO input_fidelity, NO API reference role field, NO CFG/Seed/negativePrompt/weights.
+ * - OpenAI gpt-image-1.5: quality (auto..high), input_fidelity (high/low on edits only), NO complexity/custom size.
+ * - Diffusion (flux/sdxl/sd3/comfy): CFG, Seed, negativePrompt, per-reference adapter weights, mask Denoise.
+ * - Gemini / Imagen: native multimodal prompt-ref without fake weights or CFG/Seed.
+ */
+import type { DynamicParamSchema } from '@bowerbird/schema'
+import type { DynamicParamQuery } from '@bowerbird/plugin-sdk'
+import { isGptImage15, isGptImage26 } from '@bowerbird/pipeline-kit'
+import { IMAGE_KIND_PRESETS } from './presets.js'
+
+export interface ImageGatewayProfile {
+  id: string
+  name: string
+  protocol: 'openai-images' | 'openai-compatible' | 'google-gemini' | 'diffusion-http'
+  baseUrl: string
+  apiKey?: string
+  models: string[]
+}
+
+export function isDiffusionModel(model: string, profile?: ImageGatewayProfile): boolean {
+  if (profile?.protocol === 'diffusion-http') return true
+  return /flux|sdxl|sd3|comfy/i.test(model)
+}
+
+export function isGeminiModel(model: string, profile?: ImageGatewayProfile): boolean {
+  if (profile?.protocol === 'google-gemini') return true
+  return /gemini|imagen/i.test(model)
+}
+
+export function allModelIds(profiles: ImageGatewayProfile[]): string[] {
+  const seen = new Set<string>()
+  for (const p of profiles) for (const m of p.models ?? []) if (m.trim()) seen.add(m.trim())
+  return [...seen]
+}
+
+export function findProfileForModel(profiles: ImageGatewayProfile[], modelId: string, defaultProfileId?: string): ImageGatewayProfile | undefined {
+  return profiles.find(p => p.id === defaultProfileId && p.models?.includes(modelId))
+    ?? profiles.find(p => (p.models ?? []).includes(modelId))
+    ?? profiles.find(p => p.id === defaultProfileId)
+    ?? profiles[0]
+}
+
+export function buildDynamicImageSchema(
+  query: DynamicParamQuery,
+  profiles: ImageGatewayProfile[],
+  defaultModel = 'gpt-image-2.6-sunburst'
+): DynamicParamSchema {
+  const models = allModelIds(profiles)
+  const model = query.modelId && models.includes(query.modelId) ? query.modelId : (query.modelId || defaultModel)
+  const profile = findProfileForModel(profiles, model)
+  const isEdit = query.inputCount > 0 || query.inputKinds.includes('image')
+  const isDiff = isDiffusionModel(model, profile)
+  const is26 = !isDiff && isGptImage26(model)
+  const is15 = !isDiff && isGptImage15(model)
+  const isGem = !isDiff && !is26 && !is15 && isGeminiModel(model, profile)
+
+  const kindKeys = Object.keys(IMAGE_KIND_PRESETS)
+  const kindNames = kindKeys.map(k => IMAGE_KIND_PRESETS[k]!.label)
+
+  const properties: Record<string, unknown> = {
+    model: {
+      type: 'string',
+      title: '模型',
+      enum: models.length ? models : ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1.5'],
+      default: model
+    },
+    prompt: {
+      type: 'string',
+      title: '提示词',
+      'x-widget': 'textarea',
+      'x-placeholder': isEdit ? '用 @图1 / @图2 描述各输入图用途及预期画面…' : '描述主体、风格、材质与构图…'
+    },
+    kind: {
+      type: 'string',
+      title: '美术类型',
+      enum: kindKeys,
+      enumNames: kindNames,
+      default: 'concept'
+    },
+    n: {
+      type: 'integer',
+      title: '数量 (n)',
+      enum: [1, 2, 4],
+      enumNames: ['×1', '×2', '×4'],
+      'x-widget': 'segmented',
+      default: 1
+    }
+  }
+
+  if (isDiff) {
+    properties.size = {
+      type: 'string',
+      title: '尺寸',
+      enum: ['1024x1024', '1536x1024', '1024x1536', '2048x1536'],
+      default: '1536x1024'
+    }
+    properties.negativePrompt = {
+      type: 'string',
+      title: '负向提示词',
+      default: '模糊, 水印, 透视畸变'
+    }
+    properties.cfg = {
+      type: 'number',
+      title: 'CFG',
+      minimum: 1,
+      maximum: 15,
+      default: 7.0
+    }
+    properties.seed = {
+      type: 'integer',
+      title: 'Seed',
+      default: 61904
+    }
+    properties.denoise = {
+      type: 'number',
+      title: '重绘幅度 (Denoise)',
+      minimum: 0.1,
+      maximum: 1.0,
+      default: 0.65
+    }
+    return {
+      schema: { type: 'object', properties, required: ['prompt'] },
+      endpointLabel: 'Diffusion',
+      refControlMode: 'adapter-weight',
+      editMaskMode: 'mask-denoise'
+    }
+  }
+
+  if (isGem) {
+    const imagen = /^imagen-/i.test(model)
+    properties.aspect = { type: 'string', title: '画幅', enum: ['1:1', '3:4', '4:3', '9:16', '16:9'], default: '1:1' }
+    return { schema: { type: 'object', properties, required: ['prompt'] }, endpointLabel: imagen ? 'Imagen' : 'Gemini',
+      refControlMode: imagen ? 'none' : 'prompt-ref', editMaskMode: 'none' }
+  }
+
+  // Multimodal APIs (OpenAI gpt-image-2.6 / 1.5 & Google Gemini/Imagen)
+  properties.size = {
+    type: 'string',
+    title: '尺寸 (size)',
+    enum: is26
+      ? ['auto', '1024x1024', '1536x1024', '1024x1536', 'custom']
+      : ['auto', '1024x1024', '1536x1024', '1024x1536'],
+    enumNames: is26
+      ? ['auto', '1024x1024', '1536x1024', '1024x1536', '自定义 宽x高']
+      : ['auto', '1024x1024', '1536x1024', '1024x1536'],
+    default: 'auto'
+  }
+  if (is26) {
+    properties.customSize = {
+      type: 'string',
+      title: '自定义尺寸',
+      'x-placeholder': '2048x1536',
+      'x-showWhen': { size: 'custom' },
+      default: '2048x1536'
+    }
+  }
+
+  if (!isGem) {
+    properties.quality = {
+      type: 'string',
+      title: '质量 (quality)',
+      enum: is26 ? ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] : ['auto', 'low', 'medium', 'high'],
+      default: 'auto'
+    }
+  }
+
+  if (is26) {
+    properties.complexity = {
+      type: 'string',
+      title: '复杂度 (complexity)',
+      enum: ['low', 'medium', 'high'],
+      'x-widget': 'segmented',
+      default: 'high'
+    }
+  }
+
+  properties.background = {
+    type: 'string',
+    title: '背景 (background)',
+    enum: ['auto', 'opaque', 'transparent'],
+    enumNames: ['auto', '不透明', '透明'],
+    'x-widget': 'segmented',
+    default: 'auto'
+  }
+
+  properties.outputFormat = {
+    type: 'string',
+    title: '格式 (output_format)',
+    enum: is26 ? ['png', 'jpeg', 'webp', 'gif'] : ['png', 'jpeg', 'webp'],
+    default: 'png'
+  }
+
+  properties.outputCompression = {
+    type: 'integer',
+    title: '压缩 (compression)',
+    minimum: 0,
+    maximum: 100,
+    'x-showWhen': { outputFormat: ['jpeg', 'webp'] },
+    default: 85
+  }
+
+  if (is26) {
+    properties.frameCount = {
+      type: 'integer',
+      title: 'GIF 帧数',
+      minimum: 2,
+      maximum: 16,
+      'x-showWhen': { outputFormat: 'gif' },
+      default: 9
+    }
+    properties.frameDurationMs = {
+      type: 'integer',
+      title: 'GIF 帧间隔 (ms)',
+      minimum: 20,
+      maximum: 2000,
+      'x-showWhen': { outputFormat: 'gif' },
+      default: 200
+    }
+    properties.moderation = {
+      type: 'string',
+      title: '审核档位',
+      enum: ['auto', 'low'],
+      default: 'auto'
+    }
+  }
+
+  // Only gpt-image-1.5 supports input_fidelity on edits (2.6 explicitly omits it).
+  if (is15 && isEdit) {
+    properties.inputFidelity = {
+      type: 'string',
+      title: '输入保真 (1.5)',
+      enum: ['high', 'low'],
+      'x-widget': 'segmented',
+      default: 'high'
+    }
+  }
+
+  if (isEdit && !isGem) {
+    properties.compositeOutsideMask = {
+      type: 'boolean',
+      title: '锁定遮罩外原图像素',
+      description: '使用局部遮罩编辑时，仅羽化回贴遮罩内新像素，防止模型改动画面其余部分',
+      default: true
+    }
+  }
+
+  return {
+    schema: { type: 'object', properties, required: ['prompt'] },
+    endpointLabel: isGem ? 'Gemini' : (isEdit ? 'images.edit' : 'images.generate'),
+    refControlMode: 'prompt-ref',
+    editMaskMode: is26 ? 'markup-png' : 'alpha-mask',
+    hints: is26 ? {
+      size: '16 的倍数 · 比例 1:3~3:1 · 单边 ≤ 3840 · 总像素 ≤ 4K',
+      refs: 'API 无 role 字段，仅附输入图并在提示词中以 @图1 / @图2 说明用途'
+    } : undefined
+  }
+}

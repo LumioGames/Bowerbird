@@ -28,6 +28,7 @@ bb serve <library-folder>             # Optional web UI on http://127.0.0.1:7420
 bb health --json                      # Integrity check + folder default hints
 bb vocabulary --json                  # Inspect library stages, tags, relations, folder defaults
 bb search <query> --json              # Structured search (e.g. stage:runtime format:model)
+bb create --json                      # List enabled creators (optional built-ins: bowerbird.gen-image, bowerbird.gen-model)
 bb apply <manifest.jsonl> --dry-run   # Preview wanted-state batch metadata writes
 bb apply <manifest.jsonl>             # Idempotently apply metadata manifest
 bb changes --by agent:<name>          # Review assets & files modified by this agent

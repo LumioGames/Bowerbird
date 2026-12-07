@@ -10,18 +10,22 @@
  */
 import type Database from 'better-sqlite3'
 import type {
-  AssetDetail, AssetPatch, AssetSummary, BatchRequest, BatchResponse, Bmeta, CacheResponse, CheckView, ConfigResponse,
-  CopyResponse, CreatorInfo, EventType, EventPayload, ExportPlan, ExportRequest, FolderDefaults, FolderNode, Guid,
-  Issue, IssueType, JobAction, JobInfo, JobsResponse, LibraryInfo, LibraryJson, LibraryRef, LibrarySettings, Lineage,
-  LineageQuery, MachineConfig, OnConflict, PipelineStage, PluginInfo, PrecheckResponse, ApplyRequest, ApplyResponse, UntrackResponse,
-  RegisterFields, RegisterResponse, RelationInput, RenderTask, RetargetResponse, ReviewStatus, SearchRequest,
-  SearchResponse, SmartView, Stage, SummaryResponse, TagEdit, TagInfo, ThumbVariant, TrashItem, VersionsResponse,
-  ViewGrid, Vocabulary, CacheCleanResponse, RelocateCandidates, FormatContribution, RelationTypeContribution,
-  IssueResolveResponse, Query, CreatorInput, FolderDefaultsRequest, FolderDefaultsResponse, FolderDifferingQuery, StageDifferences
+  AssetDetail, AssetPatch, AssetSummary, BatchRequest, BatchResponse, Bmeta, CacheResponse, CandidateFileView,
+  CanvasWorkspace, CheckView, ConfigResponse, CopyResponse, CreateDelivery, CreateRunRequest, CreatorInfo, DiagnosticReport,
+  DynamicParamSchema, EventType, EventPayload, ExportPlan, ExportRequest, FolderDefaults, FolderNode, Guid,
+  Issue, IssueType, JobAction, JobCandidatesResponse, JobInfo, JobsResponse, LibraryInfo, LibraryJson, LibraryRef,
+  LibrarySettings, Lineage, LineageQuery, MachineConfig, OnConflict, PickCandidatesRequest, PickCandidatesResponse,
+  PipelineStage, PluginInfo, PrecheckResponse, ApplyRequest, ApplyResponse, UntrackResponse, RegisterFields,
+  RegisterResponse, RelationInput, RenderTask, RetargetResponse, ReviewStatus, SearchRequest, SearchResponse,
+  SmartView, Stage, SummaryResponse, TagEdit, TagInfo, ThumbVariant, TrashItem, VersionsResponse, ViewGrid,
+  Vocabulary, CacheCleanResponse, RelocateCandidates, FormatContribution, RelationTypeContribution,
+  IssueResolveResponse, Query, CreatorInput, FolderDefaultsRequest, FolderDefaultsResponse, FolderDifferingQuery,
+  StageDifferences
 } from '@bowerbird/schema'
 import type {
-  Action, AssetFile, AuthProvider, Creator, Enricher, FileRef, FormatHandler, ProbeResult, RegisterRequest, Route,
-  SearchDoc, SearchProvider, Template, Validator, VersionStore, AssetInfo, ThumbnailSet, AssetChange
+  Action, AssetFile, AuthProvider, Creator, DynamicParamQuery, Enricher, FileRef, FormatHandler, ProbeResult,
+  RegisterRequest, Route, SearchDoc, SearchProvider, Template, Validator, VersionStore, AssetInfo, ThumbnailSet,
+  AssetChange
 } from '@bowerbird/plugin-sdk'
 
 export type IndexDb = Database.Database
@@ -134,6 +138,10 @@ export interface LibraryPlugins {
   actions(): Array<{ pluginId: string; action: Action }>
   creators(): CreatorEntry[]
   creatorInfo(): CreatorInfo[]
+  /** Dynamic parameter schema for a creator given model & input composition (ADR-105). */
+  creatorSchema?(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema>
+  /** Run a plugin's stepwise environment & connectivity diagnostics (ADR-105). */
+  diagnose?(pluginId: string): Promise<DiagnosticReport>
   relationTypes(): Array<RelationTypeContribution & { plugin: string | null }>
   /** The enabled version store; `ignore` = folders its manifest asks the scanner to skip; `conflicts` = other enabled version plugins (only one may be active). */
   versionStore(): { pluginId: string; displayName: string; store: VersionStore; ignore?: string[]; conflicts?: string[] } | null
@@ -174,6 +182,8 @@ export interface PluginHost {
   machineSettings(id: string): Record<string, unknown>
   setMachineSettings(id: string, values: Record<string, unknown>): Promise<void>
   settingsSchema(id: string): Record<string, unknown> | null
+  /** Run a plugin's diagnostics (optionally bound to a library, ADR-105). */
+  diagnose?(id: string, library?: string | LibraryHandle): Promise<DiagnosticReport>
   close(): Promise<void>
 }
 
@@ -251,6 +261,8 @@ export interface PipelineDeps {
   pipelineIssue(id: Guid, stage: PipelineStage, error: string | null): Promise<void>
   /** Kernel registration for creator outputs (same channel as POST /assets). */
   register(req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
+  /** Replace an existing asset's content with updated provenance/relations, keeping GUID (ADR-106). */
+  replaceAsset?(id: Guid, req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
 }
 
 /**
@@ -286,8 +298,16 @@ export interface Pipeline {
   job(id: string): JobInfo | null
   cancel(id: string): void
   retry(req: { assetIds?: Guid[]; stage?: PipelineStage; failed?: boolean; jobIds?: string[] }): void
-  /** Start a creation run (ADR-016). */
-  startCreate(creatorId: string, req: { params: unknown; inputs: Array<{ role: string; id: Guid }>; folder?: string }, ctx: CallContext): Promise<JobInfo>
+  /** Start a creation run (ADR-016, ADR-106). */
+  startCreate(creatorId: string, req: CreateRunRequest, ctx: CallContext): Promise<JobInfo>
+  /** Staged candidates of a `waiting-pick` job (ADR-106). */
+  candidates?(jobId: string): JobCandidatesResponse
+  /** Safe absolute temp file path of one staged candidate (ADR-106). */
+  candidateFile?(jobId: string, cid: string): { absPath: string; mime: string; name: string }
+  /** Finalize chosen candidates as new assets or replacing an existing asset (ADR-106). */
+  pickCandidates?(jobId: string, req: PickCandidatesRequest, ctx: CallContext): Promise<PickCandidatesResponse>
+  /** Discard all staged candidate temp files of a job (ADR-106). */
+  discardCandidates?(jobId: string): Promise<void>
   /** Render worker: next task for a browser, visible assets first (ADR-025). */
   renderNext(visible: Guid[]): Promise<RenderTask | null>
   renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: { tech?: Record<string, number | string | boolean>; aspect?: number; error?: string; retryable?: boolean }): Promise<void>
@@ -407,11 +427,18 @@ export interface LibraryService {
   actions?(ids: Guid[]): Promise<import('@bowerbird/schema').ActionInfo[]>
   runAction?(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo>
   creators(): Promise<CreatorInfo[]>
-  startCreate(creatorId: string, req: { params: unknown; inputs: Array<{ role: string; id: Guid }>; folder?: string }, ctx: CallContext): Promise<JobInfo>
+  creatorSchema?(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema>
+  startCreate(creatorId: string, req: CreateRunRequest, ctx: CallContext): Promise<JobInfo>
   jobs(): Promise<JobsResponse>
   job(id: string): Promise<JobInfo>
+  jobCandidates?(jobId: string): Promise<JobCandidatesResponse>
+  jobCandidateFile?(jobId: string, cid: string): Promise<{ absPath: string; mime: string; name: string }>
+  pickJobCandidates?(jobId: string, req: PickCandidatesRequest, ctx: CallContext): Promise<PickCandidatesResponse>
+  discardJobCandidates?(jobId: string, ctx: CallContext): Promise<void>
   cancelJob(id: string, ctx: CallContext): Promise<void>
   retryJobs(req: { assetIds?: Guid[]; stage?: PipelineStage; failed?: boolean; jobIds?: string[] }, ctx: CallContext): Promise<void>
+  canvas?(workspaceId: string): Promise<CanvasWorkspace | null>
+  saveCanvas?(workspaceId: string, workspace: CanvasWorkspace, ctx: CallContext): Promise<CanvasWorkspace>
 
   exportPlan(req: ExportRequest): Promise<ExportPlan>
   /** Copy to a directory on this machine (local only). */
@@ -481,6 +508,7 @@ export type CreatePluginHost = (opts: PluginHostOptions) => PluginHost
 export type CreateHub = (opts: HubOptions) => Promise<Hub>
 
 export type {
-  AssetChange, AssetFile, AssetInfo, CreatorInput, FileRef, LibrarySettings, LineageQuery, ProbeResult, RegisterRequest,
-  SearchDoc, Stage, TagEdit, ThumbnailSet, ViewGrid, JobAction
+  AssetChange, AssetFile, AssetInfo, CandidateFileView, CanvasWorkspace, CreateDelivery, CreatorInput,
+  DiagnosticReport, DynamicParamQuery, DynamicParamSchema, FileRef, LibrarySettings, LineageQuery, ProbeResult,
+  RegisterRequest, SearchDoc, Stage, TagEdit, ThumbnailSet, ViewGrid, JobAction
 }

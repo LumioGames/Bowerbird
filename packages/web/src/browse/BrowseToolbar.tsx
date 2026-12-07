@@ -175,12 +175,17 @@ function Words({ folded, children }: { folded: boolean; children: string }) {
   return folded ? <span className="sr-only">{children}</span> : <>{children}</>
 }
 
-/** 上传, or with creator plugins the 新建 menu:「上传文件…」first, then each plugin's creation ways (ADR-016). */
-function NewButton({ hasCreators, creators, folder, folded }: { lib: string; hasCreators: boolean; creators: CreatorInfo[]; folder: string | null; folded: boolean }) {
+/** 上传, or with creator plugins the 新建 menu:「上传文件…」,「新建画布」, then each plugin's creation ways (ADR-016 / ADR-108). */
+function NewButton({ lib, hasCreators, creators, folder, folded }: { lib: string; hasCreators: boolean; creators: CreatorInfo[]; folder: string | null; folded: boolean }) {
+  const navigate = useNavigate()
   if (!hasCreators || !creators.length) return <Button variant="primary" size={folded ? 'icon' : 'default'} title={folded ? t('bar.upload') : undefined} onClick={() => pickAndUpload(folder)}><Icon name="upload" /><Words folded={folded}>{t('bar.upload')}</Words></Button>
   const byPlugin = new Map<string, CreatorInfo[]>()
   for (const c of creators) byPlugin.set(c.pluginName, [...(byPlugin.get(c.pluginName) ?? []), c])
-  const entries: MenuEntry[] = [{ id: 'upload', icon: 'upload', label: t('bar.uploadFiles'), onSelect: () => pickAndUpload(folder) }]
+  const hasCanvasCreator = creators.some(c => (c.ioRoutes?.length ?? 0) > 0)
+  const entries: MenuEntry[] = [
+    { id: 'upload', icon: 'upload', label: t('bar.uploadFiles'), onSelect: () => pickAndUpload(folder) },
+    ...(hasCanvasCreator ? [{ id: 'new-canvas', icon: 'waypoints', label: t('bar.newCanvas'), onSelect: () => navigate(libPath(lib, `/canvas/new${folder ? `?folder=${encodeURIComponent(folder)}` : ''}`)) }] : [])
+  ]
   for (const [plugin, list] of byPlugin) entries.push('sep', { header: pluginText(list[0]!.pluginId, plugin) }, ...list.map(c => ({ id: c.id, icon: 'sparkles', label: `${pluginText(c.pluginId, c.displayName)}…`, onSelect: () => void startCreator(c) })))
   return (
     <DropdownMenu modal={false}>

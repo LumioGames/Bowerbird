@@ -4,8 +4,8 @@
  * through `ctx.register`. Built-in and third-party plugins use exactly these types — there is no private channel.
  */
 import type {
-  AssetDetail, AssetSummary, Guid, Hash, JobAction, PipelineStage, RegisterFields, Stage,
-  ViewGrid, Query, SearchResponse, Issue, Relation, Bmeta
+  AssetDetail, AssetSummary, CreateDelivery, DiagnosticReport, DynamicParamSchema, Guid, Hash, IoRouteRule,
+  JobAction, MediaKind, PipelineStage, RegisterFields, Stage, ViewGrid, Query, SearchResponse, Issue, Relation, Bmeta
 } from '@bowerbird/schema'
 
 export type JsonSchema = Record<string, unknown>
@@ -98,7 +98,9 @@ export interface PluginContext {
 
 export interface ServerPlugin {
   activate(ctx: PluginContext): Awaitable<void>
-  deactivate?(): Awaitable<void>
+  deactivate?(ctx?: PluginContext): Awaitable<void>
+  /** Stepwise environment and connectivity diagnostics (ADR-105). Never installs tools silently. */
+  diagnose?(ctx?: PluginContext): Awaitable<DiagnosticReport>
 }
 
 /** Identity helper with types. */
@@ -110,6 +112,7 @@ export type FileInput =
   | { kind: 'bytes'; data: Uint8Array; name: string }
   | { kind: 'path'; /** absolute path of a local file to copy in (e.g. a temp candidate) */ path: string; name?: string }
   | { kind: 'library'; /** library-relative path of a file already in the library */ path: string }
+  | { kind: 'bundleDir'; /** absolute local temp directory copied atomically as a bundle asset (ADR-106) */ dir: string; name: string }
 
 /** Same fields as `POST /assets` (ADR-016). */
 export interface RegisterRequest extends Omit<RegisterFields, 'path' | 'name'> {
@@ -319,21 +322,60 @@ export interface CreatorInputSpec {
   required: boolean
 }
 
+export interface DynamicParamQuery {
+  modelId?: string
+  inputKinds: MediaKind[]
+  inputCount: number
+  routeId?: string
+}
+
+export interface CandidateFile {
+  cid: string
+  label: string
+  /** Absolute path inside this plugin's `tmpDir` (validated by the kernel). */
+  tempPath: string
+  mime: string
+  kind: MediaKind
+  /** Ask the enabled format handler to measure this temporary file during staging. */
+  inspect?: boolean
+  /** Measured stats (actual width/height, alpha distribution, seam ratio, tris, seed, etc.). */
+  meta?: Record<string, unknown>
+  /** Optional default registration fields merged when the candidate is picked. */
+  registerDefaults?: Omit<RegisterRequest, 'file'>
+}
+
 export interface Creator {
   id: string
   displayName: string
   params: JsonSchema
   inputs: CreatorInputSpec[]
+  /** Opt in to ordered sourceInputs that can include temporary candidates. */
+  acceptsCandidates?: boolean
   /** Open this plugin page (ui.pages id) instead of the generated form. */
   page?: string
+  /** Declared I/O routing rules for canvas derivation and context menus (ADR-105). */
+  ioRoutes?: IoRouteRule[]
+  /** Dynamic parameter schema tailored to model & input composition (ADR-105). */
+  getParams?(query: DynamicParamQuery): Awaitable<DynamicParamSchema>
   run(request: CreateRequest, job: JobContext): Promise<void>
 }
 
 export interface CreateRequest {
   params: unknown
   inputs: Array<{ role: string; asset: AssetInfo }>
+  /** Supplied for mixed runs in request order. Candidate paths are resolved by the kernel, never by clients. */
+  sourceInputs?: Array<{ role: string; asset: AssetInfo } | {
+    role: string
+    candidate: { path: string; name: string; mime: string; kind: MediaKind; views?: ViewGrid; meta?: Record<string, unknown> }
+  }>
   /** Folder chosen in the form (default: current folder). */
   folder?: string
+  /** Delivery mode: stage candidates (`pick`) or register immediately (`auto`) (ADR-106). */
+  delivery?: CreateDelivery
+  /** Existing asset id to update in place (keeping GUID) instead of creating a new file (ADR-106). */
+  replaceAssetId?: Guid
+  /** Dry-run: validate and report redacted preview in job.progress without calling external APIs. */
+  dryRun?: boolean
   actor: string
 }
 
@@ -342,6 +384,16 @@ export interface JobContext {
   /** 0..1 plus a sentence; `action` asks the user for a follow-up in a plugin page (e.g. pick candidates). */
   progress(value: number, message?: string, action?: JobAction): void
   readonly signal: AbortSignal
+  /** Delivery mode requested for this run (`pick` | `auto`). */
+  readonly delivery?: CreateDelivery
+  /** Target asset to replace on finalization, if any. */
+  readonly replaceAssetId?: Guid
+  /** Persisted checkpoint from an earlier interrupted run (ADR-107). */
+  readonly checkpoint?: Record<string, unknown> | null
+  /** Persist remote task state for crash/restart resumption without double-charging (ADR-107). */
+  saveCheckpoint?(state: Record<string, unknown>): Promise<void>
+  /** Stage candidates inside `ctx.tmpDir` and move the job into persistent `waiting-pick` (ADR-106). */
+  stageCandidates?(items: CandidateFile[]): Promise<void>
   /**
    * Register one output through the kernel. Every output of one run gets the run's provenance in its own .bmeta,
    * with the same `batch` id (ADR-070): give `provenance` on an output to say more (tool, prompt, params), otherwise
@@ -349,6 +401,8 @@ export interface JobContext {
    * relations of each output, with their roles, unless the output names its own relations.
    */
   register(output: RegisterRequest): Promise<AssetInfo>
+  /** Replace an existing asset's content (keeping GUID, adding version & updating provenance/relations, ADR-106). */
+  replaceAsset?(assetId: Guid, output: RegisterRequest): Promise<AssetInfo>
 }
 
 /* ───────────── access control (slot only, ADR-023) ───────────── */

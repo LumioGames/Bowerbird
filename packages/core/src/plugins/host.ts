@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { MachineConfig, PluginInfo } from '@bowerbird/schema'
+import type { DiagnosticReport, MachineConfig, PluginInfo } from '@bowerbird/schema'
 import { CoreError, type LibraryHandle, type LibraryPlugins, type PluginHost, type PluginHostOptions } from '../contracts.js'
 import { contributedKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, settingsProps } from './manifest.js'
 import { LibraryPluginsImpl, type HostInternals, type KnownPlugin } from './library-plugins.js'
@@ -222,13 +222,16 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
     let reason: string | undefined
     // Without a library (GET /plugins): a plugin that failed to start in any open library is failed, with why.
     const activationError = lp ? lp.activationErrors.get(k.id) : [...bound.values()].map(b => b.activationErrors.get(k.id)).find(Boolean)
+    const optionalBuiltin = !!k.manifest?.optionalBuiltin
+    const alwaysOnBuiltin = k.source === 'builtin' && !optionalBuiltin
     if (k.error) { status = 'failed'; reason = k.error }
     else if (activationError) { status = 'failed'; reason = activationError }
-    else if (k.source === 'builtin' || required !== undefined) status = 'enabled'
+    else if (alwaysOnBuiltin || required !== undefined) status = 'enabled'
     else status = 'disabled'
     // The warning shows the worst kind of work that is failing in a row.
     const f = [...(failures.get(k.id)?.values() ?? [])].filter(x => x.count >= threshold).sort((a, b) => b.count - a.count)[0]
     const m = k.manifest
+    const hasDiagnose = lp ? lp.hasDiagnose(k.id) : [...bound.values()].some(b => b.hasDiagnose(k.id))
     return {
       id: k.id,
       packageName: k.packageName,
@@ -236,6 +239,8 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       displayName: k.displayName,
       ...(k.description ? { description: k.description } : {}),
       builtin: k.source === 'builtin',
+      ...(optionalBuiltin ? { optionalBuiltin: true } : {}),
+      ...(hasDiagnose ? { hasDiagnose: true } : {}),
       status,
       ...(reason ? { reason } : {}),
       ...(required !== undefined ? { required } : {}),
@@ -377,7 +382,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       const k = known.find(x => x.id === id)
       if (!k) {
         if (enabled) throw new CoreError('not_found', `没有找到插件 ${id}`)
-      } else if (k.source === 'builtin') {
+      } else if (k.source === 'builtin' && !k.manifest?.optionalBuiltin) {
         if (!enabled) throw new CoreError('unsupported', '内置插件始终启用，不能停用')
         return info(k, lp.handle)
       }
@@ -437,6 +442,22 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
     settingsSchema(id: string): Record<string, unknown> | null {
       const k = find(id)
       return (k.manifest?.contributes.settings as Record<string, unknown> | undefined) ?? null
+    },
+
+    async diagnose(id: string, library?: string | LibraryHandle): Promise<DiagnosticReport> {
+      const k = find(id)
+      if (k.error) {
+        return { state: 'error', summary: k.error, steps: [{ id: 'manifest', label: '插件清单', status: 'fail', detail: k.error }] }
+      }
+      const lp = library ? resolveLibrary(library) : ([...bound.values()].find(b => b.active.has(id)) ?? null)
+      if (!lp || !lp.active.has(id)) {
+        return {
+          state: 'unconfigured',
+          summary: `${k.displayName} 尚未在当前资产库启用`,
+          steps: [{ id: 'enabled', label: '插件启用状态', status: 'warn', detail: '请先在当前资产库启用该插件后再运行诊断' }]
+        }
+      }
+      return lp.diagnose(id)
     },
 
     async close(): Promise<void> {

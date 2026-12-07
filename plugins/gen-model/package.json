@@ -1,0 +1,131 @@
+{
+  "name": "@bowerbird/plugin-gen-model",
+  "version": "0.1.0",
+  "description": "Tripo3D MCP 3D model generation (text / single image / 2x2 turnaround multiview to PBR GLB/FBX, quad retopo, checkpoint resume)",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LumioGames/Bowerbird.git",
+    "directory": "plugins/gen-model"
+  },
+  "homepage": "https://github.com/LumioGames/Bowerbird#readme",
+  "bugs": {
+    "url": "https://github.com/LumioGames/Bowerbird/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "bowerbird": {
+    "id": "bowerbird.gen-model",
+    "displayName": "Tripo3D MCP",
+    "description": "通过本机/远程 Tripo3D MCP 或 REST 接口从提示词、单图或 2×2 四视图生成 PBR 游戏低模（支持 Quad 重拓扑、2K PBR 与断点续传）",
+    "apiVersion": 1,
+    "optionalBuiltin": true,
+    "server": "./dist/server.js",
+    "rateLimit": 12,
+    "contributes": {
+      "creators": [
+        { "id": "generate" }
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "transport": {
+            "type": "string",
+            "title": "连接方式",
+            "scope": "machine",
+            "enum": ["mcp-stdio", "mcp-http", "http-api"],
+            "enumNames": ["本机 MCP (stdio)", "远程 MCP (Streamable HTTP)", "直连 Tripo REST API"],
+            "default": "mcp-stdio"
+          },
+          "command": {
+            "type": "string",
+            "title": "本机运行器命令",
+            "scope": "machine",
+            "default": "uvx"
+          },
+          "args": {
+            "type": "string",
+            "title": "本机 MCP 参数",
+            "scope": "machine",
+            "default": "tripo-mcp"
+          },
+          "httpUrl": {
+            "type": "string",
+            "title": "远程 MCP 地址",
+            "scope": "machine",
+            "default": "http://127.0.0.1:8931/mcp"
+          },
+          "apiBase": {
+            "type": "string",
+            "title": "Tripo REST Base URL",
+            "scope": "machine",
+            "default": "https://openapi.tripo3d.ai/v3"
+          },
+          "apiKey": {
+            "type": "string",
+            "title": "Tripo API Key",
+            "x-credential-bindings": ["transport", "command", "args", "httpUrl", "apiBase"],
+            "scope": "machine",
+            "writeOnly": true
+          },
+          "modelVersion": {
+            "type": "string",
+            "title": "默认模型版本",
+            "scope": "library",
+            "enum": ["v3.1-20260211", "v3.0-20250812", "v2.5-20250123", "v2.0-20240919"],
+            "enumNames": ["Tripo3D v3.1", "Tripo3D v3.0", "Tripo3D v2.5 (legacy)", "Tripo3D v2.0 (legacy)"],
+            "default": "v3.1-20260211"
+          },
+          "topology": {
+            "type": "string",
+            "title": "默认拓扑",
+            "scope": "library",
+            "enum": ["quad", "tri"],
+            "enumNames": ["Quad 四边面", "Tri 三角面"],
+            "default": "quad"
+          },
+          "maxTriangles": {
+            "type": "integer",
+            "title": "默认面数上限",
+            "scope": "library",
+            "minimum": 500,
+            "maximum": 50000,
+            "default": 5000
+          },
+          "retopo": {
+            "type": "boolean",
+            "title": "自动重拓扑",
+            "scope": "library",
+            "default": true
+          },
+          "autoRig": { "type": "boolean", "title": "生成后绑定人形骨骼", "scope": "library", "default": false },
+          "pbrBake": {
+            "type": "boolean",
+            "title": "2K PBR 烘焙",
+            "scope": "library",
+            "default": true
+          }
+        }
+      }
+    },
+    "l10n": {
+      "en": {
+        "Tripo3D MCP": "Tripo3D MCP",
+        "生成 3D 模型": "Generate 3D Model"
+      }
+    }
+  },
+  "dependencies": {
+    "@bowerbird/pipeline-kit": "workspace:*",
+    "@bowerbird/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@bowerbird/schema": "workspace:*"
+  }
+}

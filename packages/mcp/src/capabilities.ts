@@ -51,6 +51,7 @@ export interface CapContext {
   /** Where relative local paths start. */
   cwd: string
   surface: 'cli' | 'mcp'
+  temporaryService?: boolean
   /** Renders one picture in a headless browser on this computer (`render`, ADR-077); supplied by the command line. */
   renderer?: Renderer
 }
@@ -677,26 +678,87 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'create', title: '创建',
-    summary: '用创建插件生成资产：不给创建方式时列出可用的；给出时发起一次运行；给出 job 时查看那次运行。产出由内核登记，同一次运行的产出共用一个批次号',
+    summary: '用创建插件生成资产：不给创建方式时列出可用的；给出时发起一次运行（支持 --delivery auto|pick、--wait、--dry-run、--replace）；给出 job 时查看进度或配合 --pick 挑选候选',
     args: [
       { name: 'creator', kind: 'string', positional: 'one', description: '创建方式标识（插件标识:方式）' },
       { name: 'param', kind: 'strings', description: '参数 名=值，可重复' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '参数（JSON 对象）' },
-      { name: 'input', kind: 'strings', description: '输入 角色=资产（GUID 或路径），可重复' },
+      { name: 'input', kind: 'strings', description: '输入 角色=资产（GUID 或路径）或 角色=candidate://任务ID/候选ID，可重复' },
       { name: 'folder', kind: 'string', description: '产出放到的文件夹' },
-      { name: 'job', kind: 'string', description: '查看这次运行（任务标识）' }
+      { name: 'delivery', kind: 'enum', choices: ['auto', 'pick'] as const, description: '交付模式：auto 直接入库待审，pick 暂存候选待挑选' },
+      { name: 'replace', kind: 'string', description: '替换已有资产的内容（GUID 或路径，保留原 GUID）' },
+      { name: 'dryRun', kind: 'boolean', flag: 'dry-run', description: '仅校验参数并返回脱敏请求预览，不调用外部服务' },
+      { name: 'wait', kind: 'boolean', description: '等待任务完成、进入等待挑选或失败后返回' },
+      { name: 'job', kind: 'string', description: '查看或操作指定任务（任务标识）' },
+      { name: 'pick', kind: 'strings', description: '配合 job：挑选要入库的候选标识（cid），可重复' },
+      { name: 'discardOthers', kind: 'boolean', flag: 'discard-others', description: '配合 pick：入库后清理未选中的临时候选文件' }
     ],
     async run(ctx, a) {
       const lib = await ctx.library()
-      if (str(a.job)) { const j = await ctx.client.jobs.get(lib, str(a.job)!); return { text: jobText(j), data: j } }
+      const jobId = str(a.job)
+      const picks = strs(a.pick)
+      if (jobId) {
+        if (picks.length) {
+          const replaceAssetId = str(a.replace) ? await ref(ctx, lib, str(a.replace)!) : undefined
+          const r = await ctx.client.jobs.pick(lib, jobId, {
+            cids: picks,
+            ...(typeof a.folder === 'string' ? { folder: a.folder } : {}),
+            ...(replaceAssetId ? { replaceAssetId } : {}),
+            discardOthers: a.discardOthers === true
+          })
+          const names = r.assets.map(x => `${x.name} (${x.id})`).join('、')
+          return { text: `已挑选入库 ${r.assets.length} 个资产：${names}\n${jobText(r.job)}`, data: r }
+        }
+        const j = await ctx.client.jobs.get(lib, jobId)
+        if (j.status === 'waiting-pick') {
+          const c = await ctx.client.jobs.candidates(lib, jobId)
+          const list = c.candidates.map(x => `  - ${x.cid}: ${x.label} (${x.kind}, ${x.mime})`).join('\n')
+          return { text: `${jobText(j)}\n候选（${c.candidates.length}）：\n${list}`, data: { job: j, candidates: c.candidates } }
+        }
+        return { text: jobText(j), data: j }
+      }
       if (!str(a.creator)) { const r = await ctx.client.creators.list(lib); return { text: creatorsText(r.creators), data: r.creators } }
       const inputs = await Promise.all(strs(a.input).map(async kv => {
         const i = kv.indexOf('=')
         if (i <= 0) throw new BowerbirdApiError(400, 'validation_failed', `输入要写成 角色=资产：${kv}`)
-        return { role: kv.slice(0, i), id: await ref(ctx, lib, kv.slice(i + 1)) }
+        const role = kv.slice(0, i)
+        const value = kv.slice(i + 1)
+        if (value.startsWith('candidate://')) {
+          const parts = value.slice('candidate://'.length).split('/')
+          if (parts.length !== 2 || !parts[0] || !parts[1]) throw new BowerbirdApiError(400, 'validation_failed', '候选引用需要任务 ID 和候选 ID')
+          return { role, candidateRef: { jobId: decodeURIComponent(parts[0]), cid: decodeURIComponent(parts[1]) } }
+        }
+        return { role, id: await ref(ctx, lib, value) }
       }))
       const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
-      const job = await ctx.client.creators.run(lib, str(a.creator)!, { params, inputs, ...(typeof a.folder === 'string' ? { folder: a.folder } : {}) })
+      const delivery = str(a.delivery) as 'auto' | 'pick' | undefined
+      const replaceAssetId = str(a.replace) ? await ref(ctx, lib, str(a.replace)!) : undefined
+      const dryRun = a.dryRun === true
+      let job = await ctx.client.creators.run(lib, str(a.creator)!, {
+        params,
+        inputs,
+        ...(typeof a.folder === 'string' ? { folder: a.folder } : {}),
+        ...(delivery ? { delivery } : {}),
+        ...(replaceAssetId ? { replaceAssetId } : {}),
+        ...(dryRun ? { dryRun: true } : {})
+      })
+      const shouldWait = a.wait === true || dryRun || ctx.temporaryService
+      if (shouldWait) {
+        const deadline = Date.now() + 6 * 60_000
+        while ((job.status === 'queued' || job.status === 'running') && Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 150))
+          job = await ctx.client.jobs.get(lib, job.id)
+        }
+        if (job.status === 'waiting-pick') {
+          const c = await ctx.client.jobs.candidates(lib, job.id)
+          const list = c.candidates.map(x => `  - ${x.cid}: ${x.label} (${x.kind}, ${x.mime})`).join('\n')
+          return { text: `${jobText(job)}\n候选（${c.candidates.length}）：\n${list}\n挑选入库：create --job ${job.id} --pick <cid>`, data: { job, candidates: c.candidates } }
+        }
+        if (job.status === 'queued' || job.status === 'running') {
+          return { text: `等待超时，任务 ${job.id} 当前为 ${job.status}`, data: job, failed: true }
+        }
+        return { text: jobText(job), data: job, failed: job.status === 'failed' || job.status === 'cancelled' }
+      }
       return { text: `${jobText(job)}\n查看进度：create --job ${job.id}`, data: job }
     }
   },

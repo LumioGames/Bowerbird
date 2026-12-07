@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "lib": ["ES2023", "DOM"]
+  },
+  "references": [
+    { "path": "../../packages/schema" },
+    { "path": "../../packages/plugin-sdk/tsconfig.server.json" },
+    { "path": "../../packages/pipeline-kit" }
+  ],
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/**/__tests__"]
+}

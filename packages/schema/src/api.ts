@@ -4,11 +4,12 @@
  * and the library list are global. Every client (web shell, CLI, MCP) uses these definitions.
  */
 import { z } from 'zod'
-import { Guid, Hash, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant } from './primitives.js'
+import { CreateDelivery, Guid, Hash, MediaKind, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant } from './primitives.js'
 import { FolderDefaults, LibrarySettings, TagDef } from './disk.js'
 import { Query, IssueType } from './query.js'
 import {
-  ActionInfo, AssetDetail, AssetSummary, CreatorInfo, EffectiveFolderDefaults, FolderNode, Issue, IssueLevel, JobInfo, LibraryInfo, LibraryRef, Lineage,
+  ActionInfo, AssetDetail, AssetSummary, CandidateFileView, CanvasWorkspace, CreatorInfo, DiagnosticReport, DynamicParamSchema,
+  EffectiveFolderDefaults, FolderNode, Issue, IssueLevel, JobInfo, LibraryInfo, LibraryRef, Lineage,
   MachineConfig, PluginInfo, ScanProgress, SmartView, StageStats, TagInfo, TrashItem, VersionView, Vocabulary
 } from './views.js'
 
@@ -478,9 +479,55 @@ export const ActionsResponse = z.object({ actions: z.array(ActionInfo) })
 export const ActionRunRequest = z.object({ ids: z.array(Guid).min(1), params: z.unknown().optional() })
 export const CreateRunRequest = z.object({
   params: z.unknown(),
-  inputs: z.array(z.object({ role: z.string(), id: Guid })).default([]),
-  folder: z.string().optional()
+  inputs: z.array(z.union([
+    z.object({ role: z.string(), id: Guid }),
+    z.object({ role: z.string(), candidateRef: z.object({ jobId: z.string().min(1), cid: z.string().min(1) }) })
+  ])).default([]),
+  folder: z.string().optional(),
+  /** Delivery gate: `pick` stages candidates for review/canvas, `auto` registers immediately (ADR-106). */
+  delivery: CreateDelivery.optional(),
+  /** Replace content of an existing asset instead of creating a new file (ADR-106). */
+  replaceAssetId: Guid.optional(),
+  /** Validate and return redacted preview payload without calling external APIs. */
+  dryRun: z.boolean().optional(),
+  canvasId: z.string().optional(),
+  nodeId: z.string().optional()
 })
+export const CreatorSchemaQuery = z.object({
+  model: z.string().optional(),
+  inputKinds: z.array(MediaKind).default([]),
+  inputCount: z.number().int().min(0).default(0),
+  route: z.string().optional()
+})
+export type CreatorSchemaQuery = z.infer<typeof CreatorSchemaQuery>
+export const CreatorSchemaResponse = DynamicParamSchema
+export type CreatorSchemaResponse = z.infer<typeof CreatorSchemaResponse>
+export const JobCandidatesResponse = z.object({
+  jobId: z.string(),
+  status: JobInfo.shape.status,
+  candidates: z.array(CandidateFileView)
+})
+export type JobCandidatesResponse = z.infer<typeof JobCandidatesResponse>
+export const PickCandidatesRequest = z.object({
+  cids: z.array(z.string().min(1)).min(1),
+  folder: z.string().optional(),
+  name: z.string().optional(),
+  replaceAssetId: Guid.optional(),
+  note: z.string().optional(),
+  discardOthers: z.boolean().default(false)
+})
+export type PickCandidatesRequest = z.infer<typeof PickCandidatesRequest>
+export const PickCandidatesResponse = z.object({
+  job: JobInfo,
+  assets: z.array(AssetSummary)
+})
+export type PickCandidatesResponse = z.infer<typeof PickCandidatesResponse>
+export const CanvasResponse = z.object({ workspace: CanvasWorkspace.nullable() })
+export type CanvasResponse = z.infer<typeof CanvasResponse>
+export const CanvasPutRequest = CanvasWorkspace
+export type CanvasPutRequest = z.infer<typeof CanvasPutRequest>
+export const PluginDiagnoseResponse = DiagnosticReport
+export type PluginDiagnoseResponse = z.infer<typeof PluginDiagnoseResponse>
 export const JobsResponse = z.object({
   stages: z.array(StageStats),
   /** Assets waiting for a browser to render their thumbnail (no switch, ADR-025). */
@@ -642,6 +689,7 @@ export const ENDPOINTS = {
   pluginDisable: 'POST /plugins/:id/disable',
   pluginSettings: 'GET /plugins/:id/settings',
   pluginSettingsPut: 'PUT /plugins/:id/settings',
+  pluginDiagnose: 'POST /plugins/:id/diagnose',
   pluginWeb: 'GET /plugins/:id/web',
   rescan: 'POST L/rescan',
   vocabulary: 'GET L/vocabulary',
@@ -705,11 +753,18 @@ export const ENDPOINTS = {
   actions: 'GET L/actions',
   actionRun: 'POST L/actions/:id/runs',
   creators: 'GET L/creators',
+  creatorSchema: 'GET L/creators/:id/schema',
   createRun: 'POST L/creators/:id/runs',
   jobs: 'GET L/jobs',
   job: 'GET L/jobs/:id',
+  jobCandidates: 'GET L/jobs/:id/candidates',
+  jobCandidateFile: 'GET L/jobs/:id/candidates/:cid',
+  jobPick: 'POST L/jobs/:id/pick',
+  jobDiscardCandidates: 'DELETE L/jobs/:id/candidates',
   jobCancel: 'DELETE L/jobs/:id',
   jobsRetry: 'POST L/jobs/retry',
+  canvasGet: 'GET L/canvases/:workspaceId',
+  canvasPut: 'PUT L/canvases/:workspaceId',
   exportPlan: 'POST L/export/plan',
   export: 'POST L/export',
   renderNext: 'GET L/render/next',

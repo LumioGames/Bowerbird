@@ -13,19 +13,21 @@ import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { v7 as uuidv7 } from 'uuid'
 import {
-  PIPELINE_STAGES, THUMB_VARIANTS, type AssetSummary, type CacheCleanResponse, type CacheResponse, type CheckView, type Guid,
-  type JobAction, type JobInfo, type JobsResponse, type PipelineStage, type ProvenanceInput, type RenderTask, type StageStats,
-  type ThumbVariant
+  PIPELINE_STAGES, THUMB_VARIANTS, type AssetSummary, type CacheCleanResponse, type CacheResponse, type CandidateFileView,
+  type CheckView, type CreateDelivery, type CreateRunRequest, type Guid, type JobAction, type JobCandidatesResponse, type JobInfo,
+  type JobsResponse, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type ProvenanceInput,
+  type RenderTask, type StageStats, type ThumbVariant
 } from '@bowerbird/schema'
-import type { Action, AssetFile, AssetInfo, CreateRequest, JobContext, ProbeResult, RegisterRequest } from '@bowerbird/plugin-sdk'
+import type { Action, AssetFile, AssetInfo, CandidateFile, CreateRequest, JobContext, ProbeResult, RegisterRequest } from '@bowerbird/plugin-sdk'
 import {
   CoreError, type CallContext, type CreatorEntry, type LoadedFormat, type Pipeline, type PipelineOptions, type StoredThumb
 } from '../contracts.js'
 import { CacheStore, cacheKey, directCacheIo, extFor, renderInputsLine, type CacheIo, type KeyOwner, type ResolvedRenderInput } from './cache.js'
+import { Lock } from '../model/lock.js'
 import { hashFile } from '../library/hash.js'
 import type { LibraryPluginsExtras } from '../plugins/library-plugins.js'
 import { onProvidersCleared } from '../query/refeed.js'
-import { JOB_LIST_INDEXES, PIPELINE_DDL, PRIORITY, stageIndex, stageOrderSql, toJobInfo, type JobRow } from './jobs.js'
+import { ensureJobColumns, JOB_LIST_INDEXES, PIPELINE_DDL, PRIORITY, stageIndex, stageOrderSql, toJobInfo, type JobRow } from './jobs.js'
 
 export interface PipelineExtraOptions {
   /** Delays before the 1st, 2nd and 3rd automatic retry (ms). */
@@ -1064,6 +1066,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
   /** Clean the cache; renders adopted from sync complete the render tasks still waiting for them. */
   async function cleanWith(graceMs: number): Promise<CacheCleanResponse> {
+    pruneCandidates()
     const r = await cache.clean(graceMs, ownersOf)
     for (const assetId of new Set(r.adopted.map(o => o.assetId))) {
       const a = assetRow(assetId)
@@ -1085,7 +1088,106 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  interface CreateParams { params: unknown; inputs: Array<{ role: string; id: Guid }>; folder?: string }
+  type CreateParams = CreateRunRequest
+  const picks = new Lock()
+  const picking = new Set<string>()
+
+  interface StoredCandidate extends CandidateFile {
+    size?: number
+    pickedAssetId?: Guid
+  }
+
+  function pluginTmpRoot(pluginId: string): string {
+    const dir = path.join(library.paths.tmpDir, pluginId)
+    fs.mkdirSync(dir, { recursive: true })
+    if (fs.lstatSync(dir).isSymbolicLink()) throw new CoreError('validation_failed', '插件临时目录无效')
+    return fs.realpathSync(dir)
+  }
+
+  /** Enforce that every staged candidate file stays strictly inside the owning plugin's `tmpDir` (ADR-106). */
+  function safeCandidatePath(pluginId: string, absPath: string): string {
+    const root = pluginTmpRoot(pluginId)
+    let real: string
+    try { real = fs.realpathSync(absPath) }
+    catch { throw new CoreError('not_found', `候选文件不存在：${path.basename(absPath)}`) }
+    const rel = path.relative(root, real)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new CoreError('validation_failed', '候选文件必须位于插件临时目录内')
+    }
+    if (!fs.statSync(real).isFile()) throw new CoreError('validation_failed', '候选必须是普通文件')
+    return real
+  }
+
+  function parseCandidates(row: JobRow): StoredCandidate[] {
+    if (!row.candidates_json) return []
+    try { return JSON.parse(row.candidates_json) as StoredCandidate[] } catch { return [] }
+  }
+
+  function parseCheckpoint(row: JobRow): Record<string, unknown> | null {
+    if (!row.checkpoint_json) return null
+    try { return JSON.parse(row.checkpoint_json) as Record<string, unknown> } catch { return null }
+  }
+
+  function cleanupCandidateFiles(pluginId: string, items: StoredCandidate[]): void {
+    const root = pluginTmpRoot(pluginId)
+    for (const item of items) {
+      try {
+        const real = fs.realpathSync(item.tempPath)
+        const rel = path.relative(root, real)
+        if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) fs.rmSync(real, { force: true })
+      } catch { /* already gone */ }
+    }
+  }
+
+  function checkCandidateDependents(jobId: string, removed: StoredCandidate[]) {
+    if (!removed.length) return
+    const cids = new Set(removed.map(c => c.cid))
+    const dependents = prep(`SELECT DISTINCT j.id, j.status, j.candidates_json, j.params_json FROM jobs j,
+      json_each(j.params_json, '$.inputs') i WHERE j.kind = 'create' AND j.id != ?
+      AND (j.status IN ('queued', 'running', 'waiting-pick') OR j.checkpoint_json IS NOT NULL)
+      AND json_extract(i.value, '$.candidateRef.jobId') = ?`).all(jobId, jobId) as JobRow[]
+    for (const row of dependents) {
+      if (row.status === 'waiting-pick' && parseCandidates(row).every(c => c.pickedAssetId)) continue
+      const inputs = (JSON.parse(row.params_json ?? '{}') as Partial<CreateParams>).inputs ?? []
+      if (inputs.some(i => 'candidateRef' in i && i.candidateRef.jobId === jobId && cids.has(i.candidateRef.cid))) {
+        throw new CoreError('conflict', '下游任务仍在使用候选，请先完成或放弃下游任务', { jobId: row.id })
+      }
+    }
+  }
+
+  function pruneCandidates() {
+    const cutoff = new Date(Date.now() - 7 * DAY).toISOString()
+    const rows = prep("SELECT * FROM jobs WHERE kind = 'create' AND candidates_json IS NOT NULL").all() as JobRow[]
+    const byId = new Map(rows.map(row => [row.id, row]))
+    const protectedJobs = new Set<string>()
+    const protectInputs = (r: JobRow) => {
+      let p: Partial<CreateParams>
+      try { p = JSON.parse(r.params_json ?? '{}') } catch { return }
+      for (const input of p.inputs ?? []) {
+        if (!('candidateRef' in input) || protectedJobs.has(input.candidateRef.jobId)) continue
+        protectedJobs.add(input.candidateRef.jobId)
+        const parent = byId.get(input.candidateRef.jobId)
+        if (parent) protectInputs(parent)
+      }
+    }
+    for (const row of rows) if (row.updated_at >= cutoff) protectInputs(row)
+    for (const row of prep("SELECT params_json FROM jobs WHERE kind='create' AND (status IN ('running','queued') OR checkpoint_json IS NOT NULL)").all() as JobRow[]) protectInputs(row)
+    for (const r of rows) {
+      if (!r.plugin || picking.has(r.id)) continue
+      const items = parseCandidates(r)
+      const expired = r.updated_at < cutoff && !protectedJobs.has(r.id)
+      if (expired) cleanupCandidateFiles(r.plugin, items)
+      const available = items.filter(c => {
+        if (c.pickedAssetId) return true
+        if (expired) return false
+        try { safeCandidatePath(r.plugin!, c.tempPath); return true } catch { return false }
+      })
+      if (available.length === items.length) continue
+      update(r.id, { candidates_json: available.length ? JSON.stringify(available) : null,
+        ...(!available.length && r.status === 'waiting-pick' ? { status: 'done', message: '临时候选已清理' } : {}) })
+      emitJob(r.id)
+    }
+  }
 
   /** Provenance a creator run gives its outputs when they say nothing themselves: the creator and its parameters. */
   function defaultProvenance(entry: CreatorEntry, req: CreateRequest): ProvenanceInput {
@@ -1098,57 +1200,127 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
    * same batch id in its provenance, and the run's inputs as source relations (ADR-070).
    */
   function registrar(jobId: string, owner: { pluginId: string; pluginVersion: string }, actor: string, signal: AbortSignal,
-    run: { provenance?: ProvenanceInput; inputs?: Array<{ id: Guid; role: string }> } = {}): (output: RegisterRequest) => Promise<AssetInfo> {
-    const batch = `bat_${uuidv7()}`
+    run: { provenance?: ProvenanceInput; inputs?: () => Promise<Array<{ id: Guid; role: string }>> } = {}): {
+      register: (output: RegisterRequest) => Promise<AssetInfo>
+      replaceAsset: (assetId: Guid, output: RegisterRequest) => Promise<AssetInfo>
+    } {
+    const batch = `bat_${jobId}`
     let chain: Promise<unknown> = Promise.resolve()
-    return (output: RegisterRequest) => {
-      // serialized: outputs arrive in the order the plugin registered them
+    const recordOutput = (assetId: Guid) => {
+      const row = getJob(jobId)
+      const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
+      if (!outs.includes(assetId)) outs.push(assetId)
+      update(jobId, { outputs_json: JSON.stringify(outs) })
+      emitJob(jobId)
+    }
+    const register = (output: RegisterRequest) => {
       const next = chain.then(async () => {
         if (signal.aborted) throw new CoreError('conflict', '任务已取消')
         const res = await deps.register(output, {
           actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
-          ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs?.length ? { inputs: run.inputs } : {})
+          ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
         })
-        const row = getJob(jobId)
-        const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
-        outs.push(res.info.id)
-        update(jobId, { outputs_json: JSON.stringify(outs) })
-        emitJob(jobId)
+        recordOutput(res.info.id)
         return res.info
       })
       chain = next.catch(() => {})
       return next
     }
+    const replaceAsset = (assetId: Guid, output: RegisterRequest) => {
+      const next = chain.then(async () => {
+        if (signal.aborted) throw new CoreError('conflict', '任务已取消')
+        if (!deps.replaceAsset) throw new CoreError('unsupported', '当前内核版本不支持替换已有资产')
+        const res = await deps.replaceAsset(assetId, output, {
+          actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
+          ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
+        })
+        recordOutput(res.info.id)
+        return res.info
+      })
+      chain = next.catch(() => {})
+      return next
+    }
+    return { register, replaceAsset }
   }
 
-  function launchCreate(jobId: string, entry: CreatorEntry, p: CreateParams, inputs: Array<{ role: string; asset: AssetSummary }>, actor: string): void {
+  function launchCreate(jobId: string, entry: CreatorEntry, p: CreateParams, resolved: Pick<CreateRequest, 'inputs' | 'sourceInputs'>, actor: string, checkpoint: Record<string, unknown> | null = null): void {
     const ctl = new AbortController()
-    const request: CreateRequest = { params: p.params, inputs, ...(p.folder !== undefined ? { folder: p.folder } : {}), actor }
-    const register = registrar(jobId, entry, actor, ctl.signal, {
+    const delivery: CreateDelivery = p.delivery ?? 'auto'
+    const request: CreateRequest = {
+      params: p.params,
+      ...resolved,
+      ...(p.folder !== undefined ? { folder: p.folder } : {}),
+      delivery,
+      ...(p.replaceAssetId ? { replaceAssetId: p.replaceAssetId } : {}),
+      ...(p.dryRun ? { dryRun: true } : {}),
+      actor
+    }
+    const reg = registrar(jobId, entry, actor, ctl.signal, {
       provenance: defaultProvenance(entry, request),
-      inputs: inputs.map(i => ({ id: i.asset.id, role: i.role }))
+      inputs: () => picks.run(() => registerSources(p.inputs, { actor, isLocal: true }))
     })
     const ctx: JobContext = {
       id: jobId,
       signal: ctl.signal,
+      delivery,
+      ...(p.replaceAssetId ? { replaceAssetId: p.replaceAssetId } : {}),
+      checkpoint,
       progress(value: number, message?: string, action?: JobAction) {
         if (ctl.signal.aborted) return
         const v = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
         update(jobId, { progress: v, ...(message !== undefined ? { message } : {}), ...(action !== undefined ? { action_json: action ? JSON.stringify(action) : null } : {}) })
         emitJob(jobId)
       },
-      register
+      async saveCheckpoint(state: Record<string, unknown>) {
+        if (ctl.signal.aborted) return
+        update(jobId, { checkpoint_json: JSON.stringify(state) })
+      },
+      async stageCandidates(items: CandidateFile[]) {
+        if (ctl.signal.aborted) throw new CoreError('conflict', '任务已取消')
+        if (!items.length || new Set(items.map(c => c.cid)).size !== items.length) {
+          throw new CoreError('validation_failed', '候选列表必须非空，标识不能重复')
+        }
+        const stored: StoredCandidate[] = []
+        for (const it of items) {
+          const real = safeCandidatePath(entry.pluginId, it.tempPath)
+          const st = fs.statSync(real)
+          let meta = it.meta
+          if (it.inspect) {
+            const name = path.basename(real)
+            const head = Buffer.alloc(Math.min(st.size, 65536))
+            const fd = await fs.promises.open(real, 'r')
+            try { await fd.read(head, 0, head.length, 0) } finally { await fd.close() }
+            const ref = { absPath: real, path: name, name, ext: path.extname(name), size: st.size, head, bundle: false }
+            const identified = await plugins.identify(ref)
+            const fmt = identified && plugins.format(identified.format)
+            const probe = fmt?.handler?.probe
+            if (probe && fmt) {
+              const file: AssetFile = { ...ref, id: jobId, hash: await hashFile(real), stage: 'production', tech: {}, views: null,
+                read: () => fs.promises.readFile(real), readSlot: async () => null, relations: [] }
+              const result = await plugins.invoke(fmt.pluginId, 'probe', () => probe(file))
+              meta = { ...meta, ...result.tech }
+            }
+          }
+          stored.push({ ...it, meta, tempPath: real, size: st.size })
+        }
+        ctl.signal.throwIfAborted()
+        update(jobId, { status: 'waiting-pick', progress: 1, candidates_json: JSON.stringify(stored), checkpoint_json: null })
+        emitJob(jobId)
+      },
+      register: reg.register,
+      replaceAsset: reg.replaceAsset
     }
     const done = waitForSlot(entry.pluginId, ctl.signal)
       .then(() => plugins.invoke(entry.pluginId, `create:${entry.creator.id}`, () => entry.creator.run(request, ctx)))
       .then(() => {
         const row = getJob(jobId)
-        if (!row || row.status === 'cancelled') return
-        update(jobId, { status: 'done', progress: 1 })
+        if (!row || row.status === 'cancelled' || row.status === 'waiting-pick') return
+        update(jobId, { status: 'done', progress: 1, checkpoint_json: null })
       })
       .catch((e: unknown) => {
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
+        if (shuttingDown && row.checkpoint_json) return
         if (shuttingDown) update(jobId, { status: 'failed', error: '服务停止，任务中断', retryable: 1 })
         else update(jobId, { status: 'failed', error: errMessage(e), retryable: 1 })
       })
@@ -1182,7 +1354,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
   function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string): void {
     const ctl = new AbortController()
-    const register = registrar(jobId, entry, actor, ctl.signal, { provenance: { method: `${entry.pluginId}/${entry.action.id}` } })
+    const { register } = registrar(jobId, entry, actor, ctl.signal, { provenance: { method: `${entry.pluginId}/${entry.action.id}` } })
     const actionLog = opts.log.child(`plugin.${entry.pluginId}`)
     const done = waitForSlot(entry.pluginId, ctl.signal)
       .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { actor, log: actionLog, signal: ctl.signal })))
@@ -1300,11 +1472,16 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       started = true
       stopped = false
       shuttingDown = false
+      ensureJobColumns(db)
       prep("UPDATE jobs SET status = 'queued', updated_at = ? WHERE kind = 'process' AND status = 'running'").run(now())
       prep("UPDATE jobs SET run_after = 0 WHERE kind = 'process' AND status = 'queued' AND run_after > 0").run()
       prep("UPDATE jobs SET run_after = 0 WHERE status = 'waiting-renderer'").run()
-      prep("UPDATE jobs SET status = 'failed', error = '服务重启，任务中断', retryable = 1, updated_at = ? WHERE kind IN ('create', 'action') AND status IN ('queued', 'running')").run(now())
+      // ADR-107: create jobs with a persisted remote task checkpoint resume automatically without double-charging.
+      const resumable = prep("SELECT * FROM jobs WHERE kind = 'create' AND status IN ('queued', 'running') AND checkpoint_json IS NOT NULL").all() as JobRow[]
+      prep("UPDATE jobs SET status = 'failed', error = '服务重启，任务中断', retryable = 1, updated_at = ? WHERE kind IN ('create', 'action') AND status IN ('queued', 'running') AND (kind = 'action' OR checkpoint_json IS NULL)").run(now())
       rebuildCounters()
+      pruneCandidates()
+      for (const r of resumable) resumeCheckpointedCreate(r)
       try { findStale() } catch (e) { log.error('stale scan failed', { error: errMessage(e) }) }
       track(findStaleReferences().catch(e => log.warn('reference check failed', { error: errMessage(e) })))
       // render inputs: files changed and settings changed while nobody watched, then whatever changes from now on
@@ -1421,11 +1598,17 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     },
 
     cancel(id) {
+      if (picking.has(id)) throw new CoreError('conflict', '候选正在定稿')
       const r = getJob(id)
       if (!r) throw new CoreError('not_found', '没有这个任务')
       if (r.kind === 'create' || r.kind === 'action') {
-        if (r.status === 'queued' || r.status === 'running') {
-          update(id, { status: 'cancelled' })
+        if (r.status === 'queued' || r.status === 'running' || r.status === 'waiting-pick') {
+          if (r.status === 'waiting-pick' && r.plugin) {
+            const items = parseCandidates(r)
+            checkCandidateDependents(id, items)
+            cleanupCandidateFiles(r.plugin.split('@')[0]!, items)
+          }
+          update(id, { status: 'cancelled', checkpoint_json: null, candidates_json: null })
           creates.get(id)?.ctl.abort()
           emitJob(id)
         }
@@ -1472,20 +1655,75 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       schedulePump()
     },
 
-    async startCreate(creatorId: string, req: { params: unknown; inputs: Array<{ role: string; id: Guid }>; folder?: string }, ctx: CallContext): Promise<JobInfo> {
+    async startCreate(creatorId: string, req: CreateParams, ctx: CallContext): Promise<JobInfo> {
+      ensureJobColumns(db)
       const entry = resolveCreator(creatorId)
       if (!entry) throw new CoreError('not_found', `没有这个创建方式：${creatorId}`)
       const inputs = resolveInputs(entry, req.inputs ?? [])
       const id = uuidv7()
       const at = now()
-      prep(`INSERT INTO jobs (id, kind, creator, plugin, status, priority, attempts, progress, params_json, by, created_at, updated_at, run_after)
-        VALUES (?, 'create', ?, ?, 'running', ?, 0, 0, ?, ?, ?, ?, 0)`)
-        .run(id, `${entry.pluginId}:${entry.creator.id}`, entry.pluginId, PRIORITY.visible, JSON.stringify({ params: req.params ?? null, inputs: req.inputs ?? [], ...(req.folder !== undefined ? { folder: req.folder } : {}) }), ctx.actor, at, at)
+      const delivery: CreateDelivery = req.delivery ?? 'auto'
+      const storedParams: CreateParams = {
+        params: req.params ?? null,
+        inputs: req.inputs ?? [],
+        ...(req.folder !== undefined ? { folder: req.folder } : {}),
+        delivery,
+        ...(req.replaceAssetId ? { replaceAssetId: req.replaceAssetId } : {}),
+        ...(req.dryRun ? { dryRun: true } : {}),
+        ...(req.canvasId ? { canvasId: req.canvasId } : {}),
+        ...(req.nodeId ? { nodeId: req.nodeId } : {})
+      }
+      prep(`INSERT INTO jobs (id, kind, creator, plugin, status, priority, attempts, progress, params_json, delivery, replace_asset_id, by, created_at, updated_at, run_after)
+        VALUES (?, 'create', ?, ?, 'running', ?, 0, 0, ?, ?, ?, ?, ?, ?, 0)`)
+        .run(id, `${entry.pluginId}:${entry.creator.id}`, entry.pluginId, PRIORITY.visible, JSON.stringify(storedParams), delivery, req.replaceAssetId ?? null, ctx.actor, at, at)
       bump({ kind: 'create', stage: null, status: 'running', asset_id: null }, 1)
-      log.info('write', { op: 'create.start', job: id, creator: creatorId, by: ctx.actor })
-      launchCreate(id, entry, { params: req.params, inputs: req.inputs ?? [], ...(req.folder !== undefined ? { folder: req.folder } : {}) }, inputs, ctx.actor)
+      log.info('write', { op: 'create.start', job: id, creator: creatorId, delivery, by: ctx.actor })
+      launchCreate(id, entry, storedParams, inputs, ctx.actor, null)
       emitJob(id)
       return info(getJob(id)!)
+    },
+
+    candidates(jobId: string): JobCandidatesResponse {
+      const r = getJob(jobId)
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      const cands = parseCandidates(r).map<CandidateFileView>(c => ({
+        cid: c.cid,
+        fileName: path.basename(c.tempPath),
+        label: c.label,
+        mime: c.mime,
+        kind: c.kind,
+        ...(c.size !== undefined ? { size: c.size } : {}),
+        ...(c.meta ? { meta: c.meta } : {}),
+        ...(c.pickedAssetId ? { pickedAssetId: c.pickedAssetId } : {})
+      }))
+      return { jobId: r.id, status: r.status, candidates: cands }
+    },
+
+    candidateFile(jobId: string, cid: string): { absPath: string; mime: string; name: string } {
+      const r = getJob(jobId)
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      const pluginId = r.plugin?.split('@')[0]
+      if (!pluginId) throw new CoreError('not_found', '任务没有关联插件')
+      const cand = parseCandidates(r).find(c => c.cid === cid)
+      if (!cand) throw new CoreError('not_found', `候选不存在：${cid}`, { cid })
+      const absPath = safeCandidatePath(pluginId, cand.tempPath)
+      return { absPath, mime: cand.mime, name: path.basename(absPath) }
+    },
+
+    pickCandidates(jobId, req, ctx) {
+      return picks.run(() => pickStored(jobId, req, ctx))
+    },
+
+    async discardCandidates(jobId: string): Promise<void> {
+      if (picking.has(jobId)) throw new CoreError('conflict', '候选正在定稿')
+      const r = getJob(jobId)
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      const pluginId = r.plugin?.split('@')[0]
+      const items = parseCandidates(r)
+      checkCandidateDependents(jobId, items)
+      if (pluginId) cleanupCandidateFiles(pluginId, items)
+      update(jobId, { status: r.status === 'waiting-pick' ? 'done' : r.status, candidates_json: null })
+      emitJob(jobId)
     },
 
     async startAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
@@ -1649,29 +1887,147 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
   }
 
-  function resolveInputs(entry: CreatorEntry, given: Array<{ role: string; id: Guid }>): Array<{ role: string; asset: AssetSummary }> {
+  async function registerSources(inputs: CreateParams['inputs'], ctx: CallContext) {
+    const sources: Array<{ id: Guid; role: string }> = []
+    for (const input of inputs) {
+      if ('id' in input) sources.push(input)
+      else {
+        const { jobId, cid } = input.candidateRef
+        const result = await pickStored(jobId, { cids: [cid], discardOthers: false }, ctx, true)
+        sources.push({ role: input.role, id: result.assets[0]!.id })
+      }
+    }
+    return sources
+  }
+
+  async function pickStored(jobId: string, req: PickCandidatesRequest, ctx: CallContext, asSource = false): Promise<PickCandidatesResponse> {
+    if (picking.has(jobId)) throw new CoreError('conflict', '候选正在定稿')
+    picking.add(jobId)
+    try {
+      const r = getJob(jobId)
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      if (r.status !== 'waiting-pick' && !(r.status === 'done' && r.candidates_json)) throw new CoreError('conflict', '该任务当前不处于等待挑选状态')
+      const pluginId = r.plugin?.split('@')[0] ?? 'unknown'
+      const entry = r.creator ? resolveCreator(r.creator) : null
+      const pluginVersion = entry?.pluginVersion ?? '0.0.0'
+      const stored = parseCandidates(r)
+      let p: CreateParams
+      try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
+      const replaceTarget = asSource ? undefined : req.replaceAssetId ?? (r.replace_asset_id as Guid | null) ?? undefined
+      if (replaceTarget && req.cids.length > 1) {
+        throw new CoreError('validation_failed', '定稿替换现有资产时只能挑选一个候选')
+      }
+      const chosen: StoredCandidate[] = [...new Set(req.cids)].map(cid => {
+        const hit = stored.find(c => c.cid === cid)
+        if (!hit) throw new CoreError('not_found', `候选不存在：${cid}`, { cid })
+        if (!hit.pickedAssetId || (replaceTarget && replaceTarget !== hit.pickedAssetId)) safeCandidatePath(pluginId, hit.tempPath)
+        return hit
+      })
+      const discarded = req.discardOthers ? stored.filter(c => !chosen.includes(c)) : []
+      checkCandidateDependents(jobId, discarded)
+      const reg = registrar(jobId, { pluginId, pluginVersion }, ctx.actor, new AbortController().signal, {
+        provenance: entry ? defaultProvenance(entry, { params: p.params, inputs: [], actor: ctx.actor }) : { method: r.creator ?? `${pluginId}/pick` },
+        inputs: () => registerSources(p.inputs ?? [], ctx)
+      })
+      const assets: AssetSummary[] = []
+      for (const c of chosen) {
+        if (c.pickedAssetId && (!replaceTarget || replaceTarget === c.pickedAssetId)) {
+          const existing = query.summaries([c.pickedAssetId])[0]
+          if (!existing) throw new CoreError('not_found', '已选用的资产已被移除')
+          assets.push(existing)
+          continue
+        }
+        const defaults = c.registerDefaults ?? {}
+        const folder = req.folder ?? defaults.folder ?? p.folder
+        const name = req.cids.length === 1 && req.name ? req.name : defaults.name ?? path.basename(c.tempPath)
+        const prov = defaults.provenance
+          ? { ...defaults.provenance, ...(req.note ? { note: req.note } : {}) }
+          : (req.note ? { method: `${pluginId}/${entry?.creator.id ?? 'create'}`, note: req.note } : undefined)
+        const outReq: RegisterRequest = {
+          ...defaults,
+          ...(folder !== undefined ? { folder } : {}),
+          name,
+          ...(prov ? { provenance: prov } : {}),
+          file: { kind: 'path', path: c.tempPath, name }
+        }
+        const infoAsset = replaceTarget ? await reg.replaceAsset(replaceTarget, outReq) : await reg.register(outReq)
+        c.pickedAssetId = infoAsset.id
+        update(jobId, { candidates_json: JSON.stringify(stored) })
+        assets.push(infoAsset)
+      }
+      if (req.discardOthers) {
+        const retainedPaths = new Set(chosen.map(c => c.tempPath))
+        cleanupCandidateFiles(pluginId, discarded.filter(c => !retainedPaths.has(c.tempPath)))
+        update(jobId, { status: 'done', candidates_json: JSON.stringify(chosen) })
+      } else {
+        update(jobId, { candidates_json: JSON.stringify(stored) })
+      }
+      emitJob(jobId)
+      return { job: info(getJob(jobId)!), assets }
+    } finally {
+      picking.delete(jobId)
+    }
+  }
+
+  function resolveInputs(entry: CreatorEntry, given: CreateParams['inputs']): Pick<CreateRequest, 'inputs' | 'sourceInputs'> {
     for (const spec of entry.creator.inputs ?? []) {
       if (spec.required && !given.some(i => i.role === spec.role)) throw new CoreError('validation_failed', `缺少输入：${spec.role}`, { role: spec.role })
     }
-    const summaries = new Map(query.summaries(given.map(i => i.id)).map(s => [s.id, s]))
-    return given.map(i => {
-      const asset = summaries.get(i.id)
-      if (!asset) throw new CoreError('not_found', `输入的资产不存在：${i.id}`, { id: i.id })
-      return { role: i.role, asset }
-    })
+    const ids = given.flatMap(i => 'id' in i ? [i.id] : [])
+    const summaries = new Map(query.summaries(ids).map(s => [s.id, s]))
+    const inputs: CreateRequest['inputs'] = []
+    const sourceInputs: NonNullable<CreateRequest['sourceInputs']> = []
+    for (const i of given) {
+      if ('id' in i) {
+        const asset = summaries.get(i.id)
+        if (!asset) throw new CoreError('not_found', `输入的资产不存在：${i.id}`, { id: i.id })
+        const source = { role: i.role, asset }
+        inputs.push(source)
+        sourceInputs.push(source)
+      } else {
+        if (!entry.creator.acceptsCandidates) throw new CoreError('validation_failed', '此创建方式需要先将候选入库')
+        const { jobId, cid } = i.candidateRef
+        const file = pipeline.candidateFile!(jobId, cid)
+        const c = parseCandidates(getJob(jobId)!).find(c => c.cid === cid)!
+        sourceInputs.push({ role: i.role, candidate: {
+          path: file.absPath, name: file.name, mime: c.mime, kind: c.kind, ...(c.meta ? { meta: c.meta } : {}), ...(c.registerDefaults?.views ? { views: c.registerDefaults.views } : {})
+        } })
+      }
+    }
+    return inputs.length === given.length ? { inputs } : { inputs, sourceInputs }
+  }
+
+  function resumeCheckpointedCreate(r: JobRow): void {
+    const cp = parseCheckpoint(r)
+    const entry = r.creator ? resolveCreator(r.creator) : null
+    if (!cp || !entry) {
+      update(r.id, { status: 'failed', error: '服务重启，续传所需的创建插件不可用', retryable: 1 })
+      emitJob(r.id)
+      return
+    }
+    let p: CreateParams
+    try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
+    let inputs: ReturnType<typeof resolveInputs>
+    try { inputs = resolveInputs(entry, p.inputs ?? []) }
+    catch (e) { update(r.id, { status: 'failed', error: errMessage(e), retryable: 0 }); emitJob(r.id); return }
+    update(r.id, { status: 'running', error: null })
+    log.info('resuming checkpointed create job after restart', { job: r.id, creator: r.creator })
+    launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed', cp)
+    emitJob(r.id)
   }
 
   function retryCreate(r: JobRow): void {
-    if (r.status === 'running' || r.status === 'queued') return
+    if (r.status !== 'failed' && r.status !== 'cancelled') return
     const entry = r.creator ? resolveCreator(r.creator) : null
     if (!entry) { update(r.id, { status: 'failed', error: '创建插件已不可用', retryable: 0 }); emitJob(r.id); return }
     let p: CreateParams
     try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
-    let inputs: Array<{ role: string; asset: AssetSummary }>
+    let inputs: ReturnType<typeof resolveInputs>
     try { inputs = resolveInputs(entry, p.inputs ?? []) }
     catch (e) { update(r.id, { status: 'failed', error: errMessage(e), retryable: 0 }); emitJob(r.id); return }
+    const cp = parseCheckpoint(r)
     update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, progress: 0, message: null, action_json: null })
-    launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed')
+    launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed', cp)
     emitJob(r.id)
   }
 

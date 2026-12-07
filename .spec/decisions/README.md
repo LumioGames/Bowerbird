@@ -138,3 +138,8 @@
 | [ADR-101](ADR-101-library-working-copies.md) | 支持同一个资产库的多个本地工作副本（如 Git worktree），按规范路径隔离索引与写锁 | 生效（提议） |
 | [ADR-102](ADR-102-server-update-restart-notice.md) | 运行中的服务通过 `/health` 检测程序更新或重新构建，网页显示可关闭的重启提示 | 生效（提议） |
 | [ADR-103](ADR-103-tag-governance-improvements.md) | 标签治理补全：空白分隔符归一、非阻塞审核/阶段词提示、检查器补全、`/tags` 疑似重复区与全量合并选择器 | 生效（提议） |
+| [ADR-104](ADR-104-optional-builtin-plugins.md) | 官方生成插件采用 `optionalBuiltin` 按库可选启用机制，随主包分发但默认不激活 | 生效（提议） |
+| [ADR-105](ADR-105-creator-io-routes-and-dynamic-params.md) | 创建扩展点增加 I/O 能力路由、动态参数 Schema 与四步环境诊断 | 生效（提议） |
+| [ADR-106](ADR-106-persistent-waiting-pick-and-candidates.md) | 持久化 `waiting-pick` 任务态、通用候选文件流与 `replaceAsset` 定稿通道 | 生效（提议） |
+| [ADR-107](ADR-107-external-job-checkpoint-and-resume.md) | 外部长任务支持 `checkpoint` 持久化与服务重启自动续传 | 生效（提议） |
+| [ADR-108](ADR-108-unified-lineage-creation-canvas.md) | 详情「关系图」升级为一体化血缘创作画布，全局统一空格键 Quick Look | 生效（提议） |

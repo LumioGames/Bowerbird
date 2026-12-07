@@ -10,10 +10,12 @@ const fn = () => vi.fn()
 export const fakeApi = {
   libraries: { get: fn(), patch: fn(), vocabulary: fn(), cache: fn(), cleanCache: fn(), rescan: fn(), stopScan: fn(), eventsUrl: (l: string) => `/api/v1/libraries/${l}/events` },
   config: { get: fn(), patch: fn() },
-  plugins: { list: fn(), install: fn(), update: fn(), enable: fn(), disable: fn(), machineSettings: fn(), putMachineSettings: fn(), librarySettings: fn(), putLibrarySettings: fn(), webUrl: (id: string) => `/api/v1/plugins/${id}/web` },
+  plugins: { list: fn(), install: fn(), update: fn(), enable: fn(), disable: fn(), diagnose: fn(), machineSettings: fn(), putMachineSettings: fn(), librarySettings: fn(), putLibrarySettings: fn(), webUrl: (id: string) => `/api/v1/plugins/${id}/web` },
+  creators: { list: fn(), schema: fn(), run: fn() },
+  canvases: { get: fn(), put: fn() },
   search: fn(),
   assets: {
-    get: fn(), review: fn(), versions: fn(), lineage: fn(), restoreVersion: fn(), replaceContent: fn(), acceptTags: fn(), dismissTags: fn(), remove: fn(), batch: fn(), patch: fn(), apply: fn(), untrack: fn(),
+    register: fn(), get: fn(), review: fn(), versions: fn(), lineage: fn(), restoreVersion: fn(), replaceContent: fn(), acceptTags: fn(), dismissTags: fn(), remove: fn(), batch: fn(), patch: fn(), apply: fn(), untrack: fn(),
     fileUrl: (l: string, id: string, d = false) => `/api/v1/libraries/${l}/assets/${id}/file${d ? '?download=1' : ''}`,
     versionFileUrl: (l: string, id: string, h: string) => `/api/v1/libraries/${l}/assets/${id}/versions/${h}/file`,
     slotUrl: (l: string, id: string, s: string) => `/api/v1/libraries/${l}/assets/${id}/slots/${s}`,
@@ -25,7 +27,7 @@ export const fakeApi = {
   tags: { list: fn(), patch: fn(), accept: fn(), dismiss: fn() },
   issues: { list: fn(), resolve: fn(), resolveMany: fn(), candidates: fn() },
   trash: { list: fn(), restore: fn(), purge: fn(), empty: fn() },
-  jobs: { overview: fn(), cancel: fn(), retry: fn() }
+  jobs: { get: fn(), overview: fn(), cancel: fn(), retry: fn(), candidates: fn(), candidateUrl: (l: string, j: string, c: string) => `/api/v1/libraries/${l}/jobs/${j}/candidates/${c}`, pick: fn(), discardCandidates: fn() }
 }
 
 /** Reset every vi.fn in the fake client. */

@@ -237,7 +237,7 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 | `bb rescan [文件夹]` | 触发扫描 |
 | `bb rm <GUID 或路径…> [--force]` | 移入回收站；被引用时需要 `--force` |
 | `bb untrack <GUID 或路径…>` | 移出资产库、不动文件：`.bmeta` 移入回收站，文件留着 |
-| `bb create [创建方式] [--param] [--input 角色=资产] [--folder] [--job]` | 用创建插件生成资产；不给创建方式时列出可用的 |
+| `bb create [创建方式] [--param] [--input 角色=资产] [--folder] [--delivery auto\|pick] [--replace 资产] [--dry-run] [--wait] [--pick 候选…] [--job]` | 用创建插件生成资产（支持多候选挑选、覆盖版本与参数预演）；不给创建方式时列出可用的 |
 | `bb action [动作] --on <资产…> [--param]` | 插件对选中资产的动作；不给动作时列出能用的 |
 | `bb vocabulary` | 词汇与这个资产库的规范：阶段与校验状态各指什么、格式、关系类型、标签用量、生产方式；资产库的默认阶段、各文件夹的默认值、忽略规则 |
 | `bb folder <文件夹> [--stage] [--review] [--tag] [--clear 项] [--apply-to-existing] [--only 项] [--dry-run]` | 一个文件夹给新文件的默认值：只给文件夹时读；给出默认值时设；`--apply-to-existing` 把里面已有的资产也改成默认值 |
@@ -247,6 +247,7 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 说明：
 
 - **资产的写法**：GUID；资产库内的相对路径（`props/chest.glb`）；或以 `./`、`../`、`/` 开头的本机文件路径（必须在资产库文件夹里）。
+- 等待挑选的候选也可以作为创建输入。运行 `bb create` 时传入 `--input base=candidate://任务ID/候选ID`。挑选下游结果时会一并登记实际使用的上游候选并记录来源。
 - **参数的写法**：可重复的参数可以写多次，也可以用逗号分隔；JSON 参数可以写 `@文件` 从文件读。
 - **搜索的文本语法**与网页搜索框相同：`stage:` `format:` `tag:` `folder:` `name:` `review:` `is:issue` `is:stale` `is:missing` `tris:` `dur:` `width:>=1024` `belongs:` `when:today|week|month` `by:agent`（创建者）`editor:agent:me`（最后修改者）`method:` `batch:` 加上其余文字。`<`、`>`、`*`、`?` 在命令行里要加引号：
 

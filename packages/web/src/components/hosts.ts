@@ -6,6 +6,6 @@ import * as React from 'react'
  *  - page: the layer over content + inspector for whole pages (issues, trash, tags, settings, review queue).
  * Outside the shell (tests) both are null and the pieces render in place.
  */
-export interface ShellHosts { toolbar: HTMLElement | null; page: HTMLElement | null }
+export interface ShellHosts { setCanvasInspector?: (active: boolean) => void; toolbar: HTMLElement | null; page: HTMLElement | null }
 export const ShellHostsContext = React.createContext<ShellHosts>({ toolbar: null, page: null })
 export function useShellHosts(): ShellHosts { return React.useContext(ShellHostsContext) }

@@ -1,7 +1,10 @@
 import * as React from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useQuery } from '@tanstack/react-query'
 import type { AssetDetail } from '@bowerbird/schema'
 import { cn } from '@bowerbird/plugin-sdk/web'
+import { api } from '../lib/api'
+import { qk } from '../lib/keys'
 import { t, useLocale } from '../lib/i18n'
 import { useLibraryId } from '../lib/library'
 import { isMe } from '../lib/actor'
@@ -18,8 +21,10 @@ import { Btn, Num, Skeleton } from '../pages/shared/ui'
 import { Menu } from '../pages/shared/menu'
 import { overlayOpen, toggleInspector, typing, useInspectorOpen } from '../pages/shared/bridge'
 import { baseName, errText, folderOf } from '../pages/shared/text'
-import { useAsset } from '../pages/shared/queries'
+import { useAsset, useLineage } from '../pages/shared/queries'
 import { RelationGraph, type FocusRel } from '../graph/RelationGraph'
+import { useShellHosts } from '../components/hosts'
+import { CreationCanvas } from '../canvas/CreationCanvas'
 import { VersionsTab } from '../versions/VersionsTab'
 import { ReviewTab } from '../review/ReviewTab'
 import { ViewerHost } from './ViewerHost'
@@ -36,14 +41,14 @@ const PANEL_ID = 'w2-detail-panel'
 const DFOLD = { marks: 1, pos: 2, tight: 3, wrap: 4, wrapFold: 5 } as const
 const tabDomId = (tab: string) => `w2-detail-tab-${tab.replace(/[^\w-]/g, '_')}`
 
-/** Tabs (pages.md 详情页): 查看 / 关系 / 版本 / 校验; a design object adds 总览 first and 查看 becomes 文档; plugin tabs follow. */
-export function tabsFor(asset: Pick<AssetDetail, 'memberCount' | 'relations' | 'versions'>, pluginTabs: Array<{ id: string; title: string; pluginId: string }> = []): DetailTab[] {
+/** Tabs (pages.md 详情页 / ADR-108): 查看 / 关系(or 画布 when creator plugins enabled) / 版本 / 校验; a design object adds 总览 first and 查看 becomes 文档; plugin tabs follow. */
+export function tabsFor(asset: Pick<AssetDetail, 'memberCount' | 'relations' | 'versions'>, pluginTabs: Array<{ id: string; title: string; pluginId: string }> = [], hasCreators = false): DetailTab[] {
   const obj = asset.memberCount > 0
   const rel = asset.relations.outgoing.length + asset.relations.incoming.length
   const base: DetailTab[] = [
     ...(obj ? [{ id: 'obj', title: t('detail.tab.obj'), count: asset.memberCount }] : []),
     { id: 'view', title: t(obj ? 'detail.tab.doc' : 'detail.tab.view') },
-    { id: 'rel', title: t('detail.tab.rel'), count: rel },
+    { id: 'rel', title: hasCreators ? t('detail.tab.canvas') : t('detail.tab.rel'), count: rel },
     { id: 'ver', title: t('detail.tab.ver'), count: asset.versions.length },
     { id: 'rev', title: t('detail.tab.rev') }
   ]
@@ -65,6 +70,11 @@ export function DetailPage() {
   const state = (location.state ?? {}) as DetailState
   const trail = state.trail ?? []
   const q = useAsset(lib, id)
+  const libQ = useQuery({ queryKey: qk.library(lib), queryFn: () => api.libraries.get(lib), enabled: !!lib })
+  const hasCreators = Boolean(libQ.data?.hasCreators)
+  const creators = useQuery({ queryKey: qk.creators(lib), queryFn: () => api.creators.list(lib), enabled: hasCreators })
+  const hasCanvasCreators = creators.data?.creators.some(c => c.ioRoutes?.length)
+  const [preferClassicGraph, setPreferClassicGraph] = React.useState(false)
   const reg = usePluginRegistry()
   const inspectorOpen = useInspectorOpen()
   useInspectorTarget({ kind: 'assets', ids: id ? [id] : [] }, [id])
@@ -73,7 +83,7 @@ export function DetailPage() {
   const assetRef = React.useRef<AssetDetail | undefined>(undefined)
   assetRef.current = q.data
   const [replaced, setReplaced] = React.useState<{ by: string; version: number | null; snapshot: AssetDetail } | null>(null)
-  React.useEffect(() => { setReplaced(null) }, [id])
+  React.useEffect(() => { setReplaced(null); setPreferClassicGraph(false) }, [id])
   React.useEffect(() => onLibraryEvent((type, data) => {
     const d = data as { id?: string; fields?: string[]; by?: string; version?: number } | null
     if (type !== 'asset.updated' || !d || d.id !== id || !d.fields?.includes('content')) return
@@ -85,9 +95,16 @@ export function DetailPage() {
   const asset = q.data
   React.useEffect(() => { markFormatSeen(asset?.format) }, [asset?.format])
   const pluginTabs = asset ? reg.ui.detailTabs.filter(d => safeApplies(d.pluginId, d.appliesTo, asset)) : []
-  const tabs = asset ? tabsFor(asset, pluginTabs) : []
+  const tabs = asset ? tabsFor(asset, pluginTabs, hasCreators) : []
   const wanted = params.get('tab')
-  const tab = tabs.find(x => x.id === wanted)?.id ?? tabs[0]?.id ?? 'view'
+  const tab = tabs.find(x => x.id === wanted)?.id ?? (hasCanvasCreators && !wanted ? 'rel' : tabs[0]?.id ?? 'view')
+  const canvasMode = tab === 'rel' && hasCreators && !preferClassicGraph
+  const { setCanvasInspector } = useShellHosts()
+  React.useLayoutEffect(() => {
+    setCanvasInspector?.(canvasMode)
+    return () => setCanvasInspector?.(false)
+  }, [canvasMode, setCanvasInspector])
+  const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, Boolean(id && hasCreators && tab === 'rel'))
 
   const setTab = (next: string) => navigate(assetPath(lib, id, next), { replace: true, state })
   /* tablist keys (WAI-ARIA tabs, automatic activation): ← → move and open the neighbouring tab, Home / End the ends */
@@ -195,7 +212,7 @@ export function DetailPage() {
         <Btn variant="ghost" iconOnly icon="chevron-right" aria-label={t('detail.next')} title={`${t('detail.next')} →`} disabled={pos < 0 || pos >= list.length - 1} onClick={() => step(1)} />
         <span className="w2-sep" />
         <AssetActionsMenu ids={[asset.id]} context="detail" trigger={<Btn variant="ghost" iconOnly icon="ellipsis" aria-label={t('detail.more')} title={t('detail.more')} />} />
-        <Btn variant="ghost" iconOnly icon="panel-right" aria-pressed={inspectorOpen} aria-label={t('detail.inspector')} title={`${t('detail.inspector')} ${isMac ? '⌘I' : 'Ctrl+I'}`} onClick={toggleInspector} />
+        {!canvasMode && <Btn variant="ghost" iconOnly icon="panel-right" aria-pressed={inspectorOpen} aria-label={t('detail.inspector')} title={`${t('detail.inspector')} ${isMac ? '⌘I' : 'Ctrl+I'}`} onClick={toggleInspector} />}
       </div>
       <div className="w2-dtop">
         {replaced && <ReplacedBanner by={replaced.by} version={replaced.version} onShow={() => setReplaced(null)} />}
@@ -203,7 +220,27 @@ export function DetailPage() {
       </div>
       <div className="w2-dpane" key={tab} id={PANEL_ID} role="tabpanel" aria-labelledby={tabDomId(tab)}>
         {tab === 'view' && <ViewerHost lib={lib} asset={shown} className="w2-vhost" />}
-        {tab === 'rel' && <RelationGraph lib={lib} asset={asset} onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />}
+        {tab === 'rel' && (canvasMode
+          ? lineageQ.isPending ? <Skeleton rows={3} /> : (
+            <CreationCanvas key={`${lib}/${asset.id}`}
+              lib={lib}
+              workspaceId={`asset-${asset.id}`}
+              asset={asset}
+              lineage={lineageQ.data}
+              folder={folderOf(asset.path)}
+              onSwitchToGraph={() => setPreferClassicGraph(true)}
+              onOpenAsset={nid => go(nid, 'rel')}
+            />
+          ) : (
+            <div className="relative flex size-full min-h-0 flex-1 flex-col">
+              {hasCreators && (
+                <div className="absolute top-3 right-3 z-10">
+                  <Btn size="sm" variant="primary" icon="waypoints" onClick={() => setPreferClassicGraph(false)}>返回创作画布</Btn>
+                </div>
+              )}
+              <RelationGraph lib={lib} asset={asset} onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />
+            </div>
+          ))}
         {tab === 'ver' && <VersionsTab lib={lib} asset={asset} />}
         {tab === 'rev' && <ReviewTab lib={lib} asset={asset} />}
         {tab === 'obj' && <ObjectOverview lib={lib} asset={asset} onOpen={nid => go(nid)} />}

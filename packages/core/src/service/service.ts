@@ -11,17 +11,19 @@ import {
   BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type AssetDetail, type AssetPatch, type AssetSummary, type BatchRequest, type BatchResponse, type Bmeta, type CacheCleanResponse,
-  type CacheResponse, type CopyResponse, type CreatorInfo, type ExportPlan, type ExportRequest, type FolderDefaults, type FolderMeta,
-  type FolderNode, type Guid, type Issue, type ActionInfo, type IssueResolveResponse, type IssueType, type JobInfo, type JobsResponse,
+  type CacheResponse, type CanvasWorkspace, type CopyResponse, type CreateRunRequest, type CreatorInfo, type DynamicParamSchema,
+  type ExportPlan, type ExportRequest, type FolderDefaults, type FolderMeta,
+  type FolderNode, type Guid, type Issue, type ActionInfo, type IssueResolveResponse, type IssueType, type JobCandidatesResponse,
+  type JobInfo, type JobsResponse,
   type LibraryInfo, type LibraryJson, type LibrarySettings, type Lineage, type LineageEdge, type LineageQuery, type MachineConfig,
-  type OnConflict, type PipelineStage, type PrecheckResponse, type ProductionRecord, type Query, type ProvenanceInput,
+  type OnConflict, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type PrecheckResponse, type ProductionRecord, type Query, type ProvenanceInput,
   type Provenance, type ApplyItem, type ApplyRequest, type ApplyResponse, type ApplyChange, type UntrackResponse,
   type RegisterFields, type RegisterResponse, type Relation, type RelationInput, type RelocateCandidates, type RenderTask,
   type RetargetResponse, type ReviewStatus, type SearchRequest, type SearchResponse, type SmartView, type SummaryResponse,
   type TagEdit, type TagInfo, type ThumbVariant, type TrashInfo, type TrashItem, type VersionsResponse, type Vocabulary,
   type FolderDefaultsRequest, type FolderDefaultsResponse, type FolderDifferingQuery, type Stage, type StageDifferences, type StageNote
 } from '@bowerbird/schema'
-import type { AssetFile, AssetInfo, FileInput, LibraryReader, ProbeResult, RegisterRequest, SearchDoc } from '@bowerbird/plugin-sdk'
+import type { AssetFile, AssetInfo, DynamicParamQuery, FileInput, LibraryReader, ProbeResult, RegisterRequest, SearchDoc } from '@bowerbird/plugin-sdk'
 import {
   CoreError, type CallContext, type CoreLogger, type CreatePipeline, type CreateQueryEngine, type EventBus, type IdentifyResult,
   type IndexDb, type IssueResolution, type LibraryHandle, type LibraryPaths, type LibraryPlugins, type LibraryService, type Pipeline,
@@ -40,6 +42,7 @@ import { createHandle } from './handle.js'
 import { similarTags, similarity, tagFieldHint } from './similar.js'
 import { VersionCommitter } from './versions.js'
 import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
+import { CanvasStore } from '../canvases/store.js'
 
 const DAY = 86_400_000
 const STAGE_NAMES = { reference: '参考素材', production: '生产物料', runtime: '运行时物料' } as const
@@ -127,6 +130,7 @@ const fileOf = (f: RegisterInput['file']): UploadSource | null => {
 const fromFileInput = (f: FileInput, name?: string): UploadSource => {
   if (f.kind === 'bytes') return { kind: 'bytes', name: name ?? f.name, data: f.data }
   if (f.kind === 'path') return { kind: 'path', name: name ?? f.name ?? path.basename(f.path), abs: f.path }
+  if (f.kind === 'bundleDir') return { kind: 'path', name: name ?? f.name, abs: f.dir }
   return { kind: 'library', path: f.path }
 }
 /** The fingerprint a trashed asset had (from its sidecar copy in the trash entry). */
@@ -148,6 +152,7 @@ export class LibraryServiceImpl implements LibraryService {
   pipeline: Pipeline | null = null
   private readonly log: CoreLogger
   private readonly committer: VersionCommitter
+  private readonly canvases: CanvasStore
   private readOnly = false
   private indexBuilding = false
   private firstOpenCache: { at: number; value: LibraryInfo['firstOpen'] } | null = null
@@ -159,6 +164,7 @@ export class LibraryServiceImpl implements LibraryService {
     this.paths = o.paths
     this.log = o.log
     this.now = o.now ?? Date.now
+    this.canvases = new CanvasStore(o.paths.dataDir)
     this.store = new IndexStore(o.db)
     let core: LibraryCore | null = null
     this.fs = new LocalLibraryFs(o.paths.root, { onWrite: rel => core?.expected.add(rel) })
@@ -631,6 +637,25 @@ export class LibraryServiceImpl implements LibraryService {
     if (ctx.inputs?.length && !(fields.relations ?? []).some(r => isMakingRelation(r.type))) {
       fields.relations = [...(fields.relations ?? []), ...ctx.inputs.map(i => ({ type: 'source', to: i.id, ...(i.role ? { role: i.role } : {}) }))]
     }
+    if (file.kind === 'bundleDir') {
+      const folder = normRel(fields.folder ?? '')
+      const bundleName = checkName(name ?? file.name)
+      let target = joinPath(folder, bundleName)
+      if (this.store.rowByPath(target) || (await this.fs.exists(target))) {
+        target = joinPath(folder, nextFreeName(bundleName, n => !!this.store.rowByPath(joinPath(folder, n)) || this.existsSync(joinPath(folder, n))))
+      }
+      const absTarget = this.fs.absolute(target)
+      await fsp.mkdir(path.dirname(absTarget), { recursive: true })
+      await fsp.cp(file.dir, absTarget, { recursive: true })
+      const created = await this.makeBundle(target, undefined, call)
+      const item = this.itemOf(fields)
+      if (Object.keys(item).length) {
+        await this.write('asset.register', call, { plugin: ctx.pluginId, id: created.id }, async () => {
+          await this.applyOne({ ...item, id: created.id }, call, { dryRun: false, plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
+        })
+      }
+      return { info: summaryOf(this.vd, created.id)! }
+    }
     return this.write('asset.register', call, { plugin: ctx.pluginId, name: name ?? (file.kind === 'library' ? file.path : file.name) }, async () => {
       const src = fromFileInput(file, name)
       if (src.kind === 'library') fields.path = src.path
@@ -638,6 +663,31 @@ export class LibraryServiceImpl implements LibraryService {
       if (!response.asset) throw new CoreError('conflict', '登记被跳过')
       const info = summaryOf(this.vd, response.asset.id)!
       return { info }
+    })
+  }
+
+  /** Replace an existing asset's content from a plugin creator/pick (keeps GUID, writes version + new provenance/relations, ADR-106). */
+  async replaceAssetFromPlugin(id: Guid, req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }> {
+    const call: CallContext = { actor: ctx.actor || UNNAMED_ACTOR, isLocal: true }
+    const { file, name, ...rest } = req
+    if (file.kind === 'bundleDir' || file.kind === 'library') {
+      throw new CoreError('validation_failed', '替换已有资产内容需要提供新文件')
+    }
+    const fields: RegisterFields = { ...rest, ...(name ? { name } : {}) }
+    const prov = fields.provenance ?? ctx.provenance
+    if (prov || ctx.batch) fields.provenance = { ...(prov ?? { method: `${ctx.pluginId}/output` }), ...(ctx.batch && !prov?.batch ? { batch: ctx.batch } : {}) }
+    if (ctx.inputs?.length && !(fields.relations ?? []).some(r => isMakingRelation(r.type))) {
+      fields.relations = [...(fields.relations ?? []), ...ctx.inputs.filter(i => i.id !== id).map(i => ({ type: 'source', to: i.id, ...(i.role ? { role: i.role } : {}) }))]
+    }
+    await this.committer.settled()
+    return this.write('asset.content', call, { id, plugin: ctx.pluginId }, async () => {
+      const src = fromFileInput(file, name)
+      await this.doReplaceContent(this.row404(id), src, fields.provenance?.note, this.actor(call))
+      const item = this.itemOf(fields)
+      if (Object.keys(item).length) {
+        await this.applyOne({ ...item, id }, call, { dryRun: false, plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
+      }
+      return { info: summaryOf(this.vd, id)! }
     })
   }
 
@@ -2763,11 +2813,54 @@ export class LibraryServiceImpl implements LibraryService {
 
   async creators(): Promise<CreatorInfo[]> { return this._plugins?.creatorInfo() ?? [] }
 
-  async startCreate(creatorId: string, req: { params: unknown; inputs: Array<{ role: string; id: Guid }>; folder?: string }, ctx: CallContext): Promise<JobInfo> {
+  async creatorSchema(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema> {
+    if (!this._plugins?.creatorSchema) throw new CoreError('unsupported', '当前内核版本不支持动态参数 Schema')
+    return this._plugins.creatorSchema(creatorId, query)
+  }
+
+  async startCreate(creatorId: string, req: CreateRunRequest, ctx: CallContext): Promise<JobInfo> {
     this.assertWritable()
-    for (const i of req.inputs) this.row404(i.id)
-    this.log.info('write', { op: 'create.start', actor: this.actor(ctx), library: this.id, creator: creatorId })
+    for (const i of req.inputs) if ('id' in i) this.row404(i.id)
+    if (req.replaceAssetId) this.row404(req.replaceAssetId)
+    this.log.info('write', { op: 'create.start', actor: this.actor(ctx), library: this.id, creator: creatorId, delivery: req.delivery ?? 'auto' })
     return this.requirePipeline().startCreate(creatorId, req, ctx)
+  }
+
+  async jobCandidates(jobId: string): Promise<JobCandidatesResponse> {
+    const p = this.requirePipeline()
+    if (!p.candidates) throw new CoreError('unsupported', '当前管线不支持候选列表')
+    return p.candidates(jobId)
+  }
+
+  async jobCandidateFile(jobId: string, cid: string): Promise<{ absPath: string; mime: string; name: string }> {
+    const p = this.requirePipeline()
+    if (!p.candidateFile) throw new CoreError('unsupported', '当前管线不支持候选文件流')
+    return p.candidateFile(jobId, cid)
+  }
+
+  async pickJobCandidates(jobId: string, req: PickCandidatesRequest, ctx: CallContext): Promise<PickCandidatesResponse> {
+    this.assertWritable()
+    if (req.replaceAssetId) this.row404(req.replaceAssetId)
+    const p = this.requirePipeline()
+    if (!p.pickCandidates) throw new CoreError('unsupported', '当前管线不支持候选挑选')
+    this.log.info('write', { op: 'job.pick', actor: this.actor(ctx), library: this.id, job: jobId, cids: req.cids })
+    return p.pickCandidates(jobId, req, ctx)
+  }
+
+  async discardJobCandidates(jobId: string, ctx: CallContext): Promise<void> {
+    const p = this.requirePipeline()
+    if (!p.discardCandidates) throw new CoreError('unsupported', '当前管线不支持丢弃候选')
+    this.log.info('write', { op: 'job.discard', actor: this.actor(ctx), library: this.id, job: jobId })
+    await p.discardCandidates(jobId)
+  }
+
+  async canvas(workspaceId: string): Promise<CanvasWorkspace | null> {
+    return this.canvases.get(workspaceId)
+  }
+
+  async saveCanvas(workspaceId: string, workspace: CanvasWorkspace, ctx: CallContext): Promise<CanvasWorkspace> {
+    this.log.debug('canvas.save', { actor: this.actor(ctx), library: this.id, workspaceId })
+    return this.canvases.put(workspaceId, workspace)
   }
 
   /* ───────────── plugin actions (K11) ───────────── */
@@ -3223,7 +3316,8 @@ export class LibraryServiceImpl implements LibraryService {
     assetDetail: id => this.assetDetail(id),
     setProcessing: (id, s) => this.setProcessing(id, s),
     pipelineIssue: (id, s, e) => this.pipelineIssue(id, s, e),
-    register: (req, ctx) => this.registerFromPlugin(req, ctx)
+    register: (req, ctx) => this.registerFromPlugin(req, ctx),
+    replaceAsset: (id, req, ctx) => this.replaceAssetFromPlugin(id, req, ctx)
   }
 
   /* ───────────── full-scan hooks ───────────── */
@@ -3390,7 +3484,7 @@ export class LibraryServiceImpl implements LibraryService {
     let info: import('@bowerbird/schema').PluginInfo | undefined
     try { info = this.o.pluginHost.list(this.handle).find(p => p.id === pluginId) } catch { info = undefined }
     if (!info && enabled) throw new CoreError('not_found', `插件不存在：${pluginId}`, { id: pluginId })
-    if (info?.builtin && !enabled) throw new CoreError('validation_failed', '内置插件不能禁用', { id: pluginId })
+    if (info?.builtin && !info.optionalBuiltin && !enabled) throw new CoreError('validation_failed', '内置插件不能禁用', { id: pluginId })
     const exts = info?.formats.flatMap(f => f.extensions) ?? []
     await this.write('plugin.toggle', ctx, { plugin: pluginId, enabled }, async () => {
       await this.updateLibraryJson(lib => {

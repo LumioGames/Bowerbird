@@ -101,7 +101,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
       return Response.json({ code: 0, data: { task_id: 'task_' + submissions.length } })
     })
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model',
-      settings: { transport: 'http-api', apiBase: 'https://api.tripo3d.ai/v2', apiKey: 'local-test' } })
+      settings: { transport: 'http-api', apiBase: 'https://openapi.tripo3d.ai/v3', apiKey: 'local-test' } })
     await plugin.activate(ctx)
     await plugin.diagnose!(ctx)
     expect(submissions).toEqual([])
@@ -146,17 +146,17 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     let origin = 'https://fixture.example'
     const gateway = async (request: Request): Promise<Response> => {
       const url = new URL(request.url)
-      if (url.pathname === '/v2/openapi/upload/sts') {
+      if (url.pathname === '/v3/files') {
         const file = (await request.formData()).get('file') as File
         expect(file.size).toBeGreaterThan(0)
-        return Response.json({ data: { image_token: 'upload-test' } })
+        return Response.json({ code: 0, data: { file_token: 'upload-test' } })
       }
-      if (url.pathname === '/v2/openapi/task' && request.method === 'POST') {
+      if (url.pathname === '/v3/generation/multiview-to-model' && request.method === 'POST') {
         submissions.push(await request.json())
-        return Response.json({ data: { task_id: 'tripo_' + ++submits } })
+        return Response.json({ code: 0, data: { task_id: 'tripo_' + ++submits } })
       }
-      if (/^\/v2\/openapi\/task\/tripo_[12]$/.test(url.pathname)) {
-        return Response.json({ data: { status: 'success', progress: 100, output: { pbr_model: { url: origin + '/out.glb' } } } })
+      if (/^\/v3\/tasks\/tripo_[12]$/.test(url.pathname)) {
+        return Response.json({ code: 0, data: { status: 'success', progress: 100, output: { pbr_model: { url: origin + '/out.glb' } } } })
       }
       if (url.pathname === '/out.glb') return new Response(fakeGlb, { headers: { 'Content-Type': 'model/gltf-binary' } })
       return new Response(null, { status: 404 })
@@ -180,7 +180,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const sheet = await createSolidPng(64, 64, { r: 80, g: 80, b: 80, alpha: 1 })
     const ctx = createTestContext({
       pluginId: 'bowerbird.gen-model',
-      settings: { transport: 'http-api', apiBase: origin + '/v2', apiKey: 'tsk_fake' },
+      settings: { transport: 'http-api', apiBase: origin + '/v3', apiKey: 'tsk_fake' },
       library: {
         filePath: async () => sheetPath,
         get: async () => ({
@@ -221,8 +221,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
 
     expect(submits).toBe(2)
     expect(checkpoints.at(-1)).toMatchObject({ taskIds: ['tripo_1', 'tripo_2'], index: 1, toolName: 'multiview_to_model' })
-    const file = { type: 'png', file_token: 'upload-test' }
-    expect(submissions[0]).toMatchObject({ type: 'multiview_to_model', files: [file, file, file, {}] })
+    expect(submissions[0]).toMatchObject({ model: 'v3.1-20260211', inputs: ['upload-test', 'upload-test', 'upload-test', ''] })
     expect(JSON.stringify(submissions)).not.toContain(ctx.tmpDir)
     expect(staged.map(c => c.meta?.remoteTaskId)).toEqual(['tripo_1', 'tripo_2'])
     expect(fs.readFileSync(staged[0]!.tempPath)).toEqual(fakeGlb)

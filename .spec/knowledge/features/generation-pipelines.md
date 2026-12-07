@@ -54,8 +54,8 @@ metadata:
 - **游戏美术预设**：内置 `concept`、`sketch`、`turnaround`（登记自动写 `.bmeta.views`）、`texture`（自动算接缝比）、`icon`、`sprite`、`decal`、`ui`、`vfx`、`portrait`、`panorama`、`spritesheet`。
 
 #### `bowerbird.gen-model`（`plugins/gen-model`）
-- 支持本机已安装的 MCP 可执行文件、远程 Streamable HTTP MCP 和 REST。公共 REST 使用 v3，旧公共地址会切换到相应地区的 v3 接口。自定义 v2 网关继续使用 v2 请求格式。
-- 文本、单图和多视图分别走对应生成接口。四视图按资产网格裁切，REST 上传正、侧、背三张图。模型输入可重拓扑或绑定人形骨骼。v3 REST 接受本地模型文件，v2 和 MCP 处理已有的远端任务 ID。
+- 支持本机已安装的 MCP 可执行文件、远程 Streamable HTTP MCP 和 Tripo REST v3（`https://openapi.tripo3d.ai/v3`）。
+- 文本、单图和多视图分别走对应生成接口。四视图按资产网格裁切，REST 上传正、侧、背三张图。模型输入可重拓扑或绑定人形骨骼；REST v3 支持直接上传本地模型文件，MCP 处理已有的远端任务 ID。
 - 生成可请求 Quad / Tri 拓扑、面数上限与 PBR 材质。启用人形绑骨后会追加独立处理任务。检查点分别保存每个候选的生成与绑骨任务 ID，重启后继续查询原任务。
 
 ### 网页外壳一体化交互（ADR-108）

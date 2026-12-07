@@ -78,8 +78,8 @@
             "type": "string",
             "title": "默认模型版本",
             "scope": "library",
-            "enum": ["v3.1-20260211", "v3.0-20250812", "v2.5-20250123", "v2.0-20240919"],
-            "enumNames": ["Tripo3D v3.1", "Tripo3D v3.0", "Tripo3D v2.5 (legacy)", "Tripo3D v2.0 (legacy)"],
+            "enum": ["v3.1-20260211", "v3.0-20250812"],
+            "enumNames": ["Tripo3D v3.1", "Tripo3D v3.0"],
             "default": "v3.1-20260211"
           },
           "topology": {

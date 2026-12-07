@@ -1,6 +1,6 @@
 /**
  * Official optional built-in 3D model generation plugin (`bowerbird.gen-model`, Tripo3D MCP / REST).
- * - Supports `mcp-stdio` (`uvx tripo-mcp`), `mcp-http` (Streamable HTTP MCP), and `http-api` (Tripo REST v3, with custom v2 gateway support)
+ * - Supports `mcp-stdio` (`uvx tripo-mcp`), `mcp-http` (Streamable HTTP MCP), and `http-api` (Tripo REST v3)
  * - Auto-crops 2×2 turnaround sheets (`.bmeta.views`) via `cropTurnaroundViews` for `multiview_to_model`
  * - Saves remote `taskId` into `job.saveCheckpoint` so service restarts resume polling without double-charging
  * - Provides 4-step environment diagnostics (never installs software silently) + read-only local MCP scan
@@ -84,9 +84,6 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
 
 function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSchema {
   const versions = ['v3.1-20260211', 'v3.0-20250812']
-  if (readTransport(ctx) !== 'http-api' || !tripoBase(ctx.settings.get<string>('apiBase')).endsWith('/v3')) {
-    versions.push('v2.5-20250123', 'v2.0-20240919')
-  }
   return {
     endpointLabel: readTransport(ctx) === 'http-api' ? 'REST' : 'MCP',
     refControlMode: 'none',
@@ -303,7 +300,6 @@ export default defineServerPlugin({
         const rest = transport === 'http-api'
           ? new TripoRest(tripoBase(ctx.settings.get<string>('apiBase')), ctx.settings.get<string>('apiKey')?.trim() ?? '', job.signal)
           : undefined
-        if (!inputModel && rest?.v3 && /^v2\./.test(modelVersion)) throw new Error('Tripo v3 已停用旧生成模型，请选择 v3.1 或 v3.0')
         if (request.dryRun) {
           job.progress(1, JSON.stringify({ dryRun: true, transport, tool: toolName, modelVersion, topology, inputCount: images.length }))
           return
@@ -387,8 +383,7 @@ export default defineServerPlugin({
           const options = rig ? { rig_type: 'biped', out_format: 'glb' } : { quad: topology === 'quad', face_limit: maxTriangles }
           if (rest) {
             const route = rig ? '/animations/rig' : '/mesh/decimate'
-            const body = rest.v3 ? { input: source, model: rig ? 'v3.0-20260909' : 'v2.0', ...options }
-              : { type: rig ? 'animate_rig' : 'highpoly_to_lowpoly', original_model_task_id: source, ...options }
+            const body = { input: source, model: rig ? 'v3.0-20260909' : 'v2.0', ...options }
             return { task_id: await rest.submit(route, body) } as Record<string, unknown>
           }
           return call((rig ? rigTool : submitTool)!, { original_model_task_id: source, ...options })
@@ -403,8 +398,8 @@ export default defineServerPlugin({
           if (!taskIds[i]) {
             job.progress(0.15, `正在提交 Tripo 任务 (${i + 1}/${count})…`)
             if (inputModel) {
-              processingSource ??= rest?.v3 ? (await rest.upload(inputModel.file, true)).file_token : inputModel.taskId
-              if (!processingSource) throw new Error('此网关需要原模型任务 ID，本地模型可使用 v3 REST 接口处理')
+              processingSource ??= rest ? (await rest.upload(inputModel.file, true)).file_token : inputModel.taskId
+              if (!processingSource) throw new Error('MCP 处理需要原模型任务 ID，本地模型请切换为 Tripo REST v3')
               payload = await submitProcessing(toolName === 'rig_model', processingSource)
             } else if (rest) {
               restArgs ??= await rest.generationArgs(toolName, toolArgs)

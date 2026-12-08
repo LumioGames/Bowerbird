@@ -246,11 +246,14 @@ const DOC_TYPE_MARK: Matcher[] = [/^(MD|HTML|TXT|JSON|GLSL|HLSL|WGSL|YAML|TOML|I
 /** ADR-083: the graph legend's「参考」switch says references are drawn for the centre only until switched on. */
 const GRAPH_TYPE_SWITCHES: Matcher[] = ['仅中心']
 
+/** ADR-109: the 3D viewer toolbar adds the saved-camera menu「镜头」. */
+const MODEL_CAMERA_APP: Matcher[] = ['镜头']
+
 const KNOWN: Record<string, Known> = {
   browse: { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
   inspector: { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...RENDERING, ...DATA, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...RENDERING, ...DATA, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
   detail: {
-    onlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP], onlyProto: [...LOOKDEV_PROTO, ...MODEL_ANIMATION_PROTO],
+    onlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...MODEL_CAMERA_APP], onlyProto: [...LOOKDEV_PROTO, ...MODEL_ANIMATION_PROTO],
     rolesOnlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP],
     // the prototype's detail bar is a toolbar; the product's bar holds a tablist and links and is not one
     rolesOnlyProto: [...LOOKDEV_PROTO, 'toolbar "详情"']
@@ -261,7 +264,7 @@ const KNOWN: Record<string, Known> = {
     rolesOnlyProto: ['toolbar "详情"']
   },
   'compare-sheet': { onlyApp: [...LOOKDEV_APP, 'chest.glb · chest_turnaround.png · 正', ...RENDERING], rolesOnlyApp: [...NAMED_ROLES] },
-  review: { onlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...DATA, ...RENDERING, ...PROVENANCE_APP], onlyProto: [...LOOKDEV_PROTO, ...DATA, ...PROVENANCE_PROTO, ...MODEL_ANIMATION_PROTO], rolesOnlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...PROVENANCE_APP], rolesOnlyProto: [...LOOKDEV_PROTO, ...PROVENANCE_PROTO] },
+  review: { onlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...MODEL_CAMERA_APP, ...DATA, ...RENDERING, ...PROVENANCE_APP], onlyProto: [...LOOKDEV_PROTO, ...DATA, ...PROVENANCE_PROTO, ...MODEL_ANIMATION_PROTO], rolesOnlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...PROVENANCE_APP], rolesOnlyProto: [...LOOKDEV_PROTO, ...PROVENANCE_PROTO] },
   integrity: {
     // the HTML document's 36 px row thumbnail is its text card (title, first lines of the page) where the prototype
     // shows a document icon (web-1 AssetThumb); the card no longer shows the page source (plugins/doc excerpt).

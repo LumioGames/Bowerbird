@@ -75,6 +75,98 @@ export function fromThreeDir(v: Vec3, c: Coordinates): Vec3 {
   }
 }
 
+/** The inverse of `toThreePos`: metres in three.js / glTF written back in `c` (Unreal in centimetres). */
+export function fromThreePos(v: Vec3, c: Coordinates): Vec3 {
+  const d = fromThreeDir(v, c)
+  return c === 'unreal' ? [d[0] * 100, d[1] * 100, d[2] * 100] : d
+}
+
+/** A scale written in `c` (uniform number or [sx, sy, sz]) in three.js / glTF axes. */
+export function toThreeScale(s: number | Vec3, c: Coordinates): Vec3 {
+  if (typeof s === 'number') return [s, s, s]
+  const [x, y, z] = s
+  switch (c) {
+    case 'gltf': case 'unity': case 'babylon': return [x, y, z]
+    case 'blender': return [x, z, y]
+    case 'unreal': return [y, z, x]
+  }
+}
+
+/** The inverse of `toThreeScale`. */
+export function fromThreeScale(v: Vec3, c: Coordinates): Vec3 {
+  const [x, y, z] = v
+  switch (c) {
+    case 'gltf': case 'unity': case 'babylon': return [x, y, z]
+    case 'blender': return [x, z, y]
+    case 'unreal': return [z, x, y]
+  }
+}
+
+/** Orthogonal 3×3 basis matrix M (row-major) such that `v_three = M * v_c`. */
+function basisMatrix(c: Coordinates): [number, number, number, number, number, number, number, number, number] {
+  switch (c) {
+    case 'gltf': return [1, 0, 0, 0, 1, 0, 0, 0, 1]
+    case 'blender': return [1, 0, 0, 0, 0, 1, 0, -1, 0]
+    case 'unity': case 'babylon': return [1, 0, 0, 0, 1, 0, 0, 0, -1]
+    case 'unreal': return [0, 1, 0, 0, 0, 1, -1, 0, 0]
+  }
+}
+
+function mul3(a: readonly number[], b: readonly number[]): [number, number, number, number, number, number, number, number, number] {
+  const o = new Array<number>(9)
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3]! * b[c]! + a[r * 3 + 1]! * b[3 + c]! + a[r * 3 + 2]! * b[6 + c]!
+  return o as [number, number, number, number, number, number, number, number, number]
+}
+
+function transpose3(m: readonly number[]): [number, number, number, number, number, number, number, number, number] {
+  return [m[0]!, m[3]!, m[6]!, m[1]!, m[4]!, m[7]!, m[2]!, m[5]!, m[8]!]
+}
+
+/** Intrinsic XYZ Euler rotation matrix (row-major) for angles in degrees: Rx(x) * Ry(y) * Rz(z). */
+function eulerXYZMatrix(deg: Vec3): [number, number, number, number, number, number, number, number, number] {
+  const rx = (deg[0] * Math.PI) / 180, ry = (deg[1] * Math.PI) / 180, rz = (deg[2] * Math.PI) / 180
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz)
+  return [
+    cy * cz, -cy * sz, sy,
+    cx * sz + cz * sx * sy, cx * cz - sx * sy * sz, -cy * sx,
+    sx * sz - cx * cz * sy, cz * sx + cx * sy * sz, cx * cy
+  ]
+}
+
+/** Extract intrinsic XYZ Euler angles (degrees) from a row-major 3×3 rotation matrix. */
+function matrixToEulerXYZ(m: readonly number[]): Vec3 {
+  const sy = Math.max(-1, Math.min(1, m[2]!))
+  const ry = Math.asin(sy)
+  let rx: number, rz: number
+  if (Math.abs(sy) < 0.9999999) {
+    rx = Math.atan2(-m[5]!, m[8]!)
+    rz = Math.atan2(-m[1]!, m[0]!)
+  } else {
+    rx = Math.atan2(m[7]!, m[4]!)
+    rz = 0
+  }
+  const toDeg = 180 / Math.PI
+  return [rx * toDeg, ry * toDeg, rz * toDeg]
+}
+
+/**
+ * Convert Euler XYZ angles (degrees) written in `c` into a row-major 3×3 rotation matrix in three.js / glTF space:
+ * `R_three = M * R_c * M^T` (always proper, det = +1, exact for all five coordinate systems).
+ */
+export function toThreeRotMatrix(deg: Vec3, c: Coordinates): [number, number, number, number, number, number, number, number, number] {
+  const r = eulerXYZMatrix(deg)
+  if (c === 'gltf') return r
+  const m = basisMatrix(c)
+  return mul3(mul3(m, r), transpose3(m))
+}
+
+/** Inverse of `toThreeRotMatrix`: extract XYZ Euler angles (degrees) in `c` from a three.js row-major 3×3 rotation matrix. */
+export function fromThreeRotMatrix(rThree: readonly number[], c: Coordinates): Vec3 {
+  if (c === 'gltf') return matrixToEulerXYZ(rThree)
+  const m = basisMatrix(c)
+  return matrixToEulerXYZ(mul3(mul3(transpose3(m), rThree), m))
+}
+
 /** A light direction (from the light towards the scene) from the viewer's dial: azimuth around +Y from +Z, elevation, degrees. */
 export function dirFromAzEl(az: number, el: number): Vec3 {
   const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180

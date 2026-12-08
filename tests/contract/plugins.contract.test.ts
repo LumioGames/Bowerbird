@@ -66,6 +66,19 @@ beforeAll(async () => {
   ], { animation: 'walk', limbs: 3 }))
   S.fbxBinary = files.write('hero_bin.fbx', sampleBinaryFbx(png(16, 32)))
   S.anim = files.write('salute.glb', animationGlb({ clips: ['bow'] }))
+  S.scene = files.write('lakeside.scene.json', JSON.stringify({
+    bowerbird: 'scene',
+    version: 1,
+    name: '湖边小屋试摆',
+    coordinates: 'gltf',
+    items: [
+      { name: 'boy', file: 'chest.glb', position: [0, 0, 0], rotation: [0, 90, 0], scale: 1 },
+      { name: 'boat', file: 'chest.gltf', position: [1.2, 0, 3], scale: [1, 1, 1] }
+    ],
+    cameras: {
+      lakeside: { projection: 'persp', position: [6, 5, 6], target: [0.6, 0.5, 1.5], fov: 35 }
+    }
+  }, null, 2))
   S.md = files.write('chest.md', SAMPLE_MARKDOWN)
   S.html = files.write('shop.html', SAMPLE_HTML)
   S.txt = files.write('changelog.txt', SAMPLE_TEXT)
@@ -127,13 +140,14 @@ const PLUGINS: Record<string, PluginCase> = {
   },
   'bowerbird.model': {
     dir: 'plugins/model',
-    registers: { formats: ['model', 'animation', 'gltf-buffer'], validators: ['size-vs-design'] },
+    registers: { formats: ['model', 'animation', 'scene', 'gltf-buffer'], validators: ['size-vs-design'] },
     samples: () => [
       { file: S.glb!, format: 'model', tech: { triangles: 1, vertices: 3, meshes: 1, materials: 1 }, techKeys: ['boundsX', 'boundsY', 'boundsZ'] },
       { file: S.gltf!, format: 'model', tech: { triangles: 1 }, references: ['chest.bin'] },
       { file: S.bin!, format: 'gltf-buffer' },
       // clips and no mesh: an animation, with the clip count and length as its badge (ADR-086)
       { file: S.anim!, format: 'animation', tech: { animations: 1, duration: 1.5, bones: 12, frameRate: 30 }, badge: '1 段 · 1.5 秒', summary: /片段 bow：1\.50 秒 · 46 帧/ },
+      { file: S.scene!, format: 'scene', tech: { items: 2, models: 2, cameras: 1, coordinates: 'gltf' }, badge: '2 个模型', summary: /湖边小屋试摆/ },
       { file: S.fbxAscii!, format: 'model', tech: { triangles: 24, vertices: 16, meshes: 2, materials: 2, bones: 3, animations: 1, hasUV: true }, references: ['hero_basecolor.png', 'hat.png'], badge: '24 面', summary: /walk/ },
       { file: S.fbxBinary!, format: 'model', tech: { triangles: 12, vertices: 8, meshes: 1, materials: 2, bones: 2, animations: 1, vertexColorSets: 2 }, references: ['hero_skin.png', 'hero_cloth.png'], badge: '12 面' }
     ]
@@ -355,7 +369,9 @@ const HOSTILE: Record<string, () => Promise<string[]> | string[]> = {
       H.write('mdl_truncated.glb', glb.subarray(0, 30)),
       H.write('mdl_bad_json_len.glb', big),
       H.write('mdl_header_only.glb', new Uint8Array([0x67, 0x6c, 0x54, 0x46, ...le32(2), ...le32(12)])),
-      H.write('mdl_deep.gltf', '{"asset":{"version":"2.0"},"nodes":' + '['.repeat(200_000) + ']'.repeat(200_000) + '}')
+      H.write('mdl_deep.gltf', '{"asset":{"version":"2.0"},"nodes":' + '['.repeat(200_000) + ']'.repeat(200_000) + '}'),
+      H.write('mdl_bad.scene.json', '{"bowerbird":"scene","version":1,"items":' + '['.repeat(200_000) + ']'.repeat(200_000) + '}'),
+      sparse('mdl_huge.scene.json', new TextEncoder().encode('{"bowerbird":"scene","version":1,"items":[]}'), 16 * 1024 * 1024)
     ]
   }
 }

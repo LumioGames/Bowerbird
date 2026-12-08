@@ -29,6 +29,14 @@ export function animationBadgeText(badge: string, tr: T): string {
   return a ? tr(a.clips === '1' ? 'badge.animOne' : 'badge.anim', { n: a.clips, s: a.seconds }) : badge
 }
 
+/** 「2 个模型」in a language (any other badge unchanged). */
+export function sceneBadgeText(badge: string, tr: T): string {
+  const m = /^(\d+)\s*个模型$/.exec(badge.trim())
+  if (!m) return badge
+  const n = m[1]!
+  return tr(n === '1' ? 'badge.sceneOne' : 'badge.scene', { n })
+}
+
 /**
  * The size check's sentence without its label: 模型 x × y × z m · 目标 w × h × d m, then each axis that is off
  * (「宽 1.30 m，应为 1.26」) — the same words as the server's `sizeMessage`, in the language of `tr`.

@@ -153,7 +153,7 @@ export function StripsOverlay({ W, H, pw, strips, caps, onPick, onRemove, onAdd 
   )
 }
 
-export interface TimelineHandle { setTime(t: number): void }
+export interface TimelineHandle { setTime(t: number): void; setClockTime?(t: number): void }
 
 /** Half the width of the range input's thumb: its centre travels between the ends inset by this much. */
 const THUMB_INSET = 8
@@ -201,12 +201,17 @@ export const Timeline = React.forwardRef<TimelineHandle, {
   onLoop(): void
   onSeek(t: number): void
   onStep(frames: number): void
+  onReset?(): void
+  clockActive?: boolean
+  clockPlaying?: boolean
+  onClockToggle?(): void
   ClipMenu: React.ComponentType<{ children: React.ReactElement }>
-}>(function Timeline({ pw, label, rest, span, fps, zone, playing, loop, onPlay, onLoop, onSeek, onStep, ClipMenu }, ref) {
+}>(function Timeline({ pw, label, rest, span, fps, zone, playing, loop, onPlay, onLoop, onSeek, onStep, onReset, clockActive, clockPlaying, onClockToggle, ClipMenu }, ref) {
   const tr = useT()
   const slider = React.useRef<HTMLInputElement>(null)
   const frames = React.useRef<HTMLSpanElement>(null)
   const seconds = React.useRef<HTMLSpanElement>(null)
+  const clockSec = React.useRef<HTMLSpanElement>(null)
   const track = React.useRef<HTMLDivElement>(null)
   const [width, setWidth] = React.useState(0)
   const last = lastFrame(span, fps)
@@ -217,7 +222,10 @@ export const Timeline = React.forwardRef<TimelineHandle, {
     if (frames.current) frames.current.textContent = tr('frameInfo', { f, n: last, fps: fpsText })
     if (seconds.current) seconds.current.textContent = `${t.toFixed(2)} / ${span.toFixed(2)}`
   }, [last, fps, fpsText, span, tr])
-  React.useImperativeHandle(ref, () => ({ setTime: write }), [write])
+  const writeClock = React.useCallback((t: number) => {
+    if (clockSec.current) clockSec.current.textContent = `${t.toFixed(2)} s`
+  }, [])
+  React.useImperativeHandle(ref, () => ({ setTime: write, setClockTime: writeClock }), [write, writeClock])
   React.useLayoutEffect(() => {
     const el = track.current
     if (!el) return
@@ -238,12 +246,25 @@ export const Timeline = React.forwardRef<TimelineHandle, {
         </button>
         <button type="button" aria-label={tr('prevFrame')} title={tr('prevFrameKey')} disabled={rest} onClick={() => onStep(-1)} className={step}><Icon name="frame-back" size={12} /></button>
         <button type="button" aria-label={tr('nextFrame')} title={tr('nextFrameKey')} disabled={rest} onClick={() => onStep(1)} className={step}><Icon name="frame-forward" size={12} /></button>
+        {onReset && (!rest || clockActive) && (
+          <button type="button" aria-label={tr('clock.reset')} title={tr('clock.reset')} onClick={onReset} className={step}><Icon name="rotate-ccw" size={12} /></button>
+        )}
         <ClipMenu>
           <button type="button" aria-label={tr('clip')} className="inline-flex min-w-0 items-center gap-1 px-1 text-xs text-ink-1">
             <span className="min-w-0 truncate" data-clip-label>{label}</span><Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
           </button>
         </ClipMenu>
         <span className="flex-1" />
+        {rest && clockActive && (
+          <>
+            <span ref={clockSec} className="shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-2">0.00 s</span>
+            {onClockToggle && (
+              <button type="button" aria-label={clockPlaying ? tr('pause') : tr('play')} title={tr('clock.label')} onClick={onClockToggle} className={step}>
+                <Icon name={clockPlaying ? 'pause' : 'play'} size={12} />
+              </button>
+            )}
+          </>
+        )}
         {!rest && <span ref={frames} data-frames className={cn('shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-2', width > 0 && width < 400 && 'hidden')}>{tr('frameInfo', { f: 0, n: last, fps: fpsText })}</span>}
         {!rest && <span ref={seconds} className="w-[76px] shrink-0 whitespace-nowrap text-right font-mono text-[11px] tabular-nums text-ink-2">{`0.00 / ${span.toFixed(2)}`}</span>}
         <button type="button" aria-label={tr('loop')} title={tr('loop')} aria-pressed={loop} onClick={onLoop}
@@ -257,6 +278,35 @@ export const Timeline = React.forwardRef<TimelineHandle, {
           onInput={e => onSeek(Number((e.target as HTMLInputElement).value) / fps)} />
         <Ruler last={rest ? 0 : last} width={width} zone={zone} span={span} />
       </div>
+    </div>
+  )
+})
+
+export interface ClockBarHandle { setTime(t: number): void }
+
+/** Floating shader / scene time bar when a LookDev uses `time` or a scene has animated items (no clip timeline). */
+export const ClockBar = React.forwardRef<ClockBarHandle, {
+  pw: number
+  playing: boolean
+  onToggle(): void
+  onReset(): void
+}>(function ClockBar({ pw, playing, onToggle, onReset }, ref) {
+  const tr = useT()
+  const sec = React.useRef<HTMLSpanElement>(null)
+  React.useImperativeHandle(ref, () => ({
+    setTime(t: number) { if (sec.current) sec.current.textContent = `${t.toFixed(2)} s` }
+  }), [])
+  const btn = 'grid size-6 shrink-0 place-items-center rounded-full text-ink-1 hover:bg-fill-hover'
+  return (
+    <div data-clock-bar className={cn('pointer-events-auto absolute bottom-3 flex h-8 -translate-x-1/2 items-center gap-1.5 px-2 text-xs text-ink-1', floatPill)}
+      style={{ left: `calc(50% - ${pw / 2}px)` }}>
+      <button type="button" aria-label={playing ? tr('pause') : tr('play')} title={tr('playKey')} onClick={onToggle} className={btn}>
+        <Icon name={playing ? 'pause' : 'play'} size={12} />
+      </button>
+      <button type="button" aria-label={tr('clock.reset')} title={tr('clock.reset')} onClick={onReset} className={btn}>
+        <Icon name="rotate-ccw" size={12} />
+      </button>
+      <span ref={sec} data-clock-time className="min-w-[52px] pr-1 text-right font-mono text-[11px] tabular-nums text-ink-2">0.00 s</span>
     </div>
   )
 })

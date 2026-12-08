@@ -8,8 +8,10 @@ import type { CompareModeSupport, ViewGrid } from '@bowerbird/schema'
 import { t as pageT, type T } from '../i18n'
 
 export const MODEL_FORMAT = 'model'
+export const SCENE_FORMAT = 'scene'
 export const IMAGE_FORMAT = 'image'
 
+export function is3DFormat(format: string): boolean { return format === MODEL_FORMAT || format === SCENE_FORMAT }
 
 interface Side { format: string; views?: ViewGrid | null }
 
@@ -20,7 +22,7 @@ export function hasViewCells(views: ViewGrid | null | undefined): boolean {
 export type Pairing = 'models' | 'sheet' | 'picture' | null
 
 export function pairing(left: Side, right: Side): Pairing {
-  const lm = left.format === MODEL_FORMAT, rm = right.format === MODEL_FORMAT
+  const lm = is3DFormat(left.format), rm = is3DFormat(right.format)
   if (lm && rm) return 'models'
   if (lm && right.format === IMAGE_FORMAT) return hasViewCells(right.views) ? 'sheet' : 'picture'
   if (rm && left.format === IMAGE_FORMAT) return hasViewCells(left.views) ? 'sheet' : 'picture'

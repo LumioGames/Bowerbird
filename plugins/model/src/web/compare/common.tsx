@@ -20,16 +20,18 @@ import { useT, type Key, type T } from '../i18n'
 
 export type LoadResult = { state: 'loading' } | { state: 'ready'; p: Prepared } | { state: 'error'; error: unknown }
 
-/** Load one side's model (current content or a version: the FileSource decides). */
+/** Load one side's model or scene (current content or a version: the FileSource decides). */
 export function useModel(side: CompareSide | null): LoadResult {
+  const shell = useShell()
   const [r, setR] = React.useState<LoadResult>({ state: 'loading' })
   const url = side?.source.url
   React.useEffect(() => {
     if (!side) return
+    rememberShell(shell)
     const ac = new AbortController()
     let p: Prepared | null = null
     setR({ state: 'loading' })
-    prepare(side.source, side.asset, ac.signal).then(x => {
+    prepare(side.source, side.asset, ac.signal, shell).then(x => {
       if (ac.signal.aborted) { x.stage.dispose(); return }
       p = x
       x.stage.setDisplay({ ground: true })

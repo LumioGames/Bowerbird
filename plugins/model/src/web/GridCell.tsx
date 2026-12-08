@@ -13,6 +13,7 @@ import { pixelRatio } from './three/hub'
 import { HOME } from './three/orbit'
 import type { Framed } from './three/bounds'
 import { isAnimationAsset, pairedModel } from './anim/partners'
+import { isSceneAsset } from './three/scene-load'
 import { modelSettings } from './settings'
 import { ensureStyles } from './viewer/styles'
 import { Icon } from './icons'
@@ -137,6 +138,28 @@ function playClip(p: Prepared, canvas: HTMLCanvasElement, edge: number): () => v
   return stop
 }
 
+function playScene(p: Prepared, canvas: HTMLCanvasElement, edge: number): () => void {
+  stopCurrent?.()
+  const px = Math.max(16, Math.round(edge * pixelRatio(modelSettings().maxPixelRatio)))
+  const cam = frame(p.shot, HOME.th, HOME.ph, 1).camera
+  const t0 = performance.now()
+  let raf = 0
+  const tick = (now: number) => {
+    const t = (now - t0) / 1000
+    p.stage.poseScene(t)
+    renderStill(p, px, px, cam, canvas, t)
+    raf = requestAnimationFrame(tick)
+  }
+  raf = requestAnimationFrame(tick)
+  const stop = () => {
+    cancelAnimationFrame(raf)
+    p.stage.poseScene(0)
+    if (stopCurrent === stop) stopCurrent = null
+  }
+  stopCurrent = stop
+  return stop
+}
+
 export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) {
   ensureStyles()
   const shell = useShell()
@@ -156,7 +179,11 @@ export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) 
         const source = shell.fileSource(detail)
         const p = await cached(`${asset.id}:${detail.hash}:${pairedModel(detail)?.to ?? ''}`, async () => { const x = await prepare(source, detail, undefined, shell); await thumbnailLook(x, detail, 'thumb'); return x })
         if (ac.signal.aborted || !canvasRef.current) return
-        stop = isAnimationAsset(detail) && p.stage.entries[0] ? playClip(p, canvasRef.current, size) : spin(p, canvasRef.current, size)
+        stop = isAnimationAsset(detail) && p.stage.entries[0]
+          ? playClip(p, canvasRef.current, size)
+          : isSceneAsset(detail) && p.stage.hasSceneClips
+            ? playScene(p, canvasRef.current, size)
+            : spin(p, canvasRef.current, size)
         setSpinning(true)
       } catch { /* the thumbnail stays */ }
     }, HOVER_DELAY_MS)
@@ -170,7 +197,7 @@ export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) 
         : (
           <div className="absolute inset-0 grid place-items-center text-ink-3">
             <div className="grid justify-items-center gap-1.5">
-              <Icon name="box" size={24} />
+              <Icon name={isSceneAsset(asset) ? 'layers' : 'box'} size={24} />
               {(asset.thumbState === 'render' || asset.thumbState === 'pending') && <span className="text-[11px]">{tr('generatingThumb')}</span>}
             </div>
           </div>

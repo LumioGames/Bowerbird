@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/LumioGames/Bowerbird/plugins/model/scene.schema.json",
+  "title": "Bowerbird 3D Scene (*.scene.json), version 1",
+  "description": "Composes multiple 3D model assets with transforms, optional default clips, and named cameras.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bowerbird",
+    "version",
+    "items"
+  ],
+  "properties": {
+    "bowerbird": {
+      "const": "scene"
+    },
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "coordinates": {
+      "enum": [
+        "blender",
+        "gltf",
+        "unity",
+        "babylon",
+        "unreal"
+      ],
+      "default": "gltf"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Library path to a 3D model asset, relative to this scene file or starting with '/' from the library root."
+          },
+          "position": {
+            "$ref": "#/$defs/vec3"
+          },
+          "rotation": {
+            "$ref": "#/$defs/vec3",
+            "description": "Euler XYZ rotation in degrees, in the scene's coordinates."
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/vec3"
+              }
+            ],
+            "default": 1
+          },
+          "clip": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional default animation clip (name, display name, or index)."
+          },
+          "visible": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    },
+    "cameras": {
+      "type": "object",
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/camera"
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "target"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/vec3"
+        },
+        "target": {
+          "$ref": "#/$defs/vec3"
+        },
+        "projection": {
+          "enum": [
+            "persp",
+            "ortho"
+          ]
+        },
+        "fov": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 179
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "near": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "far": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    }
+  }
+}

@@ -14,6 +14,7 @@ import { existingModelSlot, modelSlotFor } from './server/pair.js'
 import { FORMAT_ANIMATION, FORMAT_MODEL } from './shared/anim.js'
 import { compareSize, sizeFromTech, sizeMessage, SIZE_CHECK, SIZE_TOLERANCE, type Size3 } from './shared/size.js'
 import { renderInputs } from './server/render-inputs.js'
+import { sceneHandler } from './server/scene.js'
 
 export const SIZE_RULE = SIZE_CHECK
 
@@ -96,6 +97,7 @@ export default defineServerPlugin({
   activate(ctx) {
     ctx.register.format(modelHandler(ctx))
     ctx.register.format(animationHandler(ctx))
+    ctx.register.format(sceneHandler(ctx))
     ctx.register.format(buffer)
     ctx.register.validator(sizeCheck)
   }

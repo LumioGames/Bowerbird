@@ -15,7 +15,7 @@ import { hdrEnvironment } from '../three/env'
 import { patchMaterial, U } from '../three/materials'
 import type { Resolved } from './catalog'
 import { buildChain, parseCube, type Chain, type Encoding, type StepFiles } from './post'
-import { surfaceMaterial, UNLIT_GLSL, type ShaderSource, type SurfaceMaterial } from './shading'
+import { gbufferClearMaterial, gbufferMaterial, surfaceMaterial, UNLIT_GLSL, type ShaderSource, type SurfaceMaterial } from './shading'
 import { bindParams, checkEntry, shaderError, uniformValue, ShaderFileError, USER_BEGIN } from './glsl'
 
 /** What the stage gives a LookDev: the model and its scene. */
@@ -27,11 +27,18 @@ export interface StageLike {
   focus?: { center: THREE.Vector3; radius: number }
   meshes: Array<THREE.Mesh & { isSkinnedMesh?: boolean }>
   originalsOf(m: THREE.Mesh): THREE.Material[]
+  /** Per-mesh owning asset info (for scene files so shading rules match each member model's own file/path/tags). */
+  assetOf?(m: THREE.Mesh): AssetInfo | null
   /** Fill the `bbVcol` attribute with the first vertex colour set (or white) before a LookDev pass. */
   vertexColors(): void
 }
 
 export interface AssetInfo { name: string; path: string; tags: readonly string[] }
+
+/** Result of `LookdevScene.render`: the display-encoded texture, plus composite sampling metadata from `resolution`. */
+export interface LookdevRenderResult { tex: THREE.Texture; nearest: boolean; width: number; height: number }
+
+const HIDDEN_GBUF = new THREE.MeshBasicMaterial({ visible: false })
 
 type Parts = Array<{ plugin: string; contribution: LookdevContribution }>
 
@@ -45,11 +52,15 @@ export class LookdevScene {
   private suns: Array<{ light: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight; def: Light }> = []
   private built = new Map<string, Built>()
   private perMesh = new Map<THREE.Mesh, Array<THREE.Material | null>>()
+  private gbufBuilt = new Map<string, THREE.ShaderMaterial | null>()
+  private perMeshGbuf = new Map<THREE.Mesh, Array<THREE.Material | null>>()
+  private gbufClear: THREE.ShaderMaterial | null = null
+  private gbufRT: THREE.WebGLRenderTarget | null = null
   private extraMeshes: THREE.Mesh[] = []
   private surfaces: SurfaceMaterial[] = []
   private chain: Chain | null = null
   private sceneRT: THREE.WebGLRenderTarget | null = null
-  private bg: { mat: THREE.ShaderMaterial; screen: THREE.ShaderMaterial; post: boolean; update(cam: THREE.Camera, w: number, h: number): void } | null = null
+  private bg: { mat: THREE.ShaderMaterial; screen: THREE.ShaderMaterial; post: boolean; usesTime: boolean; update(cam: THREE.Camera, w: number, h: number, time?: number): void } | null = null
   private quad = new FullScreenQuad()
   private textures = new Map<string, THREE.Texture>()
   private glsl = new Map<string, string>()
@@ -182,9 +193,10 @@ export class LookdevScene {
     /* materials */
     const ctx = { work: d.space, texture: (p: string) => this.textures.get(p)!, light: (f: string, s: Space) => this.lightValue(f, s) }
     for (const mesh of st.meshes) {
+      const a = st.assetOf?.(mesh) ?? this.asset
       const list: Array<THREE.Material | null> = []
       for (const o of st.originalsOf(mesh)) {
-        const target: MatchTarget = { file: this.asset.name, path: this.asset.path, tags: this.asset.tags, material: o.name ?? '' }
+        const target: MatchTarget = { file: a.name, path: a.path, tags: a.tags, material: o.name ?? '' }
         const ri = d.shading.rules.findIndex(r => matches(r.match, target))
         const rule = ri >= 0 ? d.shading.rules[ri]! : null
         const shader = rule?.shader ?? d.shading.default.shader
@@ -210,6 +222,22 @@ export class LookdevScene {
       light: (f, s) => this.lightValue(f, s)
     }
     this.chain = buildChain(d, files)
+    /* opaque depth + view-space normal G-buffer (only built when a post step asks for depth or normal) */
+    if (this.chain.needsGBuffer) {
+      this.gbufClear = gbufferClearMaterial()
+      for (const mesh of st.meshes) {
+        const list: Array<THREE.Material | null> = []
+        for (const o of st.originalsOf(mesh)) {
+          let gm = this.gbufBuilt.get(o.uuid)
+          if (gm === undefined) {
+            gm = gbufferMaterial(o)
+            this.gbufBuilt.set(o.uuid, gm)
+          }
+          list.push(gm)
+        }
+        this.perMeshGbuf.set(mesh, list)
+      }
+    }
   }
 
   private buildFor(o: THREE.Material, shader: ShaderRef, params: Params, ctx: Parameters<typeof surfaceMaterial>[3]): Built {
@@ -258,6 +286,7 @@ export class LookdevScene {
     const b = this.doc.background
     if (b.type === 'transparent') return null
     const work = this.doc.space
+    let bgUsesTime = false
     const make = (target: 'work' | 'display'): THREE.ShaderMaterial => {
       let body: string, head = '', uniforms: Record<string, THREE.IUniform> = {}, defines: Record<string, string | number> = {}
       const outConv = (space: Space) => target === 'display' ? (space === 'linear' ? 'bbEncode(c)' : 'c') : space === work ? 'c' : space === 'gamma' ? 'bbDecode(c)' : 'bbEncode(c)'
@@ -282,11 +311,12 @@ export class LookdevScene {
           if (!p) throw new ShaderFileError(ref.part, null, ref.part, 'entry')
           src = { file: ref.part, src: p.glsl, entry: p.entry, inputs: p.inputs, space: p.space }
         } else src = this.source(ref)
+        if (src.inputs.includes('time')) bgUsesTime = true
         const sig = checkEntry(src.file, src.src, src.entry, src.inputs, BACKGROUND_FIELDS)
         for (const [name, { decl, bound }] of bindParams(src.file, src.src, b.params)) {
           uniforms[name] = { value: bound.kind === 'texture' ? this.textures.get(bound.path) : bound.kind === 'light' ? this.lightValue(bound.from, src.space) : uniformValue(decl.type, bound.value, h => this.color(h, src.space).toArray() as [number, number, number]) }
         }
-        const args = src.inputs.map(i => (i === 'viewDir' ? 'bbDir()' : i === 'uv' ? 'vUv' : 'bbRes'))
+        const args = src.inputs.map(i => (i === 'viewDir' ? 'bbDir()' : i === 'uv' ? 'vUv' : i === 'time' ? 'bbTime' : 'bbRes'))
         head = `${USER_BEGIN}\n${src.src}\n// ---- bowerbird lookdev: user file ends ----`
         body = sig.ret === 'vec4'
           ? `vec4 o = ${src.entry}(${args.join(', ')}); vec3 c = o.rgb; c = ${outConv(src.space)}; gl_FragColor = vec4(c, o.a);`
@@ -297,13 +327,13 @@ export class LookdevScene {
       delete (uniforms as Record<string, unknown>).__file
       const m = new THREE.ShaderMaterial({
         vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }',
-        fragmentShader: `uniform mat4 bbInvProj; uniform mat4 bbCamWorld; uniform mat3 bbRot; uniform vec2 bbRes; varying vec2 vUv;
+        fragmentShader: `uniform mat4 bbInvProj; uniform mat4 bbCamWorld; uniform mat3 bbRot; uniform vec2 bbRes; uniform float bbTime; varying vec2 vUv;
 ${head}
 vec3 bbEncode(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 vec3 bbDecode(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 bbDir() { vec4 p = bbInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); return normalize((bbCamWorld * vec4(p.xyz / p.w, 0.0)).xyz); }
 void main() { ${body} }`,
-        uniforms: { bbInvProj: { value: new THREE.Matrix4() }, bbCamWorld: { value: new THREE.Matrix4() }, bbRot: { value: new THREE.Matrix3() }, bbRes: { value: new THREE.Vector2(1, 1) }, ...uniforms },
+        uniforms: { bbInvProj: { value: new THREE.Matrix4() }, bbCamWorld: { value: new THREE.Matrix4() }, bbRot: { value: new THREE.Matrix3() }, bbRes: { value: new THREE.Vector2(1, 1) }, bbTime: { value: 0 }, ...uniforms },
         defines, depthTest: false, depthWrite: false, toneMapped: false
       })
       ;(m as THREE.ShaderMaterial & { bbFile?: string }).bbFile = file
@@ -314,7 +344,8 @@ void main() { ${body} }`,
     const rot = new THREE.Matrix4()
     return {
       mat, screen, post: b.type === 'shader' || b.type === 'environment' || b.type === 'color' ? b.post : true,
-      update: (cam, w, h) => {
+      usesTime: bgUsesTime,
+      update: (cam, w, h, time = 0) => {
         let proj = cam as THREE.PerspectiveCamera
         if ((cam as THREE.OrthographicCamera).isOrthographicCamera) { virt.aspect = w / h; virt.updateProjectionMatrix(); proj = virt }
         const deg = this.envLight?.rotation ?? 0
@@ -324,6 +355,7 @@ void main() { ${body} }`,
           m.uniforms.bbCamWorld!.value.copy(cam.matrixWorld)
           m.uniforms.bbRot!.value.setFromMatrix4(rot)
           m.uniforms.bbRes!.value.set(w, h)
+          m.uniforms.bbTime!.value = time
         }
       }
     }
@@ -377,31 +409,91 @@ void main() { ${body} }`,
     }
   }
 
+  /** Render opaque + alpha-cutout geometry into the MRT G-buffer (depth + view-space normal) at `iw × ih`. */
+  private renderGBuffer(r: THREE.WebGLRenderer, cam: THREE.Camera, iw: number, ih: number, backgroundOnly: boolean): void {
+    if (!this.gbufRT || this.gbufRT.width !== iw || this.gbufRT.height !== ih) {
+      this.gbufRT?.dispose()
+      const floatOk = !!r.extensions.get('EXT_color_buffer_float')
+      this.gbufRT = new THREE.WebGLRenderTarget(iw, ih, {
+        count: 2,
+        type: floatOk ? THREE.FloatType : THREE.HalfFloatType,
+        samples: 0,
+        depthBuffer: true,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        generateMipmaps: false
+      })
+      for (const t of this.gbufRT.textures) {
+        t.minFilter = THREE.NearestFilter
+        t.magFilter = THREE.NearestFilter
+        t.generateMipmaps = false
+      }
+    }
+    r.setRenderTarget(this.gbufRT)
+    r.clearDepth()
+    r.autoClear = false
+    this.quad.material = this.gbufClear!
+    this.quad.render(r)
+    if (backgroundOnly) return
+    const saved: Array<{ mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[]; vis: boolean }> = []
+    this.stage.scene.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || !m.visible) return
+      const gbufList = this.perMeshGbuf.get(m)
+      saved.push({ mesh: m, mat: m.material, vis: m.visible })
+      if (!gbufList) { m.visible = false; return }
+      const cur = Array.isArray(m.material) ? m.material : [m.material]
+      const next = cur.map((c, i) => (c.visible === false || !gbufList[i] ? HIDDEN_GBUF : gbufList[i]!))
+      if (next.every(x => x === HIDDEN_GBUF)) { m.visible = false; return }
+      m.material = Array.isArray(m.material) ? next : next[0]!
+    })
+    try {
+      r.render(this.stage.scene, cam)
+    } finally {
+      for (const s of saved) { s.mesh.material = s.mat; s.mesh.visible = s.vis }
+    }
+  }
+
   /**
-   * Draw the model with this LookDev into an off-screen image of `w × h`, run the post, and return the image
-   * (display-encoded, premultiplied alpha). The stage has already shown or hidden meshes.
+   * Draw the model with this LookDev into an off-screen image (at `resolution` when set, else `w × h`),
+   * run the post, and return the image (display-encoded, premultiplied alpha). The stage has already shown or hidden meshes.
    */
-  render(r: THREE.WebGLRenderer, cam: THREE.Camera, w: number, h: number, transparent = false, backgroundOnly = false): THREE.Texture {
+  render(r: THREE.WebGLRenderer, cam: THREE.Camera, w: number, h: number, transparent = false, backgroundOnly = false, time = 0, warm = false): LookdevRenderResult {
     const chain = this.chain!
+    const res = this.doc.resolution
+    const resOn = !warm && !!(res && res.enabled)
+    let iw = w, ih = h
+    if (resOn) {
+      if ('height' in res) {
+        ih = Math.max(1, Math.min(4096, res.height))
+        iw = Math.max(1, Math.min(4096, Math.round(ih * (w / Math.max(1, h)))))
+      } else {
+        iw = Math.max(1, Math.min(4096, Math.round(w * res.scale)))
+        ih = Math.max(1, Math.min(4096, Math.round(h * res.scale)))
+      }
+    }
+    const nearest = resOn && res.filter === 'nearest'
     if (this.suns.some(s => s.def.follow === 'camera') || this.surfaces.length) {
       this.camQuat.copy((cam as THREE.Camera).quaternion)
       this.place()
-      this.surfaces.forEach(s => s.update())
+      this.surfaces.forEach(s => s.update(time))
     }
     const half = chain.precision === 'half'
-    if (!this.sceneRT || this.sceneRT.width !== w || this.sceneRT.height !== h || this.sceneRT.samples !== chain.samples) {
+    if (!this.sceneRT || this.sceneRT.width !== iw || this.sceneRT.height !== ih || this.sceneRT.samples !== chain.samples) {
       this.sceneRT?.dispose()
-      this.sceneRT = new THREE.WebGLRenderTarget(w, h, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: chain.samples, depthBuffer: true })
+      this.sceneRT = new THREE.WebGLRenderTarget(iw, ih, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: chain.samples, depthBuffer: true })
     }
     const prevClear = new THREE.Color(); r.getClearColor(prevClear); const prevAlpha = r.getClearAlpha()
     const prevAuto = r.autoClear
     const regMode = U.bbRegMode.value
     U.bbRegMode.value = 0
+    /* opaque depth + view-space normal G-buffer pass (runs before color pass, leaving a clean hook for future water shaders) */
+    if (chain.needsGBuffer) this.renderGBuffer(r, cam, iw, ih, backgroundOnly)
     r.setRenderTarget(this.sceneRT)
     r.setClearColor(0x000000, 0)
     r.clear(true, true, true)
     if (this.bg?.post && !transparent) {
-      this.bg.update(cam, w, h)
+      this.bg.update(cam, iw, ih, time)
       this.quad.material = this.bg.mat
       this.quad.render(r)
     }
@@ -409,21 +501,28 @@ void main() { ${body} }`,
     if (!backgroundOnly) r.render(this.stage.scene, cam)
     r.autoClear = true
     if (!this.checked) { this.checked = true; this.throwIfBroken(r) }
-    const out = chain.run(r, this.sceneRT.texture, w, h, (this.doc.space === 'gamma' ? 'display' : 'linear') as Encoding)
+    const out = chain.run(r, this.sceneRT.texture, iw, ih, (this.doc.space === 'gamma' ? 'display' : 'linear') as Encoding, {
+      depth: this.gbufRT?.textures[0] ?? null,
+      normal: this.gbufRT?.textures[1] ?? null,
+      time
+    })
     U.bbRegMode.value = regMode
     r.setClearColor(prevClear, prevAlpha)
     // the caller is drawing several passes into one picture: what it set must hold after this one
     r.autoClear = prevAuto
-    return out.tex
+    return { tex: out.tex, nearest, width: iw, height: ih }
   }
 
   /** Whether there is a background to draw (material channels show it behind the model too). */
   get hasBackground(): boolean { return !!this.bg }
 
+  /** Whether any surface, post, or background shader reads `time`. */
+  get usesTime(): boolean { return this.surfaces.some(s => s.usesTime) || !!this.chain?.usesTime || !!this.bg?.usesTime }
+
   /** The background when it is not post-processed: drawn on screen (in the current region) before the image. */
-  drawScreenBackground(r: THREE.WebGLRenderer, cam: THREE.Camera, w: number, h: number): void {
+  drawScreenBackground(r: THREE.WebGLRenderer, cam: THREE.Camera, w: number, h: number, time = 0): void {
     if (!this.bg || this.bg.post) return
-    this.bg.update(cam, w, h)
+    this.bg.update(cam, w, h, time)
     this.quad.material = this.bg.screen
     const auto = r.autoClear
     r.autoClear = false
@@ -448,7 +547,7 @@ void main() { ${body} }`,
     const r = this.hub.renderer
     try {
       this.activate(true)
-      this.render(r, cam, 4, 4)
+      this.render(r, cam, 4, 4, false, false, 0, true)
       const e = this.chain?.check(r)
       if (e) throw e
     } finally {
@@ -463,6 +562,8 @@ void main() { ${body} }`,
   /** After the first draw: a shader file that did not compile, with its own line number. */
   private throwIfBroken(r: THREE.WebGLRenderer): void {
     for (const s of this.surfaces) { const e = shaderError(r, s.material, s.file); if (e) throw e }
+    for (const gm of this.gbufBuilt.values()) if (gm) { const e = shaderError(r, gm, 'lookdev gbuffer'); if (e) throw e }
+    if (this.gbufClear) { const e = shaderError(r, this.gbufClear, 'lookdev gbuffer'); if (e) throw e }
     const bgFile = (this.bg?.mat as (THREE.ShaderMaterial & { bbFile?: string }) | undefined)?.bbFile
     if (this.bg && bgFile) {
       this.quad.material = this.bg.mat
@@ -478,6 +579,9 @@ void main() { ${body} }`,
     this.group.removeFromParent()
     for (const m of this.extraMeshes) m.removeFromParent()
     for (const s of this.surfaces) s.material.dispose()
+    for (const m of this.gbufBuilt.values()) m?.dispose()
+    this.gbufClear?.dispose()
+    this.gbufRT?.dispose()
     this.bg?.mat.dispose(); this.bg?.screen.dispose()
     this.chain?.dispose()
     this.sceneRT?.dispose()

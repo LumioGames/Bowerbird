@@ -4,9 +4,10 @@
  */
 import * as React from 'react'
 import {
-  cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useShell, useUnsupportedToast
+  Button, cn, useShell, useUnsupportedToast
 } from '@bowerbird/plugin-sdk/web'
 import type { AssetDetail } from '@bowerbird/schema'
+import type { CameraDef } from '../../shared/scene/format'
 import type { ModelAnalysis } from '../three/analyze'
 import type { TextureEntry } from '../three/load'
 import type { ViewState } from './engine'
@@ -104,7 +105,7 @@ export function textureUse(t: TextureEntry, tr: T): string {
   return t.roles.length ? t.roles.map(r => tr(`role.${r}` as Key)).join(' · ') : textureName(t, tr)
 }
 
-export function Panel({ st, set, asset, analysis, textures, clips, animation, lookdev, sections, toggleSection, open }: {
+export function Panel({ st, set, asset, analysis, textures, clips, animation, lookdev, sceneSection, cameras, activeCamera, camInputRef, camSaving, onApplyCamera, onSaveCamera, onDeleteCamera, sections, toggleSection, open }: {
   st: ViewState
   set: Patch
   asset: AssetDetail
@@ -115,6 +116,15 @@ export function Panel({ st, set, asset, analysis, textures, clips, animation, lo
   animation: React.ReactNode
   /** The「环境」section: LookDev presets and their tuning (LookdevSection). */
   lookdev: React.ReactNode
+  /** The「场景成员」section for `*.scene.json` assets; null for single models / animations. */
+  sceneSection?: React.ReactNode
+  cameras: Record<string, CameraDef>
+  activeCamera: string | null
+  camInputRef?: React.RefObject<HTMLInputElement | null>
+  camSaving?: boolean
+  onApplyCamera(name: string): void
+  onSaveCamera(name: string): void
+  onDeleteCamera(name: string): void
   sections: Record<string, boolean>
   toggleSection(id: string): void
   open: boolean
@@ -122,6 +132,15 @@ export function Panel({ st, set, asset, analysis, textures, clips, animation, lo
   const shell = useShell()
   const tr = useT()
   const unsupported = useUnsupportedToast()
+  const [camName, setCamName] = React.useState('')
+  const cameraEntries = Object.entries(cameras)
+  const submitCam = (e: React.FormEvent) => {
+    e.preventDefault()
+    const n = camName.trim()
+    if (!n) return
+    onSaveCamera(n)
+    setCamName('')
+  }
   const tech = analysis.tech
   const rel = (slot: string | null) => (slot ? asset.relations.outgoing.find(r => r.slot === slot && !r.broken)?.to ?? null : null)
   const vcol = analysis.caps.vcolSets
@@ -157,7 +176,53 @@ export function Panel({ st, set, asset, analysis, textures, clips, animation, lo
           <SwitchField name={tr('grid')} label={tr('grid')} checked={st.grid} onChange={v => set({ grid: v })} />
         </Row>
         <Row label={tr('dims')}><SwitchField name={tr('dims')} checked={st.dims} onChange={v => set({ dims: v })} /></Row>
+        <div className="mt-1 grid gap-1.5 border-t border-line-hairline pt-2">
+          <div className="flex items-center justify-between text-[11px] text-ink-2">
+            <span>{tr('cam.saved')}</span>
+            {cameraEntries.length > 0 && <span className="tabular-nums">{cameraEntries.length}</span>}
+          </div>
+          {cameraEntries.length === 0 ? (
+            <p className="text-[11px] text-ink-3">{tr('cam.none')}</p>
+          ) : (
+            <div className="grid grid-cols-[minmax(0,1fr)]">
+              {cameraEntries.map(([name, def]) => {
+                const isAct = activeCamera === name
+                return (
+                  <div key={name}
+                    className={cn('-mx-1 flex min-h-[26px] cursor-pointer items-center gap-1 rounded-sm px-1 text-xs hover:bg-fill-rest', isAct && 'bg-accent-soft')}
+                    onClick={() => onApplyCamera(name)}>
+                    <Icon name="video" size={12} className={isAct ? 'shrink-0 text-accent-ink' : 'shrink-0 text-ink-2'} />
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <small className="shrink-0 text-[10px] text-ink-3">{def.projection === 'ortho' ? tr('ortho') : `${Math.round(def.fov)}°`}</small>
+                    <button type="button" aria-label={tr('cam.overwrite', { name })} title={tr('cam.overwrite', { name })} disabled={camSaving}
+                      onClick={e => { e.stopPropagation(); onSaveCamera(name) }}
+                      className="grid size-5 shrink-0 place-items-center rounded-xs text-ink-2 hover:bg-fill-hover hover:text-ink-1 disabled:opacity-40">
+                      <Icon name="save" size={12} />
+                    </button>
+                    <button type="button" aria-label={tr('cam.delete', { name })} title={tr('cam.delete', { name })} disabled={camSaving}
+                      onClick={e => { e.stopPropagation(); onDeleteCamera(name) }}
+                      className="grid size-5 shrink-0 place-items-center rounded-xs text-ink-2 hover:bg-fill-hover hover:text-danger-ink disabled:opacity-40">
+                      <Icon name="trash-2" size={12} />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <form onSubmit={submitCam} className="flex items-center gap-1">
+            <input ref={camInputRef} type="text" value={camName} onChange={e => setCamName(e.target.value)}
+              placeholder={tr('cam.namePlaceholder')} aria-label={tr('cam.namePlaceholder')}
+              className="h-7 min-w-0 flex-1 rounded-sm border border-line-control bg-fill-rest px-2 text-xs text-ink-1 outline-none focus:border-accent-ring" />
+            <Button size="xs" type="submit" disabled={!camName.trim() || camSaving}>{tr('cam.saveBtn')}</Button>
+          </form>
+        </div>
       </Section>
+
+      {sceneSection && (
+        <Section title={tr('secScene')} open={sections.scene ?? true} onToggle={() => toggleSection('scene')}>
+          {sceneSection}
+        </Section>
+      )}
 
       <Section title={tr('secStructure')} open={sections.struct ?? false} onToggle={() => toggleSection('struct')}>
         <div className="grid grid-cols-[minmax(0,1fr)]">

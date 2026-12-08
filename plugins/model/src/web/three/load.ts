@@ -91,6 +91,8 @@ export interface LoadOptions {
   sizeHint?: number
   /** False: do not build bones for a file without a mesh (its clips are played on another model). */
   armature?: boolean
+  /** Pre-fetched bytes of the file (avoids downloading the same member model twice in a scene). */
+  buffer?: ArrayBuffer
 }
 
 export function kindOf(name: string): ModelKind | null {
@@ -246,7 +248,7 @@ function disposeObject(root: THREE.Object3D): void {
 export async function loadModel(source: FileSource, name: string, opts: LoadOptions = {}): Promise<LoadedModel> {
   const kind = kindOf(name)
   if (!kind) throw new ModelLoadError('decode', `not a model file: ${name}`, 'notModel', [name])
-  const buffer = await download(source, opts)
+  const buffer = opts.buffer ?? await download(source, opts)
   if (opts.signal?.aborted) throw abortError()
   opts.onProgress?.(buffer.byteLength, null, 'parse')
   const missing = new Set<string>()

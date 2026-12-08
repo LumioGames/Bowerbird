@@ -98,7 +98,17 @@ class Targets {
 
 /* ───────────── steps ───────────── */
 
-interface Ctx { r: THREE.WebGLRenderer; quad: FullScreenQuad; targets: Targets; w: number; h: number; precision: Precision }
+interface Ctx {
+  r: THREE.WebGLRenderer
+  quad: FullScreenQuad
+  targets: Targets
+  w: number
+  h: number
+  precision: Precision
+  depth: THREE.Texture | null
+  normal: THREE.Texture | null
+  time: number
+}
 interface Image { tex: THREE.Texture; w: number; h: number; enc: Encoding; rt: THREE.WebGLRenderTarget | null }
 
 /** One post step, ready to run. */
@@ -107,6 +117,10 @@ interface Pass {
   dispose(): void
   /** Files a step compiled (for error reports after the first frame). */
   check?(r: THREE.WebGLRenderer): ShaderFileError | null
+  /** Whether this pass samples the opaque depth or view-space normal G-buffer. */
+  needsGBuffer?: boolean
+  /** Whether this pass uses `time`. */
+  usesTime?: boolean
 }
 
 function draw(c: Ctx, m: THREE.ShaderMaterial, src: Image, enc: Encoding, out: { w: number; h: number; p?: Precision; enc: Encoding }): Image {
@@ -400,7 +414,16 @@ function glslPass(file: string, src: string, entry: string, inputs: string[], sp
     else if (bound.kind === 'light') { const u = { value: files.light(bound.from, space) }; uniforms[name] = u; live.push(() => { u.value = files.light(bound.from, space) }) }
     else uniforms[name] = { value: uniformValue(decl.type, bound.value, color) }
   }
-  const args = inputs.map(i => (i === 'source' ? 'tSrc' : i === 'uv' ? 'vUv' : i === 'resolution' ? 'bbRes' : 'bbIn'))
+  const args = inputs.map(i => (
+    i === 'source' ? 'tSrc' : i === 'uv' ? 'vUv' : i === 'resolution' ? 'bbRes'
+      : i === 'depth' ? 'bbDepth' : i === 'normal' ? 'bbNormal' : i === 'time' ? 'bbTime' : 'bbIn'
+  ))
+  const wantDepth = inputs.includes('depth')
+  const wantNormal = inputs.includes('normal')
+  const wantTime = inputs.includes('time')
+  if (wantDepth) uniforms.bbDepth = { value: null }
+  if (wantNormal) uniforms.bbNormal = { value: null }
+  if (wantTime) uniforms.bbTime = { value: 0 }
   const call = `${entry}(${args.join(', ')})`
   const toSpace = space === 'gamma' ? 'bbToDisplay' : 'bbToLinear', fromSpace = space === 'gamma' ? 'bbFromDisplay' : 'bbFromLinear'
   const reads = extra.reads ?? ['source']
@@ -416,7 +439,15 @@ void main() {
 }`, uniforms)
   return {
     reads, scale: extra.scale ?? 1,
-    run: (c, img) => { live.forEach(f => f()); return draw(c, m, img, img.enc, { w: Math.max(1, (c.w * (extra.scale ?? 1)) | 0), h: Math.max(1, (c.h * (extra.scale ?? 1)) | 0), enc: img.enc }) },
+    needsGBuffer: wantDepth || wantNormal,
+    usesTime: wantTime,
+    run: (c, img) => {
+      live.forEach(f => f())
+      if (wantDepth) m.uniforms.bbDepth!.value = c.depth
+      if (wantNormal) m.uniforms.bbNormal!.value = c.normal
+      if (wantTime) m.uniforms.bbTime!.value = c.time
+      return draw(c, m, img, img.enc, { w: Math.max(1, (c.w * (extra.scale ?? 1)) | 0), h: Math.max(1, (c.h * (extra.scale ?? 1)) | 0), enc: img.enc })
+    },
     check: r => shaderError(r, m, file),
     dispose: () => m.dispose()
   }
@@ -427,6 +458,8 @@ function partPass(name: string, params: Record<string, unknown>, files: StepFile
   if (!def) throw new ShaderFileError(name, null, name, 'entry')
   const passes = def.passes.map((p, i) => glslPass(`${name}#${i}`, p.glsl, p.entry, p.inputs, p.space, { ...(p.params ?? {}), ...params }, files, p))
   return {
+    needsGBuffer: passes.some(p => p.needsGBuffer),
+    usesTime: passes.some(p => p.usesTime),
     run(c, img) {
       const outs: Image[] = []
       let cur = img
@@ -449,12 +482,18 @@ function partPass(name: string, params: Record<string, unknown>, files: StepFile
 
 /* ───────────── the chain ───────────── */
 
+export interface PostInputs { depth?: THREE.Texture | null; normal?: THREE.Texture | null; time?: number }
+
 export interface Chain {
   /** Anti-aliasing samples for the scene target (0 = none). */
   samples: number
   /** Precision of the scene target and of the passes. */
   precision: Precision
-  run(r: THREE.WebGLRenderer, scene: THREE.Texture, w: number, h: number, start: Encoding): { tex: THREE.Texture; rt: THREE.WebGLRenderTarget | null }
+  /** Whether any enabled pass reads `depth` or `normal`. */
+  needsGBuffer: boolean
+  /** Whether any enabled pass reads `time`. */
+  usesTime: boolean
+  run(r: THREE.WebGLRenderer, scene: THREE.Texture, w: number, h: number, start: Encoding, extra?: PostInputs): { tex: THREE.Texture; rt: THREE.WebGLRenderTarget | null }
   check(r: THREE.WebGLRenderer): ShaderFileError | null
   dispose(): void
 }
@@ -511,12 +550,16 @@ function chainOf(doc: LookdevDoc, files: StepFiles, made: THREE.ShaderMaterial[]
   const targets = new Targets()
   const quad = new FullScreenQuad()
   const encode = simple('c = bbToDisplay(clamp(c, 0.0, 1e6)); c = clamp(c, 0.0, 1.0);', () => 'display')
+  const needsGBuffer = passes.some(p => p.needsGBuffer)
+  const usesTime = passes.some(p => p.usesTime)
   return {
     samples,
     precision,
-    run(r, scene, w, h, start) {
+    needsGBuffer,
+    usesTime,
+    run(r, scene, w, h, start, extra = {}) {
       targets.release(null)
-      const c: Ctx = { r, quad, targets, w, h, precision }
+      const c: Ctx = { r, quad, targets, w, h, precision, depth: extra.depth ?? null, normal: extra.normal ?? null, time: extra.time ?? 0 }
       let img: Image = { tex: scene, w, h, enc: start, rt: null }
       if (threeBloom) {
         // UnrealBloomPass adds onto its read buffer in place

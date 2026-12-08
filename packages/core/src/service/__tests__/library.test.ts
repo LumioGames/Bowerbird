@@ -481,4 +481,53 @@ describe('batch, vocabulary, info', () => {
     const health = await t.hub.health()
     expect(health.libraries[0]).toMatchObject({ id: t.id, state: 'ready', index: 'ready' })
   })
+
+  it('pairs probe library-path source relations, raises stale-upstream when upstream changes, and pairs delayed arrivals', async () => {
+    const t = await lib()
+    const boy = await up(t, 'models/boy.glb', 'boy-v1')
+    const scene = await up(t, 'scenes/lake.scene.json', '{"items":["boy","boat"]}')
+    // Probe reports two source relations: boy exists now, boat arrives later
+    await t.svc.deps.applyProbe(scene, 'test.model', {
+      tech: { items: 2 },
+      relations: [
+        { type: 'source', path: 'models/boy.glb', role: 'boy' },
+        { type: 'source', path: 'models/boat.glb', role: 'boat' }
+      ]
+    })
+    let detail = await t.svc.get(scene, ctx)
+    expect(detail.relations.outgoing).toEqual([
+      expect.objectContaining({ type: 'source', to: boy, slot: 'models/boy.glb', role: 'boy', stale: false })
+    ])
+    // boat arrives later -> pairPending links it automatically
+    const boat = await up(t, 'models/boat.glb', 'boat-v1')
+    detail = await t.svc.get(scene, ctx)
+    expect(detail.relations.outgoing.map(r => [r.type, r.to, r.slot]).sort()).toEqual([
+      ['source', boat, 'models/boat.glb'],
+      ['source', boy, 'models/boy.glb']
+    ].sort())
+    // modifying boy triggers stale-upstream on scene
+    await t.svc.replaceContent(boy, { name: 'boy.glb', data: bytes('boy-v2') }, 'updated boy', ctx)
+    const staleIssues = (await t.svc.issues({ type: ['stale-upstream'] })).issues
+    expect(staleIssues).toHaveLength(1)
+    expect(staleIssues[0]).toMatchObject({ type: 'stale-upstream', assetId: scene })
+    // re-probing scene with the same relations preserves stale toHash until acknowledged
+    await t.svc.deps.applyProbe(scene, 'test.model', {
+      tech: { items: 2 },
+      relations: [
+        { type: 'source', path: 'models/boy.glb', role: 'boy' },
+        { type: 'source', path: 'models/boat.glb', role: 'boat' }
+      ]
+    })
+    expect((await t.svc.issues({ type: ['stale-upstream'] })).issues).toHaveLength(1)
+    // acknowledging clears stale-upstream
+    await t.svc.resolveIssue(staleIssues[0]!.id, { action: 'acknowledge' }, ctx)
+    expect((await t.svc.issues({ type: ['stale-upstream'] })).issues).toHaveLength(0)
+    // dropping boat from probe removes its relation cleanly
+    await t.svc.deps.applyProbe(scene, 'test.model', {
+      tech: { items: 1 },
+      relations: [{ type: 'source', path: 'models/boy.glb', role: 'boy' }]
+    })
+    detail = await t.svc.get(scene, ctx)
+    expect(detail.relations.outgoing.map(r => r.to)).toEqual([boy])
+  })
 })

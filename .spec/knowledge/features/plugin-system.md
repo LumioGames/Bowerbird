@@ -215,12 +215,19 @@ export interface FormatHandler {
 
 export type RenderInput = { path: string } | { value: string }
 
+export interface ProbeRelation {
+  type: string                                      // 关系类型，例如 'source'（追踪上游版本）或 'uses'
+  path: string                                      // 资产库内的规范相对路径（如 'models/boy.glb'）
+  role?: string                                     // 可选角色名（如场景成员名）
+}
+
 export interface ProbeResult {
   tech: Record<string, number | string | boolean>   // 技术信息
   badge?: string                                    // 网格角标上的文本，例如「2,480 面」「0:03」「1024×1024」
   analysis?: Record<string, unknown>                // 分析结果，结构化数据，只进索引；例如图片的主色
   references?: string[]                             // 文件里写着的位置名，例如模型文件里的贴图文件名
   embedded?: string[]                               // references 里打包在文件内的那些，例如 GLB 里的图片
+  relations?: ProbeRelation[]                       // 文件按库内路径声明的关系（如 *.scene.json 指向成员模型的 source，ADR-109）
   text?: string                                     // 可检索的正文
   auxiliary?: boolean                               // 是否为附属文件
   aspect?: number                                   // 提取时就知道的缩略图宽高比
@@ -228,6 +235,8 @@ export interface ProbeResult {
 ```
 
 `references` 里的名字只表示「文件里有这样一个位置」，不表示引用的是谁。外部贴图名、`.bin` 文件名，以及打包在文件内的贴图的名字，都按位置名交给内核。位置对应哪个资产，由内核记在元数据文件里带 `slot` 的引用关系上，并以它为准：第一次读到时按文件名自动配上，之后重新提取不覆盖。还没有元数据文件的资产，配对只记在索引里（ADR-074）。`embedded` 里的名字照常配对，没配上时不算「引用的文件未找到」，因为文件里带着自己的一份。规则见 [`pipeline-and-cache.md`](pipeline-and-cache.md)。
+
+`relations`（ADR-109）用于文件自身按资产库内路径引用其他资产（可跨文件夹、并指定关系类型如 `source`）。内核在 `applyProbe` 与 `pairPending` 中按规范路径解析目标并写入带 `slot = path` 的关系；当该关系类型的 `tracksVersion` 为真（如 `source`）时一并记下目标 `toHash`，后续重探不覆盖已记录的 `toHash`，使成员改动后自动触发 `stale-upstream` 提醒，目标稍后到达时自动补链，文件不再引用时自动移除。
 
 浏览器渲染的格式在网页部分实现渲染函数（见下文「网页接口」）。渲染失败时可以抛出带 `retryable` 的错误：`false` 表示重试也没用（例如浏览器解不了这种编码），任务立即失败；不带时按可重试处理（ADR-052）。
 
@@ -493,6 +502,8 @@ export interface FormatView {
    * shell 是外壳的接口（这里不在 React 组件里，用不了 useShell）。读不出、编译不过时抛出说清哪个文件、哪个字段或哪一行的错，不回退
    */
   render?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }): Promise<Blob>
+  /** 连续多帧出图（`bb render --param frames=N`，ADR-109）：在同一次浏览器与 WebGL 会话内按帧顺序返回 PNG 数组 */
+  renderSequence?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }): Promise<Blob[]>
   /** 对比页信息表里显示哪些技术信息，按顺序，带显示名 */
   techLabels?: Record<string, string>
   /** 检查器「技术信息」的行，代替每个键一行，例如「贴图 · 3 张 · 最大 1024」；对比页信息表仍按键列出（要算差值） */

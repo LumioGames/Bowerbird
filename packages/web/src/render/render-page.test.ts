@@ -127,4 +127,20 @@ describe('render page (bb render, ADR-077)', () => {
     expect(await startRenderFromLocation('?id=a', d)).toMatchObject({ ok: false, code: 'validation_failed' })
     vi.restoreAllMocks()
   })
+
+  it('routes params.frames to renderSequence and returns base64 pngs[]', async () => {
+    const a = new Blob([new Uint8Array([1, 2])], { type: 'image/png' })
+    const b = new Blob([new Uint8Array([3, 4, 5])], { type: 'image/png' })
+    const d = deps({ Viewer, render: async () => a, renderSequence: async () => [a, b] })
+    const out = await runRender({ library: 'lib', id: asset().id, width: 64, height: 64, params: { frames: 2, fps: 12 } }, d)
+    expect(out).toEqual({
+      ok: true,
+      pngs: [btoa(String.fromCharCode(1, 2)), btoa(String.fromCharCode(3, 4, 5))],
+      type: 'image/png',
+      bytes: 5
+    })
+    const unsupported = deps({ Viewer, render: async () => a })
+    expect(await runRender({ library: 'lib', id: asset().id, width: 64, height: 64, params: { frames: 2 } }, unsupported))
+      .toMatchObject({ ok: false, code: 'unsupported', format: 'model', plugin: 'bowerbird.model' })
+  })
 })

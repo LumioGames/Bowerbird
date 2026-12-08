@@ -321,26 +321,71 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 - **导出**：与服务在同一台电脑上时由服务直接复制到目录；在其他电脑上时逐个下载，包式资产（作为一个资产的文件夹）逐个下载包里的文件。`--with-deps` 把模型引用的贴图等依赖一起带出，并按模型文件里写的名字写出，离开 Bowerbird 后模型仍能找到它们。
 - **插件命令**直接操作这台电脑上安装的插件，不需要服务在运行；正在运行的服务重启后生效。
 
+### 3D 场景文件（`*.scene.json`）与命名镜头
+
+当需要把多个模型摆在一起检查整体构图、比例、光影与阴影时，可以在资产库里放一份 `*.scene.json` 文件（格式 Schema 见 [`plugins/model/scene.schema.json`](../plugins/model/scene.schema.json)）。它会被识别为 `scene` 格式资产：有缩略图、能在查看器里打开与对比（例如直接与基准示意图并排对比）、能 `bb render`，并自动建立指向每个成员模型的 `source` 关系。
+
+最小例子（`scenes/lakeside.scene.json`）：
+
+```json
+{
+  "bowerbird": "scene",
+  "version": 1,
+  "name": "湖边小屋试摆",
+  "coordinates": "gltf",
+  "items": [
+    { "name": "boy",  "file": "../models/boy.glb",  "position": [0, 0, 0],   "rotation": [0, 90, 0], "scale": 1, "clip": "idle" },
+    { "name": "boat", "file": "../models/boat.glb", "position": [1.2, 0, 3], "rotation": [0, 0, 0],  "scale": 1 }
+  ],
+  "cameras": {
+    "lakeside": { "projection": "persp", "position": [6, 5, 8], "target": [0.6, 0.8, 1.5], "fov": 35 },
+    "topdown":  { "projection": "ortho", "position": [0, 12, 8], "target": [0, 0, 0], "height": 6.5 }
+  }
+}
+```
+
+- **坐标系**：`coordinates` 沿用 LookDev 的五种坐标系（默认 `gltf`，另支持 `blender`、`unity`、`babylon`、`unreal`）；`rotation` 为欧拉 XYZ 角度（度），`scale` 可写单个数或 `[sx, sy, sz]`。
+- **成员规则**：`file` 相对当前场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景。每个成员模型在 LookDev 的 `shading.rules` 里按自己的文件名、路径、标签与材质名独立匹配；成员缺失或不是 3D 模型时会明确报出是哪个成员。
+- **上游提醒**：场景自动建立指向各成员模型的 `source` 关系。任一成员模型更新后，`bb health --type stale-upstream` 会提示场景「上游已更新」，确认后可用 `bb resolve --type stale-upstream --action acknowledge` 消警。
+- **查看器交互**：打开场景后可在画面或侧栏「场景成员」中选中成员，用 3D 变换手柄（移动 / 旋转 / 缩放）或数值框微调摆放并「保存场景」写回 `*.scene.json`。
+
+**命名镜头**
+
+- **存放位置**：场景的镜头写在 `*.scene.json` 的 `"cameras"` 下（使用场景的 `coordinates`）；单个模型/动画的镜头存在其 `.bmeta` 的 `fields["bowerbird-model"].cameras` 下（固定用 `gltf` 坐标）。
+- **字段**：`position`、`target`（必填 `vec3`）、`projection`（`"persp"` 或 `"ortho"`，省略时有 `height` 推为 `ortho` 否则 `persp`）、`fov`（透视竖向视野角，1–179°，默认 35）或 `height`（正交可见竖向高度）、可选 `near` / `far`。
+- **画幅自适应**：输出宽高比与保存镜头时不同时，**保持竖向视野角（透视）或竖向高度（正交）不变**，水平方向按输出画幅自动扩展或裁切。
+- **查看器操作**：工具栏「镜头」菜单或侧栏「相机与展示」分区可直接切换、保存当前视角、覆盖更新或删除镜头。
+
 ### 出图：`bb render`
 
-给一个资产出一张 PNG，用的是查看器的同一套代码，所以和网页上看到的一样。适合 Agent 自己检查：例如把模型按项目的 LookDev 渲一张，和原画、四视图对照。
+给一个资产出一张 PNG 或连续多帧 PNG，用的是查看器的同一套代码，所以和网页上看到的一样。适合 Agent 自己检查：例如把模型或场景按项目的 LookDev 与命名镜头渲出来，和基准图、原画或四视图对照。
 
 ```bash
 bb render props/chest/chest.glb --size 1024x1024 --param view=front --param lookdev=looks/day.lookdev.json
 # 写到 ./chest-front.png，并打印这个路径
-bb render props/chest/chest.glb --size 512 --params '{"view":"three-quarter","background":"transparent"}' --out shots/chest.png
+bb render scenes/lakeside.scene.json --size 1920x1080 --param lookdev=looks/day.lookdev.json --param camera=lakeside --out lakeside.png
+# 用命名镜头出图，不做自动框满
+bb render scenes/lakeside.scene.json --size 1920x1080 --param lookdev=looks/day.lookdev.json --param camera=lakeside --param frames=24 --param fps=12 --out lakeside.png
+# 一次渲染 24 帧（t = 0, 1/12, ...），输出 lakeside-000.png … lakeside-023.png
 ```
 
 - `--size`：`宽x高`，或一个数表示正方形；默认 1024×1024。像素比固定为 1，同样的参数在同一台电脑上得到同样的图。
-- `--out`：写到哪个文件；不给时写到当前目录的 `<资产名>-<view>.png`（没给 `view` 时是 `<资产名>-render.png`）。
-- `--param 名=值`（可重复）与 `--params JSON`：原样交给格式插件。3D 模型插件认 `lookdev`、`view`（`front`、`three-quarter`、`side`、`back`、`top`）、`projection`（`ortho`、`persp`）、`clip`、`time`、`channel`、`background`（`lookdev`、`transparent`）。
+- `--out`：写到哪个文件；不给时写到当前目录的 `<资产名>-<camera|view|render>.png`；给出 `frames` 时自动在扩展名前加 `-000` 序号。
+- `--param 名=值`（可重复）与 `--params JSON`：原样交给格式插件。3D 模型 / 场景插件认：
+  - `lookdev`：内置名、资产库 `*.lookdev.json` 路径或 `插件标识:名字`。
+  - `camera`：已保存的命名镜头名（场景取 `*.scene.json` 的 `cameras`，单模型取 `.bmeta` 的 `fields["bowerbird-model"].cameras`）。不做自动框满；不存在时报错并列出已有镜头名；**不能与 `view` 或 `projection` 同时使用**（同时给会报错）。
+  - `view`（`front`、`three-quarter`、`side`、`back`、`top`）与 `projection`（`ortho`、`persp`）：自动框满取景。
+  - `clip`：动作片段名、显示名或序号（单模型/动画；场景的动作写在成员 `clip` 里，不支持 `--param clip`）。
+  - `time`：时间（秒，≥ 0，默认 0），同时驱动动作片段与 LookDev 着色/后期/背景的 `time` 输入，对无动作片段的模型和场景同样生效。
+  - `frames`（整数 `1..600`）与 `fps`（> 0，默认 12，仅可与 `frames` 同用）：在同一次浏览器会话里按 `t = time + i / fps` 连续出多帧。
+  - `channel`：材质/检查通道；`background`（`lookdev`、`transparent`）。
 - 只读：不登记、不改缩略图。要把图存成资产，再用 `bb add` 登记并写上出处。
 - **要有浏览器**：Bowerbird 不带浏览器，用这台电脑上已有的。找的顺序是 `BOWERBIRD_BROWSER` 给的路径，装着的 Chrome、Edge、Chromium，再是 Playwright 下载过的 Chromium。都没有时报 `unavailable: 这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定`。
 - **要有构建好的网页外壳**：出图页是外壳的一页，服务（`bb serve`，或命令自己起的服务）托管着外壳才能出图；从源码运行时先 `pnpm build`。
-- 一张图最多等 120 秒，可以用 `BOWERBIRD_RENDER_TIMEOUT`（秒）改。
-- 格式插件不支持出图时报 `unsupported`；读不出、编译不过时报 `render_failed`，后面是插件说的哪个文件、哪个字段或哪一行，退出码 1，不出图。
+- 一张图（或一组连续帧）最多等 120 秒，可以用 `BOWERBIRD_RENDER_TIMEOUT`（秒）改。
+- 格式插件不支持出图时报 `unsupported`；读不出、成员缺失、镜头不存在或编译不过时报 `render_failed`，后面是插件说的哪个文件、哪个字段/成员或哪一行，退出码 1，不出图。
 - 没开服务时命令自己打开资产库，但不识别新文件的格式：刚放进来、还没被服务处理过的文件先开一次服务。
-- MCP 的 `bb_render` 参数是 `ref`、`size`、`params`，把图用图片内容交回。
+- MCP 的 `bb_render` 参数是 `ref`、`size`、`params`，把图（连续帧时为多张图片内容）交回。
 
 ## MCP（给 Agent 用）
 

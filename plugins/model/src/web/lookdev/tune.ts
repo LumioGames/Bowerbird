@@ -166,6 +166,22 @@ export function controlsOf(doc: LookdevDoc, tr: T): ControlGroup[] {
     const name = 'file' in sh.shader ? sh.shader.file : sh.shader.part
     out.push({ id: 'shading', title: tr('ld.shading'), controls: [{ kind: 'info', label: tr('ld.file'), value: name }, ...paramControls(sh.params, ['shading', 'default', 'params'])] })
   }
+  if (doc.resolution) {
+    const r = doc.resolution
+    const c: Control[] = []
+    if ('height' in r) c.push({ kind: 'number', path: ['resolution', 'height'], label: tr('ld.resHeight'), value: r.height, min: 32, max: 2160, step: 1 })
+    else c.push({ kind: 'number', path: ['resolution', 'scale'], label: tr('ld.resScale'), value: r.scale, min: 0.1, max: 2, step: 0.05 })
+    c.push({
+      kind: 'enum', path: ['resolution', 'filter'], label: tr('ld.resFilter'), value: r.filter,
+      options: [{ value: 'linear', label: tr('ld.filter.linear') }, { value: 'nearest', label: tr('ld.filter.nearest') }]
+    })
+    out.push({
+      id: 'resolution',
+      title: tr('ld.resolution'),
+      enabled: { path: ['resolution', 'enabled'], value: r.enabled },
+      controls: c
+    })
+  }
   if ('steps' in doc.post) doc.post.steps.forEach((s, i) => out.push(stepGroup(s, i, tr)))
   const pg = presetGroup(doc, tr)
   if (pg) out.push(pg)

@@ -13,11 +13,12 @@ import { ModelGridCell } from './GridCell'
 import { ModelCompareView } from './compare/CompareView'
 import { compareModes } from './lib/compare-modes'
 import { renderSummary, renderThumbnail } from './thumbnail'
-import { renderModel } from './render'
+import { renderModel, renderModelSequence } from './render'
 import { inLocale, t, type T } from './i18n'
-import { animationBadgeText, modelBadge, sizeCheckView } from './lib/check'
+import { animationBadgeText, modelBadge, sceneBadgeText, sizeCheckView } from './lib/check'
 import { SIZE_CHECK } from '../shared/size'
 import { FORMAT_ANIMATION, FORMAT_MODEL, type ClipInfo } from '../shared/anim'
+import { FORMAT_SCENE } from '../shared/scene/format'
 
 /**
  * Every tech key the plugin writes (builtin-plugins.md「提取的技术信息」), labelled, in the prototype's order
@@ -62,6 +63,7 @@ export const modelFormat: FormatView = {
   renderThumbnail,
   renderSummary,
   render: renderModel,
+  renderSequence: renderModelSequence,
   get techLabels() { return techLabels() },
   formatBadge: (badge, locale) => modelBadge(badge, inLocale(locale)),
   techRows: (asset, locale) => modelTechRows(asset, inLocale(locale)),
@@ -94,13 +96,42 @@ export const animationFormat: FormatView = {
   renderThumbnail,
   renderSummary,
   render: renderModel,
+  renderSequence: renderModelSequence,
   get techLabels() { return Object.fromEntries(ANIMATION_TECH_KEYS.map(k => [k, t(`tech.${k}`)])) },
   formatBadge: (badge, locale) => animationBadgeText(badge, inLocale(locale)),
   techRows: (asset, locale) => animationTechRows(asset, inLocale(locale)),
   intro: locale => inLocale(locale)('intro.anim')
 }
 
+export function sceneTechRows(asset: AssetDetail, tr: T): Array<[string, string]> | null {
+  const tech = asset.tech
+  if (typeof tech.items !== 'number') return null
+  const rows: Array<[string, string]> = [
+    [tr('tech.items'), String(tech.items)],
+    [tr('tech.cameras'), String(typeof tech.cameras === 'number' ? tech.cameras : 0)]
+  ]
+  if (typeof tech.coordinates === 'string') rows.push([tr('tech.coordinates'), tech.coordinates])
+  return rows
+}
+
+const SCENE_TECH_KEYS = ['items', 'models', 'cameras', 'coordinates'] as const
+
+export const sceneFormat: FormatView = {
+  Viewer: ModelViewer,
+  Compare: ModelCompareView,
+  compareModes: (left, right) => compareModes(left, right),
+  GridCell: ModelGridCell,
+  renderThumbnail,
+  renderSummary,
+  render: renderModel,
+  renderSequence: renderModelSequence,
+  get techLabels() { return Object.fromEntries(SCENE_TECH_KEYS.map(k => [k, t(`tech.${k}`)])) },
+  formatBadge: (badge, locale) => sceneBadgeText(badge, inLocale(locale)),
+  techRows: (asset, locale) => sceneTechRows(asset, inLocale(locale)),
+  intro: locale => inLocale(locale)('intro.scene')
+}
+
 export default defineWebPlugin({
-  formats: { [FORMAT_MODEL]: modelFormat, [FORMAT_ANIMATION]: animationFormat },
+  formats: { [FORMAT_MODEL]: modelFormat, [FORMAT_ANIMATION]: animationFormat, [FORMAT_SCENE]: sceneFormat },
   validators: { [SIZE_CHECK]: sizeCheckView }
 })

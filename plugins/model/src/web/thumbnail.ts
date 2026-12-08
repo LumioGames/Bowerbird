@@ -15,6 +15,7 @@ import type { FileSource, RenderedSet, ShellApi } from '@bowerbird/plugin-sdk/we
 import { getHub, canvasToBlob, type RenderHub } from './three/hub'
 import { framed, type Framed } from './three/bounds'
 import { isAnimationAsset, loadShown } from './anim/partners'
+import { isSceneAsset, loadScene, type LoadedScene } from './three/scene-load'
 import { analyze, type ModelAnalysis } from './three/analyze'
 import { ModelStage } from './three/stage'
 import { LookdevScene } from './lookdev/runtime'
@@ -30,18 +31,29 @@ import { BlankRenderError, NoWebGLError, toRenderFailure } from './failure'
 import { t } from './i18n'
 
 /** `shot`: what stills frame — the rest pose's box, or for an animation the box of the frame it was posed in. */
-export interface Prepared { stage: ModelStage; info: ModelAnalysis; look: LookdevScene | null; shot: Framed }
+export interface Prepared { stage: ModelStage; info: ModelAnalysis; look: LookdevScene | null; shot: Framed; scene: LoadedScene | null }
 
 /** The part of an asset `prepare` needs (a grid cell has only the summary; relations come with the detail). */
-export type Shootable = Pick<AssetDetail, 'name' | 'format'> & Partial<Pick<AssetDetail, 'relations'>>
+export type Shootable = Pick<AssetDetail, 'name' | 'format'> & Partial<Pick<AssetDetail, 'path' | 'relations'>>
 
 /**
  * Load an asset for stills. A model stays in its rest pose; an animation (ADR-087) is put in the middle of its
- * first clip, on its paired model's mesh when `shell` (or its slot) reaches one, else as bones.
+ * first clip, on its paired model's mesh when `shell` (or its slot) reaches one, else as bones; a scene loads
+ * every member model and poses animated members at t = 0.
  */
 export async function prepare(source: FileSource, asset: Shootable, signal?: AbortSignal, shell: ShellApi | null = currentShell()): Promise<Prepared> {
   requireHub()
-  const detail = { relations: { outgoing: [], incoming: [] }, ...asset } as AssetDetail
+  const detail = { path: asset.path ?? asset.name, relations: { outgoing: [], incoming: [] }, ...asset } as AssetDetail
+  if (isSceneAsset(detail)) {
+    const loadedScene = await loadScene(detail, source, shell, { signal })
+    const info = analyze(loadedScene.model)
+    const stage = new ModelStage(loadedScene.model, info, loadedScene.items)
+    stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
+    if (stage.hasSceneClips) stage.poseScene(0)
+    const shot = framed(stage.bounds())
+    stage.focus = shot
+    return { stage, info, look: null, shot, scene: loadedScene }
+  }
   const { model } = await loadShown(detail, source, shell, { signal })
   const info = analyze(model)
   const stage = new ModelStage(model, info)
@@ -53,7 +65,7 @@ export async function prepare(source: FileSource, asset: Shootable, signal?: Abo
     shot = framed(stage.bounds())
     stage.focus = shot
   }
-  return { stage, info, look: null, shot }
+  return { stage, info, look: null, shot, scene: null }
 }
 
 /** Whether a canvas shows anything at all: one pixel that is not (almost) transparent is enough. */
@@ -146,12 +158,12 @@ function sizeFor(aspect: number, long = 512): { w: number; h: number } {
   return aspect >= 1 ? { w: long, h: Math.round(long / aspect) } : { w: Math.round(long * aspect), h: long }
 }
 
-export function renderStill(p: Prepared, w: number, h: number, cam: THREE.Camera, target: HTMLCanvasElement | null): void {
+export function renderStill(p: Prepared, w: number, h: number, cam: THREE.Camera, target: HTMLCanvasElement | null, time = 0): void {
   const hub = requireHub()
   hub.draw(target, w, h, r => {
     r.toneMapping = THREE.ACESFilmicToneMapping
     r.toneMappingExposure = 1
-    p.stage.render(r, cam, [{ channel: 'full', look: p.look }], { kind: 'none' }, w, h)
+    p.stage.render(r, cam, [{ channel: 'full', look: p.look }], { kind: 'none' }, w, h, time)
   })
 }
 

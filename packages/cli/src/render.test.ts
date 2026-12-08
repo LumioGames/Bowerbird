@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createHub, type Hub } from '@bowerbird/core'
 import { startServer, type RunningServer } from '@bowerbird/server'
-import { createMcpServer, parseSize, pngSize, renderFileName, TOOL_NAMES, type RenderRequest, type Renderer } from '@bowerbird/mcp'
+import { createMcpServer, parseSize, pngSize, renderFileName, sequenceFilePaths, TOOL_NAMES, type RenderRequest, type Renderer } from '@bowerbird/mcp'
 import { run, type CliIO } from './program.js'
 import { locateAssets } from './locate.js'
 import { createBrowserRenderer, findBrowser, NO_BROWSER, outcomeResult, playwrightBrowsers, renderPageUrl } from './render.js'
@@ -78,11 +78,15 @@ describe('render: arguments', () => {
     for (const bad of ['0', 'x10', '10x', '-5', '1.5x2', '9000x10', 'big']) expect(() => parseSize(bad)).toThrow(/尺寸要写成/)
   })
 
-  it('default file name: <asset stem>-<view or render>.png', () => {
+  it('default file name: <asset stem>-<camera or view or render>.png and sequenceFilePaths', () => {
     expect(renderFileName('chest.glb', { view: 'front' })).toBe('chest-front.png')
+    expect(renderFileName('chest.glb', { camera: 'lakeside' })).toBe('chest-lakeside.png')
+    expect(renderFileName('shore.scene.json', { camera: 'lakeside' })).toBe('shore-lakeside.png')
     expect(renderFileName('chest.glb', {})).toBe('chest-render.png')
     expect(renderFileName('lamp.fbx', { view: 'a/b' })).toBe('lamp-a_b.png')
     expect(renderFileName('bundle', {})).toBe('bundle-render.png')
+    expect(sequenceFilePaths('/tmp/x.png', 3)).toEqual(['/tmp/x-000.png', '/tmp/x-001.png', '/tmp/x-002.png'])
+    expect(sequenceFilePaths('/tmp/clip', 2)).toEqual(['/tmp/clip-000.png', '/tmp/clip-001.png'])
   })
 
   it('PNG size from its header; other bytes are not a PNG', () => {
@@ -102,11 +106,25 @@ describe('render: arguments', () => {
     expect(fs.readFileSync(file)).toEqual(ONE_PX)
   })
 
-  it('--out writes there; --json says what was written', async () => {
+  it('--out writes there; --json says what was written; frames/fps writes numbered PNGs', async () => {
     const r = await bb(['render', DETAIL.id, '--out', 'shots/a.png', '--json'], { renderer: async () => ONE_PX })
     expect(r.code).toBe(0)
     expect(r.json).toMatchObject({ id: DETAIL.id, width: 2, height: 1, bytes: ONE_PX.length, path: path.join(r.cwd, 'shots', 'a.png') })
     expect(fs.existsSync(path.join(r.cwd, 'shots', 'a.png'))).toBe(true)
+
+    const seqReqs: RenderRequest[] = []
+    const seqRenderer: Renderer = Object.assign(
+      async () => ONE_PX,
+      { renderSequence: async (req: RenderRequest) => { seqReqs.push(req); return [ONE_PX, ONE_PX, ONE_PX] } }
+    )
+    const seq = await bb(['render', DETAIL.id, '--param', 'frames=3', '--param', 'fps=6', '--out', 'anim/x.png', '--json'], { renderer: seqRenderer })
+    expect(seq.err).toBe('')
+    expect(seq.code).toBe(0)
+    expect(seqReqs).toHaveLength(1)
+    expect(seqReqs[0]!.params).toEqual({ frames: 3, fps: 6 })
+    const expected = [0, 1, 2].map(i => path.join(seq.cwd, 'anim', `x-00${i}.png`))
+    expect(seq.json).toMatchObject({ frames: 3, fps: 6, paths: expected })
+    for (const p of expected) expect(fs.readFileSync(p)).toEqual(ONE_PX)
   })
 
   it('a render that throws: 错误：<code>: <the plugin’s message>, exit 1, no file', async () => {

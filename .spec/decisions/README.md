@@ -143,3 +143,4 @@
 | [ADR-106](ADR-106-persistent-waiting-pick-and-candidates.md) | 持久化 `waiting-pick` 任务态、通用候选文件流与 `replaceAsset` 定稿通道 | 生效（提议） |
 | [ADR-107](ADR-107-external-job-checkpoint-and-resume.md) | 外部长任务支持 `checkpoint` 持久化与服务重启自动续传 | 生效（提议） |
 | [ADR-108](ADR-108-unified-lineage-creation-canvas.md) | 详情「关系图」升级为一体化血缘创作画布，全局统一空格键 Quick Look | 生效（提议） |
+| [ADR-109](ADR-109-scene-cameras-and-lookdev-primitives.md) | 3D 场景文件、命名镜头与 LookDev 通用渲染原语（渲染分辨率、深度/法线、时间） | 生效（提议） |

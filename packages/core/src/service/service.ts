@@ -3058,12 +3058,29 @@ export class LibraryServiceImpl implements LibraryService {
       let sidecarOk = true
       try { meta = (await this.freshRow(row)).meta } catch { sidecarOk = false /* unreadable sidecar: never overwrite it (ADR-046) */ }
       const reported = Array.isArray(probe.references)
-      const prev = db.prepare('SELECT refs_json, unresolved_json FROM probe WHERE asset_id = ?').get(id) as { refs_json: string | null; unresolved_json: string | null } | undefined
-      const { relations, added, removed, unresolved } = reported
+      const reportedRels = Array.isArray(probe.relations)
+      const prev = db.prepare('SELECT refs_json, unresolved_json, rels_json FROM probe WHERE asset_id = ?').get(id) as { refs_json: string | null; unresolved_json: string | null; rels_json: string | null } | undefined
+      const prevRels = JSON.parse(prev?.rels_json ?? '[]') as Array<{ type: string; path: string; role?: string }>
+      const prevRelPaths = new Set(prevRels.map(r => r.path))
+      const prevSlotUnresolved = (JSON.parse(prev?.unresolved_json ?? '[]') as string[]).filter(p => !prevRelPaths.has(p))
+      const slotRes = reported
         ? this.pairSlots(row, meta, probe.references!, new Set(probe.embedded ?? []))
-        : { relations: meta.relations ?? [], added: [] as Relation[], removed: [] as Relation[], unresolved: JSON.parse(prev?.unresolved_json ?? '[]') as string[] }
-      db.prepare('INSERT OR REPLACE INTO probe (asset_id, plugin, refs_json, unresolved_json, text) VALUES (?, ?, ?, ?, ?)')
-        .run(id, pluginId, reported ? JSON.stringify([...new Set(probe.references!)]) : (prev?.refs_json ?? '[]'), JSON.stringify(unresolved), probe.text ?? null)
+        : { relations: meta.relations ?? [], added: [] as Relation[], removed: [] as Relation[], unresolved: prevSlotUnresolved }
+      const relRes = reportedRels
+        ? this.pairProbeRelations(row, slotRes.relations, probe.relations!)
+        : { relations: slotRes.relations, added: [] as Relation[], removed: [] as Relation[], unresolved: prevRels }
+      const relations = relRes.relations
+      const added = [...slotRes.added, ...relRes.added]
+      const removed = [...slotRes.removed, ...relRes.removed]
+      const unresolved = [...new Set([...slotRes.unresolved, ...relRes.unresolved.map(r => r.path)])]
+      db.prepare('INSERT OR REPLACE INTO probe (asset_id, plugin, refs_json, unresolved_json, rels_json, text) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(
+          id, pluginId,
+          reported ? JSON.stringify([...new Set(probe.references!)]) : (prev?.refs_json ?? '[]'),
+          JSON.stringify(unresolved),
+          JSON.stringify(relRes.unresolved),
+          probe.text ?? null
+        )
       const title = typeof probe.tech?.title === 'string' ? probe.tech.title : null
       const analysisExcerpt = typeof probe.analysis?.excerpt === 'string' ? probe.analysis.excerpt : null
       const excerpt = analysisExcerpt ?? (probe.text ? probe.text.replace(/\s+/g, ' ').trim().slice(0, 240) : null)
@@ -3083,8 +3100,8 @@ export class LibraryServiceImpl implements LibraryService {
       if (next) {
         await this.writeWorkedOut(row, next)
         if (added.length || removed.length) await this.core.integrity.refresh([id])
-        for (const r of added) this.emit('relation.updated', { from: id, type: 'uses', to: r.to, op: 'added' })
-        for (const r of removed) this.emit('relation.updated', { from: id, type: 'uses', to: r.to, op: 'removed' })
+        for (const r of added) this.emit('relation.updated', { from: id, type: r.type, to: r.to, op: 'added' })
+        for (const r of removed) this.emit('relation.updated', { from: id, type: r.type, to: r.to, op: 'removed' })
         this.core.hooks.changed([row.path], SCANNER_ACTOR, 'probe')
       }
       this.emit('asset.updated', { id, fields: ['tech', ...(next ? ['relations', 'auxiliary'] : [])] })
@@ -3114,6 +3131,59 @@ export class LibraryServiceImpl implements LibraryService {
         added.push(r)
         have.add(ref)
       } else if (!embedded.has(ref)) unresolved.push(ref) // embedded data needs no outside file (K1)
+    }
+    return { relations, added, removed, unresolved }
+  }
+
+  /**
+   * Library-path relations reported by `ProbeResult.relations`: matched by exact library path anywhere in the library.
+   * Managed by `(type, slot)` where `slot` is the normalized library path (always non-`uses`, keeping slot pairing for
+   * `uses` separate). Existing relations keep their `to` and `toHash` across re-probes so `stale-upstream` persists
+   * until acknowledged and manual edits are never clobbered.
+   */
+  private pairProbeRelations(
+    row: AssetRow,
+    current: Relation[],
+    relsIn: Array<{ type: string; path: string; role?: string }>
+  ): { relations: Relation[]; added: Relation[]; removed: Relation[]; unresolved: Array<{ type: string; path: string; role?: string }> } {
+    const cleaned: Array<{ type: string; path: string; role?: string }> = []
+    const seen = new Set<string>()
+    for (const pr of relsIn) {
+      if (!pr || typeof pr.type !== 'string' || !pr.type || pr.type === 'uses' || typeof pr.path !== 'string') continue
+      let p: string
+      try { p = normRel(pr.path) } catch { continue }
+      if (!p || !isSafeRelPath(p)) continue
+      const key = `${pr.type}\0${p}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      cleaned.push({ type: pr.type, path: p, ...(typeof pr.role === 'string' && pr.role ? { role: pr.role } : {}) })
+    }
+    const removed = current.filter(r => r.type !== 'uses' && !!r.slot && !seen.has(`${r.type}\0${r.slot}`))
+    const relations = current.filter(r => !removed.includes(r))
+    const have = new Set(relations.filter(r => r.type !== 'uses' && r.slot).map(r => `${r.type}\0${r.slot!}`))
+    const added: Relation[] = []
+    const unresolved: Array<{ type: string; path: string; role?: string }> = []
+    for (const pr of cleaned) {
+      const key = `${pr.type}\0${pr.path}`
+      if (have.has(key)) continue
+      const target = this.store.rowByPath(pr.path)
+      if (target && target.id !== row.id && !target.missing) {
+        if (pr.type === 'source') {
+          try { this.assertNoCycle(row.id, target.id) } catch { continue }
+        }
+        const r: Relation = {
+          type: pr.type,
+          to: target.id,
+          slot: pr.path,
+          ...(this.core.tracksVersion(pr.type) ? { toHash: target.hash } : {}),
+          ...(pr.role ? { role: pr.role } : {})
+        }
+        relations.push(r)
+        added.push(r)
+        have.add(key)
+      } else {
+        unresolved.push(pr)
+      }
     }
     return { relations, added, removed, unresolved }
   }
@@ -3149,11 +3219,11 @@ export class LibraryServiceImpl implements LibraryService {
     return null
   }
 
-  /** New assets may resolve slot names other assets could not find before (unresolved references). */
+  /** New assets may resolve slot names or library-path relations other assets could not find before. */
   private async pairPending(ids: Set<Guid>): Promise<void> {
     if (!ids.size) return
     // only the (few) unresolved names are looked up — never every new asset (a rebuild hands over 100 000 ids)
-    const rows = this.store.prep("SELECT asset_id, unresolved_json FROM probe WHERE unresolved_json IS NOT NULL AND unresolved_json != '[]'").all() as Array<{ asset_id: string; unresolved_json: string }>
+    const rows = this.store.prep("SELECT asset_id, unresolved_json, rels_json FROM probe WHERE (unresolved_json IS NOT NULL AND unresolved_json != '[]') OR (rels_json IS NOT NULL AND rels_json != '[]')").all() as Array<{ asset_id: string; unresolved_json: string | null; rels_json: string | null }>
     if (!rows.length) return
     const byName = this.store.prep('SELECT id FROM assets WHERE name = ? AND missing = 0')
     const memo = new Map<string, boolean>()
@@ -3161,6 +3231,11 @@ export class LibraryServiceImpl implements LibraryService {
       let v = memo.get(name)
       if (v === undefined) { v = (byName.all(name) as Array<{ id: string }>).some(r => ids.has(r.id)); memo.set(name, v) }
       return v
+    }
+    const freshPaths = new Set<string>()
+    for (const id of ids) {
+      const r = this.store.row(id)
+      if (r && !r.missing) freshPaths.add(r.path)
     }
     const bases = (n: string): string[] => {
       const out = [baseOf(n.replace(/\\/g, '/'))]
@@ -3171,28 +3246,56 @@ export class LibraryServiceImpl implements LibraryService {
     for (const p of rows) {
       if (++n % 500 === 0) await new Promise<void>(r => setImmediate(r))
       let names: string[] = []
-      try { names = JSON.parse(p.unresolved_json) } catch { continue }
-      if (!names.some(nm => bases(nm).some(isFresh))) continue
+      let rels: Array<{ type: string; path: string; role?: string }> = []
+      try { names = p.unresolved_json ? JSON.parse(p.unresolved_json) : [] } catch { names = [] }
+      try { rels = p.rels_json ? JSON.parse(p.rels_json) : [] } catch { rels = [] }
+      const relPathSet = new Set(rels.map(r => r.path))
+      const slotNames = names.filter(nm => !relPathSet.has(nm))
+      const anySlot = slotNames.some(nm => bases(nm).some(isFresh))
+      const anyRel = rels.some(r => freshPaths.has(r.path))
+      if (!anySlot && !anyRel) continue
       await this.core.lock.run(async () => {
         const row0 = this.store.row(p.asset_id)
         if (!row0) return
         let fresh: { row: AssetRow; meta: Bmeta }
         try { fresh = await this.freshRow(row0) } catch { return }
         const { row, meta } = fresh
-        const have = new Set((meta.relations ?? []).filter(r => r.type === 'uses' && r.slot).map(r => r.slot!))
+        const haveSlots = new Set((meta.relations ?? []).filter(r => r.type === 'uses' && r.slot).map(r => r.slot!))
+        const haveRels = new Set((meta.relations ?? []).filter(r => r.type !== 'uses' && r.slot).map(r => `${r.type}\0${r.slot!}`))
         const added: Relation[] = []
-        const still: string[] = []
-        for (const n of names) {
-          if (have.has(n)) continue
-          const t = this.findSlotTarget(row, n)
-          if (t) added.push({ type: 'uses', to: t, slot: n })
-          else still.push(n)
+        const stillSlots: string[] = []
+        for (const nm of slotNames) {
+          if (haveSlots.has(nm)) continue
+          const t = this.findSlotTarget(row, nm)
+          if (t) added.push({ type: 'uses', to: t, slot: nm })
+          else stillSlots.push(nm)
+        }
+        const stillRels: Array<{ type: string; path: string; role?: string }> = []
+        for (const pr of rels) {
+          const key = `${pr.type}\0${pr.path}`
+          if (haveRels.has(key)) continue
+          const target = this.store.rowByPath(pr.path)
+          if (target && target.id !== row.id && !target.missing) {
+            let cyclic = false
+            if (pr.type === 'source') { try { this.assertNoCycle(row.id, target.id) } catch { cyclic = true } }
+            if (!cyclic) {
+              added.push({
+                type: pr.type, to: target.id, slot: pr.path,
+                ...(this.core.tracksVersion(pr.type) ? { toHash: target.hash } : {}),
+                ...(pr.role ? { role: pr.role } : {})
+              })
+              haveRels.add(key)
+              continue
+            }
+          }
+          stillRels.push(pr)
         }
         if (!added.length) return
         await this.writeWorkedOut(row, { ...meta, relations: [...(meta.relations ?? []), ...added] })
-        this.store.prep('UPDATE probe SET unresolved_json = ? WHERE asset_id = ?').run(JSON.stringify(still), row.id)
+        const stillUnresolved = [...new Set([...stillSlots, ...stillRels.map(r => r.path)])]
+        this.store.prep('UPDATE probe SET unresolved_json = ?, rels_json = ? WHERE asset_id = ?').run(JSON.stringify(stillUnresolved), JSON.stringify(stillRels), row.id)
         await this.core.integrity.refresh([row.id])
-        for (const r of added) this.emit('relation.updated', { from: row.id, type: 'uses', to: r.to, op: 'added' })
+        for (const r of added) this.emit('relation.updated', { from: row.id, type: r.type, to: r.to, op: 'added' })
         this.core.hooks.enqueue(row.id, ['thumbnail', 'summary'], { reason: 'slot paired' })
       })
     }

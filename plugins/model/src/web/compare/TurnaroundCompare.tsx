@@ -20,7 +20,7 @@ import {
   type FitBy, type Rect, type SheetView, type ViewKey
 } from '../lib/turnaround'
 import { sizeMatches } from '../../shared/size'
-import { hasViewCells, MODEL_FORMAT } from '../lib/compare-modes'
+import { hasViewCells, is3DFormat } from '../lib/compare-modes'
 import { Centered, FailureNote, InSlot, LookPicker, SideLabel, useCompareLook, useModel, useOrbitLoop, useStageLooks, ViewBar, VIEWS3, ZoomControl, type ViewKey3 } from './common'
 import type { StageLooks } from '../lookdev/looks'
 import { Seg } from '../viewer/ui'
@@ -76,7 +76,7 @@ function useSheet(side: CompareSide, withGrid: boolean) {
 
 
 export function TurnaroundCompare({ left, right, mode, split, toolbar }: CompareProps) {
-  const modelFirst = left.asset.format === MODEL_FORMAT
+  const modelFirst = is3DFormat(left.asset.format)
   const M = modelFirst ? left : right, P = modelFirst ? right : left
   const withGrid = hasViewCells(P.asset.views)
   const model = useModel(M)

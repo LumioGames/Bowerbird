@@ -118,11 +118,10 @@ export function findBrowser(d: FindBrowserDeps): BrowserFound {
 /** What the render page answers on `window.__bowerbirdRender` (packages/web/src/render/render-page.ts). */
 export type PageOutcome =
   | { ok: true; png: string; type?: string; bytes?: number }
+  | { ok: true; pngs: string[]; type?: string; bytes?: number }
   | { ok: false; code: string; message: string; format?: string; plugin?: string; failed?: Array<{ id: string; reason: string }> }
 
-/** The page's answer as the command's: the PNG, or an error with the plugin's or the server's own sentence. */
-export function outcomeResult(o: PageOutcome): Uint8Array {
-  if (o.ok) return new Uint8Array(Buffer.from(o.png, 'base64'))
+function throwOutcomeError(o: Extract<PageOutcome, { ok: false }>): never {
   const who = o.plugin ? `插件 ${o.plugin}` : '格式插件'
   if (o.code === 'unsupported') {
     const notLoaded = o.failed?.find(f => f.id === o.plugin) ?? (o.plugin ? undefined : o.failed?.[0])
@@ -135,6 +134,21 @@ export function outcomeResult(o: PageOutcome): Uint8Array {
   if (o.code === 'validation_failed') throw new BowerbirdApiError(400, 'validation_failed', `出图页的参数不对：${o.message}`)
   const code: ErrorCode = o.code in ERROR_CODES ? (o.code as ErrorCode) : 'internal'
   throw new BowerbirdApiError(ERROR_CODES[code], code, o.message || '出图页出错了')
+}
+
+/** The page's answer as the command's: the PNG, or an error with the plugin's or the server's own sentence. */
+export function outcomeResult(o: PageOutcome): Uint8Array {
+  if (!o.ok) throwOutcomeError(o)
+  if ('png' in o) return new Uint8Array(Buffer.from(o.png, 'base64'))
+  if (o.pngs.length) return new Uint8Array(Buffer.from(o.pngs[0]!, 'base64'))
+  throw new BowerbirdApiError(422, 'render_failed', '出图页没有给出图片')
+}
+
+/** The page's answer as a sequence of PNGs (`frames` > 0). */
+export function outcomeSequenceResult(o: PageOutcome): Uint8Array[] {
+  if (!o.ok) throwOutcomeError(o)
+  if ('pngs' in o) return o.pngs.map(s => new Uint8Array(Buffer.from(s, 'base64')))
+  return [new Uint8Array(Buffer.from(o.png, 'base64'))]
 }
 
 /** The render page's address for one request. */
@@ -177,7 +191,7 @@ const HAS_WEBGL = "(() => { const c = document.createElement('canvas'); return !
 export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const timeoutMs = o.timeoutMs ?? (Number(o.env.BOWERBIRD_RENDER_TIMEOUT) > 0 ? Number(o.env.BOWERBIRD_RENDER_TIMEOUT) * 1000 : 120_000)
-  return async (req: RenderRequest): Promise<Uint8Array> => {
+  const runPage = async (req: RenderRequest): Promise<PageOutcome> => {
     if (!(await shellHosted(req.baseUrl, f))) {
       throw new BowerbirdApiError(503, 'unavailable', '这个 Bowerbird 服务没有托管构建好的网页外壳，出不了图（先运行 pnpm build，再重启服务）')
     }
@@ -231,9 +245,12 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
         const why = pageErrors[0] ?? (Date.now() >= deadline ? `超时（${Math.round(timeoutMs / 1000)} 秒）` : lastError)
         throw new BowerbirdApiError(422, 'render_failed', `出图页没有交回图片：${why}`)
       }
-      return outcomeResult(outcome)
+      return outcome
     } finally {
       await browser.close().catch(() => undefined)
     }
   }
+  const renderer: Renderer = async (req: RenderRequest): Promise<Uint8Array> => outcomeResult(await runPage(req))
+  renderer.renderSequence = async (req: RenderRequest): Promise<Uint8Array[]> => outcomeSequenceResult(await runPage(req))
+  return renderer
 }

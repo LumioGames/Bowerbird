@@ -38,6 +38,9 @@
       ],
       "default": "blender"
     },
+    "resolution": {
+      "$ref": "#/$defs/resolution"
+    },
     "lights": {
       "type": "array",
       "items": {
@@ -353,7 +356,8 @@
                           "metalness",
                           "occlusion",
                           "emissive",
-                          "shadow"
+                          "shadow",
+                          "time"
                         ]
                       }
                     },
@@ -454,7 +458,8 @@
                             "metalness",
                             "occlusion",
                             "emissive",
-                            "shadow"
+                            "shadow",
+                            "time"
                           ]
                         }
                       },
@@ -741,7 +746,10 @@
                                 "source",
                                 "uv",
                                 "resolution",
-                                "color"
+                                "color",
+                                "depth",
+                                "normal",
+                                "time"
                               ]
                             }
                           },
@@ -906,7 +914,8 @@
                         "enum": [
                           "viewDir",
                           "uv",
-                          "resolution"
+                          "resolution",
+                          "time"
                         ]
                       }
                     },
@@ -945,6 +954,60 @@
     }
   },
   "$defs": {
+    "resolution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "height"
+          ],
+          "properties": {
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "filter": {
+              "enum": [
+                "linear",
+                "nearest"
+              ],
+              "default": "linear"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scale"
+          ],
+          "properties": {
+            "scale": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 2
+            },
+            "filter": {
+              "enum": [
+                "linear",
+                "nearest"
+              ],
+              "default": "linear"
+            },
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        }
+      ]
+    },
     "param": {
       "oneOf": [
         {

@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS probe (
   plugin          TEXT,
   refs_json       TEXT,
   unresolved_json TEXT,
+  rels_json       TEXT,
   text            TEXT
 );
 

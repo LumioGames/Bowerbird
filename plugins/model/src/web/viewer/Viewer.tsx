@@ -12,20 +12,24 @@
 import * as React from 'react'
 import * as THREE from 'three'
 import {
-  Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, useShell, type ViewerProps
+  Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, useShell, type ViewerProps
 } from '@bowerbird/plugin-sdk/web'
+import type { TransformControlsMode } from 'three/addons/controls/TransformControls.js'
 import { getHub, canvasToBlob, pixelRatio } from '../three/hub'
 import { ModelLoadError, type LoadedModel } from '../three/load'
+import { isSceneAsset, loadScene, type LoadedScene } from '../three/scene-load'
 import { analyze, type ModelAnalysis } from '../three/analyze'
 import { ModelStage } from '../three/stage'
 import { ViewerEngine, initialState, PANEL_W, channelOnly, lookOf, type ViewState, type SplitMode } from './engine'
 import { channelName, initialStrips, initialWipe, nextStrip, parseChannel, NO_CAPS } from '../lib/channels'
 import { ChannelMenu } from './ChannelMenu'
-import { WipeOverlay, StripsOverlay, Timeline, Note, LoadingRing, LookChoices, type TimelineHandle } from './Overlays'
+import { WipeOverlay, StripsOverlay, Timeline, ClockBar, Note, LoadingRing, LookChoices, type TimelineHandle, type ClockBarHandle } from './Overlays'
 import { AnimationSection, type ClipRow } from './AnimationSection'
+import { SceneSection, itemsToDrafts, type SceneItemDraft } from './SceneSection'
 import { animationsOf, isAnimationAsset, loadClipsOf, loadShown, pairedModel } from '../anim/partners'
 import { clipNotes, FIELDS_NS, transitionPlan, withClipNote, type ClipNote } from '../anim/clips'
 import { familyOf } from '../../shared/anim'
+import { modelCameras, withModelCamera, withSceneCamera, withSceneItemTransform, type CameraDef } from '../../shared/scene/format'
 import { Panel, type HdrAsset } from './Panel'
 import { ShotDialog } from './ShotDialog'
 import { drawGizmo, drawSize } from './frame-overlays'
@@ -48,7 +52,14 @@ type LoadState =
   | { phase: 'ready' }
   | { phase: 'error'; error: unknown }
 
-interface Loaded { model: LoadedModel; analysis: ModelAnalysis; stage: ModelStage; borrowed: { id: string; name: string } | null; failed: { id: string; name: string } | null }
+interface Loaded {
+  model: LoadedModel
+  analysis: ModelAnalysis
+  stage: ModelStage
+  borrowed: { id: string; name: string } | null
+  failed: { id: string; name: string } | null
+  scene: LoadedScene | null
+}
 
 type Fields = Record<string, Record<string, unknown>>
 
@@ -89,6 +100,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   trRef.current = tr
   const compact = mode === 'quicklook' || mode === 'compare'
   const animation = isAnimationAsset(asset)
+  const sceneAsset = isSceneAsset(asset)
   const [st, setSt] = React.useState<ViewState>(() => ({
     // an animation opens on its first clip; in the compact form it plays instead of turning (ADR-085)
     ...initialState(compact, modelSettings().lookdev, animation ? 0 : -1),
@@ -117,6 +129,16 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const [storeVersion, setStoreVersion] = React.useState(lookdevStore.version)
   const [saving, setSaving] = React.useState(false)
   const [shotOpen, setShotOpen] = React.useState(false)
+  const [activeCamera, setActiveCamera] = React.useState<string | null>(null)
+  const [camSaving, setCamSaving] = React.useState(false)
+  const [sceneCameras, setSceneCameras] = React.useState<Record<string, CameraDef>>({})
+  const [clock, setClock] = React.useState({ active: false, playing: true })
+  const [sceneDrafts, setSceneDrafts] = React.useState<SceneItemDraft[]>([])
+  const [sceneSelected, setSceneSelected] = React.useState(-1)
+  const [transformMode, setTransformModeState] = React.useState<TransformControlsMode>('translate')
+  const [sceneDirty, setSceneDirty] = React.useState(false)
+  const [sceneSaving, setSceneSaving] = React.useState(false)
+  const sceneRawRef = React.useRef<Record<string, unknown> | null>(null)
   /** Bumped when clips of an animation asset were added to the stage. */
   const [clipsVersion, setClipsVersion] = React.useState(0)
   /** `fields` of the assets clips come from, as last read or written here: '' is this asset, else the source's id. */
@@ -133,13 +155,15 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const dimsRef = React.useRef<HTMLDivElement>(null)
   const gizmoRef = React.useRef<SVGSVGElement>(null)
   const timelineRef = React.useRef<TimelineHandle>(null)
+  const clockBarRef = React.useRef<ClockBarHandle>(null)
+  const camInputRef = React.useRef<HTMLInputElement>(null)
   const engineRef = React.useRef<ViewerEngine | null>(null)
   const stRef = React.useRef(st)
   stRef.current = st
 
   const caps = loaded?.analysis.caps ?? NO_CAPS
-  const shownWith = animation ? pairedModel(current)?.to ?? '' : compact ? '' : animationsOf(current).map(a => a.id).join(' ')
-  React.useEffect(() => { setFresh(null); setFieldsOf(f => ({ ...f, '': asset.fields })) }, [asset.id, asset.fields, asset.relations])
+  const shownWith = animation ? pairedModel(current)?.to ?? '' : sceneAsset || compact ? '' : animationsOf(current).map(a => a.id).join(' ')
+  React.useEffect(() => { setFresh(null); setFieldsOf(f => ({ ...f, '': asset.fields })); setActiveCamera(null) }, [asset.id, asset.fields, asset.relations])
   /* the clip list: every clip on the stage with what people noted about it in its own file's .bmeta (ADR-089) */
   const clips = React.useMemo<ClipRow[]>(() => (loaded?.stage.entries ?? []).map((e, i) => {
     const note: ClipNote = (e.name ? clipNotes(fieldsOf[e.source?.id ?? ''])[e.name] : undefined) ?? {}
@@ -183,30 +207,51 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         timelineRef.current?.setTime(t)
         if (!playing && stRef.current.play) setSt(s => ({ ...s, play: false }))
       },
+      onClock: (t, active, playing) => {
+        clockBarRef.current?.setTime(t)
+        timelineRef.current?.setClockTime?.(t)
+        setClock(c => (c.active === active && c.playing === playing ? c : { active, playing }))
+      },
+      onCameraCleared: () => setActiveCamera(null),
       onTurnChange: on => setSt(s => (s.turn === on ? s : { ...s, turn: on })),
-      onDrawError: (e, s) => engine.looks?.failed(s.look, e)
+      onDrawError: (e, s) => engine.looks?.failed(s.look, e),
+      onSceneItemSelect: index => {
+        setSceneSelected(index)
+        engine.selectSceneItem(index)
+      },
+      onSceneItemChange: (index, t) => {
+        setSceneDrafts(list => list.map((it, i) => (i === index ? { ...it, ...t } : it)))
+        setSceneDirty(true)
+      }
     })
     engineRef.current = engine
     const r = viewRef.current?.getBoundingClientRect()
     if (r) engine.resize(r.width, r.height)
     const ac = new AbortController()
     setLoaded(null)
+    setActiveCamera(null)
+    setSceneSelected(-1)
+    setSceneDirty(false)
+    setClock({ active: false, playing: true })
     setLoad({ phase: 'loading', loaded: 0, total: asset.size || null, ring: false, parsing: false })
     const ringTimer = setTimeout(() => setLoad(l => (l.phase === 'loading' ? { ...l, ring: true } : l)), 150)
     let last = 0
-    loadShown(current, source, shell, {
-      signal: ac.signal,
-      sizeHint: asset.size,
-      onProgress: (n, total, phase) => {
-        const now = performance.now()
-        if (phase === 'download' && now - last < 60) return
-        last = now
-        setLoad(l => (l.phase === 'loading' ? { ...l, loaded: n, total: total ?? l.total, parsing: phase === 'parse' } : l))
-      }
-    }).then(({ model, borrowed, failed }) => {
+    const loadPromise: Promise<{ model: LoadedModel; borrowed: { id: string; name: string } | null; failed: { id: string; name: string } | null; scene: LoadedScene | null }> = sceneAsset
+      ? loadScene(current, source, shell, { signal: ac.signal }).then(sc => ({ model: sc.model, borrowed: null, failed: null, scene: sc }))
+      : loadShown(current, source, shell, {
+        signal: ac.signal,
+        sizeHint: asset.size,
+        onProgress: (n, total, phase) => {
+          const now = performance.now()
+          if (phase === 'download' && now - last < 60) return
+          last = now
+          setLoad(l => (l.phase === 'loading' ? { ...l, loaded: n, total: total ?? l.total, parsing: phase === 'parse' } : l))
+        }
+      }).then(res => ({ ...res, scene: null }))
+    loadPromise.then(({ model, borrowed, failed, scene: loadedScene }) => {
       if (ac.signal.aborted) { model.dispose(); return }
       const analysis = analyze(model)
-      const stage = new ModelStage(model, analysis)
+      const stage = new ModelStage(model, analysis, loadedScene?.items ?? [])
       engine.looks = new StageLooks(hub, stage, { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, shell, {
         onReady: () => engine.invalidate(),
         onError: (id, e) => {
@@ -215,12 +260,21 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           shell.toast({ title: trRef.current('lookFailed'), description: text, kind: 'error' })
         }
       })
-      engine.attach(stage)
-      setLoaded({ model, analysis, stage, borrowed, failed })
+      engine.attach(stage, loadedScene)
+      if (loadedScene) {
+        sceneRawRef.current = loadedScene.raw
+        setSceneCameras(loadedScene.doc.cameras)
+        setSceneDrafts(itemsToDrafts(loadedScene.doc.items))
+      } else {
+        sceneRawRef.current = null
+        setSceneCameras({})
+        setSceneDrafts([])
+      }
+      setLoaded({ model, analysis, stage, borrowed, failed, scene: loadedScene })
       setLoad({ phase: 'ready' })
       failedOnce.current = null
       // a model's other clips: one animation asset after the other, each added as it arrives (ADR-088)
-      if (!animation && !compact) void (async () => {
+      if (!animation && !sceneAsset && !compact) void (async () => {
         for (const a of animationsOf(current)) {
           if (ac.signal.aborted) return
           try {
@@ -333,11 +387,137 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
 
   const togglePanel = () => { const v = !st.panel; shell.storage.set(STORE_PANEL, v); set({ panel: v }) }
   const toggleSection = (id: string) => setSections(s => {
-    const defaults: Record<string, boolean> = { env: true, cam: false, struct: false, anim: true, info: false }
+    const defaults: Record<string, boolean> = { env: true, cam: false, scene: true, struct: false, anim: true, info: false }
     const next = { ...s, [id]: !(s[id] ?? defaults[id]) }
     shell.storage.set(STORE_SECTIONS, next)
     return next
   })
+
+  /* saved cameras (scene: `*.scene.json` `"cameras"`, single model: `.bmeta` `fields['bowerbird-model'].cameras`) */
+  const sceneCoords = loaded?.scene?.doc.coordinates ?? 'gltf'
+  const cameras = React.useMemo<Record<string, CameraDef>>(
+    () => (sceneAsset ? sceneCameras : modelCameras(fieldsOf[''] ?? current.fields)),
+    [sceneAsset, sceneCameras, fieldsOf, current.fields]
+  )
+  const applyCamera = (name: string) => {
+    const def = cameras[name]
+    if (!def || !engineRef.current) return
+    engineRef.current.applyCamera(def, sceneCoords)
+    setActiveCamera(name)
+    set({
+      ortho: def.projection === 'ortho',
+      turn: false,
+      ...(def.projection === 'persp' ? { fov: Math.round(def.fov) } : {})
+    })
+  }
+  const writeCamera = async (name: string, def: CameraDef | null) => {
+    const lib = shell.library.id
+    setCamSaving(true)
+    try {
+      if (sceneAsset) {
+        const base = sceneRawRef.current
+        if (!base) return
+        const nextRaw = withSceneCamera(base, name, def)
+        const text = JSON.stringify(nextRaw, null, 2) + '\n'
+        await shell.api.assets.replaceContent(lib, asset.id, new File([text], asset.name, { type: 'application/json' }), tr('cam.saveNote'))
+        sceneRawRef.current = nextRaw
+        setSceneCameras(prev => {
+          const copy = { ...prev }
+          if (def === null) delete copy[name]
+          else copy[name] = def
+          return copy
+        })
+      } else {
+        const freshFields = (await shell.api.assets.get(lib, asset.id)).fields
+        const ns = withModelCamera(freshFields, name, def)
+        const r = await shell.api.assets.apply(lib, { items: [{ id: asset.id, fields: { [FIELDS_NS]: ns } }] })
+        const err = r.results[0]?.error
+        if (err) throw new Error(err.message)
+        const nextFields: Fields = { ...freshFields }
+        if (ns) nextFields[FIELDS_NS] = ns
+        else delete nextFields[FIELDS_NS]
+        setFieldsOf(f => ({ ...f, '': nextFields }))
+      }
+      if (def === null) {
+        setActiveCamera(cur => (cur === name ? null : cur))
+        shell.toast({ title: tr('cam.deletedToast', { name }), kind: 'success' })
+      } else {
+        setActiveCamera(name)
+        shell.toast({ title: tr('cam.savedToast', { name }), kind: 'success' })
+      }
+    } catch (e) {
+      shell.toast({ title: tr('cam.saveFailed'), description: (e as Error).message, kind: 'error' })
+    } finally {
+      setCamSaving(false)
+    }
+  }
+  const saveCamera = (name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const def = engineRef.current?.captureCamera(sceneCoords)
+    if (!def) return
+    void writeCamera(trimmed, def)
+  }
+  const deleteCamera = (name: string) => { void writeCamera(name, null) }
+  const openSaveCamera = () => {
+    if (!st.panel) togglePanel()
+    setSections(s => {
+      const next = { ...s, cam: true }
+      shell.storage.set(STORE_SECTIONS, next)
+      return next
+    })
+    setTimeout(() => camInputRef.current?.focus(), 60)
+  }
+
+  /* scene item selection, gizmo & save back to `*.scene.json` */
+  const selectSceneItem = (index: number) => {
+    setSceneSelected(index)
+    engineRef.current?.selectSceneItem(index)
+  }
+  const setTransformMode = (m: TransformControlsMode) => {
+    setTransformModeState(m)
+    engineRef.current?.setTransformMode(m)
+  }
+  const editSceneItem = (index: number, patch: Partial<Pick<SceneItemDraft, 'position' | 'rotation' | 'scale' | 'visible'>>) => {
+    setSceneDrafts(list => {
+      const next = list.map((it, i) => (i === index ? { ...it, ...patch } : it))
+      const updated = next[index]
+      if (updated) engineRef.current?.updateSceneItem(index, updated)
+      return next
+    })
+    setSceneDirty(true)
+  }
+  const saveScene = async () => {
+    const base = sceneRawRef.current
+    if (!base) return
+    setSceneSaving(true)
+    try {
+      let nextRaw = base
+      sceneDrafts.forEach((d, i) => {
+        nextRaw = withSceneItemTransform(nextRaw, i, { position: d.position, rotation: d.rotation, scale: d.scale, visible: d.visible })
+      })
+      const text = JSON.stringify(nextRaw, null, 2) + '\n'
+      await shell.api.assets.replaceContent(shell.library.id, asset.id, new File([text], asset.name, { type: 'application/json' }), tr('scene.saveNote'))
+      sceneRawRef.current = nextRaw
+      setSceneDirty(false)
+      shell.toast({ title: tr('scene.savedToast', { name: asset.name }), kind: 'success' })
+    } catch (e) {
+      shell.toast({ title: tr('scene.saveFailed'), description: (e as Error).message, kind: 'error' })
+    } finally {
+      setSceneSaving(false)
+    }
+  }
+  const revertScene = () => {
+    if (!loaded?.scene) return
+    const freshDrafts = itemsToDrafts(loaded.scene.doc.items)
+    setSceneDrafts(freshDrafts)
+    freshDrafts.forEach((d, i) => engineRef.current?.updateSceneItem(i, d))
+    setSceneDirty(false)
+  }
+
+  /* shader / scene time clock */
+  const toggleClock = () => engineRef.current?.setClockPlaying(!clock.playing)
+  const resetClock = () => engineRef.current?.resetTime()
   const setMode = (m: SplitMode) => {
     if (m === st.mode) return
     const p: Partial<ViewState> = { mode: m }
@@ -379,8 +559,10 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   /* pointer on the viewport: orbit, pan (Shift or right button), zoom, double-click to frame */
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     rootRef.current?.focus({ preventScroll: true })
-    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* synthetic */ }
-    engineRef.current?.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 2)
+    const claimed = engineRef.current?.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 2)
+    if (claimed) {
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* synthetic */ }
+    }
   }
   React.useEffect(() => {
     const c = canvasRef.current
@@ -403,11 +585,18 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const stepFrame = (n: number) => { if (st.play) set({ play: false }); engineRef.current?.stepFrame(n) }
   const onKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement
-    if (compact || !clips.length || e.metaKey || e.ctrlKey || e.altKey) return
+    if (compact || e.metaKey || e.ctrlKey || e.altKey) return
     if (e.key === ' ' && !target.closest('input, textarea')) {
-      e.preventDefault(); e.stopPropagation(); togglePlay()
-      return
+      if (clips.length) {
+        e.preventDefault(); e.stopPropagation(); togglePlay()
+        return
+      }
+      if (clock.active) {
+        e.preventDefault(); e.stopPropagation(); toggleClock()
+        return
+      }
     }
+    if (!clips.length) return
     // one frame back / forward (Shift: ten) while something is on the timeline; sliders and fields keep their arrows
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && span > 0 && !target.closest('input, textarea, [role="slider"], [role="menu"], [role="radiogroup"], [contenteditable="true"]')) {
       e.preventDefault(); e.stopPropagation()
@@ -506,7 +695,8 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const timelineLabel = st.clip < 0 || !clips[st.clip] ? tr('restPose')
     : st.blend && clips[st.blend.to] ? tr('blendLabel', { a: clips[st.clip]!.label, b: clips[st.blend.to]!.label }) : clips[st.clip]!.label
   const partner = pairedModel(current)
-  const liftScale = clips.length > 0 && (size.W - pw) / 2 - timelineW / 2 < 172
+  const cameraNames = Object.keys(cameras)
+  const liftScale = (clips.length > 0 || clock.active) && (size.W - pw) / 2 - timelineW / 2 < 172
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="relative flex size-full flex-col overflow-hidden outline-none">
       {!compact && (
@@ -524,6 +714,35 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           <Seg label={tr('projection')} value={st.ortho ? 'ortho' : 'persp'} onChange={v => set({ ortho: v === 'ortho' })}
             items={[{ value: 'persp', label: tr('persp') }, { value: 'ortho', label: tr('ortho') }]} />
           <IconButton icon="focus" label={tr('frame')} onClick={() => engineRef.current?.frameAll()} />
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" disabled={!loaded} title={tr('cam.saved')}
+                className={cn('inline-flex h-7 max-w-36 items-center gap-1 rounded-md px-2 text-xs hover:bg-fill-hover disabled:opacity-40',
+                  activeCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
+                <Icon name="video" size={12} className="shrink-0" />
+                <span className="truncate">{activeCamera ?? tr('cam.menu')}</span>
+                <Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {cameraNames.length === 0 ? (
+                <DropdownMenuItem disabled>{tr('cam.none')}</DropdownMenuItem>
+              ) : cameraNames.map(name => (
+                <DropdownMenuItem key={name} onSelect={() => applyCamera(name)}>
+                  <span className="inline-grid w-4 place-items-center">{activeCamera === name && <Icon name="check" size={14} />}</span>{name}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              {activeCamera && (
+                <DropdownMenuItem onSelect={() => saveCamera(activeCamera)}>
+                  <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: activeCamera })}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={openSaveCamera}>
+                <Icon name="plus" size={14} />{tr('cam.saveCurrent')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <IconButton icon="rotate-3d" label={tr('turntable')} pressed={st.turn} onClick={() => set({ turn: !st.turn })} />
           <IconButton icon="box" label={tr('dimsTitle')} pressed={st.dims} onClick={() => set({ dims: !st.dims })} />
           <span className="flex-1" />
@@ -545,7 +764,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         <canvas ref={canvasRef} className={cn('absolute inset-0 block size-full cursor-grab touch-none active:cursor-grabbing', load.phase === 'ready' && 'bbm-arrive')}
           onPointerDown={onPointerDown}
           onPointerMove={e => engineRef.current?.pointerMove(e.clientX, e.clientY)}
-          onPointerUp={() => engineRef.current?.pointerUp()} onPointerCancel={() => engineRef.current?.pointerUp()}
+          onPointerUp={e => engineRef.current?.pointerUp(e.clientX, e.clientY)} onPointerCancel={() => engineRef.current?.pointerUp()}
           onDoubleClick={() => engineRef.current?.frameAll()} onContextMenu={e => e.preventDefault()} />
         <div ref={dimsRef} className={cn('pointer-events-none absolute inset-0', load.phase !== 'ready' && 'hidden')} />
         <LookChoices.Provider value={lookChoices}>
@@ -564,8 +783,12 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         {loaded && !compact && clips.length > 0 && (
           <Timeline ref={timelineRef} pw={pw} label={timelineLabel} rest={span <= 0} span={span} fps={clips[st.clip]?.fps ?? 30}
             zone={plan ? { from: plan.lead, to: plan.lead + plan.fade } : null} playing={st.play} loop={st.loop}
-            onPlay={togglePlay} onLoop={() => set({ loop: !st.loop })} onStep={stepFrame}
+            onPlay={togglePlay} onLoop={() => set({ loop: !st.loop })} onStep={stepFrame} onReset={resetClock}
+            clockActive={clock.active} clockPlaying={clock.playing} onClockToggle={toggleClock}
             onSeek={t => { set({ play: false }); engineRef.current?.setTime(t) }} ClipMenu={ClipMenu} />
+        )}
+        {loaded && !compact && clips.length === 0 && clock.active && (
+          <ClockBar ref={clockBarRef} pw={pw} playing={clock.playing} onToggle={toggleClock} onReset={resetClock} />
         )}
         {!compact && missing.length > 0 && (
           <Note pw={pw} error>
@@ -592,6 +815,14 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         {!compact && loaded && (
           <Panel open={st.panel} st={st} set={set} asset={asset} analysis={loaded.analysis} textures={loaded.model.textures}
             clips={clips} sections={sections} toggleSection={toggleSection}
+            cameras={cameras} activeCamera={activeCamera} camInputRef={camInputRef} camSaving={camSaving}
+            onApplyCamera={applyCamera} onSaveCamera={saveCamera} onDeleteCamera={deleteCamera}
+            sceneSection={sceneAsset && (
+              <SceneSection items={sceneDrafts} selected={sceneSelected} mode={transformMode}
+                dirty={sceneDirty} saving={sceneSaving}
+                onSelect={selectSceneItem} onMode={setTransformMode} onChange={editSceneItem}
+                onSave={() => void saveScene()} onRevert={revertScene} />
+            )}
             animation={(clips.length > 0 || animation) && (
               <AnimationSection st={st} set={set} rows={clips}
                 partner={animation ? { model: loaded.borrowed, failed: loaded.failed, onOpen: id => shell.navigate({ to: 'asset', id }), onPick: () => void pickModel() } : null}

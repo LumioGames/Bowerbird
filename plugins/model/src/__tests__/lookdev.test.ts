@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkLookdev, parseLookdev, referencedFiles, resolvePath, LookdevError, PRESET_VALUES, SURFACE_FIELDS } from '../shared/lookdev/format'
+import { checkLookdev, parseLookdev, referencedFiles, resolvePath, LookdevError, PRESET_VALUES, SURFACE_FIELDS, POST_FIELDS, BACKGROUND_FIELDS } from '../shared/lookdev/format'
 import { azElFromDir, dirFromAzEl, fromThreeDir, globMatch, matches, toThreeDir, toThreePos, blenderPowerToIntensity } from '../shared/lookdev/space'
 import { builtinDoc, builtinJson, BUILTIN_IDS, forThumbnail, legacyEnvironment, settingToId } from '../shared/lookdev/builtin'
 import { renderInputs } from '../server/render-inputs'
@@ -106,6 +106,43 @@ describe('checking a document', () => {
     }
     expect(builtinJson('studio', 'x').post).toEqual({ steps: [{ type: 'antialias', samples: 4 }, { type: 'exposure', ev: 0 }, { type: 'tonemap', mode: 'aces' }] })
   })
+
+  it('validates generic resolution (height or scale + filter), depth/normal post inputs, and time across surface/post/background', () => {
+    const withHeight = checkLookdev({
+      ...base,
+      resolution: { height: 216, filter: 'nearest' },
+      shading: { default: { shader: { file: 'water.glsl', entry: 'water', inputs: ['baseColor', 'normal', 'viewDir', 'time'] } } },
+      post: {
+        steps: [
+          { type: 'shader', shader: { file: 'outline.glsl', entry: 'outline', inputs: ['source', 'depth', 'normal', 'uv', 'resolution', 'time'] } },
+          { type: 'exposure', ev: 0 }
+        ]
+      },
+      background: { type: 'shader', shader: { file: 'sky.glsl', entry: 'sky', inputs: ['viewDir', 'uv', 'resolution', 'time'] } }
+    })
+    expect(withHeight.resolution).toEqual({ enabled: true, height: 216, filter: 'nearest' })
+    expect(referencedFiles(withHeight).sort()).toEqual(['outline.glsl', 'sky.glsl', 'water.glsl'])
+
+    // scale mode defaults filter to 'linear'
+    const withScale = checkLookdev({
+      ...base,
+      resolution: { scale: 0.5, enabled: false },
+      post: { preset: 'babylon', values: {} }
+    })
+    expect(withScale.resolution).toEqual({ enabled: false, scale: 0.5, filter: 'linear' })
+
+    // strict validation errors on resolution
+    expect(fails({ ...base, resolution: {} })).toMatchObject({ field: 'resolution', code: 'resolutionConflict' })
+    expect(fails({ ...base, resolution: { height: 216, scale: 0.5 } })).toMatchObject({ field: 'resolution', code: 'resolutionConflict' })
+    expect(fails({ ...base, resolution: { height: 216.5 } })).toMatchObject({ field: 'resolution.height', code: 'type' })
+    expect(fails({ ...base, resolution: { height: 0 } })).toMatchObject({ field: 'resolution.height', code: 'range' })
+    expect(fails({ ...base, resolution: { height: 9999 } })).toMatchObject({ field: 'resolution.height', code: 'range' })
+    expect(fails({ ...base, resolution: { scale: 0.05 } })).toMatchObject({ field: 'resolution.scale', code: 'range' })
+    expect(fails({ ...base, resolution: { scale: 3 } })).toMatchObject({ field: 'resolution.scale', code: 'range' })
+    expect(fails({ ...base, resolution: { height: 720, filter: 'cubic' } })).toMatchObject({ field: 'resolution.filter', code: 'enum' })
+    expect(fails({ ...base, resolution: { height: 720, width: 1280 } })).toMatchObject({ field: 'resolution.width', code: 'unknownField' })
+    expect(fails({ ...base, post: { steps: [{ type: 'shader', shader: { file: 'a.glsl', entry: 'f', inputs: ['shadow'] } }] } })).toMatchObject({ field: 'post.steps[0].shader.inputs[0]', code: 'enum' })
+  })
 })
 
 describe('paths, settings', () => {
@@ -203,10 +240,17 @@ describe('the published JSON Schema (lookdev.schema.json)', () => {
     expect(consts(schema.properties.post.oneOf[0].properties.steps.items.oneOf)).toEqual(['antialias', 'bloom', 'exposure', 'tonemap', 'color', 'lut', 'vignette', 'sharpen', 'shader', 'part'])
     expect(consts(schema.properties.background.oneOf)).toEqual(['environment', 'color', 'transparent', 'shader'])
     expect(schema.properties.post.oneOf[1].properties.preset.enum).toEqual(Object.keys(PRESET_VALUES))
-    expect(Object.keys(schema.properties)).toEqual(['bowerbird', 'version', 'name', 'space', 'coordinates', 'lights', 'shading', 'post', 'background'])
+    expect(Object.keys(schema.properties)).toEqual(['bowerbird', 'version', 'name', 'space', 'coordinates', 'resolution', 'lights', 'shading', 'post', 'background'])
   })
-  it('names the same surface fields a shading function can ask for', () => {
+  it('names the same surface, post, background fields and resolution schema as the checker', () => {
     const shader = schema.properties.shading.properties.default.properties.shader.oneOf[1]
     expect(shader.properties.inputs.items.enum).toEqual(Object.keys(SURFACE_FIELDS))
+    const postShader = schema.properties.post.oneOf[0].properties.steps.items.oneOf.find((s: { properties: { type: { const: string } } }) => s.properties.type.const === 'shader')
+    expect(postShader.properties.shader.properties.inputs.items.enum).toEqual(Object.keys(POST_FIELDS))
+    const bgShader = schema.properties.background.oneOf.find((b: { properties: { type: { const: string } } }) => b.properties.type.const === 'shader')
+    expect(bgShader.properties.shader.oneOf[0].properties.inputs.items.enum).toEqual(Object.keys(BACKGROUND_FIELDS))
+    expect(schema.properties.resolution).toEqual({ $ref: '#/$defs/resolution' })
+    expect(schema.$defs.resolution.oneOf[0].properties.height).toMatchObject({ type: 'integer', minimum: 1, maximum: 4096 })
+    expect(schema.$defs.resolution.oneOf[1].properties.scale).toMatchObject({ type: 'number', minimum: 0.1, maximum: 2 })
   })
 })

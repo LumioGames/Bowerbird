@@ -16,6 +16,7 @@ export interface RenderQuery { library: string; id: string; width: number; heigh
 
 export type RenderOutcome =
   | { ok: true; png: string; type: string; bytes: number }
+  | { ok: true; pngs: string[]; type: string; bytes: number }
   | {
     ok: false
     /** validation_failed: bad page address; not_found / …: the API's code; unsupported: no format view or no `render`; render_failed: `render` threw or gave no picture. */
@@ -101,6 +102,30 @@ export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellA
   if (!found || !found.view.render) return { ok: false, code: 'unsupported', message: '', format: asset.format, ...(plugin ? { plugin } : {}), ...failed }
   const shell = createShellApi({ lib: q.library, info, theme: 'dark', go: () => {}, registry: () => registry, overrides: noShell })
   const source = (deps.source ?? createFileSource)(q.library, asset)
+  const wantSequence = q.params.frames !== undefined && q.params.frames !== null && String(q.params.frames).trim() !== ''
+  if (wantSequence) {
+    if (!found.view.renderSequence) {
+      return { ok: false, code: 'unsupported', message: '', format: asset.format, plugin: found.pluginId, ...failed }
+    }
+    let blobs: unknown
+    try {
+      blobs = await found.view.renderSequence(asset, source, { width: q.width, height: q.height, params: q.params, shell })
+    } catch (e) {
+      const o = (e ?? {}) as { message?: unknown }
+      const message = typeof o.message === 'string' ? o.message : typeof e === 'string' ? e : String(e)
+      return { ok: false, code: 'render_failed', message, format: asset.format, plugin: found.pluginId }
+    }
+    if (!Array.isArray(blobs) || blobs.length === 0 || !blobs.every(b => b instanceof Blob && b.size > 0)) {
+      return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
+    }
+    const pngs: string[] = []
+    let bytes = 0
+    for (const b of blobs as Blob[]) {
+      pngs.push(await base64Of(b))
+      bytes += b.size
+    }
+    return { ok: true, pngs, type: (blobs[0] as Blob).type || 'image/png', bytes }
+  }
   let blob: unknown
   try {
     blob = await found.view.render(asset, source, { width: q.width, height: q.height, params: q.params, shell })

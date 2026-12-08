@@ -67,8 +67,11 @@ export interface RenderRequest {
   params: Record<string, unknown>
 }
 
+/** Runs the render page in a browser and answers a sequence of PNGs in one session. */
+export type SequenceRenderer = (req: RenderRequest) => Promise<Uint8Array[]>
+
 /** Runs the render page in a browser and answers the PNG; throws `unavailable` / `unsupported` / `render_failed`. */
-export type Renderer = (req: RenderRequest) => Promise<Uint8Array>
+export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer }
 
 export interface CapResult {
   text: string
@@ -270,12 +273,23 @@ export function pngSize(data: Uint8Array): { width: number; height: number } | n
   return { width: dv.getUint32(16), height: dv.getUint32(20) }
 }
 
-/** Default file of `bb render`: `<asset stem>-<view param or render>.png` (the name made safe for a file name). */
+/** Default file of `bb render`: `<asset stem>-<camera or view param or render>.png` (the name made safe for a file name). */
 export function renderFileName(assetName: string, params: Record<string, unknown>): string {
-  const ext = path.extname(assetName)
+  const lower = assetName.toLowerCase()
+  const ext = lower.endsWith('.scene.json') ? '.scene.json' : path.extname(assetName)
   const stem = (ext && ext !== assetName ? assetName.slice(0, -ext.length) : assetName) || 'render'
-  const view = typeof params.view === 'string' && params.view.trim() ? params.view.trim() : 'render'
-  return `${stem}-${view}.png`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+  const cam = typeof params.camera === 'string' && params.camera.trim() ? params.camera.trim() : ''
+  const view = typeof params.view === 'string' && params.view.trim() ? params.view.trim() : ''
+  const tag = cam || view || 'render'
+  return `${stem}-${tag}.png`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+}
+
+/** Frame file paths for `bb render --param frames=N`: `<base>-000.png` … `<base>-NNN.png`. */
+export function sequenceFilePaths(basePath: string, count: number): string[] {
+  const ext = path.extname(basePath)
+  const stem = ext.toLowerCase() === '.png' ? basePath.slice(0, -ext.length) : basePath
+  const digits = Math.max(3, String(Math.max(0, count - 1)).length)
+  return Array.from({ length: count }, (_, i) => `${stem}-${String(i).padStart(digits, '0')}.png`)
 }
 
 /* ───────────── the capabilities ───────────── */
@@ -523,13 +537,13 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'render', title: '出图',
-    summary: '用这台电脑上的无界面浏览器，按查看器的同一套代码给一个资产出一张 PNG（只读，不登记、不改缩略图）。params 交给格式插件，模型插件认 lookdev、view（front | three-quarter | side | back | top）、projection、clip、time、channel、background',
+    summary: '用这台电脑上的无界面浏览器，按查看器的同一套代码给一个资产出一张 PNG 或连续多帧 PNG（只读，不登记、不改缩略图）。params 交给格式插件，模型/场景插件认 lookdev、camera（已保存镜头，不可与 view/projection 同用）、view（front | three-quarter | side | back | top）、projection、clip、time（秒，驱动动画和着色器时间）、channel、background、frames（1..600 连续出帧）、fps（默认 12）',
     args: [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
       { name: 'size', kind: 'string', description: '尺寸：宽x高，或一个数（正方形）；默认 1024x1024' },
-      { name: 'out', kind: 'string', only: 'cli', description: '写到哪个文件（默认当前目录的 <资产名>-<view>.png）' },
-      { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复，例如 view=front' },
-      { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象），例如 {"view":"front","lookdev":"builtin:studio"}' }
+      { name: 'out', kind: 'string', only: 'cli', description: '写到哪个文件（默认当前目录的 <资产名>-<camera|view|render>.png；连续出帧时自动加 -000 序号）' },
+      { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复，例如 camera=lakeside 或 frames=24' },
+      { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象），例如 {"camera":"lakeside","lookdev":"builtin:studio"}' }
     ],
     async run(ctx, a) {
       const { width, height } = parseSize(str(a.size))
@@ -538,6 +552,56 @@ export const CAPABILITIES: Capability[] = [
       const id = await ref(ctx, lib, String(a.ref))
       const asset = await ctx.client.assets.get(lib, id)
       if (!ctx.renderer) throw new BowerbirdApiError(503, 'unavailable', '这里不能出图：没有接上这台电脑的浏览器')
+
+      const wantFrames = params.frames !== undefined && params.frames !== null && String(params.frames).trim() !== ''
+      if (wantFrames) {
+        const frames = Number(params.frames)
+        if (!Number.isInteger(frames) || frames < 1 || frames > 600) {
+          throw new BowerbirdApiError(422, 'render_failed', '参数 frames 只能是 1..600 的整数')
+        }
+        const fpsRaw = params.fps !== undefined && params.fps !== null && String(params.fps).trim() !== '' ? Number(params.fps) : 12
+        if (!Number.isFinite(fpsRaw) || fpsRaw <= 0) {
+          throw new BowerbirdApiError(422, 'render_failed', '参数 fps 只能是 > 0 的数')
+        }
+        const startTime = params.time !== undefined && params.time !== null && String(params.time).trim() !== '' ? Number(params.time) : 0
+        if (!Number.isFinite(startTime) || startTime < 0) {
+          throw new BowerbirdApiError(422, 'render_failed', '参数 time 只能是 ≥ 0 的数')
+        }
+        let pngs: Uint8Array[]
+        if (ctx.renderer.renderSequence) {
+          pngs = await ctx.renderer.renderSequence({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params })
+        } else {
+          const baseParams = { ...params }
+          delete baseParams.frames
+          delete baseParams.fps
+          pngs = []
+          for (let i = 0; i < frames; i++) {
+            pngs.push(await ctx.renderer({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params: { ...baseParams, time: startTime + i / fpsRaw } }))
+          }
+        }
+        if (!pngs.length) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 没有给出图片`)
+        const firstSize = pngSize(pngs[0]!)
+        if (!firstSize) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)
+        let totalBytes = 0
+        for (const p of pngs) {
+          if (!pngSize(p)) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)
+          totalBytes += p.byteLength
+        }
+        const data = { id, name: asset.name, width: firstSize.width, height: firstSize.height, frames: pngs.length, fps: fpsRaw, startTime, bytes: totalBytes, params }
+        if (ctx.surface === 'mcp') {
+          return {
+            text: `已出图 ${pngs.length} 帧（${firstSize.width}×${firstSize.height}，${fpsRaw} fps）：${asset.name}`,
+            data,
+            images: pngs.map(p => ({ data: Buffer.from(p).toString('base64'), mimeType: 'image/png' }))
+          }
+        }
+        const baseFile = str(a.out) ? absLocal(ctx, str(a.out)!) : path.join(ctx.cwd, renderFileName(asset.name, params))
+        const paths = sequenceFilePaths(baseFile, pngs.length)
+        await fs.promises.mkdir(path.dirname(paths[0]!), { recursive: true })
+        await Promise.all(paths.map((p, i) => fs.promises.writeFile(p, pngs[i]!)))
+        return { text: paths.join('\n'), data: { ...data, paths } }
+      }
+
       const png = await ctx.renderer({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params })
       const size = pngSize(png)
       if (!size) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)

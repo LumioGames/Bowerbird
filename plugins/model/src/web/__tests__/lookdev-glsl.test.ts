@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { bindParams, checkEntry, shaderError, signatureOf, uniformsOf, ShaderFileError, USER_BEGIN } from '../lookdev/glsl'
 import { babylonCurves, babylonKernel, parseCube } from '../lookdev/post'
-import { PRESET_VALUES, SURFACE_FIELDS } from '../../shared/lookdev/format'
+import { BACKGROUND_FIELDS, POST_FIELDS, PRESET_VALUES, SURFACE_FIELDS } from '../../shared/lookdev/format'
 import { describeLookdevError } from '../lookdev/errors'
 import { inLocale } from '../i18n'
 
@@ -30,6 +30,15 @@ describe('reading a shader file', () => {
     expect(() => checkEntry('cw.glsl', CW, 'cwShade', ['baseColor', 'normal', 'viewDir'], SURFACE_FIELDS)).not.toThrow()
     expect(() => checkEntry('cw.glsl', CW, 'cwShade', ['baseColor', 'alpha', 'viewDir'], SURFACE_FIELDS)).toThrow(ShaderFileError)
     expect(() => checkEntry('cw.glsl', CW, 'cwPost', [], SURFACE_FIELDS)).toThrow(/cwPost/)
+  })
+  it('checks depth, normal, and time signatures in post, surface, and background shaders', () => {
+    const post = 'vec4 outline(sampler2D src, sampler2D depth, sampler2D norm, vec2 uv, vec2 res, float t) { return texture2D(src, uv) + texture2D(depth, uv) * 0.0 + texture2D(norm, uv) * 0.0 + vec4(res * 0.0, t * 0.0, 0.0); }'
+    expect(() => checkEntry('outline.glsl', post, 'outline', ['source', 'depth', 'normal', 'uv', 'resolution', 'time'], POST_FIELDS)).not.toThrow()
+    expect(() => checkEntry('outline.glsl', 'vec4 bad(float depth) { return vec4(depth); }', 'bad', ['depth'], POST_FIELDS)).toThrow(ShaderFileError)
+    const water = 'vec3 water(vec3 base, float t) { return base * (0.5 + 0.5 * sin(t)); }'
+    expect(() => checkEntry('water.glsl', water, 'water', ['baseColor', 'time'], SURFACE_FIELDS)).not.toThrow()
+    const sky = 'vec3 sky(vec3 dir, float t) { return dir * 0.5 + 0.5 + t * 0.0; }'
+    expect(() => checkEntry('sky.glsl', sky, 'sky', ['viewDir', 'time'], BACKGROUND_FIELDS)).not.toThrow()
   })
   it('needs a value for every uniform and a uniform for every value', () => {
     const ok = bindParams('cw.glsl', CW, { cwHemiSky: '#FFFBF2', cwHemiI: 0.74, cwSunI: { from: 'sun.strength' }, cwSunDir: [0, -1, 0] })

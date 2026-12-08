@@ -1,7 +1,7 @@
 {
   "name": "@bowerbird/plugin-model",
-  "version": "0.2.0",
-  "description": "GLB, glTF, FBX: models and animations — probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check",
+  "version": "0.3.0",
+  "description": "GLB, glTF, FBX models, animations and 3D scenes — probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -15,7 +15,8 @@
   "type": "module",
   "files": [
     "dist",
-    "lookdev.schema.json"
+    "lookdev.schema.json",
+    "scene.schema.json"
   ],
   "scripts": {
     "build": "tsc -b && bowerbird-plugin-build && node scripts/copy-hdri.mjs",
@@ -50,6 +51,15 @@
             ".fbx"
           ],
           "priority": 100,
+          "thumbnail": "browser"
+        },
+        {
+          "id": "scene",
+          "displayName": "3D 场景",
+          "extensions": [
+            ".json"
+          ],
+          "priority": 110,
           "thumbnail": "browser"
         },
         {
@@ -95,6 +105,7 @@
     "l10n": {
       "en": {
         "3D 模型": "3D model",
+        "3D 场景": "3D scene",
         "glTF 数据": "glTF data",
         "渲染像素比上限": "Maximum render pixel ratio",
         "默认 LookDev": "Default LookDev",
@@ -105,6 +116,7 @@
       },
       "ja": {
         "3D 模型": "3D モデル",
+        "3D 场景": "3D シーン",
         "glTF 数据": "glTF データ",
         "渲染像素比上限": "レンダリングのピクセル比の上限",
         "默认 LookDev": "既定の LookDev",
@@ -115,6 +127,7 @@
       },
       "ko": {
         "3D 模型": "3D 모델",
+        "3D 场景": "3D 씬",
         "glTF 数据": "glTF 데이터",
         "渲染像素比上限": "렌더링 픽셀 비율 상한",
         "默认 LookDev": "기본 LookDev",

@@ -4,6 +4,11 @@ import Database from 'better-sqlite3'
 import type { IndexDb } from '../contracts.js'
 import { DDL, INDEX_SCHEMA_VERSION } from './ddl.js'
 
+function ensureProbeColumns(db: IndexDb): void {
+  const cols = new Set((db.prepare('PRAGMA table_info(probe)').all() as Array<{ name: string }>).map(c => c.name))
+  if (!cols.has('rels_json')) db.exec('ALTER TABLE probe ADD COLUMN rels_json TEXT')
+}
+
 /**
  * Open (or create) a library's index database. If the stored schema version differs, the file is dropped and
  * recreated: the index is fully rebuildable from the library folder (pipeline-and-cache.md「重建」).
@@ -23,6 +28,7 @@ export function openIndexDb(file: string): { db: IndexDb; rebuilt: boolean } {
   }
   if (version === undefined) rebuilt = true
   db.exec(DDL)
+  ensureProbeColumns(db)
   db.prepare("INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(INDEX_SCHEMA_VERSION))
   return { db, rebuilt }
 }
@@ -31,6 +37,7 @@ export function openIndexDb(file: string): { db: IndexDb; rebuilt: boolean } {
 export function openMemoryIndexDb(): IndexDb {
   const db = new Database(':memory:')
   db.exec(DDL)
+  ensureProbeColumns(db)
   db.prepare("INSERT INTO meta(key, value) VALUES('schema_version', ?)").run(String(INDEX_SCHEMA_VERSION))
   return db
 }

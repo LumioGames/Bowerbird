@@ -114,6 +114,26 @@ export class Orbit {
     this.vth = this.vph = 0
   }
 
+  /** Jump immediately to look from `pos` at `target` (used when applying a saved camera). */
+  setFromPositionTarget(pos: THREE.Vector3, target: THREE.Vector3, orthoHeight?: number, fovDeg = 35): void {
+    this.goal = null
+    this.tgoal = null
+    this.drag = null
+    this.vth = this.vph = this.vr = 0
+    this.target.copy(target)
+    const offset = pos.clone().sub(target)
+    const dist = Math.max(1e-4, offset.length())
+    const ph = Math.acos(THREE.MathUtils.clamp(offset.y / dist, -1, 1))
+    this.ph = THREE.MathUtils.clamp(ph, 0.0012, Math.PI - 0.0012)
+    this.th = Math.hypot(offset.x, offset.z) > 1e-6 ? Math.atan2(offset.x, offset.z) : this.th
+    if (orthoHeight !== undefined && orthoHeight > 0) {
+      const r = orthoHeight / (2 * Math.tan((fovDeg * Math.PI) / 360))
+      this.r = this.tr = Math.max(1e-4, r)
+    } else {
+      this.r = this.tr = dist
+    }
+  }
+
   frameAll(): void {
     this.tgoal = this.center.clone()
     this.tr = this.home

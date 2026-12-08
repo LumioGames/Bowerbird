@@ -291,6 +291,19 @@ GLB 与 glTF 的信息在服务端解析得到。FBX 在服务端只做轻量解
 
   键是文件里的片段名；文件里没有名字的片段（列表里的「动画 n」）不能起显示名。`loop` 是人对「循环」一列的改写，没写就按上面的规则判。内核不认识这些字段。命名空间是插件标识把点换成连字符：以 `bowerbird.` 开头的命名空间留给内核，写不进去。
 
+**支持的格式与显示**（`bowerbird.model`）：
+- `model`（`.glb`、`.gltf`、`.fbx`）：3D 模型。
+- `animation`（`.glb`、`.gltf`、`.fbx`）：仅含动画、无网格的文件（ADR-086）。
+- `scene`（`*.scene.json`，优先级 110 高于文档插件的 `.json`）：多模型组合场景（ADR-109），格式 Schema 见 `plugins/model/scene.schema.json`。
+- `gltf-buffer`（`.bin`）：glTF 二进制缓冲（附属文件）。
+
+**场景文件、命名镜头与 LookDev 通用渲染原语（ADR-109）**：
+- **场景文件（`*.scene.json`）**：声明 `bowerbird: "scene"`、`version: 1`、`coordinates`（默认 `gltf`）、`items`（成员路径、位置、欧拉 XYZ 角度旋转、缩放、可选动作 `clip`、可选 `visible`）与可选 `cameras`；不支持嵌套。服务端探针经 `ProbeResult.relations` 自动建立指向各成员模型的 `source` 关系（成员模型改动时触发 `stale-upstream`），并在 `renderInputs` 中跟踪成员路径与 LookDev。查看器里各成员网格携带自身资产信息参与 `shading.rules` 匹配，并支持选中成员挂载 `TransformControls`（移动/旋转/缩放）与数值微调后写回文件。
+- **命名镜头**：场景存在 `*.scene.json` 的 `"cameras"`（场景坐标系），单模型/动画存在 `.bmeta` 的 `fields["bowerbird-model"].cameras`（`gltf` 坐标系）。查看器工具栏与「相机与展示」分区支持保存、切换、覆盖与删除；输出画幅变化时保持竖向视野（透视 `fov` / 正交 `height`）不变。`bb render --param camera=<名>` 精确复现镜头且不自动框满，与 `view`/`projection` 同时指定报错。
+- **内部渲染分辨率（`resolution`）**：LookDev 顶层支持可选 `resolution`（`height` 定高或 `scale` 按比例二选一，配 `filter: "linear" | "nearest"` 默认 `"linear"`、`enabled` 默认 `true`）；场景、背景、阴影、G-buffer 与全部后期在该内部缓冲上运行，最终按 `filter` 合成到输出尺寸。
+- **后期深度/法线（`depth`、`normal`）**：自定义后期步骤支持申请 `depth`（视图空间线性深度米，空背景 `65000.0`、`.a = 0`）与 `normal`（视图空间单位法线，空背景 `(0,0,0,0)`）；仅按需在主颜色通道之前渲染一遍 MRT G-buffer，覆盖蒙皮/变形/`alphaTest`/法线贴图，半透明材质不写入。
+- **时间（`time`）与序列帧**：着色、后期与背景均支持 `time`（秒，float）；查看器持续推进共享时钟并提供暂停与归零，`bb render --param time=<秒>` 对静态模型与场景同样生效，`--param frames=N --param fps=M` 通过 `renderSequence` 在单次会话内连续出帧。
+
 **出图**：截图另存为图片资产（正方形 PNG，256、512 或 1024 像素，默认透明）。
 - 出处方式为 `render`，参数记下相机、环境与通道设置、尺寸与是否透明。
 - 建立指向模型的来源关系（角色为「模型」），复制模型的标签与归属关系。

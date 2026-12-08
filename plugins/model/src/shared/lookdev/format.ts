@@ -51,6 +51,12 @@ export type PostStepType = PostStep['type']
 export type PostPreset = 'babylon' | 'three'
 export type Post = { steps: PostStep[] } | { preset: PostPreset; values: Record<string, unknown> }
 
+export type ResolutionFilter = 'linear' | 'nearest'
+/** Optional internal render-target resolution (by fixed height or viewport scale) and composite sampling filter. */
+export type ResolutionConfig =
+  | { enabled: boolean; height: number; filter: ResolutionFilter }
+  | { enabled: boolean; scale: number; filter: ResolutionFilter }
+
 export type Background =
   | { type: 'environment'; opacity: number; blur: number; strength: number; color: string; post: boolean }
   | { type: 'color'; color: string; post: boolean }
@@ -63,6 +69,7 @@ export interface LookdevDoc {
   name: string
   space: Space
   coordinates: Coordinates
+  resolution?: ResolutionConfig
   lights: Light[]
   shading: Shading
   post: Post
@@ -73,19 +80,22 @@ export interface LookdevDoc {
 export const SURFACE_FIELDS = {
   baseColor: 'vec3', alpha: 'float', normal: 'vec3', geometryNormal: 'vec3', viewDir: 'vec3', position: 'vec3',
   uv: 'vec2', uv1: 'vec2', vertexColor: 'vec4', roughness: 'float', metalness: 'float', occlusion: 'float',
-  emissive: 'vec3', shadow: 'float'
+  emissive: 'vec3', shadow: 'float', time: 'float'
 } as const
-/** Fields a custom post step can ask for: the previous image, this pixel's uv, the image size in pixels. */
-export const POST_FIELDS = { source: 'sampler2D', uv: 'vec2', resolution: 'vec2', color: 'vec4' } as const
+/** Fields a custom post step can ask for: the previous image, uv, resolution, colour, opaque depth, view normal, time. */
+export const POST_FIELDS = {
+  source: 'sampler2D', uv: 'vec2', resolution: 'vec2', color: 'vec4',
+  depth: 'sampler2D', normal: 'sampler2D', time: 'float'
+} as const
 /** Fields a custom background can ask for. */
-export const BACKGROUND_FIELDS = { viewDir: 'vec3', uv: 'vec2', resolution: 'vec2' } as const
+export const BACKGROUND_FIELDS = { viewDir: 'vec3', uv: 'vec2', resolution: 'vec2', time: 'float' } as const
 
 /* ───────────── errors ───────────── */
 
 /** Why a document was refused; the viewer turns `code` into a sentence in the page language. */
 export type LookdevErrorCode =
   | 'json' | 'notLookdev' | 'version' | 'unknownField' | 'required' | 'type' | 'enum' | 'range'
-  | 'duplicateId' | 'unknownLight' | 'unknownLightField' | 'unknownParam' | 'unknownStep'
+  | 'duplicateId' | 'unknownLight' | 'unknownLightField' | 'unknownParam' | 'unknownStep' | 'resolutionConflict'
 
 export class LookdevError extends Error {
   constructor(readonly field: string, readonly code: LookdevErrorCode, readonly detail: Record<string, string | number> = {}) {
@@ -306,6 +316,26 @@ function step(v: unknown, f: string): PostStep {
   }
 }
 
+const RES_FILTERS: readonly ResolutionFilter[] = ['linear', 'nearest']
+
+function resolution(v: unknown, f: string): ResolutionConfig | undefined {
+  if (v === undefined) return undefined
+  const o = obj(v, f)
+  known(o, f, ['enabled', 'height', 'scale', 'filter'])
+  const hasH = o.height !== undefined
+  const hasS = o.scale !== undefined
+  if (hasH === hasS) throw new LookdevError(f, 'resolutionConflict')
+  const enabled = optBool(o, 'enabled', f, true)
+  const filter = oneOf(o.filter ?? 'linear', join(f, 'filter'), RES_FILTERS)
+  if (hasH) {
+    const h = num(o.height, join(f, 'height'), 1, 4096)
+    if (!Number.isInteger(h)) throw new LookdevError(join(f, 'height'), 'type', { expected: 'integer' })
+    return { enabled, height: h, filter }
+  }
+  const s = num(o.scale, join(f, 'scale'), 0.1, 2)
+  return { enabled, scale: s, filter }
+}
+
 function post(v: unknown, f: string): Post {
   if (v === undefined) return { steps: [] }
   const o = obj(v, f)
@@ -427,7 +457,7 @@ function checkPresetValues(preset: PostPreset, v: Obj, f: string): Record<string
 /** Check a parsed JSON value as a LookDev document; throws `LookdevError` naming the field. */
 export function checkLookdev(v: unknown): LookdevDoc {
   const o = obj(v, '')
-  known(o, '', ['bowerbird', 'version', 'name', 'space', 'coordinates', 'lights', 'shading', 'post', 'background'])
+  known(o, '', ['bowerbird', 'version', 'name', 'space', 'coordinates', 'resolution', 'lights', 'shading', 'post', 'background'])
   if (o.bowerbird !== 'lookdev') throw new LookdevError('bowerbird', 'notLookdev')
   if (o.version !== 1) throw new LookdevError('version', 'version', { supported: 1 })
   const lightsRaw = o.lights ?? []
@@ -435,12 +465,14 @@ export function checkLookdev(v: unknown): LookdevDoc {
   const lights = lightsRaw.map((l, i) => light(l, join('lights', i)))
   const ids = new Set<string>()
   lights.forEach((l, i) => { if (ids.has(l.id)) throw new LookdevError(join(join('lights', i), 'id'), 'duplicateId', { id: l.id }); ids.add(l.id) })
+  const res = resolution(o.resolution, 'resolution')
   const doc: LookdevDoc = {
     bowerbird: 'lookdev',
     version: 1,
     name: str(required(o, 'name', ''), 'name'),
     space: oneOf(o.space ?? 'linear', 'space', SPACES),
     coordinates: oneOf(o.coordinates ?? 'blender', 'coordinates', COORDS),
+    ...(res ? { resolution: res } : {}),
     lights,
     shading: shading(o.shading, 'shading'),
     post: post(o.post, 'post'),

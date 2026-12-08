@@ -169,10 +169,15 @@ export interface FormatView {
   renderThumbnail?(asset: AssetDetail, source: FileSource): Promise<RenderedSet>
   /**
    * One picture on request (`bb render`, ADR-077): the same code as the viewer, run in a headless browser.
-   * `params` are this format's own (the model plugin: lookdev, view, projection, clip, time, channel, background).
+   * `params` are this format's own (the model plugin: lookdev, view, projection, camera, clip, time, channel, background).
    * Returns a PNG. Throw with a sentence naming what is wrong (a field, a file, a line); nothing falls back.
    */
   render?(asset: AssetDetail, source: FileSource, options: RenderOptions): Promise<Blob>
+  /**
+   * A sequence of frames on request (`bb render --param frames=N --param fps=M`), prepared once in a single WebGL
+   * session so multi-frame exports avoid reloading the model/LookDev on every frame. Returns PNG blobs in frame order.
+   */
+  renderSequence?(asset: AssetDetail, source: FileSource, options: RenderOptions): Promise<Blob[]>
   renderSummary?(asset: AssetDetail, source: FileSource): Promise<Blob>
   /** Tech keys to show in the compare table, in order, with display labels. */
   techLabels?: Record<string, string>

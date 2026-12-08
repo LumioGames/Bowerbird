@@ -163,6 +163,15 @@ export interface AssetFile extends FileRef {
   designObject?: { id: Guid; targetSize?: { w: number; h: number; d: number } } | null
 }
 
+export interface ProbeRelation {
+  /** Relation type (e.g. `'source'` to track upstream changes via `stale-upstream`, or `'reference'`). */
+  type: string
+  /** Resolved library-relative POSIX path (e.g. `models/boy.glb`). */
+  path: string
+  /** Optional role label (e.g. member name in a scene). */
+  role?: string
+}
+
 export interface ProbeResult {
   tech: Record<string, number | string | boolean>
   /** Grid badge, e.g.「2,480 面」「0:03」「1024×1024」. */
@@ -176,6 +185,11 @@ export interface ProbeResult {
    * name like the others, but an unpaired one is not「引用的文件未找到」: the file carries its own copy.
    */
   embedded?: string[]
+  /**
+   * Library-path relations extracted from the file (e.g. a composite scene pointing to its member models).
+   * Matched by exact library path anywhere in the library; tracks upstream versions when `type` does (e.g. `'source'`).
+   */
+  relations?: ProbeRelation[]
   /** Searchable text (document body…). */
   text?: string
   auxiliary?: boolean

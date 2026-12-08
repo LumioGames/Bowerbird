@@ -23,5 +23,5 @@ export function Icon({ name, size = 16, className }: { name: string; size?: 12 |
 }
 
 /** Icon per format id (design-system KIND_ICON); plugin formats without an entry get the generic file. */
-export const KIND_ICON: Record<string, string> = { image: 'image', video: 'film', audio: 'audio-lines', model: 'box', animation: 'bone', doc: 'file-text', unknown: 'file' }
+export const KIND_ICON: Record<string, string> = { image: 'image', video: 'film', audio: 'audio-lines', model: 'box', animation: 'bone', scene: 'layers', doc: 'file-text', unknown: 'file' }
 export function kindIcon(format: string | null | undefined): string { return (format && KIND_ICON[format]) || 'file' }

@@ -29,7 +29,10 @@ import {
   inputKey,
   buildBlankBoard,
   buildBoardFromLineage,
+  creatorSchemaQuery,
   defaultNodeSize,
+  formParams,
+  formQueryFor,
   kindFromFormat,
   uid,
   type CanvasBoardState,
@@ -583,22 +586,6 @@ export function CreationCanvas({
       ? { mode: overrideEdit.mode, dataUrl: overrideEdit.dataUrl, compositeOutsideMask: overrideEdit.compositeOutsideMask, denoise: overrideEdit.denoise }
       : undefined
 
-    const params: Record<string, unknown> = {
-      ...(node.params ?? {}),
-      prompt: finalPrompt
-    }
-    if (editData?.dataUrl) {
-      if (editData.mode === 'markup') params.markupPngBase64 = editData.dataUrl
-      else params.maskPngBase64 = editData.dataUrl
-      params.compositeOutsideMask = editData.compositeOutsideMask ?? true
-      if (editData.denoise != null) params.denoise = editData.denoise
-    }
-    if (dynSchema.refControlMode === 'adapter-weight') {
-      params.refWeights = upNodes
-        .filter(u => u.src.kind === 'image')
-        .map(u => ({ adapter: u.edge.adapter ?? 'ip-adapter', weight: u.edge.weight ?? 0.75 }))
-    }
-
     submitting.current.add(node.id)
     updateNode(node.id, {
       submittedInputKey: overrideEdit ? undefined : inputKey(node.id, nodes, edges),
@@ -610,6 +597,30 @@ export function CreationCanvas({
     })
 
     try {
+      // The node also holds what other models' forms set on it. Only what this model's form declares goes out
+      // (ADR-112); a local edit is asked as the edit it sends: one picture in, whatever is wired to the node.
+      const formQuery = formQueryFor(node, nodes, edges)
+      const formRequest = creatorSchemaQuery(lib, creatorId, overrideEdit ? { model: formQuery.model, inputKinds: ['image'], inputCount: 1 } : formQuery)
+      // Asking again failed: the form already in the cache still says what the model takes. With none at all, the
+      // node goes out as it is, as it did before.
+      const form = await qc.query(formRequest)
+        .catch(() => qc.getQueryData<DynamicParamSchema>(formRequest.queryKey) ?? null)
+      const params: Record<string, unknown> = {
+        ...formParams(node.params, form),
+        prompt: finalPrompt
+      }
+      if (editData?.dataUrl) {
+        if (editData.mode === 'markup') params.markupPngBase64 = editData.dataUrl
+        else params.maskPngBase64 = editData.dataUrl
+        params.compositeOutsideMask = editData.compositeOutsideMask ?? true
+        if (editData.denoise != null) params.denoise = editData.denoise
+      }
+      if (dynSchema.refControlMode === 'adapter-weight') {
+        params.refWeights = upNodes
+          .filter(u => u.src.kind === 'image')
+          .map(u => ({ adapter: u.edge.adapter ?? 'ip-adapter', weight: u.edge.weight ?? 0.75 }))
+      }
+
       const job = await api.creators.run(lib, creatorId, {
         params,
         inputs,

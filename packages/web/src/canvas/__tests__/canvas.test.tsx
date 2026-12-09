@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import type { CreatorInfo, DiagnosticReport, PluginInfo } from '@bowerbird/schema'
+import type { CreatorInfo, DiagnosticReport, DynamicParamSchema, PluginInfo } from '@bowerbird/schema'
 
 vi.mock('../../lib/api', async () => ({
   api: (await import('../../pages/shared/test/fake')).fakeApi,
@@ -19,7 +19,7 @@ import { usesFullWorkspace } from '../../shell/ShellLayout'
 import { apiFetch } from '../../lib/api'
 import { CreationCanvas } from '../CreationCanvas'
 import { fallbackSchemaFor } from '../DynamicInspector'
-import { buildBlankBoard, validateCustomSize } from '../types'
+import { buildBlankBoard, formParams, validateCustomSize } from '../types'
 import { SettingsPage } from '../../pages/SettingsPage'
 import { openQuickLook, QuickLookHost } from '../../overlays/quicklook'
 
@@ -31,6 +31,53 @@ const GEN_IMAGE_CREATOR: CreatorInfo = {
   params: {},
   inputs: []
 }
+
+const NB3 = 'gemini-nano-banana-3'
+const GPT26 = 'gpt-image-2.6-sunburst'
+const FLUX = 'flux-1.1-pro'
+/** A cut-down stand-in for what `GET /creators/{id}/schema` answers per model; the keys are the plugin's real ones. */
+function serverForm(model = GPT26): DynamicParamSchema {
+  const shared = {
+    model: { type: 'string', title: '模型', enum: [GPT26, NB3, FLUX], default: model },
+    prompt: { type: 'string', title: '提示词', 'x-widget': 'textarea' },
+    kind: { type: 'string', title: '美术类型', enum: ['concept', 'turnaround'], default: 'concept' },
+    n: { type: 'integer', title: '数量 (n)', enum: [1, 2, 4], 'x-widget': 'segmented', default: 1 },
+    complexity: { type: 'string', title: '复杂度 (complexity)', enum: ['low', 'medium', 'high'], 'x-widget': 'segmented', default: 'high' },
+    background: { type: 'string', title: '背景 (background)', enum: ['auto', 'opaque', 'transparent'], enumNames: ['auto', '不透明', '透明'], 'x-widget': 'segmented', default: 'auto' }
+  }
+  // Diffusion: a size of its own with no 「custom」 and no custom-size field, and no output format at all
+  if (model === FLUX) return {
+    endpointLabel: 'Diffusion', refControlMode: 'adapter-weight', editMaskMode: 'mask-denoise',
+    schema: { type: 'object', properties: {
+      model: shared.model, prompt: shared.prompt, kind: shared.kind, n: shared.n,
+      size: { type: 'string', title: '尺寸', enum: ['1024x1024', '1536x1024', '1024x1536', '2048x1536'], default: '1536x1024' },
+      cfg: { type: 'number', title: 'CFG', minimum: 1, maximum: 15, default: 7 }
+    } }
+  }
+  if (model === NB3) return {
+    endpointLabel: 'Interactions', refControlMode: 'prompt-ref', editMaskMode: 'alpha-mask',
+    schema: { type: 'object', properties: {
+      ...shared,
+      aspect: { type: 'string', title: '画幅 (aspect_ratio)', enum: ['auto', '1:1', '16:9', '21:9'], default: 'auto' },
+      res: { type: 'string', title: '清晰度 (image_size)', enum: ['1k', '2k', '4k', '8k'], enumNames: ['1K', '2K', '4K', '8K'], 'x-widget': 'segmented', default: '1k' }
+    } }
+  }
+  return {
+    endpointLabel: 'images.generate', refControlMode: 'prompt-ref', editMaskMode: 'markup-png',
+    schema: { type: 'object', properties: {
+      ...shared,
+      size: { type: 'string', title: '尺寸 (size)', enum: ['auto', '1024x1024', '1536x1024', '1024x1536', 'custom'], default: 'auto' },
+      customSize: { type: 'string', title: '自定义尺寸' },
+      quality: { type: 'string', title: '质量 (quality)', enum: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'], default: 'auto' },
+      outputFormat: { type: 'string', title: '格式 (output_format)', enum: ['png', 'jpeg', 'webp', 'gif'], default: 'png' },
+      outputCompression: { type: 'integer', title: '压缩 (compression)' },
+      frameCount: { type: 'integer', title: 'GIF 帧数' },
+      frameDurationMs: { type: 'integer', title: 'GIF 帧间隔 (ms)' }
+    } }
+  }
+}
+const answerServerForms = () => fakeApi.creators.schema.mockImplementation(async (_lib: string, _id: string, q: { model?: string }) => serverForm(q.model))
+const sentParams = () => (fakeApi.creators.run.mock.calls.at(-1)![2] as { params: Record<string, unknown> }).params
 
 function wrap(ui: React.ReactElement, initialPath = '/libraries/lib1/canvas/ws-test') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -128,9 +175,10 @@ describe('CreationCanvas & DynamicInspector', () => {
     expect(await screen.findByRole('button', { name: '定稿 v2' })).toBeTruthy()
   })
 
-  function restoreStagedBoard() {
+  function restoreStagedBoard(leftovers: Record<string, unknown> = {}) {
     const board = buildBlankBoard()
     const node = board.versions[0]!.nodes[0]!
+    node.params = { ...node.params, ...leftovers }
     node.title = 'Concept'
     node.prompt = 'Polish the lock'
     node.jobStatus = 'waiting-pick'
@@ -199,6 +247,134 @@ describe('CreationCanvas & DynamicInspector', () => {
     fireEvent.click(within(changedNode as HTMLElement).getByRole('button', { name: '同步重出' }))
     await waitFor(() => expect(fakeApi.creators.run).toHaveBeenLastCalledWith('lib1', GEN_IMAGE_CREATOR.id,
       expect.objectContaining({ inputs: [{ role: 'reference', candidateRef: { jobId: 'parent', cid: 'one' } }] })))
+  })
+
+  describe('a request carries only what the current model\'s form declares (ADR-112)', () => {
+    const generate = async (calls: number) => {
+      fireEvent.click(screen.getByRole('button', { name: '生成' }))
+      await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledTimes(calls))
+      await waitFor(() => expect((screen.getByRole('button', { name: '生成' }) as HTMLButtonElement).disabled).toBe(false))
+    }
+    const pick = (group: string, option: string) => within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name: option })
+
+    it('leaves the previous model\'s settings out after a switch and brings them back with their model', async () => {
+      answerServerForms()
+      fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      await screen.findByTestId('creation-canvas')
+      fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a wide banner' } })
+
+      // Nano Banana 3 has a picture ratio and a size tier of its own
+      fireEvent.change(await screen.findByLabelText('模型'), { target: { value: NB3 } })
+      fireEvent.change(await screen.findByLabelText('画幅 (aspect_ratio)'), { target: { value: '21:9' } })
+      fireEvent.click(pick('清晰度 (image_size)', '2K'))
+      await generate(1)
+      expect(sentParams()).toMatchObject({ model: NB3, prompt: 'a wide banner', aspect: '21:9', res: '2k', background: 'auto' })
+      // the blank node came with the GPT form's values; this model's form has no such fields
+      for (const key of ['size', 'quality', 'outputFormat']) expect(sentParams()).not.toHaveProperty(key)
+
+      // switched to GPT: the size the form shows is the size asked for, the ratio and tier stay behind
+      fireEvent.change(screen.getByLabelText('模型'), { target: { value: GPT26 } })
+      fireEvent.change(await screen.findByLabelText('尺寸 (size)'), { target: { value: '1536x1024' } })
+      await generate(2)
+      expect(sentParams()).toMatchObject({ model: GPT26, size: '1536x1024', quality: 'high', outputFormat: 'png' })
+      for (const key of ['res', 'aspect']) expect(sentParams()).not.toHaveProperty(key)
+
+      // switched back: the node kept them, the form shows them again and they go out again
+      fireEvent.change(screen.getByLabelText('模型'), { target: { value: NB3 } })
+      expect((await screen.findByLabelText('画幅 (aspect_ratio)') as HTMLSelectElement).value).toBe('21:9')
+      expect(pick('清晰度 (image_size)', '2K').getAttribute('aria-checked')).toBe('true')
+      await generate(3)
+      expect(sentParams()).toMatchObject({ model: NB3, aspect: '21:9', res: '2k' })
+      expect(sentParams()).not.toHaveProperty('size')
+    })
+
+    it('does not show or block on a setting that only the previous model\'s form had', async () => {
+      answerServerForms()
+      fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      await screen.findByTestId('creation-canvas')
+      fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a sticker' } })
+      // GIF on the GPT form brings its frame fields, and rules out a transparent background there
+      fireEvent.change(await screen.findByLabelText('格式 (output_format)'), { target: { value: 'gif' } })
+      expect(screen.getByText('帧数')).toBeTruthy()
+      fireEvent.click(pick('背景 (background)', '透明'))
+      expect(screen.getByText('透明背景需要输出格式为 PNG 或 WebP。')).toBeTruthy()
+      expect((screen.getByRole('button', { name: '生成' }) as HTMLButtonElement).disabled).toBe(true)
+
+      // Nano Banana 3 has no output format to change: nothing of it is shown, and nothing of it stops the run
+      fireEvent.change(screen.getByLabelText('模型'), { target: { value: NB3 } })
+      await screen.findByLabelText('画幅 (aspect_ratio)')
+      expect(screen.queryByText('帧数')).toBeNull()
+      expect(screen.queryByText('透明背景需要输出格式为 PNG 或 WebP。')).toBeNull()
+      await generate(1)
+      expect(sentParams()).toMatchObject({ model: NB3, background: 'transparent' })
+      expect(sentParams()).not.toHaveProperty('outputFormat')
+    })
+
+    it('hides a follow-up control whose field the new form does not declare', async () => {
+      answerServerForms()
+      fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      await screen.findByTestId('creation-canvas')
+      fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a castle' } })
+      fireEvent.change(await screen.findByLabelText('尺寸 (size)'), { target: { value: 'custom' } })
+      fireEvent.change(await screen.findByLabelText('自定义尺寸'), { target: { value: '1000x1000' } })
+      expect(await screen.findByRole('alert')).toBeTruthy()
+
+      // the Diffusion form has a size but no custom size: the field, its value and its check are not this form's
+      fireEvent.change(screen.getByLabelText('模型'), { target: { value: FLUX } })
+      await screen.findByLabelText('CFG')
+      expect(screen.queryByLabelText('自定义尺寸')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      await generate(1)
+      expect(sentParams()).toMatchObject({ model: FLUX, size: 'custom' })
+      expect(sentParams()).not.toHaveProperty('customSize')
+    })
+
+    it('still cuts by the form it already has when asking for it again fails', async () => {
+      answerServerForms()
+      fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      await screen.findByTestId('creation-canvas')
+      fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a wide banner' } })
+      fireEvent.change(await screen.findByLabelText('模型'), { target: { value: NB3 } })
+      await screen.findByLabelText('画幅 (aspect_ratio)')
+      // the form is in the cache but stale (tests keep nothing fresh), and the server stops answering
+      fakeApi.creators.schema.mockRejectedValue(new Error('server down'))
+      await generate(1)
+      expect(fakeApi.creators.schema).toHaveBeenLastCalledWith('lib1', GEN_IMAGE_CREATOR.id, { model: NB3, inputKinds: [], inputCount: 0 })
+      expect(sentParams()).toMatchObject({ model: NB3, prompt: 'a wide banner' })
+      for (const key of ['size', 'quality', 'outputFormat']) expect(sentParams()).not.toHaveProperty(key)
+    })
+
+    it('cuts a local edit down to the form of the edit it sends, and keeps the canvas\'s own keys', async () => {
+      answerServerForms()
+      restoreStagedBoard({ res: '8k', aspect: '21:9', kind: 'turnaround', grid: '2x2' })
+      fireEvent.click(await screen.findByRole('button', { name: '预览候选 #1' }))
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '局部编辑' }))
+      const modal = within(await screen.findByTestId('local-edit-modal'))
+      const img = modal.getByRole('img') as HTMLImageElement
+      Object.defineProperty(img, 'naturalWidth', { value: 32 })
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValueOnce(null)
+      fireEvent.load(img)
+      fireEvent.click(modal.getByRole('button', { name: '应用标记并生成' }))
+      await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledWith('lib1', GEN_IMAGE_CREATOR.id,
+        expect.objectContaining({ inputs: [{ role: 'base', candidateRef: { jobId: 'parent', cid: 'one' } }] })))
+      // asked as the edit it is: one picture in, whatever is wired to the node
+      expect(fakeApi.creators.schema).toHaveBeenCalledWith('lib1', GEN_IMAGE_CREATOR.id, { model: GPT26, inputKinds: ['image'], inputCount: 1 })
+      expect(sentParams()).toMatchObject({ model: GPT26, prompt: 'Polish the lock', size: '1024x1024', kind: 'turnaround', grid: '2x2' })
+      for (const key of ['res', 'aspect']) expect(sentParams()).not.toHaveProperty(key)
+    })
+
+    it('sends the node as it is when the server cannot say what the form is', async () => {
+      // beforeEach leaves the schema request failing: the inspector shows its local stand-in form
+      restoreStagedBoard({ res: '2k', aspect: '21:9' })
+      await screen.findByRole('button', { name: '预览候选 #1' })
+      fireEvent.click(screen.getByRole('button', { name: '再出一轮' }))
+      await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledTimes(1))
+      expect(sentParams()).toMatchObject({ model: GPT26, res: '2k', aspect: '21:9', size: '1024x1024' })
+    })
   })
 
   it('uploads a dropped file in the active library folder and persists its world position on navigation', async () => {
@@ -412,6 +588,20 @@ describe('Settings · model list pulled from the gateway (ADR-111)', () => {
     fireEvent.click(screen.getByRole('button', { name: '拉取模型清单' }))
     expect(await screen.findByText(/✕ .*network down/)).toBeTruthy()
     expect(screen.queryByTestId('fetched-models')).toBeNull()
+  })
+})
+
+describe('formParams · a node seen through a model\'s form (ADR-112)', () => {
+  const node = { model: NB3, grid: '2x2', kind: 'turnaround', res: '2k', aspect: '21:9', size: '1536x1024', quality: 'high' }
+  it('keeps what the form declares and the canvas\'s own keys, whatever else the node holds', () => {
+    expect(formParams(node, serverForm(NB3))).toEqual({ model: NB3, grid: '2x2', kind: 'turnaround', res: '2k', aspect: '21:9' })
+    expect(formParams(node, serverForm(GPT26))).toEqual({ model: NB3, grid: '2x2', kind: 'turnaround', size: '1536x1024', quality: 'high' })
+  })
+  it('leaves everything in place when there is no form, or the form declares no fields', () => {
+    expect(formParams(node, undefined)).toEqual(node)
+    expect(formParams(node, null)).toEqual(node)
+    expect(formParams(node, { schema: {} })).toEqual(node)
+    expect(formParams(undefined, serverForm())).toEqual({})
   })
 })
 

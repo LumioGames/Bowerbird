@@ -2,8 +2,9 @@
  * Data structures, lineage-to-canvas mapping, Day-0 templates, and OpenAI gpt-image-2.6 custom size validator
  * for the Unified Lineage Creation Canvas (ADR-108).
  */
-import type { AssetDetail, Lineage } from '@bowerbird/schema'
+import type { AssetDetail, DynamicParamSchema, Lineage, MediaKind } from '@bowerbird/schema'
 import { api } from '../lib/api'
+import { qk } from '../lib/keys'
 
 export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc'
 
@@ -93,6 +94,48 @@ export function currentRound(node: CanvasNode) {
 export function currentCandidate(node: CanvasNode) {
   const round = currentRound(node)
   return round?.candidates.find(c => c.id === (round.activeCandidateId ?? round.pickedCandidateId)) ?? round?.candidates[0]
+}
+
+/** What a form is asked with (`GET /creators/{id}/schema`): the model, and what goes into the run. */
+export interface FormQuery { model: string; inputKinds: MediaKind[]; inputCount: number }
+
+/**
+ * The question behind a node's form: its model and what is wired into it. The inspector shows the answer and a
+ * request is cut down to it (ADR-112), so both ask through here and through `creatorSchemaQuery`.
+ */
+export function formQueryFor(node: CanvasNode, nodes: CanvasNode[], edges: CanvasEdge[]): FormQuery {
+  const sources = edges.filter(e => e.to === node.id)
+    .map(e => nodes.find(n => n.id === e.from))
+    .filter((n): n is CanvasNode => Boolean(n))
+  return {
+    model: String(node.params?.model ?? (node.kind === 'model' ? 'v3.1-20260211' : 'gpt-image-2.6-sunburst')),
+    inputKinds: sources.map(s => s.kind === 'prompt' || s.kind === 'doc' ? 'text' : s.kind),
+    inputCount: sources.filter(s => s.kind === 'image').length + (node.assetId && node.kind === 'image' && node.localEdit ? 1 : 0)
+  }
+}
+
+/** One cache entry per creator, model and inputs, shared by the inspector and by a run that is about to be sent. */
+export function creatorSchemaQuery(lib: string, creatorId: string, query: FormQuery) {
+  return { queryKey: qk.creatorSchema(lib, creatorId, query), queryFn: () => api.creators.schema(lib, creatorId, query) }
+}
+
+/** Keys the canvas puts on a node itself, outside any model's form: which form it is, and a four-view preset's grid. */
+const CANVAS_PARAM_KEYS = new Set(['model', 'grid'])
+
+/**
+ * A node's parameters as one model's form stands for them (ADR-112): what the form declares, plus the canvas's own
+ * keys. A node keeps what was set in another model's form, so switching back brings it back; none of that belongs in
+ * a request or in what the inspector works out for the current model. `form` is the server's answer: without one,
+ * or when it declares no fields, nothing can be told apart and everything stays.
+ */
+export function formParams(params: Record<string, unknown> | undefined, form: DynamicParamSchema | null | undefined): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => CANVAS_PARAM_KEYS.has(key) || formDeclares(form, key)))
+}
+
+/** Whether `key` is one of the form's fields. Without a server form, or one that declares no fields, everything counts. */
+export function formDeclares(form: DynamicParamSchema | null | undefined, key: string): boolean {
+  const declared = (form?.schema as { properties?: unknown } | undefined)?.properties
+  return !declared || typeof declared !== 'object' || Object.hasOwn(declared, key)
 }
 
 /** Capture the exact upstream selections used for a round, including the order of references. */

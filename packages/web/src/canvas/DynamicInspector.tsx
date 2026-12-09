@@ -11,12 +11,10 @@
  */
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { CreatorInfo, DynamicParamSchema, MediaKind } from '@bowerbird/schema'
+import type { CreatorInfo, DynamicParamSchema } from '@bowerbird/schema'
 import { Button, Switch } from '@bowerbird/plugin-sdk/web'
-import { api } from '../lib/api'
-import { qk } from '../lib/keys'
 import { Icon } from '../components/Icon'
-import { validateCustomSize, type CanvasEdge, type CanvasNode } from './types'
+import { creatorSchemaQuery, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
 
 interface SchemaPropDef {
   type?: string
@@ -191,13 +189,13 @@ export function DynamicInspector({
 
   const activeCreatorId = node?.creatorId || defaultCreatorId
   const currentParams = node?.params ?? {}
-  const activeModel = String(currentParams.model ?? (node?.kind === 'model' ? 'v3.1-20260211' : 'gpt-image-2.6-sunburst'))
-  const inputKinds: MediaKind[] = upstreamItems.map(u => (u.source.kind === 'prompt' || u.source.kind === 'doc') ? 'text' : u.source.kind)
-  const inputCount = imageInputs.length + (node?.assetId && node.kind === 'image' && node.localEdit ? 1 : 0)
+  const formQuery = React.useMemo<FormQuery>(
+    () => node ? formQueryFor(node, nodes, edges) : { model: '', inputKinds: [], inputCount: 0 },
+    [node, nodes, edges])
+  const { model: activeModel, inputCount } = formQuery
 
   const schemaQuery = useQuery({
-    queryKey: qk.creatorSchema(lib, activeCreatorId, { model: activeModel, inputKinds, inputCount }),
-    queryFn: () => api.creators.schema(lib, activeCreatorId, { model: activeModel, inputKinds, inputCount }),
+    ...creatorSchemaQuery(lib, activeCreatorId, formQuery),
     enabled: Boolean(lib && node && node.kind !== 'prompt' && creators.some(c => c.id === activeCreatorId))
   })
 
@@ -250,11 +248,18 @@ export function DynamicInspector({
   }
 
   const schemaProps = ((dynSchema.schema as { properties?: Record<string, SchemaPropDef> })?.properties ?? {})
-  const sizeVal = String(currentParams.size ?? schemaProps.size?.default ?? '1024x1024')
-  const outputFormatVal = String(currentParams.outputFormat ?? schemaProps.outputFormat?.default ?? 'png')
-  const customSizeVal = String(currentParams.customSize ?? '')
-  const customSizeErr = sizeVal === 'custom' ? validateCustomSize(customSizeVal, outputFormatVal) : null
-  const backgroundVal = String(currentParams.background ?? schemaProps.background?.default ?? 'auto')
+  // What another model's form left on the node is not this form's: it shows nothing and blocks nothing (ADR-112).
+  // The follow-up controls below go by the same rule: a size of `custom` means nothing to a form without `customSize`.
+  const shownParams = formParams(currentParams, schemaQuery.data)
+  const declares = (key: string) => formDeclares(schemaQuery.data, key)
+  const sizeVal = String(shownParams.size ?? schemaProps.size?.default ?? '1024x1024')
+  const outputFormatVal = String(shownParams.outputFormat ?? schemaProps.outputFormat?.default ?? 'png')
+  const showCustomSize = sizeVal === 'custom' && declares('customSize')
+  const showCompression = (outputFormatVal === 'jpeg' || outputFormatVal === 'webp') && declares('outputCompression')
+  const showGifFrames = outputFormatVal === 'gif' && declares('frameCount')
+  const customSizeVal = String(shownParams.customSize ?? '')
+  const customSizeErr = showCustomSize ? validateCustomSize(customSizeVal, outputFormatVal) : null
+  const backgroundVal = String(shownParams.background ?? schemaProps.background?.default ?? 'auto')
   const bgFormatConflict = backgroundVal === 'transparent' && outputFormatVal !== 'png' && outputFormatVal !== 'webp'
 
   const activeRound = node.rounds?.length
@@ -551,7 +556,7 @@ export function DynamicInspector({
         })}
 
         {/* Conditional Custom Size (gpt-image-2.6 WxH rules) */}
-        {sizeVal === 'custom' && (
+        {showCustomSize && (
           <div>
             <div className="bb-cv-field-label"><span>自定义尺寸 (宽x高)</span></div>
             <input
@@ -574,7 +579,7 @@ export function DynamicInspector({
         )}
 
         {/* Conditional output_compression for JPEG / WebP */}
-        {(outputFormatVal === 'jpeg' || outputFormatVal === 'webp') && (
+        {showCompression && (
           <div>
             <div className="bb-cv-field-label">
               <span>压缩质量 (output_compression)</span>
@@ -593,7 +598,7 @@ export function DynamicInspector({
         )}
 
         {/* Conditional GIF frame controls */}
-        {outputFormatVal === 'gif' && (
+        {showGifFrames && (
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="bb-cv-field-label"><span>帧数</span></div>

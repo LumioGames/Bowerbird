@@ -25,6 +25,7 @@ metadata:
 - **I/O 路由与动态参数 Schema（ADR-105）**：
   - `Creator.ioRoutes` 声明 `(accepts → produces, modeLabel)`，供画布连线和右键菜单推导生成模式；
   - `Creator.getParams({ modelId, inputKinds, inputCount, routeId })` 动态返回当前模型真实 JSON Schema、端点标识（`images.generate` / `images.edit` / `Interactions` / `Diffusion` / `MCP`）、多图控制模式（`prompt-ref` / `adapter-weight`）及编辑遮罩模式（`markup-png` / `alpha-mask` / `mask-denoise`）；
+  - 画布发生成请求时只带这份表单 `properties` 里声明的参数，所以想从画布收到的参数要在表单里声明；命令行、MCP 和 HTTP 接口传什么收什么（ADR-112）；
   - `ServerPlugin.diagnose()` 提供统一四步环境/连通性诊断与按 OS 定制的可复制修复命令（绝不静默安装）。
 - **持久化 `waiting-pick` 与通用候选池（ADR-106）**：
   - `JobStatus` 新增 `waiting-pick`；`JobContext.stageCandidates()` 将临时候选文件（须在插件 `tmpDir` 内）持久化到 SQLite，服务重启不丢失；
@@ -69,16 +70,17 @@ metadata:
 - **资产库默认页**：静默视觉优先，顶栏提供「新建画布」与「上传」；右键按 `ioRoutes` 动态列出下游创建方式。
 - **全局空格键 Quick Look**：资产库与画布候选共用同一预览器，`Space` 开关、`←/→` 切换、`Enter` 选用/打开、底部缩略图胶片条；图片支持 `RGB/R/G/B/A`（棋盘格透明底）、`3×3` 平铺、`png-inspect` 体检指标与红线批注；四视图支持四格拆解；模型候选可直接旋转、缩放并查看 PBR、线框、法线和 UV。面板展示可用的几何统计、请求拓扑和文件大小，支持下载和选用。
 - **一体化血缘画布**：资产详情顶栏精简为 `画布 | 审阅 | 版本` 与 `v1 | v2 | +` 版本切换器；左轨 44px 节点/素材/模板抽屉 + 中区无限画布（空节点上传/生成、多候选卡片、连线 `@图1/@图2` 或 `IP/CN` 权重胶囊、删除/复制/断线/`⌘Z` 撤销）+ 右侧 296px 动态检查器（`I` 折叠）。画布草稿保存在本机 `~/.bowerbird/libraries/<lib>/canvases/`，仅在「定稿」时写入资产库。
+- **画布只发当前表单里的参数（ADR-112）**：节点上存着各个模型表单里设过的参数，换模型时一个都不删，换回去设置还在（例外：换到 `gpt-image-1.5` 时，检查器会把它不支持的自定义尺寸、GIF、`xhigh` / `max` 直接改掉，换回去不复原）。提交生成时，画布向服务端要这次请求对应的表单（和检查器同一个查询、同一份缓存，30 秒内直接用缓存，重新要失败时也用缓存；局部编辑按一张输入图去问），只带表单声明的键，加上画布自己的 `model` 与 `grid`，再加上提交时现算的提示词、遮罩或标注图层、`compositeOutsideMask`、`denoise` 与 `refWeights`。检查器判断是否显示自定义尺寸、压缩质量、GIF 帧数，以及是否因透明背景与格式冲突而禁用生成时，也只看当前表单里有的尺寸、输出格式和背景；这三个附属输入框还要表单声明了 `customSize`、`outputCompression`、`frameCount` 才显示。表单取不到、缓存里也没有，或表单没有声明字段清单时不裁剪，节点整个发出；检查器这时显示的本地兜底表单不作为裁剪依据。
 
 ## 待解决
 
 - `gemini-nano-banana-3` 的文生图、遮罩局部修改与贴回，以及 Google 官方地址和团队兼容网关的模型清单，已经用真实密钥直接调用插件里的函数验过；文生图还经由运行中的资产库（`bb create`）验过（2026-12-08，数字见 ADR-110、ADR-111）。还没验的：修正之后经由资产库的遮罩局部修改；设置页的「拉取模型清单」按钮和画布；`2K / 4K / 8K`；1:1 以外的画幅和非正方形底图的遮罩修改；带遮罩同时带参考图；JPEG 底图；一次要多张时的并发；底图只有少量半透明像素时接口拒不拒（插件一律拦下）；带透明像素的图不带遮罩、只当参考图时接口收不收；带遮罩时发 `background: opaque` 行不行；OpenAI 官方地址的模型清单。贴回范围的 8 + 24 像素只在长边 1024 的图上有实测依据（两次，都够用）。
 - 透明底的图（图标、精灵这类）现在不能用 `gemini-nano-banana-3` 做遮罩局部修改，只会被拦下并说明。可能的后续：插件自动垫底色发出去、改完再把原图的透明度贴回来；轮廓不能变、边缘可能发白，要不要做待定。
-- 画布提交的是节点上的全部参数：换模型后，上一个模型表单里的参数还留着。换到 `gemini-nano-banana-3` 时多余的参数会被略过并说明；换到 GPT 模型时，留下的 `res`、`aspect` 会被当成有意传入的而盖过表单里显示的尺寸。要在画布提交前按当前表单裁剪参数才能根治。
+- 画布换模型后，两个模型的表单里都有同名字段、但留下的值不在新表单的选项里时，仍然原样发出，下拉框却显示它的第一个选项（例：`gemini-nano-banana-3` 的 `aspect: 21:9` 换到只有 5 种画幅的旧 Gemini 模型；Diffusion 的 `size: 2048x1536` 换到 GPT 模型；GPT 2.6 的 `size: custom` 换到 Diffusion 模型，这时插件收不到 `customSize`，按不指定尺寸处理）。画布按表单裁剪参数（ADR-112）只管「表单里有没有这个字段」，不管值；这条裁剪也还没有在浏览器里对着真实服务验过。
 - Phase 2B 扩展插件：`bowerbird.gen-video`、`bowerbird.gen-audio` 与 ComfyUI 工作流节点导入，按本文档既有 `ioRoutes` 与 `waiting-pick` 契约接入。
 - Phase 3 粒子特效插件（`bowerbird.vfx`）：待目标引擎（Unity / Godot / Cocos）确定后基于预留的 `FileInput.bundleDir` 与浏览器预览器推进。
 
 ## 相关
 
-- 决策：[ADR-016](../../decisions/ADR-016-creation-as-extension-point.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-105](../../decisions/ADR-105-creator-io-routes-and-dynamic-params.md)、[ADR-106](../../decisions/ADR-106-persistent-waiting-pick-and-candidates.md)、[ADR-107](../../decisions/ADR-107-external-job-checkpoint-and-resume.md)、[ADR-108](../../decisions/ADR-108-unified-lineage-creation-canvas.md)、[ADR-110](../../decisions/ADR-110-nano-banana-3-via-interactions.md)、[ADR-111](../../decisions/ADR-111-gateway-model-list.md)
+- 决策：[ADR-016](../../decisions/ADR-016-creation-as-extension-point.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-105](../../decisions/ADR-105-creator-io-routes-and-dynamic-params.md)、[ADR-106](../../decisions/ADR-106-persistent-waiting-pick-and-candidates.md)、[ADR-107](../../decisions/ADR-107-external-job-checkpoint-and-resume.md)、[ADR-108](../../decisions/ADR-108-unified-lineage-creation-canvas.md)、[ADR-110](../../decisions/ADR-110-nano-banana-3-via-interactions.md)、[ADR-111](../../decisions/ADR-111-gateway-model-list.md)、[ADR-112](../../decisions/ADR-112-canvas-sends-only-declared-params.md)
 - 关联文档：[`plugin-system.md`](plugin-system.md)、[`pipeline-and-cache.md`](pipeline-and-cache.md)、[`api-and-agent.md`](api-and-agent.md)、[`web-shell.md`](web-shell.md)

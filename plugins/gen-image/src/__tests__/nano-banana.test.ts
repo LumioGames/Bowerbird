@@ -29,6 +29,27 @@ function withOrientation(png: Buffer, orientation: number): Buffer {
   return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)])
 }
 
+/** A red 8-bit RGBA PNG, opaque except where `alphaAt(x, y)` says otherwise. */
+function rgbaPng(width: number, height: number, alphaAt: (x: number, y: number) => number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const typeAndData = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(typeAndData.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    typeAndData.copy(out, 4)
+    out.writeUInt32BE(zlib.crc32(typeAndData), out.length - 4)
+    return out
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 6, 0, 0, 0], 8)
+  const rows = Buffer.alloc(height * (1 + width * 4))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) rows.set([210, 80, 40, alphaAt(x, y)], y * (1 + width * 4) + 1 + x * 4)
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+
 afterEach(async () => {
   vi.restoreAllMocks()
   await plugin.deactivate?.()
@@ -305,8 +326,8 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     const dry = JSON.parse((await run(ctx, { params, sourceInputs, dryRun: true })).message)
     expect(dry.preview.body.input.map((part: any) => part.annotations?.[0]?.reference_type ?? part.type)).toEqual(['base_image', 'mask', 'image', 'text'])
     expect(dry.preview.body.input[1].data).toMatch(/黑白遮罩 32x32.*白处重画，占 25\.0%/)
-    // the 16:9 picked in the form is not sent next to a mask, and that is said
-    expect(dry.preview.ignoredParams).toEqual(['aspect'])
+    // the 16:9 picked in the form and the preset's background are not sent next to a mask, and that is said
+    expect(dry.preview.ignoredParams).toEqual(['aspect', 'background'])
     expect(sent).toHaveLength(0)
 
     const { candidates } = await run(ctx, { params, sourceInputs })
@@ -329,8 +350,8 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     expect(refPart).not.toHaveProperty('annotations')
     expect(textPart.type).toBe('text')
     expect(body.input).toHaveLength(4)
-    // the result has to match the base picture: no aspect ratio is sent, whatever the form or preset says
-    expect(body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K', background: 'opaque' })
+    // the result has to match the base picture: no aspect ratio and no background are sent, whatever the form or preset says
+    expect(body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
 
     // 32 px picture → margin of 0 px kept + 1 px faded: exactly the 16×16 selection is taken, nothing outside it
     expect(nanoBananaMaskMargin(32, 32)).toEqual({ solidPx: 0, fadePx: 1 })
@@ -355,6 +376,85 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     // sent without the tag: turned for real, not marked to be turned
     expect(Buffer.from(basePart.data, 'base64').includes('eXIf')).toBe(false)
     expect(candidates[0]!.meta).toMatchObject({ width: 16, height: 32 })
+  })
+
+  it('refuses a base picture that is not fully opaque before anything is sent, in a dry run too', async () => {
+    const sent = fakeGemini(() => { throw new Error('must not call out') })
+    const ctx = await activate()
+    // what the model itself makes for an icon: mostly clear; and a picture that is see-through all over
+    const clear = candidateInput(ctx, 'icon.png', await createSolidPng(32, 32, { r: 210, g: 80, b: 40, alpha: 0 }))
+    const glass = candidateInput(ctx, 'glass.png', await createSolidPng(32, 32, { r: 210, g: 80, b: 40, alpha: 0.5 }))
+    for (const base of [clear, glass]) {
+      for (const dryRun of [true, false]) {
+        const failure = await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base], dryRun }).catch(e => e as Error)
+        expect(failure).toBeInstanceOf(Error)
+        const text = (failure as Error).message
+        expect(text).toContain(`底图「${base.candidate.name}」有透明或半透明的像素（100.0%）`)
+        expect(text).toContain('只接受完全不透明的底图')
+        expect(text).toContain('垫上不透明的底色')
+        // what was measured is said as measured; a picture with half-clear pixels only was never tried, and that is said
+        expect(text.includes('只有半透明像素的没有测过')).toBe(base === glass)
+      }
+    }
+    expect(sent).toHaveLength(0)
+
+    // a mostly opaque picture is refused as well: a corner of clear pixels, or a single pixel one step below opaque
+    const corner = candidateInput(ctx, 'corner.png', rgbaPng(32, 32, (x, y) => (x < 4 && y < 4 ? 0 : 255)))
+    const edge = candidateInput(ctx, 'edge.png', rgbaPng(32, 32, (x, y) => (x === 9 && y === 3 ? 254 : 255)))
+    const refusal = async (base: ReturnType<typeof candidateInput>) =>
+      ((await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base], dryRun: true }).catch(e => e as Error)) as Error).message
+    expect(await refusal(corner)).toContain('有透明或半透明的像素（1.6%）')
+    expect(await refusal(corner)).toContain('实测接口遇到带透明像素的底图会直接拒绝')
+    // 1 pixel in 1024 is not shown as 0.0%
+    expect(await refusal(edge)).toContain('有透明或半透明的像素（不到 0.1%）')
+    expect(await refusal(edge)).toContain('只有半透明像素的没有测过')
+    // the same picture without that pixel goes through
+    const whole = candidateInput(ctx, 'whole.png', rgbaPng(32, 32, () => 255))
+    const fine = JSON.parse((await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [whole], dryRun: true })).message)
+    expect(fine.preview.body.input).toHaveLength(3)
+    expect(sent).toHaveLength(0)
+
+    // without a mask the same picture is an ordinary reference: nothing is known against that, so it is not refused
+    const dry = JSON.parse((await run(ctx, { params: { model: MODEL, prompt: 'x' }, sourceInputs: [clear], dryRun: true })).message)
+    expect(dry.preview.body.input).toHaveLength(2)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('lets a base picture through whose alpha channel is there but opaque everywhere', async () => {
+    const png = await createSolidPng(32, 32, { r: 40, g: 80, b: 210, alpha: 1 })
+    const sent = fakeGemini(() => imageReply([png]))
+    const ctx = await activate()
+    // createSolidPng writes four channels: an alpha channel that is 255 throughout
+    const base = candidateInput(ctx, 'padded.png', await createSolidPng(32, 32, { r: 255, g: 255, b: 255, alpha: 1 }))
+    expect(base.candidate.path && fs.readFileSync(base.candidate.path)[25]).toBe(6)
+    const { candidates } = await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base] })
+    expect(sent).toHaveLength(1)
+    expect(candidates).toHaveLength(1)
+  })
+
+  it('sends no background next to a mask and says the result will not be transparent', async () => {
+    const png = await createSolidPng(32, 32, { r: 40, g: 80, b: 210, alpha: 1 })
+    const sent = fakeGemini(() => imageReply([png]))
+    const ctx = await activate()
+    const base = candidateInput(ctx, 'padded.png', await createSolidPng(32, 32, { r: 255, g: 255, b: 255, alpha: 1 }))
+    // the icon preset asks for a transparent background on its own
+    const params = { model: MODEL, prompt: 'x', kind: 'icon', maskPngBase64: MASK_B64 }
+    const dry = JSON.parse((await run(ctx, { params, sourceInputs: [base], dryRun: true })).message)
+    expect(dry.preview.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(dry.preview.ignoredParams).toEqual(['background'])
+
+    const { candidates } = await run(ctx, { params, sourceInputs: [base] })
+    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    const warnings = candidates[0]!.meta!.warnings as string[]
+    expect(warnings).toEqual(expect.arrayContaining([expect.stringContaining('带遮罩时出不了透明底')]))
+    // and nothing complains that the opaque result is not transparent
+    expect(warnings.some(w => w.includes('已请求透明背景'))).toBe(false)
+    expect(candidates[0]!.registerDefaults!.provenance!.params).not.toHaveProperty('background')
+
+    // an explicit opaque is not sent either; the result is opaque anyway, so there is nothing to warn about
+    const opaque = await run(ctx, { params: { ...params, background: 'opaque' }, sourceInputs: [base] })
+    expect(sent[1]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect((opaque.candidates[0]!.meta!.warnings as string[]).some(w => w.includes('透明底'))).toBe(false)
   })
 
   it('returns the model picture untouched when the lock is switched off', async () => {

@@ -7,7 +7,7 @@
  * models accept the same request has not been tried, so they stay on `generateContent`.
  */
 import fs from 'node:fs'
-import { alphaMaskToBinaryMask, normalizeImagePng, type OpenAiImageInput } from '@bowerbird/pipeline-kit'
+import { alphaMaskToBinaryMask, countTransparentPixels, normalizeImagePng, type OpenAiImageInput } from '@bowerbird/pipeline-kit'
 
 export const NANO_BANANA_API_REVISION = '2026-05-20'
 /** The model has no pixel sizes: 14 aspect ratios × 4 size tiers. */
@@ -64,11 +64,16 @@ export interface NanoBananaPlan {
   aspect?: string
   imageSize?: string
   thinkingLevel?: string
-  /** Parameters given but not sent: those this model does not have, and `aspect` when a mask is given. */
+  /** The background sent. None next to a mask, whatever was asked for. */
+  background?: string
+  /** Parameters given but not sent: those this model does not have, and `aspect` and `background` when a mask is given. */
   ignored: string[]
   /** The same, in words for the person looking at the result. */
   notes: string[]
-  /** The request as it will be sent, without the key and with image data replaced by a note. Reads no input file. */
+  /**
+   * The request as it will be sent, without the key and with image data replaced by a note. Reads no input file,
+   * except the base picture of a masked edit, which is checked for transparency.
+   */
   preview: { url: string; method: 'POST'; headers: Record<string, string>; body: Record<string, unknown>; ignoredParams?: string[] }
   /** Reads the input files and returns the real request body. */
   buildBody(): Promise<Record<string, unknown>>
@@ -126,8 +131,12 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
   if (res && !(NANO_BANANA_RES as readonly string[]).includes(res)) throw new Error(`清晰度只能是 ${NANO_BANANA_RES.join(' / ')}（收到 "${p.res}"）`)
   const imageSize = res?.toUpperCase()
 
-  const background = p.background && p.background !== 'auto' ? String(p.background) : undefined
+  let background = p.background && p.background !== 'auto' ? String(p.background) : undefined
   if (background && background !== 'opaque' && background !== 'transparent') throw new Error(`背景只能是 auto / opaque / transparent（收到 "${p.background}"）`)
+  // Next to a mask no background is sent. Called with a real key, `transparent` there came back fully opaque and took
+  // twice as long; the only form known to work is none at all, and the result is as opaque as its base picture.
+  const droppedBackground = req.mask ? background : undefined
+  if (req.mask) background = undefined
 
   let thinkingLevel: string | undefined
   if (p.complexity) {
@@ -139,10 +148,11 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
     const value = p[key]
     return value !== undefined && value !== '' && value !== 'auto' && !(key === 'outputFormat' && value === 'png')
   })
-  const ignored = [...foreign, ...(droppedAspect ? ['aspect'] : [])]
+  const ignored = [...foreign, ...(droppedAspect ? ['aspect'] : []), ...(droppedBackground ? ['background'] : [])]
   const notes = [
     ...(foreign.length ? [`已忽略 ${req.model} 没有的参数：${foreign.join('、')}`] : []),
-    ...(droppedAspect ? [`带遮罩时画幅跟底图走，没有采用所选的 ${droppedAspect}`] : [])
+    ...(droppedAspect ? [`带遮罩时画幅跟底图走，没有采用所选的 ${droppedAspect}`] : []),
+    ...(droppedBackground === 'transparent' ? ['带遮罩时出不了透明底：结果和底图一样是不透明的，没有发透明背景这个参数'] : [])
   ]
 
   for (const inp of req.inputs) inputMime(inp)
@@ -152,6 +162,21 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
     // The canvas mask is transparent where painted; this model wants white there and black where the picture is kept.
     binaryMask = await alphaMaskToBinaryMask(req.mask)
     if (!binaryMask.selected) throw new Error('遮罩上没有涂抹任何区域，至少要涂一处')
+    // The API answers a base picture with transparent pixels with a bare "invalid argument" (called with a real key:
+    // an opaque alpha channel is fine, clear pixels are not). Refused here, before anything is sent or paid for.
+    // A picture with half-clear pixels only was never tried against the API; it is refused the same, and told so.
+    const base = req.inputs[0]!
+    const alpha = await countTransparentPixels(await inputBytes(base))
+    if (alpha.nonOpaque) {
+      const share = alpha.nonOpaque / alpha.total * 100
+      throw new Error(
+        `底图「${base.name}」有透明或半透明的像素（${share < 0.1 ? '不到 0.1' : share.toFixed(1)}%），${req.model} 的遮罩局部编辑只接受完全不透明的底图：`
+        + (alpha.clear
+          ? '实测接口遇到带透明像素的底图会直接拒绝，而且不说原因。'
+          : '实测接口遇到带全透明像素的底图会直接拒绝，而且不说原因；只有半透明像素的没有测过，这里同样不发。')
+        + '请先在别的工具里给这张图垫上不透明的底色再改；带遮罩改出来的图也不会是透明底'
+      )
+    }
   }
 
   // The format is always stated: left out, an opaque picture comes back as JPEG.
@@ -192,6 +217,7 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
     ...(aspect ? { aspect } : {}),
     ...(imageSize ? { imageSize } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(background ? { background } : {}),
     ignored,
     notes,
     preview: {

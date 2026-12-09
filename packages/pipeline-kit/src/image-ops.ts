@@ -4,7 +4,8 @@
  *    from the edited result onto the original image so unmasked pixels stay bit-exact.
  *    With `outside` it also keeps a ring around the selection, for models that redraw a little past a hard mask
  *    (Nano Banana 3, ADR-110).
- * 2. `alphaMaskToBinaryMask`: the canvas's alpha cut-out mask as the black-and-white mask some APIs want.
+ * 2. `alphaMaskToBinaryMask`: the canvas's alpha cut-out mask as the black-and-white mask some APIs want;
+ *    `countTransparentPixels`: whether a picture is fully opaque, for APIs that refuse a base picture that is not.
  * 3. `cropTurnaroundViews`: slices a turnaround sheet (`.bmeta.views` or default 2×2) into individual view PNGs
  *    for Tripo3D `multiview_to_model`.
  */
@@ -39,6 +40,25 @@ export async function alphaMaskToBinaryMask(maskPng: Uint8Array): Promise<{ png:
   }
   const png = await sharp(out, { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer()
   return { png: new Uint8Array(png), width: info.width, height: info.height, selected }
+}
+
+/**
+ * How much of a picture is not fully opaque: `nonOpaque` counts the pixels with alpha below 255, `clear` those with
+ * alpha 0. Both are 0 for a picture without an alpha channel, and for one whose alpha channel is 255 throughout.
+ */
+export async function countTransparentPixels(image: Uint8Array | string): Promise<{ total: number; nonOpaque: number; clear: number }> {
+  const meta = await sharp(image).metadata()
+  const total = (meta.width ?? 0) * (meta.height ?? 0)
+  if (!meta.hasAlpha) return { total, nonOpaque: 0, clear: 0 }
+  const alpha = await sharp(image).extractChannel('alpha').raw().toBuffer()
+  let nonOpaque = 0
+  let clear = 0
+  for (let i = 0; i < alpha.length; i++) {
+    if (alpha[i] === 255) continue
+    nonOpaque++
+    if (alpha[i] === 0) clear++
+  }
+  return { total, nonOpaque, clear }
 }
 
 /**

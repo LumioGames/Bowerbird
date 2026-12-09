@@ -4,7 +4,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import {
-  alphaMaskToBinaryMask, analyzePng, callOpenAiImages, compositeMaskedEdit, cropTurnaroundViews, installCommandFor,
+  alphaMaskToBinaryMask, analyzePng, callOpenAiImages, compositeMaskedEdit, countTransparentPixels, cropTurnaroundViews, installCommandFor,
   locateExecutable, previewOpenAiImagesRequest, resolveSizeFromResAspect, scanLocalMcpConfigs,
   validateOpenAiImageSize, SOLID_ALPHA
 } from '../index.js'
@@ -215,6 +215,30 @@ describe('png-inspect & sharp image-ops', () => {
     // nothing painted: nothing selected
     const untouched = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } } }).png().toBuffer()
     expect((await alphaMaskToBinaryMask(untouched)).selected).toBe(0)
+  })
+
+  it('counts the pixels of a picture that are not fully opaque, whatever its format', async () => {
+    const rgba = (alphaAt: (i: number) => number) => {
+      const raw = Buffer.alloc(16 * 16 * 4, 200)
+      for (let i = 0; i < 16 * 16; i++) raw[i * 4 + 3] = alphaAt(i)
+      return sharp(raw, { raw: { width: 16, height: 16, channels: 4 } })
+    }
+    // an alpha channel that is 255 everywhere is opaque
+    expect(await countTransparentPixels(await rgba(() => 255).png().toBuffer())).toEqual({ total: 256, nonOpaque: 0, clear: 0 })
+    // one pixel a single step below opaque is found
+    expect(await countTransparentPixels(await rgba(i => (i === 37 ? 254 : 255)).png().toBuffer())).toEqual({ total: 256, nonOpaque: 1, clear: 0 })
+    // clear and half-clear pixels are told apart
+    const mixed = await rgba(i => (i < 64 ? 0 : i < 96 ? 128 : 255)).png().toBuffer()
+    expect(await countTransparentPixels(mixed)).toEqual({ total: 256, nonOpaque: 96, clear: 64 })
+    expect(await countTransparentPixels(await rgba(i => (i < 64 ? 0 : 255)).webp({ lossless: true }).toBuffer())).toEqual({ total: 256, nonOpaque: 64, clear: 64 })
+    // no alpha channel at all: a three-channel PNG, a JPEG
+    const opaque = sharp({ create: { width: 16, height: 16, channels: 3, background: { r: 1, g: 2, b: 3 } } })
+    expect(await countTransparentPixels(await opaque.clone().png().toBuffer())).toEqual({ total: 256, nonOpaque: 0, clear: 0 })
+    expect(await countTransparentPixels(await opaque.clone().jpeg().toBuffer())).toEqual({ total: 256, nonOpaque: 0, clear: 0 })
+    // a file path works like bytes
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bb-alpha-')), 'mixed.png')
+    fs.writeFileSync(file, mixed)
+    expect(await countTransparentPixels(file)).toEqual({ total: 256, nonOpaque: 96, clear: 64 })
   })
 
   it('can keep the edit in a ring around the selection, fading out, with everything farther away bit-exact', async () => {

@@ -344,8 +344,10 @@ export default defineServerPlugin({
           } else if (isGem) bytes = await normalizeImagePng(bytes)
           if (returned.requestId) requestId = returned.requestId
           if (returned.usage) usage = returned.usage
+          // Nano Banana 3: what was sent, which next to a mask is no background at all (no transparent result to expect)
+          const sentBackground = nanoBanana ? nanoBanana.background : background
           // Mitigate gpt-image-2.6 outside-mask pixel drift by compositing only the feathered masked region back
-          const inspectOptions = { expectTransparent: background === 'transparent', expectSeamless: preset?.expectSeamless }
+          const inspectOptions = { expectTransparent: sentBackground === 'transparent', expectSeamless: preset?.expectSeamless }
           let inspected = isPngBytes(bytes) ? await inspectGeneratedPng(bytes, inspectOptions) : null
           if (format === 'png' && !inspected) throw new Error('网关返回的文件并非 PNG')
           const returnedSize = inspected ? `${inspected.width}x${inspected.height}` : undefined
@@ -382,7 +384,7 @@ export default defineServerPlugin({
             ...(nanoBanana?.aspect ? { aspect_ratio: nanoBanana.aspect } : {}),
             ...(nanoBanana?.imageSize ? { image_size: nanoBanana.imageSize } : {}),
             ...(nanoBanana?.thinkingLevel ? { thinking_level: nanoBanana.thinkingLevel } : {}),
-            ...(background ? { background } : {}),
+            ...(sentBackground ? { background: sentBackground } : {}),
             output_format: actualFormat,
             requestId,
             ...(usage ? { usage } : {}),

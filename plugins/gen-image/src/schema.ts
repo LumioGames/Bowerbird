@@ -181,7 +181,7 @@ export function buildDynamicImageSchema(
       hints: {
         size: '不按像素定尺寸：画幅 14 种 × 清晰度 1K / 2K / 4K / 8K；固定出 PNG',
         refs: 'API 无 role 字段，仅附输入图并在提示词中以 @图1 / @图2 说明用途',
-        mask: '局部编辑时画幅跟底图走；没有标注图层（markup）'
+        mask: '局部编辑时画幅跟底图走；底图必须完全不透明，改出来的图也不是透明底；没有标注图层（markup）'
       }
     }
   }

@@ -71,7 +71,7 @@ metadata:
 
 ## 待解决
 
-- `gemini-nano-banana-3` 经由插件的真实调用、OpenAI 官方地址的模型清单接口还没有用真实密钥验证（团队的兼容网关已验）；贴回范围的 8 + 24 像素只在长边 1024 的图上有实测依据。
+- `gemini-nano-banana-3` 的文生图、遮罩局部修改与贴回，以及 Google 官方地址和团队兼容网关的模型清单，已经用真实密钥直接调用插件里的函数验过（2026-12-08，数字见 ADR-110、ADR-111）。还没验的：经由资产库的服务、设置页、画布、`bb create` 的整条路；`2K / 4K / 8K`；1:1 以外的画幅和非正方形底图的遮罩修改；带遮罩同时带参考图；JPEG 底图；一次要多张时的并发；OpenAI 官方地址的模型清单。贴回范围的 8 + 24 像素只在长边 1024 的图上有实测依据（两次，都够用）。
 - 画布提交的是节点上的全部参数：换模型后，上一个模型表单里的参数还留着。换到 `gemini-nano-banana-3` 时多余的参数会被略过并说明；换到 GPT 模型时，留下的 `res`、`aspect` 会被当成有意传入的而盖过表单里显示的尺寸。要在画布提交前按当前表单裁剪参数才能根治。
 - Phase 2B 扩展插件：`bowerbird.gen-video`、`bowerbird.gen-audio` 与 ComfyUI 工作流节点导入，按本文档既有 `ioRoutes` 与 `waiting-pick` 契约接入。
 - Phase 3 粒子特效插件（`bowerbird.vfx`）：待目标引擎（Unity / Godot / Cocos）确定后基于预留的 `FileInput.bundleDir` 与浏览器预览器推进。

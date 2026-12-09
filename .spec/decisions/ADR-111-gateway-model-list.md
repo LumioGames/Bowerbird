@@ -36,5 +36,8 @@
 - `plugins/gen-image`：新增 `src/model-list.ts` 与 `list-models` 路由。已有配置不受影响，不点按钮就和以前一样。
 - `packages/web`：`pages/settings/plugins.tsx` 的网关编辑器多一个按钮和一块点选区。按钮对所有用到这个编辑器的插件都显示；插件没有 `list-models` 路由时，点了会显示请求失败。目前只有出图插件用这个编辑器。
 - 内核、服务端、插件开发包没有改动：自定义路由是既有能力。
-- 没有用真实密钥验证过的：OpenAI 官方地址（`api.openai.com`）的清单接口；团队兼容网关的清单里没有 `gpt-image-1.5`，官方清单里有没有、叫什么名字未知。
+- 已用真实密钥验证过的（2026-12-08，提交 8a2a401 的构建产物）。验法是用脚本直接调用 `model-list.js` 的 `listGatewayModels`，**没有经过资产库的服务和设置页**（也就是 `list-models` 路由和「拉取模型清单」按钮这两层没验）：
+  - `google-gemini`，官方地址：成功，「拉到 9 个出图模型（后端共列出 68 个模型）」。9 个是 `gemini-2.5-flash-image`、`gemini-3-pro-image-preview`、`gemini-3-pro-image`、`nano-banana-pro-preview`、`gemini-3.1-flash-image-preview`、`gemini-3.1-flash-image`、`gemini-3.1-flash-lite-image`、`gemini-nano-banana-2.1`、`gemini-nano-banana-3`，按名字筛选没有漏、也没有多。
+  - `openai-compatible`，团队的兼容网关：成功，「拉到 10 个出图模型（后端共列出 15 个模型）」。10 个都是 `gpt-image-*`，另外 5 个文本模型归在其余里。
+- 仍然没有用真实密钥验证过的：OpenAI 官方地址（`api.openai.com`）的清单接口；经由 `list-models` 路由和设置页按钮的整条路。团队兼容网关的清单里没有 `gpt-image-1.5`，官方清单里有没有、叫什么名字未知。
 - `knowledge/features/generation-pipelines.md`：记录路由与设置页做法。

@@ -16,7 +16,9 @@ import * as React from 'react'
 import { fakeApi, libraryInfo, resetFakeApi } from '../../pages/shared/test/fake'
 import { mergeRegistry, PluginRegistryContext } from '../../plugins/registry'
 import { usesFullWorkspace } from '../../shell/ShellLayout'
+import { apiFetch } from '../../lib/api'
 import { CreationCanvas } from '../CreationCanvas'
+import { fallbackSchemaFor } from '../DynamicInspector'
 import { buildBlankBoard, validateCustomSize } from '../types'
 import { SettingsPage } from '../../pages/SettingsPage'
 import { openQuickLook, QuickLookHost } from '../../overlays/quicklook'
@@ -308,6 +310,121 @@ describe('Settings · optionalBuiltin plugins & 4-step diagnostics', () => {
     await screen.findByText('brew install uv')
     expect(screen.getByText('1. 配置完整性')).toBeTruthy()
     expect(screen.getByText(/multiview_to_model/)).toBeTruthy()
+  })
+})
+
+describe('Settings · model list pulled from the gateway (ADR-111)', () => {
+  const genImagePlugin: PluginInfo = {
+    id: 'bowerbird.gen-image',
+    packageName: '@bowerbird/plugin-gen-image',
+    version: '0.2.0',
+    displayName: '生图与贴图',
+    builtin: true,
+    optionalBuiltin: true,
+    hasDiagnose: false,
+    status: 'enabled',
+    contributes: ['creators'],
+    formats: [],
+    hasWeb: false,
+    settings: {
+      type: 'object',
+      properties: {
+        profiles: {
+          type: 'array', title: '生图网关配置', scope: 'machine',
+          items: { type: 'object', properties: { id: { type: 'string' }, apiKey: { type: 'string', writeOnly: true, scope: 'machine' } } }
+        }
+      }
+    },
+    missingTools: [],
+    consecutiveFailures: null,
+    update: null,
+    source: 'builtin'
+  }
+  const profile = { id: 'google', name: 'Google', protocol: 'google-gemini', baseUrl: 'https://generativelanguage.example/v1beta', apiKey: { set: true }, models: ['gemini-2.5-flash-image'] }
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+  const modelsInput = () => screen.getByLabelText(/可用模型/) as HTMLInputElement
+
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockClear()
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [genImagePlugin] })
+    fakeApi.plugins.machineSettings.mockResolvedValue({ values: { profiles: [profile] }, schema: null })
+    fakeApi.plugins.librarySettings.mockResolvedValue({ values: {}, schema: null })
+    fakeApi.plugins.putMachineSettings.mockResolvedValue({ values: {} })
+  })
+
+  it('asks the plugin for the list, lets models be picked by clicking, and saves them with the gateway', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(json({
+      ok: true, message: '拉到 2 个出图模型（后端共列出 3 个模型）',
+      models: ['gemini-2.5-flash-image', 'gemini-nano-banana-3'], others: ['gemini-2.5-pro']
+    }))
+    wrap(<SettingsPage />, '/libraries/lib1/settings/bowerbird.gen-image')
+    fireEvent.click(await screen.findByRole('button', { name: '拉取模型清单' }))
+
+    const list = await screen.findByTestId('fetched-models')
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(apiFetch).toHaveBeenCalledWith('/api/v1/plugins/bowerbird.gen-image/list-models', expect.objectContaining({ method: 'POST', body: JSON.stringify({ profileId: 'google' }) }))
+    expect(screen.getByText('✓ 拉到 2 个出图模型（后端共列出 3 个模型）')).toBeTruthy()
+    // nothing is written by pulling: the gateway keeps the models it had until one is clicked
+    expect(fakeApi.plugins.putMachineSettings).not.toHaveBeenCalled()
+    expect(modelsInput().value).toBe('gemini-2.5-flash-image')
+    expect(within(list).getByRole('button', { name: 'gemini-2.5-flash-image' }).getAttribute('aria-pressed')).toBe('true')
+    const nanoBanana = within(list).getByRole('button', { name: 'gemini-nano-banana-3' })
+    expect(nanoBanana.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(nanoBanana)
+    expect(modelsInput().value).toBe('gemini-2.5-flash-image, gemini-nano-banana-3')
+    expect(within(list).getByRole('button', { name: 'gemini-nano-banana-3' }).getAttribute('aria-pressed')).toBe('true')
+    // clicking again takes it out
+    fireEvent.click(within(list).getByRole('button', { name: 'gemini-2.5-flash-image' }))
+    expect(modelsInput().value).toBe('gemini-nano-banana-3')
+
+    // models whose names do not look like image models stay folded away, but can still be picked
+    expect(within(list).queryByRole('button', { name: 'gemini-2.5-pro' })).toBeNull()
+    fireEvent.click(within(list).getByRole('button', { name: /显示其余 1 个/ }))
+    fireEvent.click(within(list).getByRole('button', { name: 'gemini-2.5-pro' }))
+    expect(modelsInput().value).toBe('gemini-nano-banana-3, gemini-2.5-pro')
+    // 「全部加入」adds what is missing; names already there, typed or picked from the rest, stay
+    fireEvent.click(within(list).getByRole('button', { name: '全部加入' }))
+    expect(modelsInput().value).toBe('gemini-nano-banana-3, gemini-2.5-pro, gemini-2.5-flash-image')
+
+    // typing by hand still works next to the list
+    fireEvent.change(modelsInput(), { target: { value: 'gemini-nano-banana-3, my-own-model' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存网关配置' }))
+    await waitFor(() => expect(fakeApi.plugins.putMachineSettings).toHaveBeenCalledTimes(1))
+    expect(fakeApi.plugins.putMachineSettings).toHaveBeenCalledWith('bowerbird.gen-image', {
+      profiles: [{ ...profile, models: ['gemini-nano-banana-3', 'my-own-model'] }]
+    })
+  })
+
+  it('shows why pulling failed and offers no list in its place', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(json({ ok: false, status: 400, message: '拉取模型清单失败：HTTP 400，INVALID_ARGUMENT 400: API key not valid.' }))
+    wrap(<SettingsPage />, '/libraries/lib1/settings/bowerbird.gen-image')
+    fireEvent.click(await screen.findByRole('button', { name: '拉取模型清单' }))
+    expect(await screen.findByText('✕ 拉取模型清单失败：HTTP 400，INVALID_ARGUMENT 400: API key not valid.')).toBeTruthy()
+    expect(screen.queryByTestId('fetched-models')).toBeNull()
+    expect(modelsInput().value).toBe('gemini-2.5-flash-image')
+
+    // a list pulled earlier does not linger after a later failure
+    vi.mocked(apiFetch).mockResolvedValueOnce(json({ ok: true, message: '拉到 1 个出图模型（后端共列出 1 个模型）', models: ['gemini-nano-banana-3'], others: [] }))
+    fireEvent.click(screen.getByRole('button', { name: '拉取模型清单' }))
+    await screen.findByTestId('fetched-models')
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error('network down'))
+    fireEvent.click(screen.getByRole('button', { name: '拉取模型清单' }))
+    expect(await screen.findByText(/✕ .*network down/)).toBeTruthy()
+    expect(screen.queryByTestId('fetched-models')).toBeNull()
+  })
+})
+
+describe('fallbackSchemaFor · local edit mode per model', () => {
+  it('gives Nano Banana 3 the mask editor and leaves the other models as they were', () => {
+    const mode = (model: string) => fallbackSchemaFor('bowerbird.gen-image:generate', model, 1).editMaskMode
+    expect(mode('gemini-nano-banana-3')).toBe('alpha-mask')
+    expect(mode('gemini-2.5-flash-image')).toBe('none')
+    expect(mode('gemini-nano-banana-2.1')).toBe('none')
+    expect(mode('imagen-3.0-generate-002')).toBe('none')
+    expect(mode('gpt-image-2.6-sunburst')).toBe('markup-png')
+    expect(mode('gpt-image-1.5')).toBe('alpha-mask')
+    expect(mode('flux-1.1-pro')).toBe('mask-denoise')
   })
 })
 

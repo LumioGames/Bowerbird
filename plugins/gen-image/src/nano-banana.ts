@@ -1,0 +1,320 @@
+/**
+ * Google Nano Banana 3 (`gemini-nano-banana-3`) through the Gemini Interactions API (ADR-110).
+ *
+ * The request and reply shapes follow the calls made with a real key on 2026-12-08 in ClearwaterDays' gen-image script:
+ * `POST {baseUrl}/interactions` with `x-goog-api-key` and `Api-Revision`; images inline as base64; `store: false`, so
+ * every call stands alone and the reply carries no id. Only this model takes this road: whether the other Gemini image
+ * models accept the same request has not been tried, so they stay on `generateContent`.
+ */
+import fs from 'node:fs'
+import { alphaMaskToBinaryMask, normalizeImagePng, type OpenAiImageInput } from '@bowerbird/pipeline-kit'
+
+export const NANO_BANANA_API_REVISION = '2026-05-20'
+/** The model has no pixel sizes: 14 aspect ratios × 4 size tiers. */
+export const NANO_BANANA_ASPECTS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'] as const
+export const NANO_BANANA_RES = ['1k', '2k', '4k', '8k'] as const
+/** The form's `complexity` is this model's `thinking_level`. */
+export const NANO_BANANA_THINKING: Record<string, string> = { low: 'minimal', medium: 'medium', high: 'high' }
+/** Inline input images may add up to about 14 MB; larger ones need the Files API, which is not wired up. */
+export const NANO_BANANA_INLINE_MAX = 14 * 1024 * 1024
+const INPUT_MIMES = ['image/png', 'image/jpeg', 'image/webp']
+const redact = (text: string, key: string) => (key ? text.replaceAll(key, '[redacted]') : text)
+/** Parameters of the other models that this one does not have. Left out of the request and reported, never sent. */
+const FOREIGN_PARAMS = ['size', 'quality', 'moderation', 'outputFormat', 'outputCompression', 'frameCount', 'frameDurationMs',
+  'inputFidelity', 'negativePrompt', 'cfg', 'seed', 'refWeights', 'denoise'] as const
+
+export function isNanoBanana3(model: string): boolean {
+  return /^(models\/)?gemini-nano-banana-3$/i.test(model.trim())
+}
+
+/**
+ * How much of the model's picture to keep around the mask when pasting a masked edit back (ADR-110). Measured on a
+ * 1024² picture with a 320² mask: within 8 px of the mask the model changed pixels by 44 on average (it redraws the
+ * rim so the new part joins up), 9–32 px out by 5.7, and beyond 32 px by under 1 with none above 8. So the first
+ * 8 px are kept whole, the next 24 fade out, and past 32 px the original is restored exactly. Scaled by the long
+ * edge; other resolutions have not been measured.
+ */
+export function nanoBananaMaskMargin(width: number, height: number): { solidPx: number; fadePx: number } {
+  const k = Math.max(width, height) / 1024
+  const solidPx = Math.round(8 * k)
+  return { solidPx, fadePx: Math.max(0, Math.round(32 * k) - solidPx) }
+}
+
+export interface NanoBananaParams {
+  aspect?: string
+  res?: string
+  background?: string
+  complexity?: string
+}
+
+export interface NanoBananaPlanInput {
+  baseUrl: string
+  model: string
+  prompt: string
+  inputs: OpenAiImageInput[]
+  /** Alpha cut-out mask over the first input (alpha 0 = redraw), as the canvas exports it. */
+  mask?: Uint8Array
+  params: NanoBananaParams & Record<string, unknown>
+  /** The art-type preset: its default size gives the default aspect ratio. */
+  preset?: { label: string; defaultSize: string }
+}
+
+export interface NanoBananaPlan {
+  url: string
+  aspect?: string
+  imageSize?: string
+  thinkingLevel?: string
+  /** Parameters given but not sent: those this model does not have, and `aspect` when a mask is given. */
+  ignored: string[]
+  /** The same, in words for the person looking at the result. */
+  notes: string[]
+  /** The request as it will be sent, without the key and with image data replaced by a note. Reads no input file. */
+  preview: { url: string; method: 'POST'; headers: Record<string, string>; body: Record<string, unknown>; ignoredParams?: string[] }
+  /** Reads the input files and returns the real request body. */
+  buildBody(): Promise<Record<string, unknown>>
+}
+
+function aspectOfSize(size: string): string | undefined {
+  const m = /^(\d+)x(\d+)$/.exec(size)
+  if (!m) return undefined
+  const w = Number(m[1]), h = Number(m[2])
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+  const g = gcd(w, h)
+  return g ? `${w / g}:${h / g}` : undefined
+}
+
+function inputMime(inp: OpenAiImageInput): string {
+  const mime = inp.mime === 'image/jpg' ? 'image/jpeg' : inp.mime
+  if (!mime || !INPUT_MIMES.includes(mime)) throw new Error(`输入图仅支持 png / jpg / webp：${inp.name}`)
+  return mime
+}
+
+async function inputBytes(inp: OpenAiImageInput): Promise<Uint8Array> {
+  if (inp.bytes) return inp.bytes
+  if (inp.path && fs.existsSync(inp.path)) return fs.promises.readFile(inp.path)
+  throw new Error(`找不到输入图文件：${inp.name}`)
+}
+
+/** Validate the parameters and lay out the request. Throws on anything the model cannot do; changes nothing silently. */
+export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBananaPlan> {
+  const base = req.baseUrl.trim().replace(/\/+$/, '')
+  let parsed: URL | undefined
+  try { parsed = new URL(base) } catch { /* reported below */ }
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) throw new Error('网关地址无效：需要 http:// 或 https:// 开头')
+  // The address is shown in previews and errors, so it must not carry a login of its own.
+  if (parsed.username || parsed.password) throw new Error('网关地址无效：地址里不能带账号密码')
+  const url = `${base}/interactions`
+  const p = req.params
+  const all = NANO_BANANA_ASPECTS.join('、')
+
+  // Aspect ratio: the one given, else the art type's. A masked edit sends none: the result has to match its base image.
+  let aspect = p.aspect && p.aspect !== 'auto' ? String(p.aspect).trim() : undefined
+  if (aspect && !(NANO_BANANA_ASPECTS as readonly string[]).includes(aspect)) {
+    throw new Error(`${req.model} 没有 ${aspect} 这个画幅，只有 ${all}`)
+  }
+  if (!aspect && req.preset && !req.mask) {
+    aspect = aspectOfSize(req.preset.defaultSize)
+    if (aspect && !(NANO_BANANA_ASPECTS as readonly string[]).includes(aspect)) {
+      throw new Error(`美术类型「${req.preset.label}」的默认画幅是 ${aspect}，${req.model} 没有这个画幅（只有 ${all}）。请另选一个画幅，或换用 GPT-Image 模型`)
+    }
+  }
+  // An aspect ratio picked by hand has no say next to a mask either; that is told, not passed over.
+  const droppedAspect = req.mask ? aspect : undefined
+  if (req.mask) aspect = undefined
+
+  const res = p.res ? String(p.res).trim().toLowerCase() : undefined
+  if (res && !(NANO_BANANA_RES as readonly string[]).includes(res)) throw new Error(`清晰度只能是 ${NANO_BANANA_RES.join(' / ')}（收到 "${p.res}"）`)
+  const imageSize = res?.toUpperCase()
+
+  const background = p.background && p.background !== 'auto' ? String(p.background) : undefined
+  if (background && background !== 'opaque' && background !== 'transparent') throw new Error(`背景只能是 auto / opaque / transparent（收到 "${p.background}"）`)
+
+  let thinkingLevel: string | undefined
+  if (p.complexity) {
+    thinkingLevel = NANO_BANANA_THINKING[String(p.complexity)]
+    if (!thinkingLevel) throw new Error(`复杂度只能是 low / medium / high（收到 "${p.complexity}"）`)
+  }
+
+  const foreign = FOREIGN_PARAMS.filter(key => {
+    const value = p[key]
+    return value !== undefined && value !== '' && value !== 'auto' && !(key === 'outputFormat' && value === 'png')
+  })
+  const ignored = [...foreign, ...(droppedAspect ? ['aspect'] : [])]
+  const notes = [
+    ...(foreign.length ? [`已忽略 ${req.model} 没有的参数：${foreign.join('、')}`] : []),
+    ...(droppedAspect ? [`带遮罩时画幅跟底图走，没有采用所选的 ${droppedAspect}`] : [])
+  ]
+
+  for (const inp of req.inputs) inputMime(inp)
+  let binaryMask: Awaited<ReturnType<typeof alphaMaskToBinaryMask>> | undefined
+  if (req.mask) {
+    if (!req.inputs.length) throw new Error('遮罩局部编辑需要一张底图')
+    // The canvas mask is transparent where painted; this model wants white there and black where the picture is kept.
+    binaryMask = await alphaMaskToBinaryMask(req.mask)
+    if (!binaryMask.selected) throw new Error('遮罩上没有涂抹任何区域，至少要涂一处')
+  }
+
+  // The format is always stated: left out, an opaque picture comes back as JPEG.
+  const responseFormat: Record<string, string> = { type: 'image', mime_type: 'image/png' }
+  if (aspect) responseFormat.aspect_ratio = aspect
+  if (imageSize) responseFormat.image_size = imageSize
+  if (background) responseFormat.background = background
+
+  const annotated = (role: 'base_image' | 'mask') => ({ annotations: [{ type: 'image_metadata', reference_type: role }] })
+  // Order: the picture to change, its mask, the references, then the words.
+  const body = (images: Array<Record<string, unknown>>) => ({
+    model: req.model.trim().replace(/^models\//i, ''),
+    input: [...images, { type: 'text', text: req.prompt }],
+    response_format: responseFormat,
+    ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+    store: false
+  })
+
+  const previewImages: Array<Record<string, unknown>> = []
+  req.inputs.forEach((inp, i) => {
+    const isBase = Boolean(binaryMask) && i === 0
+    previewImages.push({
+      type: 'image', mime_type: isBase ? 'image/png' : inputMime(inp), data: `<图${i + 1} ${inp.name} 的 base64，已省略>`,
+      ...(isBase ? annotated('base_image') : {})
+    })
+    if (isBase) {
+      const share = (binaryMask!.selected / (binaryMask!.width * binaryMask!.height) * 100).toFixed(1)
+      previewImages.push({
+        type: 'image', mime_type: 'image/png',
+        data: `<黑白遮罩 ${binaryMask!.width}x${binaryMask!.height} 的 base64，已省略：白处重画，占 ${share}%>`,
+        ...annotated('mask')
+      })
+    }
+  })
+
+  return {
+    url,
+    ...(aspect ? { aspect } : {}),
+    ...(imageSize ? { imageSize } : {}),
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+    ignored,
+    notes,
+    preview: {
+      url,
+      method: 'POST',
+      headers: { 'x-goog-api-key': '<本机密钥，不显示>', 'Content-Type': 'application/json', 'Api-Revision': NANO_BANANA_API_REVISION },
+      body: body(previewImages),
+      ...(ignored.length ? { ignoredParams: ignored } : {})
+    },
+    async buildBody() {
+      const images: Array<Record<string, unknown>> = []
+      let total = 0
+      for (const [i, inp] of req.inputs.entries()) {
+        let bytes = await inputBytes(inp)
+        let mime = inputMime(inp)
+        const isBase = Boolean(binaryMask) && i === 0
+        // The mask was painted over the upright picture: send the base upright and lossless so the two line up.
+        // A PNG goes through this too: it can carry an orientation tag just like a photo.
+        if (isBase) { bytes = await normalizeImagePng(bytes); mime = 'image/png' }
+        total += bytes.byteLength
+        images.push({ type: 'image', mime_type: mime, data: Buffer.from(bytes).toString('base64'), ...(isBase ? annotated('base_image') : {}) })
+        if (isBase) {
+          total += binaryMask!.png.byteLength
+          images.push({ type: 'image', mime_type: 'image/png', data: Buffer.from(binaryMask!.png).toString('base64'), ...annotated('mask') })
+        }
+      }
+      if (total > NANO_BANANA_INLINE_MAX) {
+        throw new Error(`输入图合计 ${(total / 1048576).toFixed(1)} MB，超过 ${req.model} 的内联上限 14 MB；请缩小或少连几张`)
+      }
+      return body(images)
+    }
+  }
+}
+
+export interface NanoBananaResult {
+  /** `(无)` with `store: false`: the reply has no id and the response has no request id header. */
+  requestId: string
+  images: Array<{ bytes: Uint8Array; mime: string }>
+  /** What the model said besides the pictures. */
+  text: string
+  usage?: Record<string, unknown>
+  retries: number
+}
+
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal?.aborted) { reject(new Error('任务已取消')); return }
+  const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+  const onAbort = () => { clearTimeout(t); reject(new Error('任务已取消')) }
+  signal?.addEventListener('abort', onAbort, { once: true })
+})
+
+/**
+ * One call. A reply may carry several pictures (layers, several cut-outs): all of them are returned. Rate limits and
+ * server errors are retried up to three times (2 s, 4 s, 8 s); anything that needs the request changed is not, and the
+ * API's own error text is passed on. The key never appears in an error.
+ */
+export async function callNanoBanana(req: {
+  url: string
+  apiKey: string
+  body: Record<string, unknown>
+  signal?: AbortSignal
+  timeoutMs?: number
+  maxRetries?: number
+  retryDelayMs?: number
+  fetch?: typeof fetch
+}): Promise<NanoBananaResult> {
+  const apiKey = req.apiKey.trim()
+  const f = req.fetch ?? globalThis.fetch.bind(globalThis)
+  const payload = JSON.stringify(req.body)
+  const maxRetries = req.maxRetries ?? 3
+  for (let attempt = 0; ; attempt++) {
+    const timeout = AbortSignal.timeout(req.timeoutMs ?? 5 * 60_000)
+    let res: Response
+    try {
+      res = await f(req.url, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json', 'Api-Revision': NANO_BANANA_API_REVISION },
+        body: payload,
+        signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
+      })
+    } catch (e) {
+      if (req.signal?.aborted) throw e
+      if (timeout.aborted) throw new Error('调用 Gemini 接口超时，没有等到结果')
+      const cause = (e as { cause?: { code?: string; message?: string } }).cause
+      throw new Error(redact(`无法连接 Gemini 接口（${new URL(req.url).host}）：${cause?.code ?? cause?.message ?? (e as Error).message}`, apiKey))
+    }
+    const headerId = res.headers.get('x-request-id')
+
+    if (res.ok) {
+      const body = await res.text()
+      let json: {
+        id?: string
+        status?: string
+        steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
+        usage?: Record<string, unknown>
+      }
+      try { json = JSON.parse(body) } catch {
+        // a gateway or proxy answering 200 with a page of its own
+        throw new Error(`Gemini 接口的回应不是 JSON（HTTP ${res.status}）：${redact(body, apiKey).slice(0, 300)}`)
+      }
+      // `thought` steps hold drafts and reasoning; only what the model finally put out counts.
+      const out = (json.steps ?? []).filter(s => s.type === 'model_output').flatMap(s => s.content ?? [])
+      const images = out.filter(c => c.type === 'image' && c.data)
+        .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
+      const text = out.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n')
+      const requestId = json.id ?? headerId ?? '(无)'
+      if (!images.length) {
+        throw new Error(`Gemini 接口没有返回图片${json.status ? `（状态 ${json.status}）` : ''}${text ? `，模型只回了文字：${redact(text, apiKey).slice(0, 500)}` : ''}`)
+      }
+      return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }
+    }
+
+    const raw = await res.text()
+    let err: { message?: string; code?: string | number; status?: string; type?: string } = {}
+    try { err = (JSON.parse(raw) as { error?: typeof err }).error ?? {} } catch { /* not JSON: report the text as it is */ }
+    const transient = (res.status === 429 && !['insufficient_quota', 'quota_exceeded'].includes(String(err.code))) || res.status >= 500
+    if (transient && attempt < maxRetries) {
+      await sleep((req.retryDelayMs ?? 2000) * 2 ** attempt, req.signal)
+      continue
+    }
+    const label = [err.type ?? err.status, err.code].filter(v => v !== undefined && v !== '').join(' ')
+    // The key is taken out of the whole text before it is cut: a cut through the middle of a key would leave most of it.
+    const detail = err.message ? `${label ? `${label}: ` : ''}${err.message}` : redact(raw, apiKey).slice(0, 500)
+    throw new Error(redact(`Gemini HTTP ${res.status}${headerId ? `（request id: ${headerId}）` : ''}：${detail}`, apiKey))
+  }
+}

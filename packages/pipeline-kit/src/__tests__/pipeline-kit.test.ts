@@ -4,7 +4,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import {
-  analyzePng, callOpenAiImages, compositeMaskedEdit, cropTurnaroundViews, installCommandFor,
+  alphaMaskToBinaryMask, analyzePng, callOpenAiImages, compositeMaskedEdit, cropTurnaroundViews, installCommandFor,
   locateExecutable, previewOpenAiImagesRequest, resolveSizeFromResAspect, scanLocalMcpConfigs,
   validateOpenAiImageSize, SOLID_ALPHA
 } from '../index.js'
@@ -181,6 +181,99 @@ describe('png-inspect & sharp image-ops', () => {
     const views = await cropTurnaroundViews(sheet, { rows: 2, cols: 2, cells: ['front', 'side', 'back', 'top'] })
     expect(views.map(v => v.view)).toEqual(['front', 'side', 'back', 'top'])
     expect(views[0]!.width).toBeGreaterThan(28)
+  })
+
+  it('turns an alpha cut-out mask into a black-and-white one: white where the picture is to be redrawn', async () => {
+    // alpha 0 on the central 16×16 square, a half-transparent column either side of the threshold, opaque elsewhere
+    const raw = Buffer.alloc(32 * 32 * 4, 255)
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const inSquare = x >= 8 && x < 24 && y >= 8 && y < 24
+        raw[(y * 32 + x) * 4 + 3] = inSquare ? 0 : x === 0 ? 127 : x === 1 ? 128 : 255
+      }
+    }
+    const cutOut = await sharp(raw, { raw: { width: 32, height: 32, channels: 4 } }).png().toBuffer()
+    const mask = await alphaMaskToBinaryMask(cutOut)
+    expect(mask).toMatchObject({ width: 32, height: 32, selected: 16 * 16 + 32 })
+    const meta = await sharp(mask.png).metadata()
+    // an ordinary opaque 8-bit PNG holding nothing but pure black and pure white
+    expect(meta).toMatchObject({ format: 'png', width: 32, height: 32, hasAlpha: false, depth: 'uchar' })
+    const rgb = await sharp(mask.png).raw().toBuffer({ resolveWithObject: true })
+    expect(new Set(rgb.data)).toEqual(new Set([0, 255]))
+    const grey = await sharp(mask.png).extractChannel(0).raw().toBuffer()
+    expect(grey).toHaveLength(32 * 32)
+    for (let i = 0; i < grey.length; i++) {
+      const px = rgb.data.subarray(i * rgb.info.channels, (i + 1) * rgb.info.channels)
+      expect(px.every(v => v === grey[i])).toBe(true)
+    }
+    const at = (x: number, y: number) => grey[y * 32 + x]
+    expect([at(8, 8), at(23, 23), at(16, 16)]).toEqual([255, 255, 255])
+    expect([at(7, 8), at(24, 23), at(31, 0), at(16, 7)]).toEqual([0, 0, 0, 0])
+    // below half opaque counts as painted, half opaque and above does not
+    expect([at(0, 0), at(1, 0)]).toEqual([255, 0])
+
+    // nothing painted: nothing selected
+    const untouched = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } } }).png().toBuffer()
+    expect((await alphaMaskToBinaryMask(untouched)).selected).toBe(0)
+  })
+
+  it('can keep the edit in a ring around the selection, fading out, with everything farther away bit-exact', async () => {
+    const orig = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } } }).png().toBuffer()
+    const edited = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 240, g: 200, b: 100, alpha: 1 } } }).png().toBuffer()
+    // alpha cut-out mask: the 16×16 square at (24..39, 24..39) is to be redrawn
+    const raw = Buffer.alloc(64 * 64 * 4, 255)
+    for (let y = 24; y < 40; y++) for (let x = 24; x < 40; x++) raw[(y * 64 + x) * 4 + 3] = 0
+    const mask = await sharp(raw, { raw: { width: 64, height: 64, channels: 4 } }).png().toBuffer()
+    const out = await sharp(await compositeMaskedEdit(orig, edited, mask, { invertMaskAlpha: true, outside: { solidPx: 4, fadePx: 8 } })).raw().toBuffer()
+    const red = (x: number, y: number) => out[(y * 64 + x) * 4]!
+    const pixel = (x: number, y: number) => [...out.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 4)]
+
+    // the selection itself and the 4 px next to it: the edit, whole (no inward feather)
+    expect(pixel(24, 24)).toEqual([240, 200, 100, 255])
+    expect(pixel(39, 32)).toEqual([240, 200, 100, 255])
+    for (const x of [40, 41, 42, 43]) expect(pixel(x, 32)).toEqual([240, 200, 100, 255])
+    // the next 8 px: a blend that only ever gets closer to the original
+    const fade = [44, 45, 46, 47, 48, 49, 50].map(x => red(x, 32))
+    expect(fade[0]).toBeLessThan(240)
+    expect(fade.at(-1)).toBeGreaterThan(10)
+    for (let i = 1; i < fade.length; i++) expect(fade[i]!).toBeLessThan(fade[i - 1]!)
+    // 12 px out and beyond: the original, exactly
+    for (const x of [51, 52, 60, 63]) expect(pixel(x, 32)).toEqual([10, 20, 30, 255])
+    expect(pixel(0, 0)).toEqual([10, 20, 30, 255])
+    // distance is measured in a straight line: 4 px across is whole, 3 px across and 3 down (4.24 px) is not
+    expect(red(43, 39)).toBe(240)
+    expect(red(42, 42)).toBeLessThan(240)
+    expect(red(42, 42)).toBeGreaterThan(fade[0]! - 1)
+    // and round the corner it ends where a circle would, not a square
+    expect(pixel(48, 48)).toEqual([10, 20, 30, 255])
+
+    // every pixel farther than 12 px from the square is untouched
+    const before = await sharp(orig).raw().toBuffer()
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const dx = Math.max(24 - x, 0, x - 39)
+        const dy = Math.max(24 - y, 0, y - 39)
+        if (Math.hypot(dx, dy) < 12) continue
+        const i = (y * 64 + x) * 4
+        expect(out.subarray(i, i + 4).equals(before.subarray(i, i + 4)), `${x},${y}`).toBe(true)
+      }
+    }
+
+    // without `outside` nothing next to the selection changes, as before
+    const strict = await sharp(await compositeMaskedEdit(orig, edited, mask, { invertMaskAlpha: true, featherPx: 4 })).raw().toBuffer()
+    expect([...strict.subarray((32 * 64 + 40) * 4, (32 * 64 + 40) * 4 + 4)]).toEqual([10, 20, 30, 255])
+
+    // a markup-style layer (opaque = selected) gets the same ring
+    const markupRaw = Buffer.alloc(64 * 64 * 4)
+    for (let y = 24; y < 40; y++) for (let x = 24; x < 40; x++) markupRaw[(y * 64 + x) * 4 + 3] = 255
+    const markup = await sharp(markupRaw, { raw: { width: 64, height: 64, channels: 4 } }).png().toBuffer()
+    const viaMarkup = await sharp(await compositeMaskedEdit(orig, edited, markup, { outside: { solidPx: 4, fadePx: 8 } })).raw().toBuffer()
+    expect(viaMarkup.equals(out)).toBe(true)
+
+    // a ring of zero width: exactly the selection
+    const none = await sharp(await compositeMaskedEdit(orig, edited, mask, { invertMaskAlpha: true, outside: { solidPx: 0, fadePx: 0 } })).raw().toBuffer()
+    expect([...none.subarray((32 * 64 + 39) * 4, (32 * 64 + 39) * 4 + 4)]).toEqual([240, 200, 100, 255])
+    expect([...none.subarray((32 * 64 + 40) * 4, (32 * 64 + 40) * 4 + 4)]).toEqual([10, 20, 30, 255])
   })
 })
 

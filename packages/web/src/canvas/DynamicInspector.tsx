@@ -122,7 +122,8 @@ export function fallbackSchemaFor(creatorId: string, model: string, inputCount: 
   return {
     endpointLabel: isEdit ? 'images.edit' : 'images.generate',
     refControlMode: isDiff ? 'adapter-weight' : 'prompt-ref',
-    editMaskMode: isDiff ? 'mask-denoise' : is15 ? 'alpha-mask' : /gemini|imagen/i.test(model) ? 'none' : 'markup-png',
+    // Nano Banana 3 takes a mask (ADR-110); the other Gemini / Imagen models have no local edit.
+    editMaskMode: isDiff ? 'mask-denoise' : is15 || /^gemini-nano-banana-3$/i.test(m) ? 'alpha-mask' : /gemini|imagen/i.test(model) ? 'none' : 'markup-png',
     schema: { type: 'object', properties }
   }
 }

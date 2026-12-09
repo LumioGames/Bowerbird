@@ -2,7 +2,10 @@
  * Sharp-based image operations for game asset generation pipelines:
  * 1. `compositeMaskedEdit`: mitigates GPT-Image 2.6 mask-bleed by compositing ONLY the feathered masked region
  *    from the edited result onto the original image so unmasked pixels stay bit-exact.
- * 2. `cropTurnaroundViews`: slices a turnaround sheet (`.bmeta.views` or default 2×2) into individual view PNGs
+ *    With `outside` it also keeps a ring around the selection, for models that redraw a little past a hard mask
+ *    (Nano Banana 3, ADR-110).
+ * 2. `alphaMaskToBinaryMask`: the canvas's alpha cut-out mask as the black-and-white mask some APIs want.
+ * 3. `cropTurnaroundViews`: slices a turnaround sheet (`.bmeta.views` or default 2×2) into individual view PNGs
  *    for Tripo3D `multiview_to_model`.
  */
 import sharp from 'sharp'
@@ -23,14 +26,99 @@ export async function validateEditLayer(original: Uint8Array | string, layer: Ui
 }
 
 /**
+ * Turn an alpha cut-out mask (the canvas / OpenAI convention: alpha 0 where the picture is to be redrawn) into a
+ * black-and-white PNG of the same size: white where it is to be redrawn, black where it is kept. `selected` counts
+ * the white pixels, so a caller can refuse a mask nothing was painted on.
+ */
+export async function alphaMaskToBinaryMask(maskPng: Uint8Array): Promise<{ png: Uint8Array; width: number; height: number; selected: number }> {
+  const { data, info } = await sharp(maskPng).ensureAlpha().extractChannel('alpha').raw().toBuffer({ resolveWithObject: true })
+  const out = Buffer.alloc(data.length)
+  let selected = 0
+  for (let i = 0; i < data.length; i++) {
+    if (data[i]! < 128) { out[i] = 255; selected++ }
+  }
+  const png = await sharp(out, { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer()
+  return { png: new Uint8Array(png), width: info.width, height: info.height, selected }
+}
+
+/**
+ * Squared distance from every pixel to the nearest selected one (0 on the selection), exact up to `limit` pixels;
+ * anything farther comes back larger than `limit²`. Two passes: down the columns, then the lower envelope of
+ * parabolas along the rows (Felzenszwalb & Huttenlocher).
+ */
+function squaredDistanceToSelection(selected: Uint8Array, width: number, height: number, limit: number): Float32Array {
+  const cap = Math.ceil(limit) + 1
+  const out = new Float32Array(width * height)
+  for (let x = 0; x < width; x++) {
+    let d = cap
+    for (let y = 0; y < height; y++) {
+      const i = y * width + x
+      d = selected[i] ? 0 : Math.min(cap, d + 1)
+      out[i] = d
+    }
+    d = cap
+    for (let y = height - 1; y >= 0; y--) {
+      const i = y * width + x
+      d = selected[i] ? 0 : Math.min(cap, d + 1)
+      if (d < out[i]!) out[i] = d
+    }
+  }
+  const f = new Float64Array(width)
+  const v = new Int32Array(width)
+  const z = new Float64Array(width + 1)
+  for (let y = 0; y < height; y++) {
+    const row = y * width
+    for (let x = 0; x < width; x++) f[x] = out[row + x]! ** 2
+    let k = 0
+    v[0] = 0
+    z[0] = -Infinity
+    z[1] = Infinity
+    for (let q = 1; q < width; q++) {
+      let s: number
+      for (;;) {
+        const p = v[k]!
+        s = (f[q]! + q * q - f[p]! - p * p) / (2 * (q - p))
+        if (s > z[k]!) break
+        k--
+      }
+      k++
+      v[k] = q
+      z[k] = s
+      z[k + 1] = Infinity
+    }
+    k = 0
+    for (let q = 0; q < width; q++) {
+      while (z[k + 1]! < q) k++
+      const p = v[k]!
+      out[row + q] = (q - p) ** 2 + f[p]!
+    }
+  }
+  return out
+}
+
+export interface MaskedEditOptions {
+  /** Width of the inward feather at the edge of the selection (default 4). Not used with `outside`. */
+  featherPx?: number
+  /** The selection is where the mask is transparent (alpha cut-out mask), not where it is opaque (markup). */
+  invertMaskAlpha?: boolean
+  /**
+   * Also keep the edit around the selection: at full strength up to `solidPx` outside it, then fading to nothing
+   * over the next `fadePx`. Farther out the original stays bit-exact. For models that keep to a hard mask but redraw
+   * a thin ring around it so the new part joins up; the selection itself is taken whole, with no inward feather.
+   */
+  outside?: { solidPx: number; fadePx: number }
+}
+
+/**
  * Composite the edited image back onto the original using `maskPng` (where opaque / non-zero alpha marks the
- * editable region). Pixels outside the mask remain identical to `original`.
+ * editable region). Pixels outside the mask remain identical to `original`; with `outside`, pixels farther than
+ * `solidPx + fadePx` from it do.
  */
 export async function compositeMaskedEdit(
   original: Uint8Array,
   edited: Uint8Array,
   maskPng: Uint8Array,
-  opts: { featherPx?: number; invertMaskAlpha?: boolean } = {}
+  opts: MaskedEditOptions = {}
 ): Promise<Uint8Array> {
   const { width, height } = await validateEditLayer(original, maskPng)
   const origRaw = await sharp(original).autoOrient().toColourspace('srgb').ensureAlpha().raw().toBuffer()
@@ -38,12 +126,31 @@ export async function compositeMaskedEdit(
   const mask = sharp(maskPng)
   const alpha = mask.extractChannel('alpha')
   const raw = await alpha.clone().raw().toBuffer()
-  const feather = opts.featherPx ?? 4
-  const soft = feather > 0 ? await alpha.blur(Math.max(0.3, feather / 2)).raw().toBuffer() : raw
+  let weightAt: (i: number) => number
+  if (opts.outside) {
+    const solid = Math.max(0, opts.outside.solidPx)
+    const fade = Math.max(0, opts.outside.fadePx)
+    const reach = solid + fade
+    const selected = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) selected[i] = (opts.invertMaskAlpha ? raw[i]! < 128 : raw[i]! >= 128) ? 1 : 0
+    const dist2 = squaredDistanceToSelection(selected, width, height, reach)
+    weightAt = i => {
+      if (selected[i]) return 1
+      const d = Math.sqrt(dist2[i]!)
+      if (d <= solid) return 1
+      if (d >= reach) return 0
+      const t = (reach - d) / fade
+      return t * t * (3 - 2 * t)
+    }
+  } else {
+    const feather = opts.featherPx ?? 4
+    const soft = feather > 0 ? await alpha.blur(Math.max(0.3, feather / 2)).raw().toBuffer() : raw
+    // Feather inward only. A Gaussian on its own would also change neighbours outside the selection.
+    weightAt = i => (opts.invertMaskAlpha ? 255 - Math.max(raw[i]!, soft[i]!) : Math.min(raw[i]!, soft[i]!)) / 255
+  }
   const out = Buffer.from(origRaw)
   for (let i = 0; i < raw.length; i++) {
-    // Feather inward only. A Gaussian on its own would also change neighbours outside the selection.
-    const weight = (opts.invertMaskAlpha ? 255 - Math.max(raw[i]!, soft[i]!) : Math.min(raw[i]!, soft[i]!)) / 255
+    const weight = weightAt(i)
     if (!weight) continue
     for (let channel = 0; channel < 4; channel++) {
       const j = 4 * i + channel

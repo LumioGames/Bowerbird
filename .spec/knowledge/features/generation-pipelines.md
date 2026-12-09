@@ -1,6 +1,6 @@
 ---
 name: generation-pipelines
-description: 多模态资产生成管线——可选内置生成插件、I/O 路由与动态参数、OpenAI gpt-image-2.6 与 Tripo3D MCP 规格、候选池与一体化血缘画布；做生成插件或改画布时查
+description: 多模态资产生成管线——可选内置生成插件、I/O 路由与动态参数、OpenAI gpt-image-2.6、Gemini Nano Banana 3 与 Tripo3D MCP 规格、候选池与一体化血缘画布；做生成插件或改画布时查
 metadata:
   type: doc
   status: 实施中
@@ -24,7 +24,7 @@ metadata:
 - **可选内置插件（ADR-104）**：清单支持 `optionalBuiltin: true`。官方生成插件放 `plugins/gen-image`、`plugins/gen-model` 随主包分发，但仅在资产库 `library.json.plugins` 启用时激活；未启用时不改变纯资产浏览界面。
 - **I/O 路由与动态参数 Schema（ADR-105）**：
   - `Creator.ioRoutes` 声明 `(accepts → produces, modeLabel)`，供画布连线和右键菜单推导生成模式；
-  - `Creator.getParams({ modelId, inputKinds, inputCount, routeId })` 动态返回当前模型真实 JSON Schema、端点标识（`images.generate` / `images.edit` / `Diffusion` / `MCP`）、多图控制模式（`prompt-ref` / `adapter-weight`）及编辑遮罩模式（`markup-png` / `mask-denoise`）；
+  - `Creator.getParams({ modelId, inputKinds, inputCount, routeId })` 动态返回当前模型真实 JSON Schema、端点标识（`images.generate` / `images.edit` / `Interactions` / `Diffusion` / `MCP`）、多图控制模式（`prompt-ref` / `adapter-weight`）及编辑遮罩模式（`markup-png` / `alpha-mask` / `mask-denoise`）；
   - `ServerPlugin.diagnose()` 提供统一四步环境/连通性诊断与按 OS 定制的可复制修复命令（绝不静默安装）。
 - **持久化 `waiting-pick` 与通用候选池（ADR-106）**：
   - `JobStatus` 新增 `waiting-pick`；`JobContext.stageCandidates()` 将临时候选文件（须在插件 `tmpDir` 内）持久化到 SQLite，服务重启不丢失；
@@ -40,16 +40,21 @@ metadata:
 - **`openai-images.ts`**：完整实现 OpenAI Images API（0 图走 `POST /images/generations` JSON，≥1 图走 `POST /images/edits` `multipart/form-data`，单图 `image` / 多图 `image[]` / `mask` / `markup`）；严格校验自定义尺寸（静态图 16 倍数、比例 1:3~3:1、单边 ≤ 3840、总像素 655,360–8,294,400；GIF 帧边长 16 倍数；`1k/2k/4k + aspect` 换算）；5 分钟超时、单批并发上限 3、精确退避重试（仅非 `insufficient_quota` 的 `429` 与 `>=500`，2s/4s/8s 最多 3 次，透传 `x-request-id` 与 `moderation_details`）。
 - **`png-inspect.ts` & `image-ops.ts`**：
   - 零依赖 PNG 体检：读取实际返回宽高（防范兼容网关返回非请求尺寸）、以 `alpha ≥ 250` 统计三段透明度（识别模型实心像素 253/254 并对透明底缺失预警）、计算无缝贴图接缝比 `seam.x / seam.y`；
-  - 基于 `sharp` 实现遮罩外原图像素锁定（羽化回贴合成，解决 `gpt-image-2.6` 遮罩外轻度漂移）与 2×2 四视图按 `.bmeta.views` 自动裁切。
+  - 基于 `sharp` 实现遮罩外原图像素锁定（`compositeMaskedEdit`：羽化回贴合成，解决 `gpt-image-2.6` 遮罩外轻度漂移）与 2×2 四视图按 `.bmeta.views` 自动裁切；
+  - `compositeMaskedEdit` 的 `outside: { solidPx, fadePx }` 选项把贴回范围往遮罩外放一圈：`solidPx` 以内整圈采用新图，再往外 `fadePx` 淡回原图，更远处逐像素等于原图（按直线距离算）。给「守遮罩但会重画紧贴遮罩一圈」的模型用，不传时只往遮罩内羽化；
+  - `alphaMaskToBinaryMask` 把画布导出的遮罩（涂过的地方透明）转成同尺寸的黑白 PNG（涂过的地方白），并数出涂了多少像素（ADR-110）。
 - **`mcp-client.ts` & `diagnostics.ts`**：复用 `@modelcontextprotocol/sdk/client` 封装 `stdio`（按需拉起 + 空闲 5 分钟回收）与 `Streamable HTTP` MCP 客户端，并提供统一四步诊断与本机常见 MCP 配置只读扫描导入。
 
 ### 首批官方生成插件
 
 #### `bowerbird.gen-image`（`plugins/gen-image`）
-- **两层配置**：本机（`scope: 'machine'`）维护多网关 Profile（`OpenAI Images`、`团队聚合网关`、`Google Gemini / Imagen`、`Diffusion`）及 `writeOnly` `apiKey`；库级（`scope: 'library'`）维护默认模型、项目画风锚点 `styleAnchor` 与默认四视图网格。
+- **两层配置**：本机（`scope: 'machine'`）维护多网关 Profile（`OpenAI Images`、`团队聚合网关`、`Google Gemini`、`Diffusion`）及 `writeOnly` `apiKey`；库级（`scope: 'library'`）维护默认模型、项目画风锚点 `styleAnchor` 与默认四视图网格。
+- **模型清单从后端拉（ADR-111）**：设置页每个网关在「测试连通」旁有「拉取模型清单」。它调插件路由 `POST /plugins/bowerbird.gen-image/list-models`（请求体 `{ profileId }`），插件用本机保存的地址和密钥去问后端：Google 是 `GET {baseUrl}/models?pageSize=200` 加 `x-goog-api-key`（会翻页），OpenAI 及兼容网关是 `GET {baseUrl}/models` 加 `Authorization: Bearer`。返回 `{ ok, message, models, others }`：`models` 是按名字认出的出图模型，`others` 是其余的。两类清单都不说明模型能不能出图，所以只能按名字认，认漏的可以从「其余」里点。设置页把它们显示成可点的标签，点一下加入或移出这个网关的「可用模型」（「全部加入」只补上还没有的），和手动输入共用一个输入框，保存后生效。路由不写任何配置；拉取失败照实显示原因，不退回内置清单；返回值和日志里不带密钥。生成表单的模型下拉仍取各网关「可用模型」的并集。
 - **真实模型参数映射**：
   - **`gpt-image-2.6-sunburst` / `gpt-image-2.6-flare`**：支持 `size`（`auto / 1024x1024 / 1536x1024 / 1024x1536` / 自定义 `宽x高`）、`quality`（`auto / low / medium / high / xhigh / max`，默认 `auto`）、`complexity`（`low / medium / high`，默认 `high`）、`background`（`auto / opaque / transparent`，透明强制 `png/webp`）、`output_format`（`png / jpeg / webp / gif`，`gif` 展开 `frames` 与 `frame_duration_ms`，默认不暴露 `svg`）、`output_compression`（仅 `jpeg/webp` 显示 `0–100`）、`moderation`、`n` 及编辑模式 `markup` / 羽化 `mask`。**省略** 2.6 不存在的 `input_fidelity` 与参考图 `role` 字段，多输入图仅在提示词以 `@图1` / `@图2` 描述用途；不显示假 `CFG / Seed`。
   - **`gpt-image-1.5`**：`quality` 限 `auto..high`，无 `complexity` 与自定义尺寸，仅编辑模式暴露 `input_fidelity (high | low)`。
+  - **`gemini-nano-banana-3`（ADR-110）**：`google-gemini` 网关里只有这个名字走 Interactions 接口（`POST {baseUrl}/interactions`，请求头 `x-goog-api-key`、`Api-Revision: 2026-05-20`），其余 Gemini 模型仍走 `generateContent`、Imagen 仍走 `predict`。参数是 `aspect`（`auto` 加 14 种画幅：`1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9 1:4 4:1 1:8 8:1`）、`res`（`1k / 2k / 4k / 8k`，发出去是 `image_size` 的 `1K`..`8K`）、`background`（`auto / opaque / transparent`）、`complexity`（`low / medium / high`，发出去是 `thinking_level` 的 `minimal / medium / high`）和 `n`（接口没有 `n`，要几张调几次）；固定出 PNG。`aspect` 为 `auto` 时取美术类型预设的默认尺寸换算出的画幅，换算不出 14 种之一（如「2:1 全景图」）就报错，不替用户改。别的模型的参数（`size`、`quality`、`moderation`、`seed` 等）不发，但在预览的 `ignoredParams` 和候选图的提示里说明。回应里取 `steps[]` 中 `model_output` 步骤的图，`thought` 步骤的草图不算；一次回应有几张就出几张候选。
+    - **遮罩局部编辑**：沿用画布的遮罩画板（`editMaskMode: 'alpha-mask'`）。插件把遮罩转成黑白 PNG（白处重画），底图先转成摆正的 PNG 并标 `base_image`、遮罩标 `mask`，其余输入图作普通参考图排在后面；带遮罩时不发画幅（手选了也不发，并说明）。默认把结果贴回原图：遮罩往外 8 像素整圈采用新图，再 24 像素淡回原图，32 像素以外逐像素等于原图（以长边 1024 为准，按长边等比放大），可在表单里关掉。没有标注图层（markup），传了就报错。
   - **`Diffusion (flux-1.1-pro)`**：展开 `CFG`、`Seed`（可锁）、`negativePrompt`、`IP-Adapter / ControlNet` 浮点权重与局部重绘 `Denoise`。
 - **游戏美术预设**：内置 `concept`、`sketch`、`turnaround`（登记自动写 `.bmeta.views`）、`texture`（自动算接缝比）、`icon`、`sprite`、`decal`、`ui`、`vfx`、`portrait`、`panorama`、`spritesheet`。
 
@@ -66,10 +71,12 @@ metadata:
 
 ## 待解决
 
+- `gemini-nano-banana-3` 经由插件的真实调用、OpenAI 官方地址的模型清单接口还没有用真实密钥验证（团队的兼容网关已验）；贴回范围的 8 + 24 像素只在长边 1024 的图上有实测依据。
+- 画布提交的是节点上的全部参数：换模型后，上一个模型表单里的参数还留着。换到 `gemini-nano-banana-3` 时多余的参数会被略过并说明；换到 GPT 模型时，留下的 `res`、`aspect` 会被当成有意传入的而盖过表单里显示的尺寸。要在画布提交前按当前表单裁剪参数才能根治。
 - Phase 2B 扩展插件：`bowerbird.gen-video`、`bowerbird.gen-audio` 与 ComfyUI 工作流节点导入，按本文档既有 `ioRoutes` 与 `waiting-pick` 契约接入。
 - Phase 3 粒子特效插件（`bowerbird.vfx`）：待目标引擎（Unity / Godot / Cocos）确定后基于预留的 `FileInput.bundleDir` 与浏览器预览器推进。
 
 ## 相关
 
-- 决策：[ADR-016](../../decisions/ADR-016-creation-as-extension-point.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-105](../../decisions/ADR-105-creator-io-routes-and-dynamic-params.md)、[ADR-106](../../decisions/ADR-106-persistent-waiting-pick-and-candidates.md)、[ADR-107](../../decisions/ADR-107-external-job-checkpoint-and-resume.md)、[ADR-108](../../decisions/ADR-108-unified-lineage-creation-canvas.md)
+- 决策：[ADR-016](../../decisions/ADR-016-creation-as-extension-point.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-105](../../decisions/ADR-105-creator-io-routes-and-dynamic-params.md)、[ADR-106](../../decisions/ADR-106-persistent-waiting-pick-and-candidates.md)、[ADR-107](../../decisions/ADR-107-external-job-checkpoint-and-resume.md)、[ADR-108](../../decisions/ADR-108-unified-lineage-creation-canvas.md)、[ADR-110](../../decisions/ADR-110-nano-banana-3-via-interactions.md)、[ADR-111](../../decisions/ADR-111-gateway-model-list.md)
 - 关联文档：[`plugin-system.md`](plugin-system.md)、[`pipeline-and-cache.md`](pipeline-and-cache.md)、[`api-and-agent.md`](api-and-agent.md)、[`web-shell.md`](web-shell.md)

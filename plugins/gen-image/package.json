@@ -1,7 +1,7 @@
 {
   "name": "@bowerbird/plugin-gen-image",
-  "version": "0.1.0",
-  "description": "Multi-gateway game image and texture generation (OpenAI gpt-image-2.6-sunburst/flare/1.5, Google Gemini/Imagen, Diffusion)",
+  "version": "0.2.0",
+  "description": "Multi-gateway game image and texture generation (OpenAI gpt-image-2.6-sunburst/flare/1.5, Google Nano Banana 3 / Gemini, Diffusion)",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -23,7 +23,7 @@
   "bowerbird": {
     "id": "bowerbird.gen-image",
     "displayName": "生图与贴图",
-    "description": "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Gemini、Diffusion）",
+    "description": "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Nano Banana 3 / Gemini、Diffusion）",
     "apiVersion": 1,
     "optionalBuiltin": true,
     "server": "./dist/server.js",
@@ -67,10 +67,10 @@
               },
               {
                 "id": "google-gemini",
-                "name": "Google Gemini / Imagen",
+                "name": "Google Gemini",
                 "protocol": "google-gemini",
                 "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
-                "models": ["gemini-2.5-flash-image", "imagen-3.0-generate-002"]
+                "models": ["gemini-nano-banana-3", "gemini-2.5-flash-image"]
               }
             ]
           },
@@ -107,7 +107,7 @@
     "l10n": {
       "en": {
         "生图与贴图": "Image & Texture Generation",
-        "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Gemini、Diffusion）": "Multi-gateway concept art, turnaround sheets, seamless textures and transparent sprites (OpenAI gpt-image-2.6 / 1.5, Gemini, Diffusion)",
+        "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Nano Banana 3 / Gemini、Diffusion）": "Multi-gateway concept art, turnaround sheets, seamless textures and transparent sprites (OpenAI gpt-image-2.6 / 1.5, Nano Banana 3 / Gemini, Diffusion)",
         "生成图片": "Generate Image"
       }
     }

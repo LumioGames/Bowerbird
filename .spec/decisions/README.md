@@ -144,3 +144,5 @@
 | [ADR-107](ADR-107-external-job-checkpoint-and-resume.md) | 外部长任务支持 `checkpoint` 持久化与服务重启自动续传 | 生效（提议） |
 | [ADR-108](ADR-108-unified-lineage-creation-canvas.md) | 详情「关系图」升级为一体化血缘创作画布，全局统一空格键 Quick Look | 生效（提议） |
 | [ADR-109](ADR-109-scene-cameras-and-lookdev-primitives.md) | 3D 场景文件、命名镜头与 LookDev 通用渲染原语（渲染分辨率、深度/法线、时间） | 生效（提议） |
+| [ADR-110](ADR-110-nano-banana-3-via-interactions.md) | 出图插件的 `google-gemini` 网关用 Interactions 接口支持 `gemini-nano-banana-3`：真实参数表单、遮罩转黑白、贴回范围外放 8 + 24 像素 | 生效（提议） |
+| [ADR-111](ADR-111-gateway-model-list.md) | 出图网关的模型清单从后端拉取（插件路由 `list-models`），设置页点选加入；失败照实报，不退回内置清单 | 生效（提议） |

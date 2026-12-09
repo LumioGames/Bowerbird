@@ -1,7 +1,8 @@
 /**
  * Official optional built-in image generation plugin (`bowerbird.gen-image`).
- * Supports OpenAI gpt-image-2.6-sunburst / gpt-image-2.6-flare / gpt-image-1.5, Google Gemini/Imagen,
- * and OpenAI-compatible Diffusion gateways, with post-gen PNG quality inspection and masked composite lock.
+ * Supports OpenAI gpt-image-2.6-sunburst / gpt-image-2.6-flare / gpt-image-1.5, Google Gemini/Imagen (Nano Banana 3
+ * through the Interactions API, ADR-110), and OpenAI-compatible Diffusion gateways, with post-gen PNG quality
+ * inspection and masked composite lock. Each gateway's own model list can be pulled into its profile (ADR-111).
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,6 +16,8 @@ import { composeFullPrompt, IMAGE_KIND_PRESETS } from './presets.js'
 import {
   buildDynamicImageSchema, findProfileForModel, isDiffusionModel, isGeminiModel, type ImageGatewayProfile
 } from './schema.js'
+import { callNanoBanana, isNanoBanana3, nanoBananaMaskMargin, planNanoBanana } from './nano-banana.js'
+import { listGatewayModels } from './model-list.js'
 
 const DEFAULT_PROFILES: ImageGatewayProfile[] = [
   {
@@ -33,10 +36,10 @@ const DEFAULT_PROFILES: ImageGatewayProfile[] = [
   },
   {
     id: 'google-gemini',
-    name: 'Google Gemini / Imagen',
+    name: 'Google Gemini',
     protocol: 'google-gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    models: ['gemini-2.5-flash-image', 'imagen-3.0-generate-002']
+    models: ['gemini-nano-banana-3', 'gemini-2.5-flash-image']
   }
 ]
 
@@ -63,7 +66,7 @@ interface GenParams {
   n?: number
   size?: string
   customSize?: string
-  res?: '1k' | '2k' | '4k'
+  res?: '1k' | '2k' | '4k' | '8k'
   aspect?: string
   quality?: string
   complexity?: string
@@ -88,6 +91,8 @@ interface GenParams {
 }
 
 const pool = new ConcurrencyPool(3)
+const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+const isPngBytes = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(8, bytes.byteLength)).equals(PNG_MAGIC)
 
 function readProfiles(ctx: PluginContext): ImageGatewayProfile[] {
   const raw = ctx.settings.get<ImageGatewayProfile[]>('profiles')
@@ -217,12 +222,16 @@ export default defineServerPlugin({
 
         const isDiff = isDiffusionModel(model, profile)
         const isGem = !isDiff && isGeminiModel(model, profile)
+        // Only this model goes through the Interactions API; the other Gemini models keep generateContent / predict.
+        const isNb3 = isGem && isNanoBanana3(model)
         const locking = Boolean(p.maskPngBase64 || p.markupPngBase64) && p.compositeOutsideMask !== false
         const format = locking || isGem ? 'png' : p.outputFormat ?? 'png'
         const background = p.background ?? preset?.defaultBackground
         let size = isGem ? undefined : p.size === 'custom' ? p.customSize : (p.size ?? preset?.defaultSize)
-        if (!isGem && (p.res || p.aspect)) {
-          size = resolveSizeFromResAspect(p.res ?? '1k', p.aspect ?? '1:1')
+        // `auto` is the Nano Banana 3 form's "not chosen"; left over on a node switched to another model it means the same.
+        const aspectGiven = p.aspect && p.aspect !== 'auto' ? p.aspect : undefined
+        if (!isGem && (p.res || aspectGiven)) {
+          size = resolveSizeFromResAspect((p.res ?? '1k') as '1k' | '2k' | '4k', aspectGiven ?? '1:1')
         }
         if (size && size !== 'auto') {
           const ck = validateOpenAiImageSize(size, { format })
@@ -233,14 +242,20 @@ export default defineServerPlugin({
         const mask = p.maskPngBase64 ? decodeBase64Png(p.maskPngBase64, 'mask.png') : undefined
         const markup = p.markupPngBase64 ? decodeBase64Png(p.markupPngBase64, 'markup.png') : undefined
         const editLayer = markup ?? mask
+        let baseSize: { width: number; height: number } | undefined
         if (editLayer?.bytes) {
           const original = inputs[0]?.bytes ?? inputs[0]?.path
-          if (!original || isGem || (mask && markup)) throw new Error('编辑需要一张底图和一个受支持的 PNG 图层')
-          await validateEditLayer(original, editLayer.bytes)
+          if (isNb3 && markup) throw new Error(`${model} 没有标注图层（markup）：请改用遮罩局部编辑，或把画了标注的图连成参考图并在提示词里说明`)
+          if (!original || (isGem && !isNb3) || (mask && markup)) throw new Error('编辑需要一张底图和一个受支持的 PNG 图层')
+          baseSize = await validateEditLayer(original, editLayer.bytes)
         }
         const count = Number(p.n ?? 1)
         if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('候选数量必须为 1 到 4 的整数')
         if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new Error('替换资产时只能生成一个输出')
+        const nanoBanana = isNb3 ? await planNanoBanana({
+          baseUrl: profile.baseUrl, model, prompt: fullPrompt, inputs, mask: mask?.bytes,
+          params: { ...p, background }, preset
+        }) : null
         const imageRequest = {
           baseUrl: profile.baseUrl, model, prompt: fullPrompt, size, outputFormat: format, n: count, inputs, mask, markup,
           ...(isDiff ? { diffusion: {
@@ -254,7 +269,8 @@ export default defineServerPlugin({
         }
         if (request.dryRun) {
           if (isGem && /^imagen-/i.test(model) && inputs.length) throw new Error('Imagen 文生图不接受参考图')
-          const preview = isGem ? { model, prompt: fullPrompt, inputCount: inputs.length, n: count }
+          const preview = nanoBanana ? { ...nanoBanana.preview, calls: count }
+            : isGem ? { model, prompt: fullPrompt, inputCount: inputs.length, n: count }
             : previewOpenAiImagesRequest({ ...imageRequest, apiKey: '' })
           job.progress(1, JSON.stringify({ dryRun: true, profile: profile.name, preview }))
           return
@@ -267,14 +283,31 @@ export default defineServerPlugin({
 
         let requestId = '(无)'
         let endpoint = inputs.length ? 'images.edit' : 'images.generate'
-        let rawImages: Array<{ bytes: Uint8Array }> = []
+        let rawImages: Array<{ bytes: Uint8Array; mime?: string; requestId?: string; usage?: Record<string, unknown> }> = []
         let usage: Record<string, unknown> | undefined
+        const runNotes: string[] = []
 
-        if (isGem) {
+        if (nanoBanana) {
+          // The model has no `n`: one call per candidate asked for. A call may still return several pictures.
+          endpoint = 'gemini.interactions'
+          const body = await nanoBanana.buildBody()
+          const calls = await Promise.allSettled(Array.from({ length: count }, () =>
+            pool.run(() => callNanoBanana({ url: nanoBanana.url, apiKey, body, signal: job.signal }))))
+          const failed = calls.filter(c => c.status === 'rejected')
+          // Pictures that did come back were paid for: keep them, and say how many calls failed and why.
+          if (failed.length === calls.length) throw failed[0]!.reason
+          if (failed.length) runNotes.push(`${calls.length} 次调用里有 ${failed.length} 次失败：${(failed[0]!.reason as Error).message}`)
+          runNotes.push(...nanoBanana.notes)
+          for (const call of calls) {
+            if (call.status !== 'fulfilled') continue
+            const res = call.value
+            rawImages.push(...res.images.map(img => ({ ...img, requestId: res.requestId, ...(res.usage ? { usage: res.usage } : {}) })))
+          }
+        } else if (isGem) {
           const imagen = /^imagen-/i.test(model)
           endpoint = imagen ? 'imagen.predict' : 'gemini.generateContent'
           for (let i = 0; i < (imagen ? 1 : count); i++) {
-            const res = await pool.run(() => callGeminiImage({ baseUrl: profile.baseUrl, apiKey, model, prompt: fullPrompt, inputs, signal: job.signal, n: count, aspect: p.aspect }))
+            const res = await pool.run(() => callGeminiImage({ baseUrl: profile.baseUrl, apiKey, model, prompt: fullPrompt, inputs, signal: job.signal, n: count, aspect: aspectGiven }))
             requestId = res.requestId
             rawImages.push(...res.images)
           }
@@ -299,20 +332,37 @@ export default defineServerPlugin({
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
 
         for (let i = 0; i < rawImages.length; i++) {
-          let bytes = isGem ? await normalizeImagePng(rawImages[i]!.bytes) : rawImages[i]!.bytes
+          const returned = rawImages[i]!
+          const notes = [...runNotes]
+          let bytes = returned.bytes
+          if (isNb3) {
+            // PNG was asked for and is kept as it came (its alpha is real); anything else is converted, and said so.
+            if (!isPngBytes(bytes)) {
+              bytes = await normalizeImagePng(bytes)
+              notes.push(`要的是 PNG，接口给的是 ${returned.mime ?? '别的格式'}，已转成 PNG`)
+            }
+          } else if (isGem) bytes = await normalizeImagePng(bytes)
+          if (returned.requestId) requestId = returned.requestId
+          if (returned.usage) usage = returned.usage
           // Mitigate gpt-image-2.6 outside-mask pixel drift by compositing only the feathered masked region back
           const inspectOptions = { expectTransparent: background === 'transparent', expectSeamless: preset?.expectSeamless }
-          const isPng = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(8, bytes.byteLength)).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-          let inspected = isPng ? await inspectGeneratedPng(bytes, inspectOptions) : null
+          let inspected = isPngBytes(bytes) ? await inspectGeneratedPng(bytes, inspectOptions) : null
           if (format === 'png' && !inspected) throw new Error('网关返回的文件并非 PNG')
           const returnedSize = inspected ? `${inspected.width}x${inspected.height}` : undefined
           if (editLayer?.bytes && origFirstBytes) {
-            bytes = await compositeMaskedEdit(origFirstBytes, bytes, editLayer.bytes, { featherPx: 4, invertMaskAlpha: !!mask })
+            // Nano Banana 3 keeps to the mask but redraws a thin ring around it: keep that ring, restore the rest (ADR-110).
+            bytes = await compositeMaskedEdit(origFirstBytes, bytes, editLayer.bytes, isNb3 && baseSize
+              ? { invertMaskAlpha: true, outside: nanoBananaMaskMargin(baseSize.width, baseSize.height) }
+              : { featherPx: 4, invertMaskAlpha: !!mask })
             inspected = await inspectGeneratedPng(bytes, inspectOptions)
+            if (isNb3 && baseSize && returnedSize !== `${baseSize.width}x${baseSize.height}`) {
+              notes.push(`底图 ${baseSize.width}x${baseSize.height}，模型返回 ${returnedSize}，已缩放到底图尺寸再回贴；要对上像素请把清晰度调到与底图相当的一档`)
+            }
           }
           if (inspected && size && size !== 'auto' && size !== returnedSize) {
             inspected.warnings.push(`请求尺寸 ${size}，网关返回 ${returnedSize}`)
           }
+          if (inspected) inspected.warnings.push(...notes)
 
           const actualFormat = inspected ? 'png' : format
           const ext = actualFormat === 'jpeg' ? 'jpg' : actualFormat
@@ -326,8 +376,12 @@ export default defineServerPlugin({
             model,
             ...(p.kind ? { kind: p.kind } : {}),
             ...(size ? { size } : {}),
-            ...(p.quality ? { quality: p.quality } : {}),
+            // Nano Banana 3 has no quality: a value left over from another model was not sent, so it is not recorded
+            ...(p.quality && !isNb3 ? { quality: p.quality } : {}),
             ...(p.complexity ? { complexity: p.complexity } : {}),
+            ...(nanoBanana?.aspect ? { aspect_ratio: nanoBanana.aspect } : {}),
+            ...(nanoBanana?.imageSize ? { image_size: nanoBanana.imageSize } : {}),
+            ...(nanoBanana?.thinkingLevel ? { thinking_level: nanoBanana.thinkingLevel } : {}),
             ...(background ? { background } : {}),
             output_format: actualFormat,
             requestId,
@@ -391,6 +445,21 @@ export default defineServerPlugin({
         if (!target) return { status: 404, body: { ok: false, message: '未找到指定网关' } }
         if (!target.apiKey?.trim()) return { status: 200, body: { ok: false, message: '尚未填写 API Key' } }
         return { status: 200, body: await checkGateway(target) }
+      }
+    })
+
+    // Custom route: the model list one saved gateway reports itself (ADR-111). Nothing is written: the settings page
+    // puts the chosen names into the profile's `models`. The key stays on this side and never appears in the reply.
+    ctx.register.route({
+      method: 'POST',
+      path: 'list-models',
+      async handler(req) {
+        const body = (req.body ?? {}) as { profileId?: string }
+        const profiles = readProfiles(ctx)
+        const target = body.profileId ? profiles.find(p => p.id === body.profileId) : profiles[0]
+        if (!target) return { status: 404, body: { ok: false, message: '未找到指定网关' } }
+        if (!target.apiKey?.trim()) return { status: 200, body: { ok: false, message: '尚未填写 API Key，填好并保存后再拉取' } }
+        return { status: 200, body: await listGatewayModels(target) }
       }
     })
   },

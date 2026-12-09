@@ -6,11 +6,14 @@
  * - OpenAI gpt-image-1.5: quality (auto..high), input_fidelity (high/low on edits only), NO complexity/custom size.
  * - Diffusion (flux/sdxl/sd3/comfy): CFG, Seed, negativePrompt, per-reference adapter weights, mask Denoise.
  * - Gemini / Imagen: native multimodal prompt-ref without fake weights or CFG/Seed.
+ * - Nano Banana 3 (`gemini-nano-banana-3`, ADR-110): 14 aspect ratios, size tiers 1K..8K, background, thinking level
+ *   (the form's complexity), masked local edit; NO pixel size, quality, moderation, webp/gif or markup layer.
  */
 import type { DynamicParamSchema } from '@bowerbird/schema'
 import type { DynamicParamQuery } from '@bowerbird/plugin-sdk'
 import { isGptImage15, isGptImage26 } from '@bowerbird/pipeline-kit'
 import { IMAGE_KIND_PRESETS } from './presets.js'
+import { isNanoBanana3, NANO_BANANA_ASPECTS, NANO_BANANA_RES } from './nano-banana.js'
 
 export interface ImageGatewayProfile {
   id: string
@@ -127,6 +130,59 @@ export function buildDynamicImageSchema(
       endpointLabel: 'Diffusion',
       refControlMode: 'adapter-weight',
       editMaskMode: 'mask-denoise'
+    }
+  }
+
+  if (isGem && isNanoBanana3(model)) {
+    properties.aspect = {
+      type: 'string',
+      title: '画幅 (aspect_ratio)',
+      enum: ['auto', ...NANO_BANANA_ASPECTS],
+      enumNames: [isEdit ? '自动（按美术类型，否则跟输入图）' : '自动（按美术类型，否则 1:1）', ...NANO_BANANA_ASPECTS],
+      default: 'auto'
+    }
+    properties.res = {
+      type: 'string',
+      title: '清晰度 (image_size)',
+      enum: [...NANO_BANANA_RES],
+      enumNames: NANO_BANANA_RES.map(r => r.toUpperCase()),
+      'x-widget': 'segmented',
+      default: '1k'
+    }
+    properties.background = {
+      type: 'string',
+      title: '背景 (background)',
+      enum: ['auto', 'opaque', 'transparent'],
+      enumNames: ['auto', '不透明', '透明'],
+      'x-widget': 'segmented',
+      default: 'auto'
+    }
+    properties.complexity = {
+      type: 'string',
+      title: '思考深度 (thinking_level)',
+      enum: ['low', 'medium', 'high'],
+      enumNames: ['minimal', 'medium', 'high'],
+      'x-widget': 'segmented',
+      default: 'medium'
+    }
+    if (isEdit) {
+      properties.compositeOutsideMask = {
+        type: 'boolean',
+        title: '锁定遮罩外原图像素',
+        description: '使用局部遮罩编辑时，只保留遮罩内和紧贴遮罩一圈的新像素（按 1024 边长约 32 像素，向外淡出），更远处与原图逐像素一致',
+        default: true
+      }
+    }
+    return {
+      schema: { type: 'object', properties, required: ['prompt'] },
+      endpointLabel: 'Interactions',
+      refControlMode: 'prompt-ref',
+      editMaskMode: 'alpha-mask',
+      hints: {
+        size: '不按像素定尺寸：画幅 14 种 × 清晰度 1K / 2K / 4K / 8K；固定出 PNG',
+        refs: 'API 无 role 字段，仅附输入图并在提示词中以 @图1 / @图2 说明用途',
+        mask: '局部编辑时画幅跟底图走；没有标注图层（markup）'
+      }
     }
   }
 

@@ -216,6 +216,9 @@ function ProfilesEditor({
   const [dirty, setDirty] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [testing, setTesting] = React.useState<Record<string, string>>({})
+  // What each gateway itself listed, by profile id: picked into `models` by clicking, never saved on its own.
+  const [fetched, setFetched] = React.useState<Record<string, { models: string[]; others: string[] } | undefined>>({})
+  const [showOthers, setShowOthers] = React.useState<Record<string, boolean>>({})
 
   React.useEffect(() => {
     setItems(value)
@@ -274,6 +277,40 @@ function ProfilesEditor({
     }
   }
 
+  /** Ask the plugin for the model list this gateway reports (plugin route `list-models`); a failure is shown as it is. */
+  const fetchModels = async (profileId: string) => {
+    if (dirty) await commit()
+    setTesting(prev => ({ ...prev, [profileId]: '正在拉取模型清单…' }))
+    try {
+      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/list-models`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId })
+      })
+      const data = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` })) as { ok?: boolean; message?: string; models?: string[]; others?: string[] }
+      setFetched(prev => ({ ...prev, [profileId]: data.ok ? { models: data.models ?? [], others: data.others ?? [] } : undefined }))
+      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${data.message ?? '已拉到模型清单'}` : `✕ ${data.message ?? '拉取模型清单失败'}` }))
+    } catch (e) {
+      setFetched(prev => ({ ...prev, [profileId]: undefined }))
+      setTesting(prev => ({ ...prev, [profileId]: `✕ ${errText(e)}` }))
+    }
+  }
+
+  const modelChip = (idx: number, it: GatewayProfileItem, id: string) => {
+    const on = (it.models ?? []).includes(id)
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-pressed={on}
+        className={cn('rounded border px-1.5 py-0.5 font-mono text-[11px]', on ? 'border-transparent bg-accent-soft text-accent-ink' : 'border-line-hairline text-ink-2 hover:text-ink-1')}
+        onClick={() => patchItem(idx, { models: on ? it.models.filter(m => m !== id) : [...(it.models ?? []), id] })}
+      >
+        {id}
+      </button>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-3 py-1" data-testid="profiles-editor">
       {items.map((it, idx) => {
@@ -298,6 +335,7 @@ function ProfilesEditor({
                 {PROTOCOL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
               <Btn size="sm" variant="ghost" onClick={() => void testProfile(it.id)}>测试连通</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => void fetchModels(it.id)}>拉取模型清单</Btn>
               {items.length > 1 && (
                 <Btn size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={`删除网关 ${it.name}`} onClick={() => removeProfile(idx)} />
               )}
@@ -325,13 +363,41 @@ function ProfilesEditor({
               </label>
             </div>
             <label className="mt-2 flex flex-col gap-1 text-[11px] text-ink-3">
-              <span>可用模型（逗号分隔，例如 gpt-image-2.6-sunburst, gpt-image-2.6-flare）</span>
+              <span>可用模型（逗号分隔，例如 gpt-image-2.6-sunburst, gpt-image-2.6-flare；也可以点「拉取模型清单」从后端的清单里选）</span>
               <input
                 className="w2-st__in font-mono text-[12px]"
                 value={(it.models ?? []).join(', ')}
                 onChange={e => patchItem(idx, { models: e.target.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean) })}
               />
             </label>
+            {fetched[it.id] && (
+              <div className="mt-2 flex flex-col gap-1.5 text-[11px] text-ink-3" data-testid="fetched-models">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span>后端清单里的出图模型（点一下加入或移出，改完记得保存）：</span>
+                  {fetched[it.id]!.models.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-accent-ink hover:underline"
+                      onClick={() => patchItem(idx, { models: [...new Set([...(it.models ?? []), ...fetched[it.id]!.models])] })}
+                    >
+                      全部加入
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {fetched[it.id]!.models.map(id => modelChip(idx, it, id))}
+                  {fetched[it.id]!.models.length === 0 && <span>按名字没有认出出图模型</span>}
+                </div>
+                {fetched[it.id]!.others.length > 0 && (
+                  <>
+                    <button type="button" className="self-start text-accent-ink hover:underline" onClick={() => setShowOthers(prev => ({ ...prev, [it.id]: !prev[it.id] }))}>
+                      {showOthers[it.id] ? '收起' : '显示'}其余 {fetched[it.id]!.others.length} 个（按名字看不像出图模型）
+                    </button>
+                    {showOthers[it.id] && <div className="flex flex-wrap gap-1.5">{fetched[it.id]!.others.map(id => modelChip(idx, it, id))}</div>}
+                  </>
+                )}
+              </div>
+            )}
             {testing[it.id] && (
               <p className="mt-1.5 mb-0 text-[12px] text-ink-2">{testing[it.id]}</p>
             )}

@@ -222,6 +222,7 @@ Bowerbird is part of the public toolchain from [Lumio Games (lumio.games)](https
 - **[Lumio Games](https://lumio.games/)** — Cross-platform instant-play browser game platform (China mainland: [lumiogames.cn](https://lumiogames.cn/))
 - **[Lumio Games Studio](https://lumio.games/studio/)** — Free serverless game hosting, release management, SDK docs, and author API keys
 - **[Engineering Blog](https://blog.lumio.games/)** — Game systems, AI workflows, and engineering notes (China mainland: [blog.lumiogames.cn](https://blog.lumiogames.cn/))
+- **[Developer Wiki](https://wiki.lumio.games/)** — *Vibe Games: All You Need*: multilingual AI game dev & 15-platform publishing handbook in EN/JA/KO/ZH (China mainland: [wiki.lumiogames.cn](https://wiki.lumiogames.cn/))
 - **[LGUI](https://github.com/LumioGames/LGUI)** — Engine-independent game UI framework for AI agents with browser preview and Unity export (source-available)
 - **[LumioTemplate](https://github.com/LumioGames/LumioTemplate)** — AI-coding game starter template for Claude Code, Codex, and Cursor (source-available)
 - **[LumioSDK](https://github.com/LumioGames/LumioSDK)** — `@lumiogames/sdk` for sign-in, cloud saves, leaderboards, achievements, and chat (source-available)

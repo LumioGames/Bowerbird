@@ -248,9 +248,12 @@
   "devDependencies": {
     "@bowerbird/plugin-build": "workspace:*",
     "@bowerbird/schema": "workspace:*",
+    "@testing-library/react": "16.3.3",
     "@types/react": "19.3.2",
+    "@types/react-dom": "19.3.0",
     "@types/three": "0.180.0",
     "react": "19.2.9",
+    "react-dom": "19.2.9",
     "three": "0.180.0"
   }
 }

@@ -1,8 +1,10 @@
 /**
  * ActionResult.replace (closeout D2): an action hands the kernel new content for assets of its selection, and the
- * kernel commits each as「替换内容」— write lock, the action's actor, a version record, the `asset.content` event,
- * the pipeline again; GUID and .bmeta kept. An id outside the selection is refused for that entry only.
+ * kernel commits each as「替换内容」— write lock, the action's actor, a version record, the `asset.updated` event
+ * (`fields: ['content']`), the pipeline again; GUID and .bmeta kept. An id outside the selection is refused for that
+ * entry only, and so is an entry whose `ifHash` (the file as the action read it) no longer matches the file on disk.
  */
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Action, ActionResult } from '@bowerbird/plugin-sdk'
 import type { JobInfo } from '@bowerbird/schema'
@@ -18,8 +20,10 @@ async function up(t: TestLib, p: string, content: string) {
   return id
 }
 
+const sha = (s: string) => 'sha256:' + createHash('sha256').update(s).digest('hex')
+
 /** A library on the real pipeline with one action whose result is `result(selection ids)`. */
-async function rig(result: (ids: string[]) => ActionResult) {
+async function rig(result: (ids: string[]) => ActionResult | Promise<ActionResult>) {
   const action: Action = { id: 'rewrite', title: '改写', appliesTo: () => true, run: async sel => result(sel.map(a => a.id)) }
   const t = await makeLib({ realEngines: true, plugins: { actions: [{ pluginId: 'test.tools', action }] } })
   libs.push(t)
@@ -82,5 +86,41 @@ describe('ActionResult.replace', () => {
     const job = await finished(t, await t.svc.runAction!('test.tools:rewrite', { ids: [a] }, ctx))
     expect(job.status).toBe('done')
     expect(t.sidecar('a.txt').versions?.length ?? 0).toBe(before)
+  })
+
+  it('ifHash: an entry whose file changed after the action read it is refused and the file is left as it is; the others commit', async () => {
+    let t!: TestLib
+    t = await rig(async ids => {
+      // the action read both files (their hashes), then someone saved a.txt before the kernel committed
+      const read = { a: sha(t.read('a.txt')), b: sha(t.read('b.txt')) }
+      t.write('a.txt', 'A-saved-meanwhile')
+      return { replace: [{ id: ids[0]!, data: 'A2', ifHash: read.a }, { id: ids[1]!, data: 'B2', ifHash: read.b }] }
+    })
+    const a = await up(t, 'a.txt', 'A1')
+    const b = await up(t, 'b.txt', 'B1')
+    const before = t.sidecar('a.txt').versions?.length ?? 0
+    const job = await finished(t, await t.svc.runAction!('test.tools:rewrite', { ids: [a, b] }, ctx))
+    expect(job.status).toBe('failed')
+    expect(job.retryable).toBe(true)
+    expect(job.error).toBe('a.txt 在动作读取以后改过了，没有写；重新运行这个动作')
+    expect(job.message).toBe('a.txt 在动作读取以后改过了，没有写；重新运行这个动作\n已写回 b.txt')
+    // untouched: what was saved meanwhile stays, no version record of the action
+    expect(t.read('a.txt')).toBe('A-saved-meanwhile')
+    expect((t.sidecar('a.txt').versions ?? []).filter(v => v.by === 'user:tester' && v.note === '改写')).toEqual([])
+    expect(t.sidecar('a.txt').versions?.length ?? 0).toBe(before)
+    expect(t.read('b.txt')).toBe('B2')
+    expect(job.outputs).toEqual([b])
+  })
+
+  it('ifHash: a matching hash commits; a malformed one is refused for that entry', async () => {
+    let t!: TestLib
+    t = await rig(ids => ({ replace: [{ id: ids[0]!, data: 'A2', ifHash: sha(t.read('a.txt')) }, { id: ids[1]!, data: 'B2', ifHash: 'md5:nope' }] }))
+    const a = await up(t, 'a.txt', 'A1')
+    const b = await up(t, 'b.txt', 'B1')
+    const job = await finished(t, await t.svc.runAction!('test.tools:rewrite', { ids: [a, b] }, ctx))
+    expect(t.read('a.txt')).toBe('A2')
+    expect(t.sidecar('a.txt').versions!.at(-1)).toMatchObject({ by: 'user:tester', note: '改写' })
+    expect(job.message).toBe('已写回 a.txt\n没有写回 b.txt：ifHash 要写成 sha256:<64 位小写十六进制>（动作读到的文件内容的哈希）')
+    expect(t.read('b.txt')).toBe('B1')
   })
 })

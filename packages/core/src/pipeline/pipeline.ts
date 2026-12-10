@@ -1396,16 +1396,22 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (!asset) { fail(`没有写回 ${String(r?.id)}：不是这次选中的资产，动作只能替换所选资产的内容`); continue }
       if (signal.aborted) { fail(`没有写回 ${asset.path}：任务已取消`); continue }
       if (typeof r.data !== 'string' && !(r.data instanceof Uint8Array)) { fail(`没有写回 ${asset.path}：data 要是字符串或 Uint8Array`); continue }
+      if (r.ifHash !== undefined && (typeof r.ifHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(r.ifHash))) {
+        fail(`没有写回 ${asset.path}：ifHash 要写成 sha256:<64 位小写十六进制>（动作读到的文件内容的哈希）`)
+        continue
+      }
       if (!deps.replaceContent) { fail(`没有写回 ${asset.path}：当前内核版本不支持替换内容`); continue }
       try {
         const data = typeof r.data === 'string' ? new TextEncoder().encode(r.data) : r.data
-        await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true })
+        await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, r.ifHash !== undefined ? { ifHash: r.ifHash } : undefined)
         lines.push(`已写回 ${asset.path}`)
         const row = getJob(jobId)
         const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
         if (!outs.includes(asset.id)) update(jobId, { outputs_json: JSON.stringify([...outs, asset.id]) })
       } catch (e) {
-        fail(`没有写回 ${asset.path}：${errMessage(e)}`)
+        // changed after the action read it (ifHash): the kernel's sentence names the file and says what to do
+        if (e instanceof CoreError && e.code === 'conflict' && r.ifHash !== undefined) fail(e.message)
+        else fail(`没有写回 ${asset.path}：${errMessage(e)}`)
       }
     }
     emitJob(jobId)

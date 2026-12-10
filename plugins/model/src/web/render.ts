@@ -438,8 +438,12 @@ async function streamScene(asset: AssetDetail, source: FileSource, options: Rend
   try {
     loaded = await loadScene(asset, source, shell, { signal: options.signal })
   } catch (e) { throw sceneError(e) }
-  const info = analyze(loaded.model)
-  const stage = new ModelStage(loaded.model, info, loaded.items)
+  let stage: ModelStage
+  let info: ReturnType<typeof analyze>
+  try {
+    info = analyze(loaded.model)
+    stage = new ModelStage(loaded.model, info, loaded.items)
+  } catch (e) { loaded.model.dispose(); throw sceneError(e) }
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
 
   let look: MomentLook | null = null

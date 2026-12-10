@@ -345,9 +345,90 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 ```
 
 - **坐标系**：`coordinates` 沿用 LookDev 的五种坐标系（默认 `gltf`，另支持 `blender`、`unity`、`babylon`、`unreal`）；`rotation` 为欧拉 XYZ 角度（度），`scale` 可写单个数或 `[sx, sy, sz]`。
-- **成员规则**：`file` 相对当前场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景。每个成员模型在 LookDev 的 `shading.rules` 里按自己的文件名、路径、标签与材质名独立匹配；成员缺失或不是 3D 模型时会明确报出是哪个成员。
+- **成员规则**：`file` 相对当前场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景。每个成员模型在 LookDev 的 `shading.rules` 里按自己的文件名、路径、标签（version 2 加上场景里给它写的 `tags`）与材质名独立匹配；成员缺失或不是 3D 模型时会明确报出是哪个成员。
 - **上游提醒**：场景自动建立指向各成员模型的 `source` 关系。任一成员模型更新后，`bb health --type stale-upstream` 会提示场景「上游已更新」，确认后可用 `bb resolve --type stale-upstream --action acknowledge` 消警。
 - **查看器交互**：打开场景后可在画面或侧栏「场景成员」中选中成员，用 3D 变换手柄（移动 / 旋转 / 缩放）或数值框微调摆放并「保存场景」写回 `*.scene.json`。
+
+**version 2：一份文件装下整个镜头**
+
+用到下面任何一个字段就写 `"version": 2`（ADR-113）。`version: 1` 的文件照常读、含义不变；里面写了这些字段会报「这是 version 2 的字段，把 version 改成 2」。
+
+| 字段 | 写什么 |
+|------|--------|
+| `lookdev` | 画面设定：引用一份 LookDev 当底子，只写这个场景改了什么。`base` 是 `builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/` 从资产库根算）或 `插件标识:名字`；`lights` 按 `id` 改底子里的光（只改写出来的字段，`"enabled": false` 关掉；不能改 `type`），`id` 对不上的是新加的一盏，要写全；`set` 按路径改底子里的一个值。只写底子时可以直接写字符串：`"lookdev": "looks/dusk.lookdev.json"`。 |
+| `defaults` | 打开时、不给参数出图时用什么：`camera`（命名镜头，不写是自由镜头）、`time`（秒，默认 0）、`range`（`[从, 到]` 秒，查看器循环播放的范围，要有时间轴）、`size`（`[宽, 高]` 像素，1 到 8192 的整数）。 |
+| `timeline` | 时间轴：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`（轨道）、`shots`（分镜）。 |
+| 成员的 `tags` | 只在这个场景里给成员加的标签，用来匹配 LookDev 的着色规则，不写进成员的 `.bmeta`。 |
+| 成员的 `clipFile` | `clip` 所在的动作文件（配对的单独动作文件），和 `clip` 一起写。 |
+
+- **路径**（`lookdev.set`、分镜的 `set`、画面设定的关键帧轨道）：用 `.` 分隔；光按 `id`（`lights.sun.direction`）；`post.steps`、`shading.rules` 按序号（`post.steps[1].params.pxEdgeDark`），后期步骤写了 `id` 时也可以按 `id`（`post.steps.edge.params.pxEdgeDark`）。值只能是数、布尔、数组（全是数）或 `#RRGGBB`，类型和形状要和底子里的一样。场景里写的方向和位置按场景的 `coordinates` 读。
+- **关键帧轨道**：三选一地指向成员（`"item"` 加 `property`：`position`、`rotation`、`scale`、`visible`）、镜头（`"camera"` 加 `property`：`position`、`target`，透视镜头的 `fov`，正交镜头的 `height`）或画面设定（`"lookdev": "<路径>"`，不写 `property`）。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间；`scale` 的值可以写一个数。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。画面设定轨道各关键帧的值类型和形状一致。
+- **动作轨道**：`{ "item": "boy", "actions": [ … ] }`，每段写 `clip`（可选 `clipFile`）、`from`、`to`，可选 `offset`（默认 0）、`speed`（默认 1）、`loop`（默认 `true`，`false` 停在片段两头）、`sample`（每秒换几次姿势）、`inPlace`（原地做，默认 `false`）。片段里的时间 = `offset` + (时刻 − `from`) × `speed`。各段按 `from` 排好、不重叠；有动作轨道的成员不能再写 `clip`。
+- **分镜**：`name`、`camera`、`from`、`to`，可选只在这一段生效的 `set`；按时间排好、不重叠。不在任何一段里的时刻用 `defaults.camera`。
+- **按名字找**：轨道按 `name` 找成员（没写 `name` 时是文件名去掉扩展名），被用到的名字只能对应一个成员；同一个东西的同一项只能有一条轨道。
+- **同一个值被几处改**：时间轴上的关键帧优先，其次分镜的 `set`，再次 `lookdev.set`，最后是底子。
+- **报错**说出文件、字段和原因，例如「share.scene.json 的 timeline.tracks[0].keys[2].t：要比上一个关键帧（2.8）大」「share.scene.json 的 timeline.shots[1]：和 shots[0] 重叠（4.2–4.5 秒）」。
+
+完整例子（男孩沿路走到码头，镜头跟着他，三段分镜）：
+
+```json
+{
+  "bowerbird": "scene",
+  "version": 2,
+  "name": "分享视频 · 码头一角",
+  "coordinates": "gltf",
+  "lookdev": {
+    "base": "share-3x.lookdev.json",
+    "lights": [
+      { "id": "sun", "shadow": { "size": 8192 } },
+      { "id": "lantern", "type": "point", "color": "#FFC680", "power": 40, "position": [0.4, 0.9, 0.6], "radius": 0.05, "shadow": false }
+    ],
+    "set": { "shading.default.params.pxSteps": 4 }
+  },
+  "defaults": { "camera": "dock", "time": 0, "size": [1920, 1080] },
+  "items": [
+    { "name": "shore", "file": "models/shore-hd2.glb" },
+    { "name": "dock", "file": "models/dock.glb", "position": [-0.33, 0, 0.6], "rotation": [0, -28.5, 0] },
+    { "name": "boy", "file": "../models/boy.glb", "scale": 0.9509, "tags": ["角色"] }
+  ],
+  "cameras": {
+    "wide":   { "projection": "ortho", "position": [-2.75, 6, 7.49], "target": [-2.75, 0, -2.9], "height": 3.64 },
+    "follow": { "projection": "ortho", "position": [-2.6, 6.45, 8.1], "target": [-2.6, 0.45, -2.29], "height": 2.73 },
+    "dock":   { "projection": "ortho", "position": [0.25, 6, 10.69], "target": [0.25, 0, 0.3], "height": 3.64 }
+  },
+  "timeline": {
+    "duration": 18.53,
+    "fps": 60,
+    "tracks": [
+      { "item": "boy", "property": "position", "interp": "smooth", "keys": [
+        { "t": 0, "value": [-3.05, 0.035, -3.45] },
+        { "t": 2.8, "value": [-2.55, 0.035, -2.75] },
+        { "t": 17.6, "value": [0.02, 0.27, 0.79] }
+      ] },
+      { "item": "boy", "property": "rotation", "keys": [
+        { "t": 0, "value": [0, 35, 0] },
+        { "t": 17.6, "value": [0, 62, 0] }
+      ] },
+      { "item": "boy", "actions": [
+        { "clip": "walk", "from": 0, "to": 17.6, "loop": true, "inPlace": true, "sample": 12 }
+      ] },
+      { "camera": "follow", "property": "position", "interp": "step", "keys": [
+        { "t": 4.5, "value": [-2.6, 6.45, 8.1] },
+        { "t": 4.5167, "value": [-2.59, 6.45, 8.11] }
+      ] },
+      { "lookdev": "lights.sun.direction", "keys": [
+        { "t": 0, "value": [0.55, -1, 0.2] },
+        { "t": 18.53, "value": [0.45, -1, 0.3] }
+      ] }
+    ],
+    "shots": [
+      { "name": "开场", "camera": "wide", "from": 0, "to": 4.5 },
+      { "name": "跟拍", "camera": "follow", "from": 4.5, "to": 12, "set": { "resolution.height": 274 } },
+      { "name": "码头", "camera": "dock", "from": 12, "to": 18.53 }
+    ]
+  }
+}
+```
 
 **命名镜头**
 

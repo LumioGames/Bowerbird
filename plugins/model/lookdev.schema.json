@@ -175,8 +175,7 @@
                 "maxItems": 3
               },
               "shadow": {
-                "type": "boolean",
-                "default": false
+                "$ref": "#/$defs/shadow"
               }
             }
           },
@@ -229,7 +228,7 @@
                 "minimum": 0
               },
               "shadow": {
-                "type": "boolean"
+                "$ref": "#/$defs/shadow"
               }
             }
           },
@@ -282,7 +281,7 @@
                 "minimum": 0
               },
               "shadow": {
-                "type": "boolean"
+                "$ref": "#/$defs/shadow"
               },
               "direction": {
                 "type": "array",
@@ -514,6 +513,9 @@
                       "type": {
                         "const": "antialias"
                       },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
+                      },
                       "enabled": {
                         "type": "boolean",
                         "default": true
@@ -537,6 +539,9 @@
                     "properties": {
                       "type": {
                         "const": "bloom"
+                      },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
                       },
                       "enabled": {
                         "type": "boolean",
@@ -572,6 +577,9 @@
                       "type": {
                         "const": "exposure"
                       },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
+                      },
                       "enabled": {
                         "type": "boolean",
                         "default": true
@@ -592,6 +600,9 @@
                     "properties": {
                       "type": {
                         "const": "tonemap"
+                      },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
                       },
                       "enabled": {
                         "type": "boolean",
@@ -617,6 +628,9 @@
                     "properties": {
                       "type": {
                         "const": "color"
+                      },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
                       },
                       "enabled": {
                         "type": "boolean",
@@ -644,6 +658,9 @@
                       "type": {
                         "const": "lut"
                       },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
+                      },
                       "enabled": {
                         "type": "boolean",
                         "default": true
@@ -667,6 +684,9 @@
                     "properties": {
                       "type": {
                         "const": "vignette"
+                      },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
                       },
                       "enabled": {
                         "type": "boolean",
@@ -698,6 +718,9 @@
                       "type": {
                         "const": "sharpen"
                       },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
+                      },
                       "enabled": {
                         "type": "boolean",
                         "default": true
@@ -718,6 +741,9 @@
                     "properties": {
                       "type": {
                         "const": "shader"
+                      },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
                       },
                       "enabled": {
                         "type": "boolean",
@@ -775,6 +801,9 @@
                     "properties": {
                       "type": {
                         "const": "part"
+                      },
+                      "id": {
+                        "$ref": "#/$defs/stepId"
                       },
                       "enabled": {
                         "type": "boolean",
@@ -1063,6 +1092,51 @@
       "additionalProperties": {
         "$ref": "#/$defs/param"
       }
+    },
+    "shadow": {
+      "description": "true / false, or shadow map settings (which mean true).",
+      "oneOf": [
+        {
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": {
+              "enum": [
+                512,
+                1024,
+                2048,
+                4096,
+                8192
+              ],
+              "default": 2048,
+              "description": "Edge of the shadow map in pixels."
+            },
+            "extent": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Half-width the shadow covers, in this document's length unit. Computed when not written."
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "Where the shadow covers, in this document's coordinates. Computed when not written."
+            }
+          }
+        }
+      ]
+    },
+    "stepId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional, unique among the steps: a scene can address the step as post.steps.<id>."
     }
   }
 }

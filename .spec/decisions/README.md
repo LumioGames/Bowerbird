@@ -149,6 +149,6 @@
 | [ADR-112](ADR-112-canvas-sends-only-declared-params.md) | 画布发生成请求时只带当前模型表单声明的参数（提交时向服务端要表单再裁剪，节点上不删）；取不到表单就照旧整个发出 | 生效（提议） |
 | [ADR-113](ADR-113-scene-is-a-complete-shot.md) | 场景文件装下一整个镜头：引用 LookDev 再改（`lights` 按 id、`set` 按路径）、默认视图、时间轴（关键帧与动作轨道）与分镜，`version: 2`，`bb render` 不给参数按场景出整段 | 生效 |
 | [ADR-114](ADR-114-one-preview-look-everywhere.md) | 各处按同一个顺序取预览设定（场景、文件夹、全库、内置），缩略图分 `studio` / `preview` / `full` 三档，故意的差异写明 | 生效 |
-| [ADR-115](ADR-115-scene-objects-with-components.md) | 场景文件 `version: 3`：一棵物体树，物体上挂组件（模型、动作、镜头、灯、画面），轨道绑「物体 → 组件 → 属性」；旧版本照常读，有升级动作 | 生效（提议） |
-| [ADR-116](ADR-116-scene-plugin-and-component-extension-point.md) | 场景拆成常开的内置插件 `bowerbird.scene`，三维底座做成共用包 `@bowerbird/three-kit`；插件可以自定义扩展点、声明只读别的插件的设置；组件扩展点 | 生效（提议） |
-| [ADR-117](ADR-117-scene-viewer-hierarchy-inspector-timeline.md) | 场景查看器改成层级、检查器加停靠在画面下的时间轴，轨道按物体分组、按缩放决定画法；自己写，不嵌 AGPL 的 Theatre.js | 生效（提议） |
+| [ADR-115](ADR-115-scene-objects-with-components.md) | 场景文件 `version: 3`：一棵物体树，物体上挂组件（模型、动作、镜头、灯、画面），轨道绑「物体 → 组件 → 属性」；旧版本照常读，有升级动作 | 生效 |
+| [ADR-116](ADR-116-scene-plugin-and-component-extension-point.md) | 场景拆成常开的内置插件 `bowerbird.scene`，三维底座做成共用包 `@bowerbird/three-kit`；插件可以自定义扩展点、声明只读别的插件的设置；组件扩展点 | 生效（甲） |
+| [ADR-117](ADR-117-scene-viewer-hierarchy-inspector-timeline.md) | 场景查看器改成层级、检查器加停靠在画面下的时间轴，轨道按物体分组、按缩放决定画法；自己写，不嵌 AGPL 的 Theatre.js | 生效（W2 ＋ 时间轴 A） |

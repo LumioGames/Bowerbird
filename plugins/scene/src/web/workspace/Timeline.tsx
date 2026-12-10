@@ -220,7 +220,10 @@ export function Timeline(props: TimelineProps) {
   /* the height: as dragged, else the default from the rows (fit.ts `defaultTimelineHeight`) */
   const content = CHROME_H + Math.max(0, barH - BAR_H) + (model.groups.length ? layout.total : 32) + 2
   const autoHeight = defaultTimelineHeight(content, column.h, column.w, props.aspect ?? null, TIMELINE_MIN_HEIGHT)
-  const height = props.height ?? autoHeight
+  const maxHeight = column.h > 0 ? Math.max(TIMELINE_MIN_HEIGHT, column.h - PICTURE_MIN) : typeof window !== 'undefined' ? Math.max(TIMELINE_MIN_HEIGHT, window.innerHeight - 120) : 2000
+  const clampHeight = (h: number) => Math.round(Math.min(maxHeight, Math.max(TIMELINE_MIN_HEIGHT, h)))
+  /* a remembered height is drawn within today's bounds too: a height dragged in a taller window never squeezes the picture away */
+  const height = props.height != null ? clampHeight(props.height) : autoHeight
   /* the track headers' column: narrower in a narrow timeline, so some of the lanes still show (fit.ts `headerWidth`) */
   const hdw = headerWidth(column.w)
   const sansW = (s: string, size: number, weight = 400) => textWidth(s, `${weight} ${size}px ${fonts.sans}`)
@@ -359,8 +362,6 @@ export function Timeline(props: TimelineProps) {
   const zoomBy = (factor: number) => setView(v => zoomAt(v, factor, 0.5, duration, width, fps))
 
   /* resize: drag the divider (remembered by the caller), double-click it for the default again */
-  const maxHeight = column.h > 0 ? Math.max(TIMELINE_MIN_HEIGHT, column.h - PICTURE_MIN) : typeof window !== 'undefined' ? Math.max(TIMELINE_MIN_HEIGHT, window.innerHeight - 120) : 2000
-  const clampHeight = (h: number) => Math.round(Math.min(maxHeight, Math.max(TIMELINE_MIN_HEIGHT, h)))
   const resizeFrom = (e: React.PointerEvent) => {
     if (e.button !== 0) return
     const y0 = e.clientY, h0 = height

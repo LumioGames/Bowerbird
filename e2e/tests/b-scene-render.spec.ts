@@ -103,6 +103,11 @@ test('no parameters: one picture as the scene says — its size and its look', a
   expect(fs.existsSync(file)).toBe(true)
   expect(size(file)).toEqual({ width: 640, height: 360 })
   expect(drawn(file)).toBe(true)
+  // the corner is the look's colour background (#B7C4E0), not the clear colour: its shader compiled
+  const px = decodePng(fs.readFileSync(file))
+  const corner = [...px.data.subarray(0, px.channels)]
+  if (px.channels === 4) expect(corner[3], 'corner alpha').toBe(255)
+  expect(corner[2]!, `corner ${corner.join(',')}`).toBeGreaterThan(100)
   expect(r.out).toContain('dusk.lookdev.json')
   expect(r.out).toContain(file)
 })

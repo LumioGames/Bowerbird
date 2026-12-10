@@ -356,6 +356,7 @@ export class LookdevScene {
       if (b.type === 'color') {
         const c = new THREE.Color(b.color)
         uniforms.bbColor = { value: new THREE.Vector3(c.r, c.g, c.b) }
+        head = 'uniform vec3 bbColor;'
         body = `vec3 c = bbColor; c = ${outConv('linear')}; gl_FragColor = vec4(c, 1.0);`
       } else if (b.type === 'environment') {
         const env = this.env

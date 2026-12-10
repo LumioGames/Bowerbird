@@ -99,11 +99,14 @@ describe('the track headers', () => {
     expect(headerWidth(400)).toBe(200)
     expect(headerWidth(216)).toBe(HEADER_MIN)
   })
-  it('a label whole, else its field whole', () => {
+  it('a label whole, else without its leading parts, each whole', () => {
     const m = (s: string) => s.length * 10
     expect(rowLabel('变换 · 位置', 100, m)).toBe('变换 · 位置')
     expect(rowLabel('变换 · 位置', 60, m)).toBe('位置')
-    expect(rowLabel('画面 · 分辨率 · 高', 60, m)).toBe('分辨率 · 高')
+    expect(rowLabel('画面 · 分辨率 · 高', 70, m)).toBe('分辨率 · 高')
+    expect(rowLabel('画面 · 分辨率 · 高', 60, m)).toBe('高')
+    expect(rowLabel('Look · Resolution · Height', 100, m)).toBe('Height')
+    expect(rowLabel('Look · Resolution · Height', 200, m)).toBe('Resolution · Height')
     expect(rowLabel('动作', 10, m)).toBe('动作')
   })
 })

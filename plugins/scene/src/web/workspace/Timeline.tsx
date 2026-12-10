@@ -197,13 +197,15 @@ export function Timeline(props: TimelineProps) {
 
   /* the play bar's width, and the column the timeline shares with the picture (for its default height) */
   const [barW, setBarW] = React.useState(0)
+  /** The play bar's height: more than one line when it wraps (0: not measured). */
+  const [barH, setBarH] = React.useState(0)
   const [column, setColumn] = React.useState({ w: 0, h: 0 })
   const [fonts, setFonts] = React.useState<Fonts>(() => fontsOf(null))
   React.useLayoutEffect(() => {
     const bar = barRef.current, col = rootRef.current?.parentElement ?? null
     setFonts(f => { const n = fontsOf(rootRef.current); return n.sans === f.sans && n.mono === f.mono ? f : n })
     const read = () => {
-      if (bar) setBarW(bar.clientWidth)
+      if (bar) { setBarW(bar.clientWidth); setBarH(bar.offsetHeight) }
       if (col) setColumn(c => (c.w === col.clientWidth && c.h === col.clientHeight ? c : { w: col.clientWidth, h: col.clientHeight }))
     }
     read()
@@ -216,7 +218,7 @@ export function Timeline(props: TimelineProps) {
 
   const layout = React.useMemo(() => layoutRows(model.groups, groupsFolded), [model.groups, groupsFolded])
   /* the height: as dragged, else the default from the rows (fit.ts `defaultTimelineHeight`) */
-  const content = CHROME_H + (model.groups.length ? layout.total : 32) + 2
+  const content = CHROME_H + Math.max(0, barH - BAR_H) + (model.groups.length ? layout.total : 32) + 2
   const autoHeight = defaultTimelineHeight(content, column.h, column.w, props.aspect ?? null, TIMELINE_MIN_HEIGHT)
   const height = props.height ?? autoHeight
   /* the track headers' column: narrower in a narrow timeline, so some of the lanes still show (fit.ts `headerWidth`) */
@@ -541,7 +543,7 @@ export function Timeline(props: TimelineProps) {
               <WsIcon name="film" size={13} className="shrink-0 text-ink-2" />
               <span className="truncate">{tr('ws.shotsRow')}</span>
               <span className="flex-1" />
-              {sansW(tr('ws.shotsRow'), 12, 600) + 6 + 12 + sansW(tr('ws.shotCount', { n: model.shots.length }), 10) <= hdw - 40 && (
+              {sansW(tr('ws.shotsRow'), 12, 600) + 12 + sansW(tr('ws.shotCount', { n: model.shots.length }), 10) <= hdw - 52 && (
                 <span data-count className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.shotCount', { n: model.shots.length })}</span>
               )}
             </div>
@@ -629,7 +631,7 @@ const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selecte
   const tr = useT()
   const count = tr('ws.rowCount', { n: group.rows.length })
   // the count only beside the whole name (the header less its padding, chevron, icon and gaps)
-  const showCount = textWidth(group.label, `600 12px ${fonts.sans}`) + 4 + 12 + textWidth(count, `400 10px ${fonts.sans}`) <= hdw - 53
+  const showCount = textWidth(group.label, `600 12px ${fonts.sans}`) + 12 + textWidth(count, `400 10px ${fonts.sans}`) <= hdw - 60
   return (
     <div data-object={group.path} aria-selected={selected} aria-expanded={open} role="row" onClick={() => onSelect(group.path)}
       className={cn('absolute inset-x-0 flex items-center gap-1 border-b border-line-hairline pr-2 pl-1.5 text-xs font-semibold',

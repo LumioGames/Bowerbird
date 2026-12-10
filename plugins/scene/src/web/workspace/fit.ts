@@ -126,13 +126,18 @@ export function headerWidth(width: number): number {
 }
 
 /**
- * A row header's label, whole: all of it when it fits in `room`, else the part after its first separator (the field
- * without its component:「变换 · 位置」→「位置」), which stays whole too; the full label is the row's tooltip.
+ * A row header's label, whole: all of it when it fits in `room`, else without its leading parts, one at a time
+ * (「Look · Resolution · Height」→「Resolution · Height」→「Height」), each left whole; the last part stays even when it
+ * does not fit. The full label is the row's tooltip.
  */
 export function rowLabel(label: string, room: number, measure: (s: string) => number, sep = ' · '): string {
-  if (measure(label) <= room) return label
-  const at = label.indexOf(sep)
-  return at > 0 ? label.slice(at + sep.length) : label
+  let out = label
+  for (;;) {
+    if (measure(out) <= room) return out
+    const at = out.indexOf(sep)
+    if (at <= 0) return out
+    out = out.slice(at + sep.length)
+  }
 }
 
 /* ───────────── the play bar ───────────── */

@@ -43,7 +43,7 @@ import { rememberShell } from './lookdev/shell'
 import { describeLookdevError } from './lookdev/errors'
 import { sceneBaseId, type Shell } from './lookdev/catalog'
 import { forgetLookSettings, previewLook } from './lookdev/preview-look'
-import { SceneLook } from './lookdev/scene-look'
+import { momentLook, type SceneLook } from './lookdev/scene-look'
 import { settingToId } from '../shared/lookdev/builtin'
 import { matches } from '../shared/lookdev/space'
 import { PreviewLookError, type LookSource } from '../shared/preview-look'
@@ -350,16 +350,12 @@ function fixedLook(look: LookdevScene): MomentLook {
   return { at: async () => look, setShadowRegion: r => look.setShadowRegion(r), dispose: () => look.dispose() }
 }
 
-/** The timeline changes values of the look (a shot's `set`, a key track on the look). */
-function timelineChangesLook(doc: SceneDoc): boolean {
-  return !!doc.timeline && (doc.timeline.shots.some(s => Object.keys(s.set).length > 0) || doc.timeline.tracks.some(k => k.kind === 'lookdev'))
-}
-
 interface SceneLookRun { look: MomentLook; choice: LookChoice; line: string; data: Record<string, unknown> }
 
 /**
- * The scene's look (scenes.md「画面设定」): the `lookdev` parameter as a whole, the scene's own look (its base with
- * its changes, and each moment's values), or the preview look — with the timeline's values on it when it has any.
+ * The scene's look (scenes.md「画面设定」): the `lookdev` parameter as a whole, else the look per moment the viewer
+ * and thumbnails take too (`momentLook`: the scene's own look, or the preview look with the timeline's values on it),
+ * else the preview look as it is.
  */
 async function sceneLook(hub: RenderHub, stage: ModelStage, shell: ShellApi | null, asset: AssetDetail, doc: SceneDoc, given: string | null, signal?: AbortSignal): Promise<SceneLookRun> {
   const info = { name: asset.name, path: asset.path, tags: asset.tags ?? [] }
@@ -370,24 +366,20 @@ async function sceneLook(hub: RenderHub, stage: ModelStage, shell: ShellApi | nu
     const line = changes.count > 0 ? t('render.sum.lookParam', { look: lookLabel(choice.id) }) : lookLine(choice)
     return { look, choice, line, data: { ...choice, changes, applied: false } }
   }
-  const moments = choice.source === 'scene' || timelineChangesLook(doc)
-  if (!moments || !shell) {
-    const look = fixedLook(await buildLook(hub, stage, shell, choice.id, info, signal))
-    return { look, choice, line: lookLine(choice), data: { ...choice, changes, applied: true } }
+  let look: SceneLook | null = null
+  if (shell) {
+    try {
+      look = await momentLook({ hub, stage, shell, scenePath: asset.path, doc, lookId: choice.source === 'scene' ? null : choice.id, asset: info, signal })
+    } catch (e) {
+      if (isAbort(e)) throw e
+      throw new RenderParamError(describeLookdevError(e, t))
+    }
   }
-  // a scene without a look of its own whose timeline changes values: those values go on the preview look
-  const own = choice.source === 'scene' && doc.lookdev
-  const base = own ? sceneBaseId(asset.path, doc.lookdev!.base) : choice.id
-  const lookDoc: SceneDoc = own ? doc : { ...doc, version: 2, lookdev: { base: choice.id, lights: [], set: {} } }
-  let look: SceneLook
-  try {
-    // the preview look read first, so a missing one is named as such (not as the scene's lookdev.base, which it has not)
-    if (!own) await lookdevStore.get(shell, choice.id)
-    look = await SceneLook.create({ hub, stage, shell, scenePath: asset.path, doc: lookDoc, asset: info, signal })
-  } catch (e) {
-    if (isAbort(e)) throw e
-    throw new RenderParamError(describeLookdevError(e, t))
+  if (!look) {
+    const still = fixedLook(await buildLook(hub, stage, shell, choice.id, info, signal))
+    return { look: still, choice, line: lookLine(choice), data: { ...choice, changes, applied: true } }
   }
+  const base = choice.source === 'scene' && doc.lookdev ? sceneBaseId(asset.path, doc.lookdev.base) : choice.id
   return {
     look, choice,
     line: t('render.sum.look', { look: lookLabel(base), n: changes.count }),

@@ -29,8 +29,8 @@ import { LookdevScene } from './lookdev/runtime'
 import { lookdevStore } from './lookdev/store'
 import { currentShell } from './lookdev/shell'
 import { forgetLookSettings, previewLook } from './lookdev/preview-look'
-import { SceneLook } from './lookdev/scene-look'
-import type { Shell } from './lookdev/catalog'
+import { momentLook, type SceneLook } from './lookdev/scene-look'
+import type { Resolved, Shell } from './lookdev/catalog'
 import { checkLookdev, type ResolutionConfig } from '../shared/lookdev/format'
 import { forThumbnail } from '../shared/lookdev/builtin'
 import { PreviewLookError, thumbnailsSetting, type ThumbnailMode } from '../shared/preview-look'
@@ -137,6 +137,15 @@ export async function thumbnailChoice(asset: LookAsset, signal?: AbortSignal): P
   return mode === 'studio' ? studio : { id: look.id, own: false, mode }
 }
 
+/** A `thumb` in `studio` or `preview` drops the background and the screen-wide steps; `full`, a scene's own look and the summary keep them. */
+const trims = (choice: ThumbnailChoice, kind: 'thumb' | 'summary') => kind === 'thumb' && !choice.own && choice.mode !== 'full'
+
+/** The look as a thumbnail draws it (`forThumbnail`). */
+function trimmed(r: Resolved): Resolved {
+  const raw = forThumbnail(r.raw)
+  return { ...r, raw, doc: checkLookdev(raw) }
+}
+
 /**
  * Build the chosen look on the prepared stage (replacing the one it had). A `thumb` in `studio` or `preview` drops the
  * background and the screen-wide steps (`forThumbnail`); `full`, a scene's own look and the summary keep the whole preset.
@@ -144,9 +153,7 @@ export async function thumbnailChoice(asset: LookAsset, signal?: AbortSignal): P
 async function buildLook(p: Prepared, asset: LookAsset, choice: ThumbnailChoice, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
   const shell = currentShell()
   const base = await lookdevStore.get(shell ?? NO_SHELL, choice.id)
-  const trim = kind === 'thumb' && !choice.own && choice.mode !== 'full'
-  const raw = trim ? forThumbnail(base.raw) : base.raw
-  const resolved = trim ? { ...base, raw, doc: checkLookdev(raw) } : base
+  const resolved = trims(choice, kind) ? trimmed(base) : base
   const look = await LookdevScene.create(requireHub(), p.stage, resolved, { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }, shell?.lookdevContributions?.() ?? [], signal)
   p.look?.dispose()
   p.look = look
@@ -305,11 +312,15 @@ async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, k
   p.stage.focus = p.shot
   const region = computeShadowRegion(loaded, itemPositionSamples(doc), doc.coordinates)
   const shell = currentShell()
-  if (choice.own && shell && doc.version === 2 && doc.lookdev) {
-    const sceneLook = await SceneLook.create({
-      hub: requireHub(), stage: p.stage, shell, scenePath: asset.path ?? asset.name, doc,
-      asset: { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }
-    })
+  // the look per moment the viewer and `bb render` draw (momentLook): the scene's own, or — unless thumbnails are the
+  // built-in studio — the preview look with the timeline's values of this moment on it
+  const lookId = choice.own || choice.mode === 'studio' ? null : choice.id
+  const sceneLook = shell ? await momentLook({
+    hub: requireHub(), stage: p.stage, shell, scenePath: asset.path ?? asset.name, doc, lookId,
+    asset: { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] },
+    ...(trims(choice, kind) ? { finish: trimmed } : {})
+  }) : null
+  if (sceneLook) {
     try {
       sceneLook.setShadowRegion(region)
       p.look?.dispose()

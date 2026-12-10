@@ -5,11 +5,15 @@
  * the look at one moment of the timeline, changing values in place and building again only when the structure
  * changes (ADR-113). No WebGL: the LookDev scenes are counted by an injected builder.
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AssetChangeEvent, ShellApi } from '@bowerbird/plugin-sdk/web'
-import { resolveLookdev, SceneLookDocError, type Resolved, type Shell } from '../lookdev/catalog'
+import { LookdevFileError, resolveLookdev, SceneLookDocError, type Resolved, type Shell } from '../lookdev/catalog'
 import { previewLook } from '../lookdev/preview-look'
-import { SceneLook, type BuildLook } from '../lookdev/scene-look'
+import { momentLook, momentLookId, momentScene, SceneLook, type BuildLook } from '../lookdev/scene-look'
+import { forThumbnail } from '../../shared/lookdev/builtin'
+import { checkLookdev } from '../../shared/lookdev/format'
 import { LookdevStore } from '../lookdev/store'
 import type { LookdevScene } from '../lookdev/runtime'
 import { SceneLookError } from '../../shared/scene/compose'
@@ -391,5 +395,83 @@ describe('SceneLook', () => {
     const first = look.look
     look.dispose()
     expect(fake(first).disposed).toBe(true)
+  })
+})
+
+/* ───────────── a look per moment: one rule for the viewer, thumbnails and bb render ───────────── */
+
+describe('momentLook (P1-2: a scene without its own look whose timeline changes look values)', () => {
+  const PREVIEW = 'lib:look/share.lookdev.json'
+  const CAMS = { cameras: { wide: { position: [0, 1, 5], target: [0, 0, 0] } } }
+  const SHOTS = {
+    ...CAMS,
+    timeline: {
+      duration: 4,
+      tracks: [{ lookdev: 'background.color', keys: [{ t: 0, value: '#000000' }, { t: 4, value: '#FFFFFF' }] }],
+      shots: [{ name: 'open', camera: 'wide', from: 0, to: 2 }, { name: 'close', camera: 'wide', from: 2, to: 4, set: { 'lights.sun.strength': 7 } }]
+    }
+  }
+  const docOf = (f: LibFile) => parseScene(f.text!)
+
+  it('momentScene: its own look as written; else the preview look as the base when the timeline changes it; else none', () => {
+    const own = docOf(sceneFile('../look/share.lookdev.json', SHOTS))
+    expect(momentScene(own, PREVIEW)).toBe(own)
+    expect(momentLookId(own, SCENE_PATH, PREVIEW)).toBe(`scene:${SCENE_PATH}`)
+    const none = docOf(sceneFile(undefined, SHOTS))
+    expect(momentScene(none, PREVIEW)).toMatchObject({ version: 2, lookdev: { base: PREVIEW, lights: [], set: {} } })
+    expect(momentLookId(none, SCENE_PATH, PREVIEW)).toBe(PREVIEW)
+    // the preview look not known yet: nothing to build
+    expect(momentScene(none, null)).toBeNull()
+    // nothing in the look changes over time: the preview look is drawn as it is
+    const still = docOf(sceneFile(undefined, CAMS))
+    expect(momentScene(still, PREVIEW)).toBeNull()
+    expect(momentLookId(still, SCENE_PATH, PREVIEW)).toBeNull()
+    expect(momentScene(docOf(sceneFile(undefined, {}, 1)), PREVIEW)).toBeNull()
+  })
+
+  it('the shot\'s set and the key tracks go on the preview look at each moment (keyframes, then the shot, then the base)', async () => {
+    const file = sceneFile(undefined, SHOTS)
+    const lib = library([BASE_FILE, HDR, BOY, file])
+    const doc = docOf(file)
+    const look = (await momentLook({ hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc, lookId: PREVIEW, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] } }, build))!
+    const at = async (t: number) => fake(await look.at(evaluateScene(doc, t))).resolved
+    const one = await at(1)
+    expect(one.doc.lights.find(l => l.id === 'sun')).toMatchObject({ strength: 2 })
+    expect(one.raw.background).toEqual({ type: 'color', color: '#404040' })
+    const three = await at(3)
+    expect(three.doc.lights.find(l => l.id === 'sun')).toMatchObject({ strength: 7 })
+    expect(three.raw.background).toEqual({ type: 'color', color: '#bfbfbf' })
+    // the base is the preview look itself: its files are read next to it
+    expect(await three.fileUrl('sky.hdr')).toBe(`mem://${lib.shell.library.id}/${lib.idOf(HDR.path)}`)
+  })
+
+  it('the same moment composes the same values whichever caller asks: a thumbnail only trims what it draws afterwards', async () => {
+    const file = sceneFile(undefined, SHOTS)
+    const lib = library([BASE_FILE, HDR, BOY, file])
+    const doc = docOf(file)
+    const args = { hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc, lookId: PREVIEW, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] } }
+    const viewer = (await momentLook(args, build))!
+    const thumb = (await momentLook({ ...args, finish: r => ({ ...r, raw: forThumbnail(r.raw), doc: checkLookdev(forThumbnail(r.raw)) }) }, build))!
+    const state = evaluateScene(doc, 3)
+    const v = fake(await viewer.at(state)).resolved, th = fake(await thumb.at(state)).resolved
+    expect(th.raw.lights).toEqual(v.raw.lights)
+    expect(th.doc.lights.find(l => l.id === 'sun')).toMatchObject({ strength: 7 })
+    expect(th.raw.background).toEqual({ type: 'transparent' })
+  })
+
+  it('a preview look that cannot be read is said as itself, not as a lookdev.base the scene does not have', async () => {
+    const file = sceneFile(undefined, SHOTS)
+    const lib = library([BOY, file])
+    const e = await rejection(momentLook({ hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc: docOf(file), lookId: PREVIEW, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] } }, build))
+    expect(e).toBeInstanceOf(LookdevFileError)
+    expect((e as LookdevFileError).file).toBe('look/share.lookdev.json')
+  })
+
+  it('the viewer, thumbnails and bb render all take a scene\'s look from momentLook', () => {
+    const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+    for (const f of ['render.ts', 'thumbnail.ts', 'viewer/Viewer.tsx']) {
+      expect(src(f), f).toMatch(/\bmomentLook\(/)
+      expect(src(f), f).not.toMatch(/SceneLook\.create\(/)
+    }
   })
 })

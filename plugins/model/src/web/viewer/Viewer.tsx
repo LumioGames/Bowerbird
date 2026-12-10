@@ -57,7 +57,7 @@ import { StageLooks } from '../lookdev/looks'
 import { lookdevStore, baseOf, MODIFIED } from '../lookdev/store'
 import { assetAt, composeSceneLook, readLibraryText, resolveSceneBase, SceneLookDocError, type CatalogEntry, type Resolved } from '../lookdev/catalog'
 import { forgetLookSettings, previewLook, type AssetLook } from '../lookdev/preview-look'
-import { SceneLook } from '../lookdev/scene-look'
+import { momentLook, momentLookId } from '../lookdev/scene-look'
 import { describeLookdevError } from '../lookdev/errors'
 import { withHdr } from '../lookdev/tune'
 import { rememberShell } from '../lookdev/shell'
@@ -274,6 +274,8 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const lookDecided = lookInfo !== null || (envTouched.current && !lookProblem)
   const lookDecidedRef = React.useRef(lookDecided)
   lookDecidedRef.current = lookDecided
+  const lookInfoRef = React.useRef(lookInfo)
+  lookInfoRef.current = lookInfo
 
   /* engine + loading; a new file (or a version) loads from scratch */
   React.useEffect(() => {
@@ -369,8 +371,8 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           shell.toast({ title: trRef.current('lookFailed'), description: text, kind: 'error' })
         }
       })
-      // a scene's own look is built per moment (below); till it is there nothing is drawn, never another look
-      const sceneLookId = loadedScene && loadedScene.doc.version === 2 && loadedScene.doc.lookdev ? `scene:${asset.path}` : null
+      // a scene's look per moment is built below (momentLook); till it is there nothing is drawn, never another look
+      const sceneLookId = loadedScene ? momentLookId(loadedScene.doc, asset.path, lookInfoRef.current?.id ?? null) : null
       engine.attach(stage, loadedScene, sceneLookId)
       loadedSceneRef.current = loadedScene
       const get = (k: string) => vpRef.current?.get(k) ?? null
@@ -384,14 +386,6 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         const temp = readTempView(get, { cameras: doc.cameras, shots: doc.timeline?.shots.map(x => x.name) ?? [], duration: doc.timeline?.duration ?? null, defaultLook: null })
         engine.startScene({ time: startTime(doc, temp), playing: temp.time === null, range: loopRange(doc, temp.shot), choice: temp.camera })
         setChoice({ camera: temp.camera, time: temp.time, shot: temp.shot })
-        if (sceneLookId) {
-          SceneLook.create({ hub, stage, shell, scenePath: asset.path, doc, asset: { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, signal: ac.signal, tr: trRef.current })
-            .then(look => {
-              if (ac.signal.aborted) { look.dispose(); return }
-              engine.setSceneLook(look, sceneLookId)
-            })
-            .catch((e: unknown) => { if (!ac.signal.aborted && (e as Error)?.name !== 'AbortError') setSceneLookFailed(e) })
-        }
       } else {
         sceneRawRef.current = null
         setSceneDoc(null)
@@ -451,6 +445,40 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.url, reload, compact, shownWith])
 
+  /*
+   * The scene's look per moment (momentLook, the one `bb render` and thumbnails take too): its own, or the preview
+   * look with the timeline's values on it. Built once the scene is loaded and that look is known; built again when the
+   * look, its base or the scene changes (on disk too). Failing the first time, the failure is shown; later, the one
+   * drawn stays. (Before the state below, so the engine holds the picture rather than draw the look still.)
+   */
+  const momentId = sceneDoc ? momentLookId(sceneDoc, asset.path, lookInfo?.id ?? null) : null
+  React.useEffect(() => {
+    const doc = sceneDoc, stage = loaded?.stage, engine = engineRef.current, hub = getHub()
+    if (!momentId || !doc || !stage || !engine || !hub) return
+    const ac = new AbortController()
+    let gen = 0
+    const build = () => {
+      const mine = ++gen
+      const had = engine.sceneLookId === momentId && engine.sceneLook !== null
+      if (!had) engine.setSceneLook(null, momentId)
+      momentLook({ hub, stage, shell, scenePath: asset.path, doc, lookId: lookInfo?.id ?? null, asset: { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, signal: ac.signal, tr: trRef.current })
+        .then(look => {
+          if (ac.signal.aborted || mine !== gen || engineRef.current !== engine) { look?.dispose(); return }
+          engine.setSceneLook(look, look ? momentId : null)
+          setSceneLookFailed(null)
+          setSceneProblem(null)
+        })
+        .catch((e: unknown) => {
+          if (ac.signal.aborted || mine !== gen || (e as Error)?.name === 'AbortError') return
+          if (had) setSceneProblem(problemText(e, trRef.current)); else setSceneLookFailed(e)
+        })
+    }
+    build()
+    const off = lookdevStore.subscribe(changed => { if (changed.has(momentId)) build() })
+    return () => { ac.abort(); off() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, sceneDoc, momentId, shell])
+
   React.useEffect(() => { engineRef.current?.setState(st) }, [st])
   // (after the state: the look asked for first is the one decided)
   React.useEffect(() => { engineRef.current?.setLookDecided(lookDecided) }, [lookDecided])
@@ -496,29 +524,6 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shell, asset.id, asset.path, sceneAsset])
-
-  /* the scene's own look read again when its base (or the scene) changed on disk; failing, the one drawn stays */
-  React.useEffect(() => {
-    const doc = sceneDoc
-    const id = doc && doc.version === 2 && doc.lookdev ? `scene:${asset.path}` : null
-    const stage = loaded?.stage
-    if (!id || !doc || !stage) return
-    let live = true
-    const off = lookdevStore.subscribe(changed => {
-      const engine = engineRef.current, hub = getHub()
-      if (!changed.has(id) || !engine || !hub) return
-      SceneLook.create({ hub, stage, shell, scenePath: asset.path, doc, asset: { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, tr: trRef.current })
-        .then(look => {
-          if (!live || engineRef.current !== engine) { look.dispose(); return }
-          engine.setSceneLook(look, id)
-          setSceneLookFailed(null)
-          setSceneProblem(null)
-        })
-        .catch((e: unknown) => { if (live) setSceneProblem(problemText(e, trRef.current)) })
-    })
-    return () => { live = false; off() }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, sceneDoc, asset.path, shell])
 
   /* the current preset's document, for the panel (again after an edit or a change on disk) */
   React.useEffect(() => {
@@ -1135,7 +1140,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   )
 
   /* nothing is drawn rather than a picture the file does not describe (scenes.md「报错」) */
-  const failure = load.phase === 'error' ? load.error : load.phase === 'ready' ? (sceneLookFailed && st.look === `scene:${asset.path}` ? sceneLookFailed : lookProblem && !envTouched.current ? lookProblem : null) : null
+  const failure = load.phase === 'error' ? load.error : load.phase === 'ready' ? (sceneLookFailed && st.look === momentId ? sceneLookFailed : lookProblem && !envTouched.current ? lookProblem : null) : null
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="relative flex size-full flex-col overflow-hidden outline-none">
       {!compact && (

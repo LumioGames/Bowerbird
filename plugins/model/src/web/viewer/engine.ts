@@ -140,7 +140,10 @@ interface SceneRun {
   /** null: follow the shots; free: the orbit (its pose as `def` when it came from the address). */
   choice: CameraChoice | null
   look: SceneLook | null
-  /** The preset id of the scene's own look (`scene:<path>`); null: it has none. */
+  /**
+   * The preset id its look per moment stands for (`momentLookId`): its own `scene:<path>`, or the preview look when
+   * the timeline changes that one; null: none.
+   */
   lookId: string | null
   /** The moment's look values asked for last (JSON of `SceneState.set`), one at a time. */
   lookKey: string | null
@@ -196,7 +199,7 @@ export class ViewerEngine {
 
   private homeFor(f: Framed): number { return f.radius / Math.sin((this.st.fov * Math.PI) / 360) * 1.25 }
 
-  /** `sceneLookId`: the preset id of a scene's own look (`scene:<path>`), set with `setSceneLook` once it is built. */
+  /** `sceneLookId`: the preset id of the scene's look per moment (`momentLookId`), set with `setSceneLook` once it is built. */
   attach(stage: ModelStage, scene: LoadedScene | null = null, sceneLookId: string | null = null): void {
     this.stage = stage
     this.time = 0
@@ -609,7 +612,7 @@ export class ViewerEngine {
     this.setChoice(o.choice)
   }
 
-  /** The scene's own look (`scene:<path>`, built per moment); null: none (it has no `lookdev`, or it failed). */
+  /** The scene's look per moment and the preset id it stands for (`momentLookId`); a null look with an id: held till it is built. */
   setSceneLook(look: SceneLook | null, id: string | null): void {
     const sc = this.sc
     if (!sc) { look?.dispose(); return }
@@ -625,6 +628,9 @@ export class ViewerEngine {
   }
 
   get sceneLook(): SceneLook | null { return this.sc?.look ?? null }
+
+  /** The preset id the scene's look per moment stands for (its own `scene:<path>`, or its preview look); null: none. */
+  get sceneLookId(): string | null { return this.sc?.lookId ?? null }
 
   playScene(on: boolean): void {
     const sc = this.sc

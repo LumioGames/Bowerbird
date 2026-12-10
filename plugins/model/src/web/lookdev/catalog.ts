@@ -9,6 +9,7 @@ import type { ShellApi } from '@bowerbird/plugin-sdk/web'
 import { checkLookdev, isLookdevPath, LookdevError, referencedFiles, resolvePath, type LookdevDoc } from '../../shared/lookdev/format'
 import { BUILTIN_IDS, builtinJson, isBuiltinId, type BuiltinId } from '../../shared/lookdev/builtin'
 import { composeLookdev, SceneLookError } from '../../shared/scene/compose'
+import { sceneBaseLookId } from '../../shared/scene/base'
 import { parseScene, SceneError, type SceneDoc, type SceneLookdev, type SetValue } from '../../shared/scene/format'
 export { settingToId } from '../../shared/lookdev/builtin'
 import { t, type Key, type T } from '../i18n'
@@ -242,15 +243,10 @@ export function withDoc(base: Resolved, raw: Record<string, unknown>, suffix: st
 
 /**
  * The preset id of a scene's `lookdev.base`: `builtin:…` and `<plugin id>:<name>` as written, a library path
- * (relative to the scene, or `/`-rooted; `lib:<path>` is from the root too) as `lib:<library path>`.
+ * (relative to the scene, or `/`-rooted; `lib:<path>` is from the root too) as `lib:<library path>` — the server
+ * reads it the same way (`parseSceneBase`).
  */
-export function sceneBaseId(scenePath: string, base: string): string {
-  const b = base.trim()
-  if (b.startsWith('builtin:')) return b
-  if (b.startsWith('lib:')) return 'lib:' + resolvePath('', '/' + b.slice(4))
-  if (isLookdevPath(b) || !b.includes(':')) return 'lib:' + resolvePath(scenePath, b)
-  return b
-}
+export function sceneBaseId(scenePath: string, base: string): string { return sceneBaseLookId(scenePath, base) }
 
 const isAbort = (e: unknown, signal?: AbortSignal) => !!signal?.aborted || (e as Error | null)?.name === 'AbortError'
 

@@ -122,6 +122,11 @@ describe('scene:<path> presets', () => {
   it('takes a /-rooted base and a built-in one', async () => {
     const rooted = library([BASE_FILE, HDR, BOY, sceneFile('/look/share.lookdev.json')])
     expect((await resolveLookdev(rooted.shell, `scene:${SCENE_PATH}`)).raw).toEqual(BASE)
+    // lib: is from the root too (the server reads it the same way: parseSceneBase)
+    const lib = library([BASE_FILE, HDR, BOY, sceneFile('lib:look/share.lookdev.json')])
+    const fromLib = await resolveLookdev(lib.shell, `scene:${SCENE_PATH}`)
+    expect(fromLib.raw).toEqual(BASE)
+    expect(fromLib.watched.has(lib.idOf(BASE_FILE.path))).toBe(true)
     const builtin = library([BOY, sceneFile({ base: 'builtin:sunset', lights: [{ id: 'key', strength: 3 }] })])
     const r = await resolveLookdev(builtin.shell, `scene:${SCENE_PATH}`)
     expect(r.doc.lights.find(l => l.id === 'env')).toMatchObject({ hdr: 'builtin:sunset' })

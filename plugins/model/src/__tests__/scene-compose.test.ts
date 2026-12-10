@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { checkLookdev } from '../shared/lookdev/format'
 import { SceneLookError, composeLookdev, sameShape } from '../shared/scene/compose'
 import type { SceneLookdev } from '../shared/scene/format'
+import { parseSceneBase, sceneBaseLookId } from '../shared/scene/base'
 
 const base = (): Record<string, unknown> => ({
   bowerbird: 'lookdev', version: 1, name: 'base', coordinates: 'gltf',
@@ -180,5 +181,26 @@ describe('sameShape', () => {
     expect(sameShape(a, c)).toBe(false)
     const d = base(); (d.background as Record<string, unknown>).type = 'transparent'
     expect(sameShape(a, d)).toBe(false)
+  })
+})
+
+describe('parseSceneBase (server and web read lookdev.base the same way)', () => {
+  const S = 'scenes/dock.scene.json'
+  it('builtin:, a plugin preset, lib: from the root, a path relative to the scene or from the root', () => {
+    expect(parseSceneBase(S, 'builtin:sunset')).toEqual({ kind: 'builtin', id: 'builtin:sunset' })
+    expect(parseSceneBase(S, 'acme.looks:toon')).toEqual({ kind: 'plugin', id: 'acme.looks:toon' })
+    expect(parseSceneBase(S, 'lib:looks/x.lookdev.json')).toEqual({ kind: 'library', path: 'looks/x.lookdev.json' })
+    expect(parseSceneBase(S, 'lib:/looks/x.lookdev.json')).toEqual({ kind: 'library', path: 'looks/x.lookdev.json' })
+    expect(parseSceneBase(S, '../looks/x.lookdev.json')).toEqual({ kind: 'library', path: 'looks/x.lookdev.json' })
+    expect(parseSceneBase(S, '/looks/x.lookdev.json')).toEqual({ kind: 'library', path: 'looks/x.lookdev.json' })
+    expect(parseSceneBase(S, ' x.lookdev.json ')).toEqual({ kind: 'library', path: 'scenes/x.lookdev.json' })
+    // a *.lookdev.json is a library file even when its name looks like a prefix
+    expect(parseSceneBase(S, 'acme.looks:toon.lookdev.json')).toEqual({ kind: 'library', path: 'scenes/acme.looks:toon.lookdev.json' })
+  })
+  it('the preset id: lib:<library path> for a library file, else as written', () => {
+    expect(sceneBaseLookId(S, 'lib:looks/x.lookdev.json')).toBe('lib:looks/x.lookdev.json')
+    expect(sceneBaseLookId(S, '../looks/x.lookdev.json')).toBe('lib:looks/x.lookdev.json')
+    expect(sceneBaseLookId(S, 'builtin:night')).toBe('builtin:night')
+    expect(sceneBaseLookId(S, 'acme.looks:toon')).toBe('acme.looks:toon')
   })
 })

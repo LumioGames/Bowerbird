@@ -8,6 +8,7 @@ import fs from 'node:fs/promises'
 import type { AssetFile, FileRef, FormatHandler, MatchResult, PluginContext, ProbeResult, RenderInput } from '@bowerbird/plugin-sdk'
 import { FORMAT_SCENE, isScenePath, parseScene, sceneBadge, sceneMemberPaths, type SceneDoc } from '../shared/scene/format.js'
 import { SceneLookError, composeLookdev } from '../shared/scene/compose.js'
+import { parseSceneBase } from '../shared/scene/base.js'
 import { LookdevError, checkLookdev, referencedFiles, resolvePath, type LookdevDoc } from '../shared/lookdev/format.js'
 import { isBuiltinId, builtinJson } from '../shared/lookdev/builtin.js'
 import { previewSettingValues, renderInputs as lookdevRenderInputs, thumbnailMode } from './render-inputs.js'
@@ -44,13 +45,14 @@ async function readSceneText(asset: AssetFile): Promise<string> {
   return new TextDecoder('utf-8').decode(bytes)
 }
 
-/** A `lookdev.base` that names a library file: no `builtin:` / `<plugin id>:` prefix. */
-export function isLibraryBase(base: string): boolean { return !/^[A-Za-z][\w.-]*:/.test(base) }
-
-/** The library path of the scene's base LookDev, or null when it has none or names a built-in / plugin preset. */
+/**
+ * The library path of the scene's base LookDev, or null when it has none or names a built-in / plugin preset — read
+ * as the web reads it (`parseSceneBase`: `lib:` and `/` from the root, other paths relative to the scene).
+ */
 export function sceneBasePath(scenePath: string, doc: SceneDoc): string | null {
-  if (doc.version !== 2 || !doc.lookdev || !isLibraryBase(doc.lookdev.base)) return null
-  return resolvePath(scenePath, doc.lookdev.base) || null
+  if (doc.version !== 2 || !doc.lookdev) return null
+  const base = parseSceneBase(scenePath, doc.lookdev.base)
+  return base.kind === 'library' ? base.path || null : null
 }
 
 /** What the scene's look is made of: the composed, checked LookDev and the document its relative paths are read against. */
@@ -59,8 +61,9 @@ function composedLook(scenePath: string, doc: SceneDoc, baseRaw: Record<string, 
   const look = doc.lookdev
   const basePath = sceneBasePath(scenePath, doc)
   let raw = baseRaw
-  if (!raw && look.base.startsWith('builtin:')) {
-    const id = look.base.slice('builtin:'.length)
+  const spec = parseSceneBase(scenePath, look.base)
+  if (!raw && spec.kind === 'builtin') {
+    const id = spec.id.slice('builtin:'.length)
     if (isBuiltinId(id)) raw = builtinJson(id, id)
   }
   if (!raw) return null

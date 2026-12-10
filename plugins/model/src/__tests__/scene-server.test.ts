@@ -85,6 +85,18 @@ describe('relations', () => {
     expect(p.relations![2]).toEqual({ type: 'source', path: 'look/day.lookdev.json', role: '画面设定' })
   })
 
+  it('a lib: base is a library file from the root, as the web reads it: its relation and the files its look uses', () => {
+    const d = doc2({ lookdev: { base: 'lib:look/day.lookdev.json', lights: [], set: {} } })
+    expect(sceneReferences(SCENE, d, lookdev()).filter(r => r.role.startsWith('画面设定'))).toEqual([
+      { path: 'look/day.lookdev.json', role: '画面设定', field: 'lookdev.base' },
+      { path: 'hdr/sky.hdr', role: '画面设定用到的文件', field: 'lookdev' },
+      { path: 'look/ramp.cube', role: '画面设定用到的文件', field: 'lookdev' }
+    ])
+    // a plugin's preset has none
+    const plugin = doc2({ lookdev: { base: 'acme.looks:toon', lights: [], set: {} } })
+    expect(sceneReferences(SCENE, plugin, null).filter(r => r.role.startsWith('画面设定'))).toEqual([])
+  })
+
   it('a missing base is still a relation (the kernel reports it unresolved) and nothing is composed', () => {
     const p = sceneProbeResult(SCENE, doc2(), null)
     expect(p.relations!.map(r => r.path)).toContain('look/day.lookdev.json')
@@ -205,6 +217,11 @@ describe('render inputs follow the asset\'s own preview look', () => {
       { path: 'look/day.lookdev.json' }, { path: 'hdr/sky.hdr' }, { path: 'look/ramp.cube' },
       { value: 'thumbnails:studio' }
     ])
+  })
+
+  it('a lib: base is read from the library root: its file and the files its look uses are in the key', async () => {
+    const out = await handler({}).renderInputs!(sceneAsset('lib.scene.json', v2({ lookdev: { base: 'lib:look/day.lookdev.json', lights: [], set: {} } })))
+    expect(out.slice(4)).toEqual([{ path: 'look/day.lookdev.json' }, { path: 'hdr/sky.hdr' }, { path: 'look/ramp.cube' }, { value: 'thumbnails:studio' }])
   })
 
   it('changing lookdev.lights in the scene file changes its own content hash (kernel) while the inputs keep naming the base files', async () => {

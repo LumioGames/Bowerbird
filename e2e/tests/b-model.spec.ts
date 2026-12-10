@@ -261,21 +261,29 @@ test('截图另存为图片资产：出处方式 render、来源指向模型（�
 })
 
 test('网格悬停约半秒后转台：不到半秒不转，停在上面后画面在动', async ({ page }) => {
-  await browseFolder(page, bb, 'props/chest')
-  const c = cell(page, 'chest.glb')
-  const id = await idOf(bb, 'props/chest/chest.glb')
-  await expect.poll(async () => (await bb.api.assets.get(bb.lib, id)).thumbState, { timeout: 45_000 }).toBe('ready')
-  await page.reload()
-  await expect(c.locator('img').first()).toBeVisible({ timeout: 15_000 })
-  await c.hover()
-  await page.waitForTimeout(250)
-  await expect(c.locator('canvas.bbm-cell3d')).toHaveCount(0)
-  await expect(c.locator('canvas.bbm-cell3d')).toBeVisible({ timeout: 15_000 }) // starts ~0.5 s after the hover, once the model is prepared
-  const a = await shot(c)
-  await page.waitForTimeout(400)
-  expect((await shot(c)).hash).not.toBe(a.hash)
-  await page.mouse.move(5, 5)
-  await expect(c.locator('canvas.bbm-cell3d')).toHaveCount(0)
+  // A server of its own: the turntable needs chest.glb's browser-rendered thumbnail, and on the shared server a page
+  // of an earlier test may have taken that render task and been closed mid-render (Playwright closes the context
+  // without pagehide). The task then stays leased to it for 120 s (ADR-052) and no other page can render it.
+  const own = await startBB()
+  try {
+    await browseFolder(page, own, 'props/chest')
+    const c = cell(page, 'chest.glb')
+    const id = await idOf(own, 'props/chest/chest.glb')
+    await expect.poll(async () => (await own.api.assets.get(own.lib, id)).thumbState, { timeout: 45_000 }).toBe('ready')
+    await page.reload()
+    await expect(c.locator('img').first()).toBeVisible({ timeout: 15_000 })
+    await c.hover()
+    await page.waitForTimeout(250)
+    await expect(c.locator('canvas.bbm-cell3d')).toHaveCount(0)
+    await expect(c.locator('canvas.bbm-cell3d')).toBeVisible({ timeout: 15_000 }) // starts ~0.5 s after the hover, once the model is prepared
+    const a = await shot(c)
+    await page.waitForTimeout(400)
+    expect((await shot(c)).hash).not.toBe(a.hash)
+    await page.mouse.move(5, 5)
+    await expect(c.locator('canvas.bbm-cell3d')).toHaveCount(0)
+  } finally {
+    await own.stop()
+  }
 })
 
 test.describe('快速预览的画布按布局尺寸画', () => {

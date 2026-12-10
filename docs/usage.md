@@ -389,7 +389,7 @@ version 1、2 的文件照常读：读进来时在内存里按下面的对应变
 | 分镜的 `set` | 全局画面（`lights.<id>.<字段>` 是那盏灯的物体）上的 `step` 关键帧：分镜开始时写这个值，结束时写 `null`（交回画面自己的值）；前后相接的分镜合成一条，没有后一段接着时才写 `null`。和 version 2 一样，分镜播放时不管从哪个镜头出图都生效，分镜外不生效；同一个值有 `lookdev` 轨道时轨道说了算（version 2 里也是），这个分镜的 `set` 不带过去，升级的预览会说 |
 | `defaults.camera: "wide"` | `"镜头/wide"` |
 
-- **升级动作** `bowerbird.scene:upgrade`：把 version 1、2 的场景文件改写成 version 3，只改文件内容，GUID 和 `.bmeta` 不变。网页里选中场景（可以多选）在「⋯」里点；命令行 `bb action bowerbird.scene:upgrade --on <路径…>`（确认写入加 `--param confirm=true`）；MCP 工具 `bb_action` 用同一个动作。预览的内容在这次运行的任务说明里（`bb create --job <任务号>` 查看，网页里在任务列表里）。参数 `confirm`：不给（或 `false`）只列出每个文件会怎么变、升级后的完整内容，不写任何文件；`confirm: true` 才写回。已经是 version 3 的文件跳过并说明。
+- **升级动作** `bowerbird.scene:upgrade`：把 version 1、2 的场景文件改写成 version 3，只改文件内容，GUID 和 `.bmeta` 不变。网页里选中场景（可以多选）在「⋯」里点；命令行 `bb action bowerbird.scene:upgrade --on <路径…>`（确认写入加 `--param confirm=true`）；MCP 工具 `bb_action` 用同一个动作。预览的内容在这次运行的任务说明里（`bb create --job <任务号>` 查看，网页里在任务列表里）。参数 `confirm`：不给（或 `false`）只列出每个文件会怎么变和升级后的大小，不写任何文件（要看升级后的完整内容再加 `showJson: true`）；`confirm: true` 才写回：由内核按「替换内容」写，留一条版本记录（记在发起的人或 Agent 名下），每个文件写没写成追加在任务说明的最后。已经是 version 3 的文件跳过并说明。
 - 在网页里保存旧版本的场景：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写；写不下（加了子物体、挂了新组件）才升到 version 3，并提示一次。
 - 生成场景的脚本继续写 version 2 不受影响，什么时候改写 version 3 由项目自己定。旧版本的格式 Schema 在 [`plugins/scene/scene.v2.schema.json`](../plugins/scene/scene.v2.schema.json)。
 

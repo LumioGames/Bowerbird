@@ -363,6 +363,11 @@ export interface ActionContext {
 
 export interface ActionResult {
   assets?: RegisterRequest[]         // 动作产出的新资产，由内核逐个登记
+  replace?: Array<{                  // 所选资产的新内容，由内核逐个按「替换内容」写回
+    id: Guid                         // 必须是这次选中的资产
+    data: Uint8Array | string        // 字符串按 UTF-8 写
+    note?: string                    // 版本记录的说明，不给用动作名
+  }>
   message?: string                   // 完成时给使用者的一句话
 }
 ```
@@ -370,6 +375,7 @@ export interface ActionResult {
 - 动作的标识对外写成 `<插件标识>:<动作标识>`。
 - `GET /actions?ids=…` 按 `appliesTo` 列出适用于所选资产的动作，`POST /actions/{id}/runs` 执行。
 - 每次执行是队列里一个 `kind` 为 `action` 的任务，产出共用一个批次号（ADR-052、ADR-070）。
+- 动作要改所选资产的内容时不自己写文件，把新内容放进 `replace`：内核逐个走「替换内容」——拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录、发 `asset.content` 事件、重跑处理流程，GUID 与 `.bmeta` 不变。`id` 不在这次选中的资产里的那一项不写并报错，其余照常写；每一项写没写、为什么没写，追加在任务的消息里，有一项没写成任务就记为失败（可重试）。
 - 动作经命令 `bb action` 与 MCP 工具 `bb_action` 出现，不必为插件单独补命令（ADR-071）。
 
 **入库来源**

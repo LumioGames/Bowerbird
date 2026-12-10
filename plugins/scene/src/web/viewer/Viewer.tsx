@@ -35,12 +35,12 @@ import { ensureStyles } from '@bowerbird/three-kit/web/viewer/styles'
 import { describeFailure, NoWebGLError } from '@bowerbird/three-kit/web/failure'
 import { floatPill, IconButton, Seg } from '@bowerbird/three-kit/web/viewer/ui'
 import { Icon } from '@bowerbird/three-kit/web/icons'
-import { loadSettings, modelSettings, PLUGIN_ID } from '@bowerbird/three-kit/web/settings'
+import { loadSettings, modelSettings } from '@bowerbird/three-kit/web/settings'
 import { LookdevSection } from '@bowerbird/three-kit/web/viewer/LookdevSection'
 import { StageLooks } from '@bowerbird/three-kit/web/lookdev/looks'
 import { lookdevStore, baseOf, MODIFIED } from '@bowerbird/three-kit/web/lookdev/store'
 import { assetAt, readLibraryText, type CatalogEntry, type Resolved } from '@bowerbird/three-kit/web/lookdev/catalog'
-import { forgetLookSettings, previewLook, type AssetLook } from '@bowerbird/three-kit/web/lookdev/preview-look'
+import { previewLook, type AssetLook } from '@bowerbird/three-kit/web/lookdev/preview-look'
 import { describeLookdevError } from '@bowerbird/three-kit/web/lookdev/errors'
 import { withHdr } from '@bowerbird/three-kit/web/lookdev/tune'
 import { rememberShell } from '@bowerbird/three-kit/web/lookdev/shell'
@@ -63,9 +63,10 @@ import { SceneViewerEngine, type HeldTransform } from './engine'
 import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
 import { SceneFile } from './writer'
+import { LookDefaults } from './LookDefaults'
 import {
-  baseRefFor, defaultsChange, editFile, fmtTime, frameRect, idToSetting, internalSize, isTemp, newCameraParent, readTempView, startTime, tempViewParams,
-  withClipFile, withClipFileV3, withFolderLook, withLibraryLook, withoutCameraV3, type CameraChoice, type DefaultsWanted, type TempView
+  baseRefFor, defaultsChange, editFile, fmtTime, frameRect, internalSize, isTemp, newCameraParent, readTempView, startTime, tempViewParams,
+  withClipFile, withClipFileV3, withoutCameraV3, type CameraChoice, type DefaultsWanted, type TempView
 } from './scene-view'
 
 type LoadState =
@@ -133,7 +134,6 @@ const SAVE_DELAY = 600
 interface ViewChoice { camera: CameraChoice | null; time: number | null; shot: string | null }
 const NO_CHOICE: ViewChoice = { camera: null, time: null, shot: null }
 
-const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 
 /**
  * The preset id the scene's look per moment stands for: its own (`scene:<path>`), the preview look it changes over
@@ -825,26 +825,6 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     } finally { setDefaultsBusy(false) }
   }
 
-  /** 「设为默认」for a folder (its `lookdevByFolder` row) or the whole library (`lookdev`): the library's settings. */
-  const setLookDefault = async (where: 'folder' | 'library') => {
-    const setting = idToSetting(st.look)
-    if (!setting) { shell.toast({ title: tr('src.notHere'), kind: 'warning' }); return }
-    const lib = shell.library.id
-    const folder = folderOf(asset.path)
-    setDefaultsBusy(true)
-    try {
-      const cur = (await shell.api.plugins.librarySettings(lib, PLUGIN_ID)).values ?? {}
-      const values = where === 'folder' ? withFolderLook(cur, folder, setting) : withLibraryLook(cur, setting)
-      await shell.api.plugins.putLibrarySettings(lib, PLUGIN_ID, values)
-      forgetLookSettings()
-      setLookVersion(v => v + 1)
-      const name = titleOf(st.look)
-      shell.toast({ title: where === 'folder' ? tr('src.savedFolder', { folder: folder || '/', name }) : tr('src.savedLibrary', { name }), kind: 'success' })
-    } catch (e) {
-      shell.toast({ title: tr('src.saveFailed'), description: (e as Error).message, kind: 'error' })
-    } finally { setDefaultsBusy(false) }
-  }
-
   /** A clip found in a paired file, written into the scene as `clipFile` (only that object's animator and segments). */
   const writeClipFile = async (src: { item: number; clip: string; file: string }) => {
     const l = loadedRef.current
@@ -993,18 +973,17 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const freeCamera = choice.camera?.kind === 'free'
   const cameraLabel = shownCamera ?? (freeCamera ? tr('sv.freeCam') : tr('cam.menu'))
 
-  /* which look, from where; 「设为默认」 */
+  /*
+   * which look, from where; it can become this scene's default here. The folder and library defaults are the model
+   * plugin's settings (`lookdevByFolder`, `lookdev`): the scene viewer does not write them, it links to that page.
+   */
   const shownSource: ShownSource | null = lookInfo ? (st.look === lookInfo.id ? lookInfo.source : 'temp') : null
-  const setting = idToSetting(st.look)
   const lookSource = shownSource && (
-    <LookSource id={st.look} title={titleOf(st.look)} source={shownSource} folder={shownSource === 'folder' ? lookInfo?.folder : undefined}
-      bar={compact}
-      menu={compact ? null : {
-        scene: { enabled: baseRefFor(asset.path, st.look) !== null && !defaultsBusy, onSelect: () => void saveSceneDefaults('look') },
-        folder: { folder: folderOf(asset.path), enabled: !!setting, onSelect: () => void setLookDefault('folder') },
-        library: { enabled: !!setting, onSelect: () => void setLookDefault('library') },
-        busy: defaultsBusy
-      }} />
+    <>
+      <LookSource id={st.look} title={titleOf(st.look)} source={shownSource} folder={shownSource === 'folder' ? lookInfo?.folder : undefined}
+        bar={compact} menu={null} />
+      {!compact && <LookDefaults shell={shell} canSave={baseRefFor(asset.path, st.look) !== null} busy={defaultsBusy} onSaveScene={() => void saveSceneDefaults('look')} />}
+    </>
   )
 
   /* 「临时：…（场景默认：…）」 */

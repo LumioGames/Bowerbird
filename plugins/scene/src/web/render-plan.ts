@@ -12,7 +12,16 @@
  * Every refusal is a `FramePlanError` with the message key it is said with.
  */
 import type { SceneDoc } from '../shared/scene/format'
+import { bindTracks } from '../shared/v3/evaluate'
+import type { SceneIndex } from '../shared/v3/paths'
+import type { SceneDocV3 } from '../shared/v3/types'
 import { t, type Key } from './i18n'
+
+/** A scene of any version: the plan reads only its defaults and timeline, which mean the same in each. */
+export type PlanScene = SceneDoc | SceneDocV3
+
+const openingOf = (doc: PlanScene): number => doc.defaults?.time ?? 0
+const rangeOf = (doc: PlanScene): readonly [number, number] | null => doc.defaults?.range ?? null
 
 export const MAX_FRAMES = 10000
 export const DEFAULT_FPS = 12
@@ -46,7 +55,7 @@ export function isSequence(params: FramePlanParams): boolean {
 }
 
 /** Frames per second of a sequence: `fps` when given, else the timeline's, else 12. */
-export function planFps(doc: SceneDoc, params: FramePlanParams): number {
+export function planFps(doc: PlanScene, params: FramePlanParams): number {
   if (!present(params.fps)) return doc.timeline?.fps ?? DEFAULT_FPS
   const f = toNumber(params.fps)
   if (!Number.isFinite(f) || f <= 0) throw new FramePlanError('render.badParam', { name: 'fps', allowed: '> 0' })
@@ -54,15 +63,15 @@ export function planFps(doc: SceneDoc, params: FramePlanParams): number {
 }
 
 /** The shot playing at `t`, as the timeline evaluator finds it (shared/scene/timeline.ts). */
-function shotAt(doc: SceneDoc, t: number): string | null {
+function shotAt(doc: PlanScene, t: number): string | null {
   return doc.timeline?.shots.find(s => s.from <= t && t < s.to)?.name ?? null
 }
 
 /** A `range` value as seconds, checked against the timeline of `duration` seconds. */
-function parseRange(doc: SceneDoc, v: unknown, duration: number): [number, number] {
+function parseRange(doc: PlanScene, v: unknown, duration: number): [number, number] {
   let r: [number, number] | null = null
   if (v === 'all') r = [0, duration]
-  else if (v === 'default') r = doc.defaults.range ? [doc.defaults.range[0], doc.defaults.range[1]] : [0, duration]
+  else if (v === 'default') { const d = rangeOf(doc); r = d ? [d[0], d[1]] : [0, duration] }
   else if (Array.isArray(v)) {
     if (v.length === 2 && v.every(x => typeof x === 'number' && Number.isFinite(x))) r = [v[0] as number, v[1] as number]
   } else if (typeof v === 'string') {
@@ -85,8 +94,8 @@ function spanFrames(a: number, b: number, fps: number): number {
 }
 
 /** The moments to draw, in order, each with the shot playing then. Throws `FramePlanError`. */
-export function planFrames(doc: SceneDoc, params: FramePlanParams): PlannedFrame[] {
-  let start = doc.defaults.time
+export function planFrames(doc: PlanScene, params: FramePlanParams): PlannedFrame[] {
+  let start = openingOf(doc)
   if (present(params.time)) {
     start = toNumber(params.time)
     if (!Number.isFinite(start) || start < 0) throw new FramePlanError('render.badParam', { name: 'time', allowed: '≥ 0' })
@@ -175,6 +184,24 @@ export function idleClips(doc: SceneDoc, clips: ReadonlyArray<readonly string[]>
   doc.items.forEach((it, i) => {
     const own = clips[i] ?? []
     if (own.length && it.clip === undefined && !acting.has(it.name)) out.push({ item: it.name, clips: [...own] })
+  })
+  return out
+}
+
+/**
+ * The version 3 reading of `idleClips`: members (objects with a `model`, `clips[i]` for `memberPaths[i]`) whose own
+ * file has clips that the scene never plays — no `animator` with a `clip`, no clip track. `nameOf` names a member as
+ * its file does.
+ */
+export function idleClipsV3(
+  doc: SceneDocV3, index: SceneIndex, memberPaths: readonly string[], clips: ReadonlyArray<readonly string[]>, nameOf: (path: string) => string
+): Array<{ item: string; clips: string[] }> {
+  const acting = bindTracks(doc, index).clips
+  const out: Array<{ item: string; clips: string[] }> = []
+  memberPaths.forEach((path, i) => {
+    const own = clips[i] ?? []
+    const a = index.get(path)!.object.components?.animator
+    if (own.length && a?.clip === undefined && !acting.has(path)) out.push({ item: nameOf(path), clips: [...own] })
   })
   return out
 }

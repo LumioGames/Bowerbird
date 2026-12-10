@@ -4,76 +4,15 @@
  * thumbnails and `bb render` all call it and must agree to the byte.
  */
 import type { Vec3 } from '@bowerbird/three-kit/shared/lookdev/format'
-import { hexToRgb } from '@bowerbird/three-kit/shared/lookdev/space'
 import type { ActionSegment, CameraDef, Interp, Key, SceneDoc, SceneItem, SetValue, Shot, Track } from './format.js'
 import type { ItemState, PoseState, SceneState } from './state.js'
+import { sampleKeys as sampleAt } from '../v3/evaluate.js'
 
 type Value = Vec3 | number | boolean | SetValue | number[]
 
-// ---- interpolation -------------------------------------------------------------------------------------------------
-
-function toComps(v: unknown): number[] {
-  if (typeof v === 'number') return [v]
-  if (typeof v === 'string') return hexToRgb(v).map(c => c * 255) as number[]
-  return v as number[]
-}
-
-function fromComps(like: unknown, c: number[]): Value {
-  if (typeof like === 'number') return c[0]!
-  if (typeof like === 'string') return '#' + c.map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('')
-  return c
-}
-
-/** Monotone cubic tangents (Fritsch–Carlson) for one component over all keys. */
-function tangents(ts: number[], ys: number[]): number[] {
-  const n = ts.length
-  const d: number[] = []
-  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1]! - ys[i]!) / (ts[i + 1]! - ts[i]!))
-  const m: number[] = new Array(n).fill(0)
-  m[0] = d[0]!
-  m[n - 1] = d[n - 2]!
-  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1]! * d[i]! <= 0 ? 0 : (d[i - 1]! + d[i]!) / 2
-  for (let i = 0; i < n - 1; i++) {
-    const di = d[i]!
-    if (di === 0) { m[i] = 0; m[i + 1] = 0; continue }
-    const a = m[i]! / di
-    const b = m[i + 1]! / di
-    const s = a * a + b * b
-    if (s > 9) { const k = 3 / Math.sqrt(s); m[i] = k * a * di; m[i + 1] = k * b * di }
-  }
-  return m
-}
-
-/** Value of a key track at `t`. `keys` must be non-empty and ordered by time. */
+/** Value of a key track at `t`: the one interpolation of every version (shared/v3/evaluate.ts). */
 function sampleKeys(keys: Array<Key<Value>>, trackInterp: Interp, t: number): Value {
-  const first = keys[0]!
-  const last = keys[keys.length - 1]!
-  const held = (v: Value): Value => (typeof v === 'string' ? fromComps(v, toComps(v)) : v)
-  if (t <= first.t) return held(first.value)
-  if (t >= last.t) return held(last.value)
-  let i = 0
-  while (i < keys.length - 2 && t >= keys[i + 1]!.t) i++
-  const a = keys[i]!
-  const b = keys[i + 1]!
-  const mode = typeof a.value === 'boolean' ? 'step' : (a.interp ?? trackInterp)
-  if (mode === 'step') return held(a.value)
-  const ca = toComps(a.value)
-  const cb = toComps(b.value)
-  const dt = b.t - a.t
-  const u = (t - a.t) / dt
-  if (mode === 'linear') return fromComps(a.value, ca.map((x, k) => x + (cb[k]! - x) * u))
-  const ts = keys.map(k => k.t)
-  const all = keys.map(k => toComps(k.value))
-  const u2 = u * u
-  const u3 = u2 * u
-  const h00 = 2 * u3 - 3 * u2 + 1
-  const h10 = u3 - 2 * u2 + u
-  const h01 = -2 * u3 + 3 * u2
-  const h11 = u3 - u2
-  return fromComps(a.value, ca.map((x, k) => {
-    const m = tangents(ts, all.map(c => c[k]!))
-    return h00 * x + h10 * dt * m[i]! + h01 * cb[k]! + h11 * dt * m[i + 1]!
-  }))
+  return sampleAt(keys, trackInterp, t)
 }
 
 // ---- evaluation ----------------------------------------------------------------------------------------------------

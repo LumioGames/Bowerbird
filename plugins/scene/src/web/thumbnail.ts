@@ -1,7 +1,7 @@
 /**
  * A scene's thumbnail and summary picture (ADR-025, ADR-113), drawn with the kit's stills (`@bowerbird/three-kit/web/thumbnail`).
- * A scene loads every member model and poses animated members at t = 0 (`registerPreparer`, so the compare views
- * load it the same way). It is shot at `defaults.time`, through the camera of that moment when it has one (the shot
+ * A scene loads on its runtime (any version, read as version 3), every member model, the scene as it opens
+ * (`registerPreparer`, so the compare views load it the same way). It is shot at `defaults.time`, through the camera of that moment when it has one (the shot
  * playing, else `defaults.camera`); a scene with a look of its own is always drawn as the scene — its look at that
  * moment, background and all post, the aspect of `defaults.size`. The grid's hover preview of a scene starts from the
  * same shot (`shootScene`). A picture with nothing in it is a failure, not a thumbnail.
@@ -11,7 +11,6 @@ import type { AssetDetail } from '@bowerbird/schema'
 import type { FileSource, RenderedSet, ShellApi, ThumbnailOptions } from '@bowerbird/plugin-sdk/web'
 import { canvasToBlob } from '@bowerbird/three-kit/web/three/hub'
 import { framed } from '@bowerbird/three-kit/web/three/bounds'
-import { buildThreeCamera } from '@bowerbird/three-kit/web/three/camera'
 import { analyze } from '@bowerbird/three-kit/web/three/analyze'
 import { HOME } from '@bowerbird/three-kit/web/three/orbit'
 import { currentShell } from '@bowerbird/three-kit/web/lookdev/shell'
@@ -21,13 +20,11 @@ import {
   sizeFor, summarySheet, THUMB_EDGE, thumbnailChoice, thumbnailPixels, trimmed, trims,
   type Prepared as StillPrepared, type Shootable, type StillView, type ThumbnailChoice
 } from '@bowerbird/three-kit/web/thumbnail'
-import { loadScene, type LoadedScene } from './three/scene-load'
-import { applySceneState, computeShadowRegion } from './three/scene-pose'
 import { SceneStage } from './three/stage'
-import { momentLook, type SceneLook } from './lookdev/scene-look'
+import { createSceneRuntime, readSceneJson, type SceneRuntime } from './runtime/index'
+import { drawsMomentLook, RuntimeLook } from './runtime/look'
 import { FORMAT_SCENE } from '../shared/scene/format'
-import { evaluateScene, itemPositionSamples } from '../shared/scene/timeline'
-import type { SceneState } from '../shared/scene/state'
+import { openingTime } from '../shared/v3/evaluate'
 import { t } from './i18n'
 // a scene's look (`scene:<path>`, its own look) and its errors, known to the kit before anything is drawn
 import './lookdev/catalog'
@@ -35,19 +32,23 @@ import './failure'
 
 export type { StillView, ThumbnailChoice } from '@bowerbird/three-kit/web/thumbnail'
 
-/** A still prepared in this plugin: a scene with its members (`scene`), or a model or animation the kit loaded (null). */
-export interface Prepared extends StillPrepared { scene: LoadedScene | null }
+/** A still prepared in this plugin: a scene on its runtime (`scene`), or a model or animation the kit loaded (null). */
+export interface Prepared extends StillPrepared { scene: SceneRuntime | null }
 
-/** Load a scene for stills: every member model, animated members posed at t = 0. */
+/** Load a scene for stills: every member model, the scene as it opens (`defaults.time`). */
 async function prepareScene(source: FileSource, detail: AssetDetail, shell: ShellApi | null, signal?: AbortSignal): Promise<Prepared> {
-  const loadedScene = await loadScene(detail, source, shell, { signal })
-  const info = analyze(loadedScene.model)
-  const stage = new SceneStage(loadedScene.model, info, loadedScene.items)
+  const rt = await createSceneRuntime(await readSceneJson(detail, source, signal), { shell, signal })
+  let stage: SceneStage
+  let info: ReturnType<typeof analyze>
+  try {
+    info = analyze(rt.model)
+    stage = new SceneStage(rt.model, info, rt.members)
+  } catch (e) { rt.model.dispose(); throw e }
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
-  if (stage.hasSceneClips) stage.poseScene(0)
+  rt.setTime(openingTime(rt.doc))
   const shot = framed(stage.bounds())
   stage.focus = shot
-  return { stage, info, look: null, shot, scene: loadedScene }
+  return { stage, info, look: null, shot, scene: rt }
 }
 
 registerPreparer(FORMAT_SCENE, prepareScene)
@@ -60,7 +61,7 @@ export async function prepare(source: FileSource, asset: Shootable, signal?: Abo
 }
 
 /** A scene's picture aspect from `defaults.size`, held to 1:2 … 2:1; null without one. */
-export function sceneAspect(size: readonly [number, number] | null): number | null {
+export function sceneAspect(size: readonly [number, number] | null | undefined): number | null {
   if (!size || !(size[0] > 0) || !(size[1] > 0)) return null
   return THREE.MathUtils.clamp(size[0] / size[1], 0.5, 2)
 }
@@ -68,49 +69,49 @@ export function sceneAspect(size: readonly [number, number] | null): number | nu
 /* ───────────── a shot: the pose, the look ───────────── */
 
 export interface Shot {
-  /** A scene at `defaults.time` (null: a model or an animation, as `prepare` posed it). */
-  state: SceneState | null
+  /** A scene's moment, `defaults.time` (null: a model or an animation, as `prepare` posed it). */
+  moment: number | null
   /** Seconds, for shaders that read `time`. */
   time: number
-  /** The scene's own look, when it has one (it owns `p.look`). */
-  sceneLook: SceneLook | null
+  /** The scene's look per moment, when it has one (it owns `p.look`). */
+  sceneLook: RuntimeLook | null
 }
 
 /**
- * Pose `p` for a still and build its look. A scene goes to `defaults.time` (every member's transform and pose, the
- * shadow fixed over the whole timeline as the viewer fixes it); its own look is taken at that moment.
+ * Pose `p` for a still and build its look. A scene goes to `defaults.time` (every object's transform and pose, the
+ * shadow fixed over the whole timeline as the viewer fixes it); its look is taken at that moment through the camera
+ * of that moment.
  */
 async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, kind: 'thumb' | 'summary', shell: ShellApi): Promise<Shot> {
   if (!p.scene) {
     await buildLook(p, asset, choice, kind, shell)
-    return { state: null, time: 0, sceneLook: null }
+    return { moment: null, time: 0, sceneLook: null }
   }
-  const loaded = p.scene, doc = loaded.doc
-  const time = doc.defaults.time
-  const state = evaluateScene(doc, time)
-  applySceneState(loaded, state, doc.coordinates)
+  const rt = p.scene
+  const time = openingTime(rt.doc)
+  rt.setTime(time)
   p.shot = framed(p.stage.bounds())
   p.stage.focus = p.shot
-  const region = computeShadowRegion(loaded, itemPositionSamples(doc), doc.coordinates)
-  // the look per moment the viewer and `bb render` draw (momentLook): the scene's own, or — unless thumbnails are the
-  // built-in studio — the preview look with the timeline's values of this moment on it
-  const lookId = choice.own || choice.mode === 'studio' ? null : choice.id
-  const sceneLook = await momentLook({
-    hub: requireHub(), stage: p.stage, shell, scenePath: asset.path ?? asset.name, doc, lookId,
-    asset: { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] },
-    ...(trims(choice, kind) ? { finish: trimmed } : {})
-  })
-  if (sceneLook) {
+  const region = rt.shadowRegion()
+  // the look per moment the viewer and `bb render` draw: the scene's own, or — unless thumbnails are the built-in
+  // studio — the preview look with the scene's changes at this moment on it
+  const preview = choice.own || choice.mode === 'studio' ? null : choice.id
+  if (drawsMomentLook(rt, preview)) {
+    const sceneLook = await RuntimeLook.create(rt, preview, {
+      hub: requireHub(), stage: p.stage, shell,
+      asset: { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] },
+      ...(trims(choice, kind) ? { finish: trimmed } : {})
+    })
     try {
       sceneLook.setShadowRegion(region)
       p.look?.dispose()
-      p.look = await sceneLook.at(state)
+      p.look = await sceneLook.at(time, rt.cameraAt(time))
     } catch (e) { sceneLook.dispose(); p.look = null; throw e }
-    return { state, time, sceneLook }
+    return { moment: time, time, sceneLook }
   }
   const look = await buildLook(p, asset, choice, kind, shell)
   look.setShadowRegion(region)
-  return { state, time, sceneLook: null }
+  return { moment: time, time, sceneLook: null }
 }
 
 /** Free what `prepare` and `shoot` built: the scene's look per moment (or the look), and the stage. */
@@ -122,21 +123,20 @@ export function release(p: Prepared, shot: Shot | null): void {
 }
 
 /**
- * The camera and pixels of a scene's moment `state` (null: a model or an animation) as its thumbnail sees it, with the
+ * The camera and pixels of a scene's moment `time` (null: a model or an animation) as its thumbnail sees it, with the
  * long edge at `maxEdge` — the thumbnail, and every moment of the grid's hover preview. A scene whose moment has a
- * camera — the shot playing, else `defaults.camera` (`state.camera`, as the viewer and `bb render` take it) — is seen
- * through it, at the aspect of `defaults.size` (1:1 without one); a scene with a look of its own and a `defaults.size`
- * keeps that aspect when framed automatically; everything else is framed as before (`p.shot`).
+ * camera — the shot playing, else `defaults.camera`, as the viewer and `bb render` take it — is seen through it (the
+ * scene must be at that moment: `setTime`), at the aspect of `defaults.size` (1:1 without one); a scene with a look of
+ * its own and a `defaults.size` keeps that aspect when framed automatically; everything else is framed as before (`p.shot`).
  */
-export function thumbnailView(p: Prepared, state: SceneState | null, choice: ThumbnailChoice, maxEdge = THUMB_EDGE): StillView {
+export function thumbnailView(p: Prepared, time: number | null, choice: ThumbnailChoice, maxEdge = THUMB_EDGE): StillView {
   const res = p.look?.doc.resolution
-  const doc = p.scene?.doc
-  const name = doc && state ? state.camera : null
-  const def = name && state ? state.cameras[name] ?? null : null
-  const fixed = doc ? sceneAspect(doc.defaults.size) : null
-  if (doc && def) {
+  const rt = p.scene
+  const path = rt && time !== null ? rt.cameraAt(time) : null
+  const fixed = rt ? sceneAspect(rt.doc.defaults?.size) : null
+  if (rt && time !== null && path !== null) {
     const px = thumbnailPixels(res, fixed ?? 1, maxEdge)
-    return { camera: buildThreeCamera(def, px.width / px.height, doc.coordinates, p.info.radius), ...px }
+    return { camera: rt.threeCamera(time, path, px.width / px.height, p.info.radius), ...px }
   }
   const f = choice.own && fixed ? frame(p.shot, HOME.th, HOME.ph, fixed) : frame(p.shot)
   const px = thumbnailPixels(res, f.aspect, maxEdge)
@@ -174,7 +174,7 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellA
     const choice = await thumbnailChoice(asset, undefined, shell)
     shot = await shoot(p, asset, choice, 'thumb', shell)
     p.stage.setDisplay({ ground: groundShown(choice) })
-    const { camera, width: w, height: h } = thumbnailView(p, shot.state, choice)
+    const { camera, width: w, height: h } = thumbnailView(p, shot.moment, choice)
     renderStill(p, w, h, camera, null, shot.time)
     const picture = hub.snapshot(w, h)
     // nothing in the picture (no mesh, no bones): say so instead of storing an empty image (ADR-087)

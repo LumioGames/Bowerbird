@@ -2,11 +2,16 @@
  * Compose a scene's look (scenes.md「画面设定」): the base LookDev as raw JSON, the scene's `lights` patches and `set`
  * values on top, the whole checked by `checkLookdev`. Pure; never changes its inputs. Errors carry the field of the
  * scene file that is wrong (or the one `opts.fieldOf` names for values that come from the timeline) and a code;
- * the web / server code turns them into sentences.
+ * the web / server code turns them into sentences. `momentLook` is the same for a version 3 scene at one moment
+ * (scene-plugin.md「画面 volume」): the volumes and light objects, then the timeline's values.
  */
 import { LIGHT_FIELDS, LookdevError, checkLookdev, isColor, resolvePath, type Coordinates, type LightType } from '@bowerbird/three-kit/shared/lookdev/format'
 import { fromThreeDir, fromThreePos, toThreeDir, toThreePos } from '@bowerbird/three-kit/shared/lookdev/space'
-import { parseSetPath, type SceneLookdev, type SetPathSegment, type SetValue } from './format.js'
+import { parseSetPath, SceneError, type SceneLookdev, type SetPathSegment, type SetValue } from './format.js'
+import { bindTracks, evaluateSceneV3, lookSet, lookTrackFields, type BoundTracks, type LookKey } from '../v3/evaluate.js'
+import { volumeLook, type VolumeLook } from '../v3/look.js'
+import type { SceneIndex } from '../v3/paths.js'
+import type { SceneDocV3 } from '../v3/types.js'
 
 /** `noBase`: the base is not there; `badBase`: it is there but is no valid LookDev (`reason` says why). */
 export type SceneLookErrorCode = 'noBase' | 'badBase' | 'noLight' | 'lightType' | 'noPath' | 'valueType' | 'invalid'
@@ -225,4 +230,134 @@ function same(a: unknown, b: unknown): boolean {
     return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && same(a[k], b[k]))
   }
   return a === b
+}
+
+/* ───────────── version 3: the look of a moment ───────────── */
+
+/** A base LookDev as read: its raw JSON and the name messages give it (its path or id). */
+export interface LookBase { raw: Record<string, unknown>; name: string }
+
+/** The field an error about the base of the volume on `objectPath` names. */
+export function volumeLookdevField(objectPath: string): string { return `${objectPath} 上的 volume.lookdev` }
+
+export interface MomentLookOptions {
+  /** The scene file's library path (files the scene writes itself are read relative to it). */
+  scenePath: string
+  /** The moment's LookDev values (`evaluateSceneV3(…).look`), when evaluated already; default: evaluated at `t`. */
+  look?: readonly LookKey[]
+  /** The scene's tracks bound once (`bindTracks`), to spare the lookups when called every frame. */
+  bound?: BoundTracks
+}
+
+export interface MomentLookResult {
+  /** The composed LookDev (raw JSON, checked). */
+  raw: Record<string, unknown>
+  /** What it was built from (`volumeLook`): base, light objects, the volumes' `set`. */
+  volume: VolumeLook
+  /** The values put on top of `volume.set`: the camera volume's `set`, then the moment's keyed values. */
+  extraSet: Record<string, SetValue>
+  /** Equal keys: the same composition (same base, same values on top). */
+  key: string
+}
+
+/** What the look of a moment is composed from, without composing it. */
+function momentValues(doc: SceneDocV3, index: SceneIndex, t: number | null, cameraPath: string | null, opts: Pick<MomentLookOptions, 'look' | 'bound'>) {
+  const volume = volumeLook(doc, index, cameraPath)
+  const bound = opts.bound ?? bindTracks(doc, index)
+  const keyed = t === null ? {} : lookSet(index, opts.look ?? evaluateSceneV3(doc, index, t, bound).look, cameraPath)
+  const extraSet = { ...volume.extraSet, ...keyed }
+  return { volume, bound, keyed, extraSet, key: JSON.stringify([volume.baseObject, volume.base, extraSet]) }
+}
+
+/** `momentLook(…).key` without composing (cheap enough for every frame): equal keys, the same look. */
+export function momentLookKey(doc: SceneDocV3, index: SceneIndex, t: number | null, cameraPath: string | null, opts: Pick<MomentLookOptions, 'look' | 'bound'> = {}): string {
+  return momentValues(doc, index, t, cameraPath, opts).key
+}
+
+/**
+ * The look of a version 3 scene at moment `t` seen through `cameraPath` (scene-plugin.md「画面 volume」): the global
+ * volume's base, its `set` and the light objects, then the volume of the camera the picture comes from, then the
+ * timeline's values — keys win over the camera's volume, which wins over the global volume and light objects, which win
+ * over the base. Without a global volume the base is the default preview settings, as before; a camera volume with its
+ * own `lookdev` replaces the global look. `base` gives the base LookDev for what `volumeLook` names (null: the preview
+ * look). `t` null: no timeline values (and `cameraPath` null for no camera either): the scene's own look. Throws
+ * `SceneLookError` / `SceneError` whose field names the object and component (`画面 上的 volume.set["…"]`, a track).
+ */
+export function momentLook(
+  doc: SceneDocV3,
+  index: SceneIndex,
+  t: number | null,
+  cameraPath: string | null,
+  base: LookBase | ((lookdev: string | null, from: string | null) => LookBase),
+  opts: MomentLookOptions
+): MomentLookResult {
+  const { volume, bound, keyed, extraSet, key } = momentValues(doc, index, t, cameraPath, opts)
+  const b = typeof base === 'function' ? base(volume.base, volume.baseObject) : base
+  const tracks = Object.keys(keyed).length ? lookTrackFields(doc, index, bound) : {}
+  const where = (field: string): string => {
+    const w = volume.where(field)
+    return w === 'lookdev' ? `${volume.baseObject ?? '(默认预览设定)'} 上的 volume` : w
+  }
+  try {
+    const raw = composeLookdev(b.raw, { base: volume.base ?? b.name, lights: volume.lights, set: volume.set }, {
+      sceneCoordinates: doc.coordinates, scenePath: opts.scenePath, baseName: b.name, extraSet,
+      fieldOf: p => (Object.prototype.hasOwnProperty.call(keyed, p) ? tracks[p] ?? p : volume.where(p))
+    })
+    return { raw, volume, extraSet, key }
+  } catch (e) {
+    if (e instanceof SceneLookError) throw new SceneLookError(where(e.field), e.code, e.detail)
+    if (e instanceof SceneError) throw new SceneError(where(e.field), e.code, e.detail)
+    throw e
+  }
+}
+
+/**
+ * The value a LookDev `set` path has in `raw` (a base), in the scene's coordinates — what a version 2 shot's `set`
+ * goes back to after the shot when it becomes step keys (`readScene`'s `baseValue`). A light field the base leaves at
+ * its default is the default. Undefined: no such settable value.
+ */
+export function baseSetValue(raw: Record<string, unknown>, path: string, sceneCoordinates: Coordinates): SetValue | undefined {
+  let segs: SetPathSegment[]
+  try { segs = parseSetPath(path, '') } catch { return undefined }
+  const lights: unknown[] = Array.isArray(raw.lights) ? raw.lights : []
+  let checked: Obj | null | undefined
+  const checkedLight = (id: unknown): Obj | undefined => {
+    if (checked === undefined) { try { checked = checkLookdev(clone(raw)) as unknown as Obj } catch { checked = null } }
+    return (checked?.lights as Obj[] | undefined)?.find(l => l.id === id)
+  }
+  let cur: unknown = raw
+  let owner: unknown = null
+  let last: string | number = ''
+  for (let n = 0; n < segs.length; n++) {
+    const seg = segs[n]!
+    owner = cur
+    if ('index' in seg) {
+      if (!Array.isArray(cur) || seg.index >= cur.length) return undefined
+      cur = cur[seg.index]
+      last = seg.index
+      continue
+    }
+    if (Array.isArray(cur)) {
+      const byId = cur === raw.lights || (isObj(raw.post) && cur === raw.post.steps)
+      const i = byId ? cur.findIndex(x => isObj(x) && x.id === seg.key) : -1
+      if (i < 0) return undefined
+      cur = cur[i]
+      last = i
+      continue
+    }
+    if (!isObj(cur)) return undefined
+    last = seg.key
+    if (Object.prototype.hasOwnProperty.call(cur, seg.key)) { cur = cur[seg.key]; continue }
+    if (n === segs.length - 1 && lights.includes(cur)) {
+      const light = checkedLight(cur.id)
+      if (light && light[seg.key] !== undefined) { cur = light[seg.key]; continue }
+    }
+    return undefined
+  }
+  if (!isSettable(cur)) return undefined
+  let v = clone(cur) as SetValue
+  const baseCoords = (raw.coordinates ?? 'blender') as Coordinates
+  if ((last === 'direction' || last === 'position') && lights.includes(owner) && isVec3(v)) v = convert(last, v, baseCoords, sceneCoordinates)
+  if (last === 'center' && lights.some(l => isObj(l) && l.shadow === owner) && isVec3(v)) v = convert('position', v, baseCoords, sceneCoordinates)
+  return v
 }

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { checkLookdev } from '@bowerbird/three-kit/shared/lookdev/format'
-import { SceneLookError, composeLookdev, sameShape } from '../shared/scene/compose'
+import { SceneLookError, baseSetValue, composeLookdev, momentLook, sameShape } from '../shared/scene/compose'
+import { parseScene } from '../shared/scene/format'
+import { evaluateScene } from '../shared/scene/timeline'
+import { readScene } from '../shared/read'
+import { parseSceneV3 } from '../shared/v3/parse'
+import { indexObjects } from '../shared/v3/paths'
+import type { SceneDocV3 } from '../shared/v3/types'
 import type { SceneLookdev } from '../shared/scene/format'
 import { parseSceneBase, sceneBaseLookId } from '../shared/scene/base'
 
@@ -238,5 +244,107 @@ describe('parseSceneBase (server and web read lookdev.base the same way)', () =>
     expect(sceneBaseLookId(S, '../looks/x.lookdev.json')).toBe('lib:looks/x.lookdev.json')
     expect(sceneBaseLookId(S, 'builtin:night')).toBe('builtin:night')
     expect(sceneBaseLookId(S, 'acme.looks:toon')).toBe('acme.looks:toon')
+  })
+})
+
+/* ───────────── version 3: the look of a moment ───────────── */
+
+describe('momentLook (version 3)', () => {
+  const doc3 = (objects: Array<Record<string, unknown>>, timeline?: Record<string, unknown>): SceneDocV3 =>
+    parseSceneV3({ bowerbird: 'scene', version: 3, coordinates: 'gltf', objects, ...(timeline ? { timeline } : {}) }, 'scenes/dock.scene.json').doc
+  const b = { raw: base(), name: 'b.lookdev.json' }
+  const at = (doc: SceneDocV3, t: number | null, cam: string | null) =>
+    momentLook(doc, indexObjects(doc), t, cam, b, { scenePath: 'scenes/dock.scene.json' })
+  const vig = (d: Record<string, unknown>) => ((d.post as { steps: Array<Record<string, unknown>> }).steps[1]!.strength)
+
+  const priority = () => doc3([
+    { name: '画面', components: { volume: { lookdev: 'b.lookdev.json', set: { 'post.steps.vig.strength': 0.4 } } } },
+    { name: 'near', position: [0, 0, 5], components: { camera: { target: [0, 0, 0] }, volume: { set: { 'post.steps.vig.strength': 0.6 } } } },
+    { name: 'far', position: [0, 0, 9], components: { camera: { target: [0, 0, 0] } } }
+  ], { duration: 4, tracks: [{ object: 'near', component: 'volume', property: 'post.steps.vig.strength', keys: [{ t: 2, value: 0.9 }, { t: 4, value: 0.9 }] }] })
+
+  it('ranks the four levels: keys, the camera volume, the global volume, the base', () => {
+    const doc = priority()
+    expect(vig(at(doc, null, null).raw)).toBe(0.4)                    // global volume over the base (0.3)
+    expect(vig(at(doc, null, 'near').raw)).toBe(0.6)                  // the camera's volume over the global one
+    expect(vig(at(doc, 3, 'near').raw)).toBe(0.9)                     // keys over the camera's volume
+    expect(vig(at(doc, 3, 'far').raw)).toBe(0.4)                      // another camera: neither its volume nor its keys
+    const bare = doc3([{ name: 'x' }])
+    expect(vig(at(bare, 0, null).raw)).toBe(0.3)                      // nothing: the base as it is
+  })
+
+  it('gives a camera volume only to pictures from that camera, and a key the same key', () => {
+    const doc = priority()
+    expect(at(doc, 3, 'near').key).not.toBe(at(doc, 3, 'far').key)
+    expect(at(doc, 3, 'near').key).toBe(at(doc, 3.5, 'near').key)
+    expect(at(doc, 3, 'far').extraSet).toEqual({})
+  })
+
+  it('patches a base light with a light child of the global volume and adds the other lights', () => {
+    const doc = doc3([
+      { name: '画面', components: { volume: { lookdev: 'b.lookdev.json' } }, children: [
+        { name: 'sun', components: { light: { strength: 5 } } },
+        { name: 'env', visible: false, components: { light: {} } }
+      ] },
+      { name: 'rig', position: [1, 0, 0], children: [{ name: 'lamp', position: [0, 2, 0], components: { light: { type: 'point', power: 3, color: '#ffffff' } } }] }
+    ])
+    const lights = lightsOf(at(doc, 0, null).raw)
+    expect(lights.map(l => l.id)).toEqual(['sun', 'lamp'])
+    expect(lights[0]).toMatchObject({ id: 'sun', type: 'sun', strength: 5, direction: [0, -1, 0] })
+    expect(lights[1]).toMatchObject({ id: 'lamp', type: 'point', power: 3, position: [1, 2, 0] })
+    checkLookdev(at(doc, 0, null).raw)
+  })
+
+  it('names the object and component behind an error, or the track', () => {
+    const doc = doc3([
+      { name: '画面', components: { volume: { lookdev: 'b.lookdev.json', set: { 'post.steps.nope.strength': 1 } } } }
+    ])
+    try { at(doc, 0, null); throw new Error('did not throw') } catch (e) {
+      expect(e).toBeInstanceOf(SceneLookError)
+      expect((e as SceneLookError).field).toBe('画面 上的 volume.set["post.steps.nope.strength"]')
+    }
+    const keyed = doc3([{ name: '画面', components: { volume: { lookdev: 'b.lookdev.json' } } }],
+      { duration: 1, tracks: [{ object: '画面', component: 'volume', property: 'post.steps.vig.strength', keys: [{ t: 0, value: [1, 2] }] }] })
+    try { at(keyed, 0, null); throw new Error('did not throw') } catch (e) {
+      expect((e as SceneLookError).field).toBe('轨道 画面 · volume.post.steps.vig.strength')
+    }
+  })
+
+  it('composes a converted version 2 scene as version 2 did, at every moment', () => {
+    const v2 = {
+      bowerbird: 'scene', version: 2, name: 'route', coordinates: 'gltf',
+      lookdev: { base: 'b.lookdev.json', lights: [{ id: 'sun', direction: [0.2, -1, 0.1] }], set: { 'post.steps.vig.strength': 0.4 } },
+      items: [{ name: 'walker', file: 'p.glb' }],
+      cameras: { wide: { position: [0, 4, 10], target: [0, 1, 0] }, follow: { position: [0, 2, 6], target: [0, 1, 0] } },
+      timeline: {
+        duration: 6,
+        tracks: [
+          { lookdev: 'lights.sun.direction', keys: [{ t: 0, value: [0.2, -1, 0.1] }, { t: 6, value: [-0.2, -1, 0.3] }] },
+          { lookdev: 'post.steps.vig.radius', interp: 'step', keys: [{ t: 0, value: 0.8 }, { t: 4, value: 0.6 }] }
+        ],
+        shots: [{ name: 'a', camera: 'wide', from: 0, to: 2 }, { name: 'b', camera: 'follow', from: 2, to: 4, set: { 'post.steps.vig.strength': 0.7 } }]
+      }
+    }
+    const old = parseScene(JSON.stringify(v2))
+    const read = readScene(v2, 'scenes/dock.scene.json')
+    const ix = indexObjects(read.doc)
+    for (const t of [0, 1, 2, 2.5, 3.9, 4, 5, 6]) {
+      const s = evaluateScene(old, t)
+      const shot = s.shot ? old.timeline!.shots.find(x => x.name === s.shot) : undefined
+      const keys = Object.fromEntries(Object.entries(s.set).filter(([k]) => !(k in old.lookdev!.set) && !(shot?.set && k in shot.set)))
+      const before = composeLookdev(base(), old.lookdev!, { ...opts, extraSet: { ...(shot?.set ?? {}), ...keys } })
+      const cam = s.camera === null ? null : [...read.origins!].find(([, o]) => o.kind === 'camera' && o.name === s.camera)![0]
+      expect(momentLook(read.doc, ix, t, cam, b, { scenePath: 'scenes/dock.scene.json' }).raw, `at ${t}`).toEqual(before)
+    }
+  })
+})
+
+describe('baseSetValue', () => {
+  it('reads a value of the base, a defaulted light field, in the scene coordinates', () => {
+    expect(baseSetValue(base(), 'post.steps.vig.strength', 'gltf')).toBe(0.3)
+    expect(baseSetValue(base(), 'lights.sun.strength', 'gltf')).toBe(2)
+    expect(baseSetValue(base(), 'lights.sun.direction', 'gltf')).toEqual([0, -1, 0])
+    expect(baseSetValue(base(), 'post.steps.nope.strength', 'gltf')).toBeUndefined()
+    expect(baseSetValue(base(), 'lights.sun', 'gltf')).toBeUndefined()
   })
 })

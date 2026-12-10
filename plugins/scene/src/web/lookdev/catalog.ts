@@ -9,7 +9,12 @@ import {
 } from '@bowerbird/three-kit/web/lookdev/catalog'
 import { registerOwnLook } from '@bowerbird/three-kit/web/lookdev/preview-look'
 import { describeLookdevError } from '@bowerbird/three-kit/web/lookdev/errors'
-import { composeLookdev, SceneLookError } from '../../shared/scene/compose'
+import { composeLookdev, momentLook, SceneLookError, volumeLookdevField } from '../../shared/scene/compose'
+import { readScene, sceneVersion } from '../../shared/read'
+import { hasOwnLook } from '../../shared/v3/evaluate'
+import { globalVolume } from '../../shared/v3/look'
+import { indexObjects } from '../../shared/v3/paths'
+import type { SceneDocV3 } from '../../shared/v3/types'
 import { sceneBaseLookId } from '../../shared/scene/base'
 import { FORMAT_SCENE, parseScene, SceneError, type SceneDoc, type SceneLookdev, type SetValue } from '../../shared/scene/format'
 import { t, type Key, type T } from '../i18n'
@@ -49,10 +54,10 @@ const isAbort = (e: unknown, signal?: AbortSignal) => !!signal?.aborted || (e as
  * one that is there but cannot be used (not a LookDev, a file it needs, a scene named as a base) is `badBase`, with
  * the reason in the page's words — the server says the same sentence.
  */
-export async function resolveSceneBase(shell: Shell, scenePath: string, look: SceneLookdev, signal?: AbortSignal, tr: T = t): Promise<Resolved> {
+export async function resolveSceneBase(shell: Shell, scenePath: string, look: Pick<SceneLookdev, 'base'>, signal?: AbortSignal, tr: T = t, field = 'lookdev.base'): Promise<Resolved> {
   const id = sceneBaseId(scenePath, look.base)
   const base = id.startsWith('lib:') ? id.slice(4) : id
-  const problem = (code: 'noBase' | 'badBase', reason: string) => new SceneLookDocError(scenePath, new SceneLookError('lookdev.base', code, { base, reason }), tr)
+  const problem = (code: 'noBase' | 'badBase', reason: string) => new SceneLookDocError(scenePath, new SceneLookError(field, code, { base, reason }), tr)
   // a scene's look is no base (a scene naming itself would never end)
   if (id.startsWith('scene:')) throw problem('badBase', tr('scene.err.look.sceneBase'))
   try {
@@ -98,14 +103,53 @@ function baseFilePath(base: Resolved, rel: string): string | null {
   return null
 }
 
-/** `scene:<path>`: the scene file, its base by `lookdev.base`, and the composed document. */
+/**
+ * The look of a version 3 scene as `scene:<path>` (no moment, no camera): the global volume's base with the volume's
+ * `set` and the light objects on top. Throws `SceneLookDocError` naming the object and component.
+ */
+export async function resolveVolumeLook(shell: Shell, scenePath: string, doc: SceneDocV3, signal?: AbortSignal, tr: T = t): Promise<{ base: Resolved; look: Resolved }> {
+  const index = indexObjects(doc)
+  const g = globalVolume(index)
+  const lookdev = g?.object.components?.volume?.lookdev
+  if (!g || lookdev === undefined) throw new Error(`${scenePath} has no lookdev of its own: its look is the preview look (previewLook)`)
+  const base = await resolveSceneBase(shell, scenePath, { base: lookdev }, signal, tr, volumeLookdevField(g.path))
+  return { base, look: composedSceneLook(scenePath, () => ({ raw: momentLook(doc, index, null, null, { raw: base.raw, name: base.path ?? base.id }, { scenePath }).raw, base }), tr) }
+}
+
+/**
+ * A look `compose` composes (its document and the base it is on), as the preset `scene:<scene path>` reading files as
+ * that base does; composition errors as `SceneLookDocError`.
+ */
+export function composedSceneLook(scenePath: string, compose: () => { raw: Record<string, unknown>; base: Resolved }, tr: T = t): Resolved {
+  let out: { raw: Record<string, unknown>; base: Resolved }
+  try { out = compose() } catch (e) {
+    if (e instanceof SceneLookError || e instanceof SceneError) throw new SceneLookDocError(scenePath, e, tr)
+    throw e
+  }
+  const { plugin: _plugin, ...rest } = out.base
+  return { ...rest, id: `scene:${scenePath}`, origin: 'scene', path: scenePath, raw: out.raw, doc: check(out.raw, scenePath) }
+}
+
+/** A scene file's JSON, or a `SceneLookDocError` saying it is none. */
+function sceneJson(scenePath: string, text: string, tr: T): unknown {
+  try { return JSON.parse(text) } catch (e) { throw new SceneLookDocError(scenePath, new SceneError('', 'json', { reason: (e as Error).message }), tr) }
+}
+
+/** `scene:<path>`: the scene file, its base by `lookdev.base` (version 3: the global volume's), and the composed document. */
 export async function resolveSceneLook(shell: Shell, scenePath: string, signal?: AbortSignal, tr: T = t): Promise<Resolved> {
   const file = await readLibraryText(shell, scenePath, signal)
-  let doc: SceneDoc
-  try { doc = parseScene(file.text) } catch (e) { if (e instanceof SceneError) throw new SceneLookDocError(scenePath, e, tr); throw e }
-  if (doc.version !== 2 || !doc.lookdev) throw new Error(`${scenePath} has no lookdev of its own: its look is the preview look (previewLook)`)
-  const base = await resolveSceneBase(shell, scenePath, doc.lookdev, signal, tr)
-  const r = composeSceneLook(scenePath, base, doc, {}, tr)
+  let base: Resolved
+  let r: Resolved
+  const json = sceneJson(scenePath, file.text, tr)
+  if (sceneVersion(json) === 3) {
+    ({ base, look: r } = await resolveVolumeLook(shell, scenePath, readScene(json, scenePath).doc, signal, tr))
+  } else {
+    let doc: SceneDoc
+    try { doc = parseScene(file.text) } catch (e) { if (e instanceof SceneError) throw new SceneLookDocError(scenePath, e, tr); throw e }
+    if (doc.version !== 2 || !doc.lookdev) throw new Error(`${scenePath} has no lookdev of its own: its look is the preview look (previewLook)`)
+    base = await resolveSceneBase(shell, scenePath, doc.lookdev, signal, tr)
+    r = composeSceneLook(scenePath, base, doc, {}, tr)
+  }
   // `watched` is the base's (read afresh above, so this scene's alone): the scene, the base, and every library file
   // the composed document names; files read later through the base's readers land in it too
   r.watched.add(file.id)
@@ -119,15 +163,19 @@ export async function resolveSceneLook(shell: Shell, scenePath: string, signal?:
 registerLookResolver('scene:', (shell, rest, signal, tr) => resolveSceneLook(shell, rest, signal, tr as T), { readsLibraryPaths: true })
 
 /**
- * A scene's own look, when it has one (version 2 with `lookdev`): its file is read to see. A scene file that does not
- * check throws `SceneLookDocError`.
+ * A scene's own look, when it has one (version 2 with `lookdev`, version 3 with a global volume that names one): its
+ * file is read to see. A scene file that does not check throws `SceneLookDocError` (version 3: `SceneFormatError`).
  */
 registerOwnLook(FORMAT_SCENE, async (shell, asset, signal) => {
   const { text } = await readLibraryText(shell, asset.path, signal)
   let own = false
   try {
-    const doc = parseScene(text)
-    own = doc.version === 2 && doc.lookdev !== null
+    const json = sceneJson(asset.path, text, t)
+    if (sceneVersion(json) === 3) own = hasOwnLook(indexObjects(readScene(json, asset.path).doc))
+    else {
+      const doc = parseScene(text)
+      own = doc.version === 2 && doc.lookdev !== null
+    }
   } catch (e) {
     if (e instanceof SceneError) throw new SceneLookDocError(asset.path, e)
     throw e

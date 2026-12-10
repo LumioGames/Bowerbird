@@ -11,7 +11,9 @@ import type { FileSource, ShellApi } from '@bowerbird/plugin-sdk/web'
 // @ts-expect-error — a plain JS generator shared with the browser tests
 import { animationGlb, puppetGlb, REST_BOUNDS } from '../../../../../fixtures/scripts/lib/rig.mjs'
 import { GltfBuilder } from '../../../../model/src/__tests__/builders'
-import { applyItemTransform, findRootMotion, loadScene, SceneMemberError, type LoadedScene } from '../three/scene-load'
+import { applyItemTransform, findRootMotion, loadScene, SceneDocError, SceneMemberError, type LoadedScene } from '../three/scene-load'
+import { createSceneRuntime } from '../runtime/index'
+import { evaluateScene, itemPositionSamples } from '../../shared/scene/timeline'
 import { applySceneState, computeShadowRegion } from '../three/scene-pose'
 import { SceneStage } from '../three/stage'
 import { analyze } from '@bowerbird/three-kit/web/three/analyze'
@@ -396,7 +398,7 @@ describe('applySceneState', () => {
     applySceneState(loaded, state(loaded, [pose('walk_off', 0.5, { inPlace: true })]), 'gltf')
     expect(hips(loaded).position.x).toBeCloseTo(0, 5)
     applySceneState(loaded, state(loaded, [null]), 'gltf')
-    expect(hips(loaded).position.toArray().map(v => Math.round(v * 1e6) / 1e6)).toEqual([0, 0.5, 0])
+    expect(hips(loaded).position.toArray().map(v => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 0.5, 0])
   })
 
   it('inPlace under a turned parent: the hips stay over their start in the model, the rise as in the clip', async () => {
@@ -490,5 +492,166 @@ describe('stage.poseScene (version 1 scenes)', () => {
     expect(stage.hasSceneClips).toBe(false)
     expect(loaded.clipSources).toEqual([])
     stage.dispose()
+  })
+})
+
+/* ───────────── the version 3 runtime ───────────── */
+
+describe('createSceneRuntime (any version on three.js, as version 3)', () => {
+  const lib = (files: LibFile[] = [MODEL, BOW, MOVES, WALK]) => library(files)
+  const runtime = (doc: Record<string, unknown>, files?: LibFile[]) =>
+    createSceneRuntime({ json: structuredClone(doc), file: SCENE.path }, { shell: lib(files) })
+  const v3 = (objects: unknown[], timeline?: unknown, extra: Record<string, unknown> = {}) =>
+    ({ bowerbird: 'scene', version: 3, coordinates: 'gltf', objects, ...(timeline ? { timeline } : {}), ...extra })
+  const world = (o: THREE.Object3D) => { o.updateWorldMatrix(true, false); return o.getWorldPosition(new THREE.Vector3()).toArray().map(v => Math.round(v * 1e6) / 1e6 + 0) }
+
+  /** A version 2 scene with everything that moves a member: transform keys, visibility, clips with sample, speed and inPlace. */
+  const moving = {
+    bowerbird: 'scene', version: 2, coordinates: 'gltf',
+    items: [
+      { name: 'boy', file: '../models/puppet.glb', position: [0, 0, 0], tags: ['lead'] },
+      { name: 'other', file: '../models/puppet.glb', position: [-2, 0, 1], rotation: [0, 45, 0], scale: [1, 1.5, 1] },
+      { name: 'waver', file: '../models/puppet.glb', clip: 'wave', position: [2, 0, 0] }
+    ],
+    cameras: { wide: { position: [0, 2, 8], target: [0, 1, 0] } },
+    timeline: {
+      duration: 8, fps: 24,
+      tracks: [
+        { item: 'boy', property: 'position', interp: 'smooth', keys: [{ t: 0, value: [0, 0, 0] }, { t: 3, value: [2, 0, 1] }, { t: 8, value: [4, 0, 4] }] },
+        { item: 'boy', property: 'rotation', keys: [{ t: 0, value: [0, 0, 0] }, { t: 8, value: [0, 120, 0] }] },
+        { item: 'other', property: 'visible', keys: [{ t: 0, value: true }, { t: 5, value: false }] },
+        { item: 'boy', actions: [seg('walk_off', 0, 3, { inPlace: true, sample: 12 }), seg('bow', 3, 5, { speed: 0.5, offset: 0.2 }), seg('nod', 5, 8, { clipFile: '../anims/puppet@moves.glb', loop: false })] },
+        { item: 'other', actions: [seg('jump', 1, 6, { clipFile: '../anims/puppet@moves.glb' })] }
+      ],
+      shots: [{ name: 'all', camera: 'wide', from: 0, to: 8 }]
+    }
+  }
+
+  it('places and poses every member of a version 2 scene as loadScene and applySceneState do, at 10 moments', async () => {
+    const old = await open(moving, [MODEL, BOW, MOVES])
+    const rt = await runtime(moving, [MODEL, BOW, MOVES])
+    expect(rt.sourceVersion).toBe(2)
+    expect(rt.members.map(m => m.item.name)).toEqual(['boy', 'other', 'waver'])
+    expect(rt.members[0]!.item.tags).toEqual(['lead'])
+    expect(rt.clipSources).toEqual(old.clipSources)
+    for (const t of [0, 0.04, 0.5, 1.3, 2.999, 3, 4.2, 5, 6.5, 8]) {
+      applySceneState(old, evaluateScene(old.doc, t), 'gltf')
+      rt.setTime(t)
+      old.model.root.updateMatrixWorld(true)
+      rt.root.updateMatrixWorld(true)
+      old.items.forEach((it, i) => {
+        const mine = rt.members[i]!
+        expect(mine.wrapper.visible, `${it.item.name} visible at ${t}`).toBe(it.wrapper.visible)
+        expect(mine.wrapper.matrixWorld.elements, `${it.item.name} at ${t}`).toEqual(it.wrapper.matrixWorld.elements)
+        expectSamePose(locals(mine.wrapper), locals(it.wrapper))
+      })
+    }
+    // the fixed shadow region is the one computeShadowRegion gives
+    const want = computeShadowRegion(old, itemPositionSamples(old.doc), 'gltf')
+    const got = rt.shadowRegion()
+    expect(got.center.toArray()).toEqual(want.center.toArray())
+    expect(got.radius).toBe(want.radius)
+    rt.dispose()
+    old.model.dispose()
+  })
+
+  it('builds one node per object, parent and child as in the file; a child follows its parent', async () => {
+    const rt = await runtime(v3([
+      { name: 'cart', position: [1, 0, 0], children: [
+        { name: 'boy', position: [0, 0, 2], components: { model: { file: '../models/puppet.glb' } } },
+        { name: 'lamp', position: [0, 3, 0], components: { light: { type: 'point', power: 50 } } }
+      ] },
+      { name: 'cam', position: [0, 2, 10], components: { camera: { target: [0, 1, 0] } } }
+    ], { duration: 4, tracks: [{ object: 'cart', property: 'position', keys: [{ t: 0, value: [1, 0, 0] }, { t: 4, value: [9, 0, 0] }] }] }))
+    expect(rt.root.children.map(c => c.name)).toEqual(['cart', 'cam'])
+    expect(rt.objectOf('cart/boy')!.userData.scenePath).toBe('cart/boy')
+    expect(rt.objectOf('boy')).toBe(rt.objectOf('cart/boy'))
+    expect(rt.objectOf('cart/boy')).toBe(rt.members[0]!.wrapper)
+    rt.setTime(0)
+    expect(world(rt.objectOf('cart/boy')!)).toEqual([1, 0, 2])
+    rt.setTime(2)
+    expect(world(rt.objectOf('cart/boy')!)).toEqual([5, 0, 2])
+    expect(rt.time).toBe(2)
+    // the light moves with the cart in the look too
+    expect(rt.moment(2).set).toEqual({ 'lights.lamp.position': [5, 3, 0] })
+    expect(rt.valuesAt(2, 'cart').transform!.position).toEqual([5, 0, 0])
+    expect(rt.driven('cart', 'transform', 'position')).toBe(true)
+    expect(rt.driven('cart/boy', 'transform', 'position')).toBe(false)
+    expect(rt.keyAt(4, 'cart', 'transform', 'position')).toBe(true)
+    expect(rt.cameraAt(1)).toBeNull()
+    rt.dispose()
+  })
+
+  it('a camera without target looks along its -Z, turned as the object is; with one, at it', async () => {
+    const rt = await runtime(v3([
+      { name: 'turned', position: [0, 1, 0], rotation: [0, 90, 0], components: { camera: { fov: 50 } } },
+      { name: 'aimed', position: [0, 1, 5], components: { camera: { projection: 'ortho', height: 4, target: [0, 1, 0] } } }
+    ], undefined, { defaults: { camera: 'turned' } }))
+    rt.setTime(0)
+    expect(rt.cameraAt(0)).toBe('turned')
+    const def = rt.cameraDef(0, 'turned')
+    expect(def.projection).toBe('persp')
+    expect(def.target.map(v => Math.round(v * 1e6) / 1e6 + 0)).toEqual([-1, 1, 0])
+    const cam = rt.threeCamera(0, 'turned', 1, 1)
+    expect(cam.getWorldDirection(new THREE.Vector3()).toArray().map(v => Math.round(v * 1e6) / 1e6 + 0)).toEqual([-1, 0, 0])
+    const ortho = rt.threeCamera(0, 'aimed', 2, 1)
+    expect(ortho).toBeInstanceOf(THREE.OrthographicCamera)
+    expect(ortho.getWorldDirection(new THREE.Vector3()).toArray().map(v => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 0, -1])
+    expect(rt.cameras()).toEqual({ turned: 'turned', aimed: 'aimed' })
+    rt.dispose()
+  })
+
+  it('names converted objects as their version 2 file does', async () => {
+    const rt = await runtime(moving, [MODEL, BOW, MOVES])
+    expect(rt.cameraNamed('wide')).toBe('镜头/wide')
+    expect(rt.nameOf('镜头/wide')).toBe('wide')
+    expect(rt.cameras()).toEqual({ wide: '镜头/wide' })
+    expect(rt.cameraNamed('nope')).toBeNull()
+    rt.dispose()
+  })
+
+  it('composes the look of a moment on the bases it reads: light objects, the camera\'s volume, keys', async () => {
+    const rt = await runtime(v3([
+      { name: '画面', components: { volume: { lookdev: 'builtin:studio', set: { 'background.color': '#101010' } } } },
+      { name: 'lamp', position: [0, 2, 0], components: { light: { type: 'point', power: 40, color: '#ffffff' } } },
+      { name: 'near', position: [0, 1, 4], components: { camera: { target: [0, 1, 0] }, volume: { set: { 'background.color': '#202020' } } } },
+      { name: 'far', position: [0, 1, 9], components: { camera: { target: [0, 1, 0] } } }
+    ], { duration: 2, tracks: [{ object: 'lamp', component: 'light', property: 'power', keys: [{ t: 0, value: 40 }, { t: 2, value: 80 }] }] }))
+    expect(rt.ownLook).toBe(true)
+    expect(rt.looksLoaded).toBe(false)
+    await rt.loadLooks(null)
+    expect(rt.looksLoaded).toBe(true)
+    const bg = (l: { raw: Record<string, unknown> }) => (l.raw.background as { color: string }).color
+    const lamp = (l: { raw: Record<string, unknown> }) => (l.raw.lights as Array<Record<string, unknown>>).find(x => x.id === 'lamp')
+    expect(bg(rt.look(null, null))).toBe('#101010')
+    expect(bg(rt.look(1, 'near'))).toBe('#202020')
+    expect(bg(rt.look(1, 'far'))).toBe('#101010')
+    expect(lamp(rt.look(1, 'far'))).toMatchObject({ type: 'point', power: 60, position: [0, 2, 0] })
+    expect(rt.look(1, 'near').id).toBe(`scene:${SCENE.path}`)
+    expect(rt.look(1, 'near').key).toBe(rt.lookKey(1, 'near'))
+    expect(rt.look(1, 'near').key).not.toBe(rt.lookKey(1, 'far'))
+    expect(rt.lookLights().at(-1)).toEqual({ name: 'lamp', overridden: true })
+    expect(rt.baseId()).toBe('builtin:studio')
+    rt.dispose()
+  })
+
+  it('draws a scene without a look of its own on the preview look, with its changes', async () => {
+    const rt = await runtime(v3([
+      { name: 'lamp', position: [0, 2, 0], components: { light: { type: 'point', power: 40, color: '#ffffff' } } }
+    ]))
+    expect(rt.ownLook).toBe(false)
+    expect(rt.changesLook).toBe(true)
+    expect(() => rt.look(0, null)).toThrow(/loadLooks/)
+    await rt.loadLooks('builtin:studio')
+    const look = rt.look(0, null)
+    expect(look.baseObject).toBeNull()
+    expect((look.raw.lights as Array<{ id: string }>).at(-1)!.id).toBe('lamp')
+    rt.dispose()
+  })
+
+  it('a version 1 or 2 file that does not check says the file and the field as before', async () => {
+    const e = await runtime({ bowerbird: 'scene', version: 2, items: [{ name: 'boy' }] }).then(() => null, (x: unknown) => x)
+    expect(e).toBeInstanceOf(SceneDocError)
+    expect((e as SceneDocError).source).toBe(SCENE.path)
   })
 })

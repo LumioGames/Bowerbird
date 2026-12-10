@@ -65,6 +65,34 @@ async function expectPlaying(page: Page) {
   const t0 = await sceneTime(page)
   await expect.poll(() => sceneTime(page), { timeout: 1000, intervals: [100] }).not.toBe(t0)
 }
+type Box = { x: number; y: number; width: number; height: number }
+const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+/**
+ * The temporary-switch pill sits inside the picture and off the view gizmo; its buttons are whole and nothing covers
+ * them (the W2 layout: the outliner and the details take the right of the viewer).
+ */
+async function expectTempClear(page: Page) {
+  const temp = pane(page).locator('[data-scene-temp]')
+  await expect(temp).toBeVisible()
+  const picture = (await pane(page).locator('[data-scene-picture]').boundingBox())!
+  const gizmo = (await pane(page).locator('svg.bbm-gizmo').boundingBox())!
+  expect(overlap((await temp.boundingBox())!, gizmo)).toBe(false)
+  const buttons = await temp.getByRole('button').all()
+  expect(buttons).toHaveLength(2)
+  for (const b of buttons) {
+    const r = (await b.boundingBox())!
+    expect(r.x).toBeGreaterThanOrEqual(picture.x)
+    expect(r.x + r.width).toBeLessThanOrEqual(picture.x + picture.width)
+    expect(overlap(r, gizmo)).toBe(false)
+    expect(await b.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    expect(await b.evaluate(el => {
+      const at = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
+      return !!hit && el.contains(hit)
+    })).toBe(true)
+  }
+}
+
 /** Every pixel of the canvas is empty: nothing was drawn. */
 async function expectBlank(page: Page) {
   const url = await canvas(page).evaluate((c: HTMLCanvasElement) => (c.width && c.height ? c.toDataURL('image/png') : ''))
@@ -113,6 +141,13 @@ test('临时切换写进网址：换镜头、拖时间，刷新后同一画面�
   await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000')
   await page.waitForTimeout(500)
   await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000') // stopped there
+  // the pill clears the gizmo and keeps its buttons whole, here and in a narrower window (a smaller picture)
+  await expectTempClear(page)
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await expect(async () => { await expectTempClear(page) }).toPass({ timeout: 5000 })
+  await page.setViewportSize(viewport)
+  await expect(async () => { await expectTempClear(page) }).toPass({ timeout: 5000 })
 
   await pane(page).getByRole('button', { name: '回到场景默认' }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('camera')).toBeNull()

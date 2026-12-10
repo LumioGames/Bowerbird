@@ -114,7 +114,7 @@ metadata:
 
 #### 报错
 
-规则同 version 2，报的位置改成物体路径和组件，例如：
+规则同 version 2，version 3 的文件报的位置改成物体路径和组件；version 1、2 的文件照旧说文件自己的字段：`lookdev.base`、`lookdev.set["路径"]`、`lookdev.lights[i]` 和 `lookdev.lights[i].字段`（i 是在文件 `lookdev.lights` 里的位置）、`timeline.tracks[i]`（version 2 的 lookdev 轨道）、`timeline.shots[i].set["路径"]`（这一刻在播的分镜）、只有 version 1 才有的问题说 `lookdev`；只由轨道或分镜的 `set` 点到的灯，说那条轨道或那个分镜。服务端检查、`bb check`、出图、查看器、缩略图、悬停说法一样。version 3 的例子：
 
 - 「share.scene.json 的 镜头/follow 上的 volume.set["resolution.height"]：底子 sample-hd2.lookdev.json 里没有这个值」；
 - 「轨道 boy · animator：物体 boy 上没有 model 组件」；
@@ -131,12 +131,12 @@ metadata:
 | `items[]` | 一个物体：变换、`visible`、`tags` 在物体上，`file` 是 `model` 组件；写了 `clip` 或有动作轨道的再挂 `animator` |
 | `cameras.<名字>` | 分组「镜头」下的物体：`position` 是物体位置，其余是 `camera` 组件 |
 | 轨道 `item` / `camera` / `lookdev` | `object` + `component` + `property`；`lookdev: "lights.sun.direction"` 成为 `画面/sun` 的 `light.direction`，其余路径成为「画面」的 `volume` 属性 |
-| 分镜的 `set` | 全局画面上的 `step` 关键帧（`lights.<id>.<字段>` 落到那盏灯的物体上）：分镜开始时写这个值，结束时写 `null` 交回画面设定；前后相邻的分镜在交界处合并；同一个值另有 version 2 的 `lookdev` 轨道时，轨道一直在管它，分镜的 `set` 不写（version 2 里也是轨道优先）。不挂到镜头上：分镜的 `set` 按时间生效，镜头上的画面按镜头生效，指定镜头或视角出图时两者不同 |
+| 分镜的 `set` | 全局画面上的 `step` 关键帧（`lights.<id>.<字段>` 落到那盏灯的物体上）：分镜开始时写这个值，结束时写 `null` 交回画面设定；前后相邻的分镜在交界处合并；几个分镜用不同写法改同一个值（`post.steps[1].ev`、`post.steps[01].ev`）合成一条轨道，用第一种写法；同一个值另有 version 2 的 `lookdev` 轨道时，轨道一直在管它，分镜的 `set` 不写（version 2 里也是轨道优先）。不挂到镜头上：分镜的 `set` 按时间生效，镜头上的画面按镜头生效，指定镜头或视角出图时两者不同 |
 | `defaults.camera: "wide"` | `"镜头/wide"` |
 
 升级起的名字「画面」「镜头」已被成员用掉时，在后面加数字。
 
-- **升级动作** `bowerbird.scene:upgrade`：网页里选中场景（可以多选）在「⋯」里点，`bb action bowerbird.scene:upgrade`、MCP 同一个动作。先列出每个文件会怎么变（参数 `showJson` 为真时附上升级后的完整内容），`confirm` 为真才写；写由内核做（动作交回新内容，见 ADR-118），和网页里替换内容一样留执行者、记版本、发改动通知，GUID 不变。已经是 version 3 的跳过并说明。
+- **升级动作** `bowerbird.scene:upgrade`：网页里选中场景（可以多选）在「⋯」里点，`bb action bowerbird.scene:upgrade`、MCP 同一个动作。先列出每个文件会怎么变（参数 `showJson` 为真时附上升级后的完整内容），`confirm` 为真才写；写由内核做（动作交回新内容，见 ADR-118），和网页里替换内容一样留执行者、记版本、发改动事件，GUID 不变。动作把读到的内容的哈希一起交回，文件在预览和写回之间被改过，那个文件不写，说明重新运行。已经是 version 3 的跳过并说明。
 - **网页里保存旧版本的场景**：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写，version 1 改默认镜头或画面设定写成 version 2；写不下（拖动「画面」「镜头」分组、加了子物体、挂了新组件）才升到 version 3，并提示一次（ADR-113 第 4 条）。转换写不下的东西报错、不写。
 - **网页里保存镜头**：镜头的位置按它父物体此刻的变换换算成相对父物体的值再写；父物体这一刻被轨道控制时不让存，说明原因。
 - 生成场景的脚本（例如澄湖日记的 `look-share.mjs`）继续写 version 2 不受影响，什么时候改写 version 3 由项目自己定。
@@ -243,7 +243,8 @@ metadata:
 
 ## 待解决
 
-- 改灯的分镜 `set` 指向底子里没有的灯时，version 2 只在这段分镜里报错，转换以后整段都报错（转换会建一个空的灯物体）。这是写错的文件，先不处理。
+- 改灯的分镜 `set` 指向底子里没有的灯时，version 2 只在这段分镜里报错，转换以后整段都报错（转换会建一个灯物体，报错的位置仍是那个分镜）。这是写错的文件，先不处理。
+- 几个分镜给同一个值写了不同种类的值（一个写数、一个写数组）时，转换后的文件读不进来；version 2 只在播到写错的那段时报错。
 - 插件页改了场景插件的设置（时间显示、滚轮、时间轴展开），已经打开的查看器不跟着变，下一个打开的才用新设置：外壳还没有「插件设置改了」的通知。
 - 组件的 `fields` 写成文件路径时，网页读不到这个文件，细节里按原样显示字段，只在服务端检查。
 

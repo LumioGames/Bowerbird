@@ -25,6 +25,11 @@ export interface SurfaceMaterial {
   usesTime: boolean
   /** Re-read bound light values (lights following the camera, edits) and current clock time. */
   update(time?: number): void
+  /**
+   * Take new values for the params it was built with (same names and kinds: a scene's look at another moment) and
+   * re-read bound lights. Only uniforms change; the shader is not compiled again.
+   */
+  setParams(params: Record<string, unknown>): void
 }
 
 const VERTEX = /* glsl */ `
@@ -249,6 +254,13 @@ export function surfaceMaterial(orig: THREE.Material, s: ShaderSource, params: R
     update: (time = 0) => {
       for (const { u, b } of live) u.value = ctx.light(b.from, s.space)
       material.uniforms.bbTime!.value = time
+    },
+    setParams: next => {
+      for (const [name, { decl, bound }] of binds) {
+        if (bound.kind !== 'value' || next[name] === undefined) continue
+        material.uniforms[name]!.value = uniformValue(decl.type, next[name], toColor)
+      }
+      for (const { u, b } of live) u.value = ctx.light(b.from, s.space)
     }
   }
 }

@@ -121,6 +121,8 @@ interface Pass {
   needsGBuffer?: boolean
   /** Whether this pass uses `time`. */
   usesTime?: boolean
+  /** Take new values of its step (same type, switches and files): only uniforms change, nothing is compiled again. */
+  set?(s: PostStep): void
 }
 
 function draw(c: Ctx, m: THREE.ShaderMaterial, src: Image, enc: Encoding, out: { w: number; h: number; p?: Precision; enc: Encoding }): Image {
@@ -134,15 +136,16 @@ function draw(c: Ctx, m: THREE.ShaderMaterial, src: Image, enc: Encoding, out: {
   return { tex: rt.texture, w: out.w, h: out.h, enc: out.enc, rt }
 }
 
-function simple(fragmentBody: string, outEnc: (e: Encoding) => Encoding, uniforms: Record<string, THREE.IUniform> = {}, defines: Record<string, string | number> = {}, head = ''): Pass {
+function simple(fragmentBody: string, outEnc: (e: Encoding) => Encoding, uniforms: Record<string, THREE.IUniform> = {}, defines: Record<string, string | number> = {}, head = ''): Pass & { m: THREE.ShaderMaterial } {
   const m = mat(`${COMMON}\n${head}\nvoid main() { vec4 src = texture2D(tSrc, vUv); vec3 c = src.rgb; ${fragmentBody} gl_FragColor = vec4(c, src.a); }`, uniforms, defines)
-  return { run: (c, img) => draw(c, m, img, img.enc, { w: c.w, h: c.h, enc: outEnc(img.enc) }), dispose: () => m.dispose() }
+  return { m, run: (c, img) => draw(c, m, img, img.enc, { w: c.w, h: c.h, enc: outEnc(img.enc) }), dispose: () => m.dispose() }
 }
 
 const same = (e: Encoding) => e
 
 function exposurePass(ev: number): Pass {
-  return simple('c = bbFromLinear(bbToLinear(c) * bbK);', same, { bbK: { value: Math.pow(2, ev) } })
+  const p = simple('c = bbFromLinear(bbToLinear(c) * bbK);', same, { bbK: { value: Math.pow(2, ev) } })
+  return { ...p, set: s => { if (s.type === 'exposure') p.m.uniforms.bbK!.value = Math.pow(2, s.ev) } }
 }
 
 const TONE_FN: Record<ToneMode, string> = {
@@ -150,29 +153,40 @@ const TONE_FN: Record<ToneMode, string> = {
 }
 
 /** Tone mapping with three.js's own curves (exposure 1 here: exposure is its own step), then sRGB. */
-function tonemapPass(mode: ToneMode, exposure = 1): Pass {
+function tonemapPass(mode: ToneMode, exposure = 1): Pass & { m: THREE.ShaderMaterial } {
   return simple(`if (bbEnc == 0) { c = ${TONE_FN[mode]}; c = bbEncode(clamp(c, 0.0, 1.0)); }`, () => 'display',
     { toneMappingExposure: { value: exposure } }, {}, '#include <common>\n#include <tonemapping_pars_fragment>')
 }
 
 function colorPass(contrast: number, saturation: number): Pass {
-  return simple('vec3 d = bbToDisplay(c); d = (d - 0.5) * bbContrast + 0.5; d = mix(vec3(bbLuma(d)), d, bbSat); c = bbFromDisplay(d);', same,
+  const p = simple('vec3 d = bbToDisplay(c); d = (d - 0.5) * bbContrast + 0.5; d = mix(vec3(bbLuma(d)), d, bbSat); c = bbFromDisplay(d);', same,
     { bbContrast: { value: contrast }, bbSat: { value: saturation } })
+  return { ...p, set: s => { if (s.type === 'color') { p.m.uniforms.bbContrast!.value = s.contrast; p.m.uniforms.bbSat!.value = s.saturation } } }
 }
 
 function vignettePass(strength: number, radius: number, color: string): Pass {
   const [r, g, b] = hexToRgb(color)
-  return simple(`
+  const p = simple(`
     vec2 p = (vUv - 0.5) * vec2(bbRes.x / bbRes.y, 1.0);
     float d = length(p) / length(vec2(bbRes.x / bbRes.y, 1.0) * 0.5);
     float w = clamp((d - bbRadius) / max(1.0 - bbRadius, 1e-4), 0.0, 1.0);
     vec3 dsp = bbToDisplay(c);
     dsp = mix(dsp, bbColor, w * w * bbStrength);
     c = bbFromDisplay(dsp);`, same, { bbStrength: { value: Math.min(1, strength) }, bbRadius: { value: radius }, bbColor: { value: new THREE.Vector3(r, g, b) } })
+  return {
+    ...p,
+    set: s => {
+      if (s.type !== 'vignette') return
+      const u = p.m.uniforms
+      u.bbStrength!.value = Math.min(1, s.strength)
+      u.bbRadius!.value = s.radius
+      u.bbColor!.value.set(...hexToRgb(s.color))
+    }
+  }
 }
 
 /** Edge sharpening as Babylon's SharpenPostProcess: colour × colorAmount − edge × (four neighbours − 4 × colour), ≥ 0. */
-function sharpenPass(edge: number, colorAmount = 1): Pass {
+function sharpenPass(edge: number, colorAmount = 1): Pass & { amounts(edge: number, colorAmount: number): void } {
   const m = mat(`${COMMON}
 uniform vec2 bbAmounts;
 void main() {
@@ -182,7 +196,11 @@ void main() {
            texture2D(tSrc, vUv + px * vec2(1, 0)) + texture2D(tSrc, vUv + px * vec2(0, 1)) - color * 4.0;
   gl_FragColor = max(vec4(color.rgb * bbAmounts.y, color.a) - (bbAmounts.x * vec4(e.rgb, 0.0)), 0.0);
 }`, { bbAmounts: { value: new THREE.Vector2(edge, colorAmount) } })
-  return { run: (c, img) => draw(c, m, img, img.enc, { w: c.w, h: c.h, enc: img.enc }), dispose: () => m.dispose() }
+  const amounts = (e: number, ca: number) => { m.uniforms.bbAmounts!.value.set(e, ca) }
+  return {
+    run: (c, img) => draw(c, m, img, img.enc, { w: c.w, h: c.h, enc: img.enc }), dispose: () => m.dispose(),
+    amounts, set: s => { if (s.type === 'sharpen') amounts(s.edge, 1) }
+  }
 }
 
 function fxaaPass(): Pass {
@@ -225,7 +243,10 @@ void main() { vec4 s = vec4(0.0);\n  ${taps}\n  gl_FragColor = s; }`, { bbDelta:
 
 interface BloomSpec { threshold: number; exposure: number; weight: number; kernelPx: number; scale: number }
 
-function bloomPass(spec: BloomSpec): Pass {
+/** The bloom numbers that are uniforms (the kernel and scale are written into the blur shader). */
+type BloomValues = Pick<BloomSpec, 'threshold' | 'exposure' | 'weight'>
+
+function bloomPass(spec: BloomSpec): Pass & { values(v: BloomValues): void } {
   const extract = mat(`${COMMON}
 uniform float bbThreshold; uniform float bbExposure;
 void main() { vec4 c = texture2D(tSrc, vUv); float l = bbLuma(c.rgb * bbExposure); gl_FragColor = vec4(step(bbThreshold, l) * c.rgb, c.a); }`,
@@ -247,7 +268,12 @@ void main() { vec4 c = texture2D(tSrc, vUv); gl_FragColor = vec4(c.rgb + texture
       merge.uniforms.tBlur!.value = y.tex
       return draw(c, merge, img, img.enc, { w: sw, h: sh, enc: img.enc })
     },
-    dispose: () => { extract.dispose(); bx.dispose(); by.dispose(); merge.dispose() }
+    dispose: () => { extract.dispose(); bx.dispose(); by.dispose(); merge.dispose() },
+    values: v => {
+      extract.uniforms.bbThreshold!.value = v.threshold
+      extract.uniforms.bbExposure!.value = v.exposure
+      merge.uniforms.bbWeight!.value = v.weight
+    }
   }
 }
 
@@ -263,7 +289,8 @@ function genericBloom(s: Extract<PostStep, { type: 'bloom' }>): Pass {
       up.dispose()
       return out
     },
-    dispose: () => inner.dispose()
+    dispose: () => inner.dispose(),
+    set: x => { if (x.type === 'bloom') inner.values({ threshold: x.threshold, exposure: 1, weight: x.strength }) }
   }
 }
 
@@ -293,8 +320,9 @@ export function parseCube(text: string, file: string): THREE.Data3DTexture {
 
 function lutPass(tex: THREE.Data3DTexture, strength: number): Pass {
   const n = tex.image.width
-  return simple('vec3 d = clamp(bbToDisplay(c), 0.0, 1.0); vec3 g = texture(bbLut, d * bbScale + bbOffset).rgb; c = bbFromDisplay(mix(d, g, bbStrength));', same,
+  const p = simple('vec3 d = clamp(bbToDisplay(c), 0.0, 1.0); vec3 g = texture(bbLut, d * bbScale + bbOffset).rgb; c = bbFromDisplay(mix(d, g, bbStrength));', same,
     { bbLut: { value: tex }, bbScale: { value: (n - 1) / n }, bbOffset: { value: 0.5 / n }, bbStrength: { value: strength } }, {}, 'uniform highp sampler3D bbLut; uniform float bbScale; uniform float bbOffset; uniform float bbStrength;')
+  return { ...p, set: s => { if (s.type === 'lut') p.m.uniforms.bbStrength!.value = s.strength } }
 }
 
 /* ───────────── Babylon image processing ───────────── */
@@ -328,7 +356,8 @@ export function babylonCurves(v: Record<string, unknown>): { pos: number[]; neu:
 }
 
 /** Babylon applyImageProcessing (imageProcessingFunctions.fx): linear in (2.2), exposure, vignette, tone map, gamma out, contrast, curves. */
-function babylonImageProcessing(v: Record<string, unknown>): Pass {
+function babylonImageProcessing(first: Record<string, unknown>): Pass & { values(v: Record<string, unknown>): void } {
+  let v = first
   const tone = v.toneMappingEnabled ? ({ standard: 1, aces: 2, khr_pbr_neutral: 3 } as Record<string, number>)[String(v.toneMappingType)] ?? 1 : 0
   const curves = babylonCurves(v)
   const vc = hexToRgb(String(v.vignetteColor))
@@ -387,7 +416,19 @@ function babylonImageProcessing(v: Record<string, unknown>): Pass {
       u.bbVig1.value.set(sx, sy, -sx * Number(v.vignetteCenterX), -sy * Number(v.vignetteCenterY))
       return p.run(c, img)
     },
-    dispose: () => p.dispose()
+    dispose: () => p.dispose(),
+    // the switches and modes are defines (structure); the numbers are uniforms or read at each run
+    values: next => {
+      v = next
+      const k = babylonCurves(v)
+      const col = hexToRgb(String(v.vignetteColor))
+      u.bbExposure.value = Number(v.exposure)
+      u.bbContrast.value = Number(v.contrast)
+      u.bbVig2.value.set(col[0], col[1], col[2], -2 * Number(v.vignetteWeight))
+      u.bbCurvePos.value.set(...(k.pos as [number, number, number, number]))
+      u.bbCurveNeu.value.set(...(k.neu as [number, number, number, number]))
+      u.bbCurveNeg.value.set(...(k.neg as [number, number, number, number]))
+    }
   }
 }
 
@@ -403,7 +444,7 @@ export interface StepFiles {
   light(from: string, space: 'linear' | 'gamma'): unknown
 }
 
-function glslPass(file: string, src: string, entry: string, inputs: string[], space: 'linear' | 'gamma', params: Record<string, unknown>, files: StepFiles, extra: { scale?: number; reads?: string[] } = {}): Pass & { reads: string[]; scale: number } {
+function glslPass(file: string, src: string, entry: string, inputs: string[], space: 'linear' | 'gamma', params: Record<string, unknown>, files: StepFiles, extra: { scale?: number; reads?: string[] } = {}): Pass & { reads: string[]; scale: number; params(next: Record<string, unknown>): void } {
   const sig = checkEntry(file, src, entry, inputs, POST_FIELDS)
   const binds = bindParams(file, src, params as never)
   const uniforms: Record<string, THREE.IUniform> = {}
@@ -427,6 +468,13 @@ function glslPass(file: string, src: string, entry: string, inputs: string[], sp
   const call = `${entry}(${args.join(', ')})`
   const toSpace = space === 'gamma' ? 'bbToDisplay' : 'bbToLinear', fromSpace = space === 'gamma' ? 'bbFromDisplay' : 'bbFromLinear'
   const reads = extra.reads ?? ['source']
+  /** New values of the params (same names and kinds): uniforms only. */
+  const setParams = (next: Record<string, unknown>) => {
+    for (const [name, { decl, bound }] of binds) {
+      if (bound.kind === 'value' && next[name] !== undefined) m.uniforms[name]!.value = uniformValue(decl.type, next[name], color)
+    }
+    live.forEach(f => f())
+  }
   const m = mat(`${COMMON}
 ${USER_BEGIN}
 ${src}
@@ -449,7 +497,9 @@ void main() {
       return draw(c, m, img, img.enc, { w: Math.max(1, (c.w * (extra.scale ?? 1)) | 0), h: Math.max(1, (c.h * (extra.scale ?? 1)) | 0), enc: img.enc })
     },
     check: r => shaderError(r, m, file),
-    dispose: () => m.dispose()
+    dispose: () => m.dispose(),
+    params: setParams,
+    set: s => { if (s.type === 'shader') setParams(s.params) }
   }
 }
 
@@ -476,7 +526,8 @@ function partPass(name: string, params: Record<string, unknown>, files: StepFile
       return cur
     },
     check: r => { for (const p of passes) { const e = p.check?.(r); if (e) return e } return null },
-    dispose: () => passes.forEach(p => p.dispose())
+    dispose: () => passes.forEach(p => p.dispose()),
+    set: s => { if (s.type === 'part') passes.forEach((p, i) => p.params({ ...(def.passes[i]!.params ?? {}), ...s.params })) }
   }
 }
 
@@ -495,6 +546,11 @@ export interface Chain {
   usesTime: boolean
   run(r: THREE.WebGLRenderer, scene: THREE.Texture, w: number, h: number, start: Encoding, extra?: PostInputs): { tex: THREE.Texture; rt: THREE.WebGLRenderTarget | null }
   check(r: THREE.WebGLRenderer): ShaderFileError | null
+  /**
+   * Take the values of a document of the same structure (`sameStructure` in values.ts): uniforms and `samples`
+   * change, no shader is compiled again. `steps`: indexes of the explicit steps whose values changed (all when absent).
+   */
+  update(doc: LookdevDoc, steps?: ReadonlySet<number>): void
   dispose(): void
 }
 
@@ -510,41 +566,57 @@ function chainOf(doc: LookdevDoc, files: StepFiles, made: THREE.ShaderMaterial[]
   let samples = 0
   let precision: Precision = doc.space === 'gamma' ? 'byte' : 'half'
   let threeBloom: UnrealBloomPass | null = null
-  let threeOut: Pass | null = null
+  let threeOut: (Pass & { m: THREE.ShaderMaterial }) | null = null
+  /** The pass of each explicit step, by its index in the document (none for a step that is off or adds no pass). */
+  const byStep: Array<Pass | undefined> = []
+  /** Engine presets: put new values into the passes the preset made. */
+  let presetValues: ((v: Record<string, unknown>) => void) | null = null
   if ('preset' in doc.post) {
     const v = doc.post.values
     if (doc.post.preset === 'babylon') {
       precision = 'byte'
       samples = Number(v.samples) > 1 ? Number(v.samples) : 0
-      if (v.imageProcessingEnabled) passes.push(babylonImageProcessing(v))
-      if (v.bloomEnabled) {
-        passes.push(bloomPass({
-          threshold: Math.pow(Number(v.bloomThreshold), 1 / 2.2), exposure: Number(v.exposure),
-          weight: Number(v.bloomWeight), kernelPx: Number(v.bloomKernel), scale: Number(v.bloomScale)
-        }))
-      }
-      if (v.sharpenEnabled) passes.push(sharpenPass(Number(v.edgeAmount), Number(v.colorAmount)))
+      const ip = v.imageProcessingEnabled ? babylonImageProcessing(v) : null
+      if (ip) passes.push(ip)
+      const bloomValues = (x: Record<string, unknown>): BloomValues => ({ threshold: Math.pow(Number(x.bloomThreshold), 1 / 2.2), exposure: Number(x.exposure), weight: Number(x.bloomWeight) })
+      const bloom = v.bloomEnabled ? bloomPass({ ...bloomValues(v), kernelPx: Number(v.bloomKernel), scale: Number(v.bloomScale) }) : null
+      if (bloom) passes.push(bloom)
+      const sharpen = v.sharpenEnabled ? sharpenPass(Number(v.edgeAmount), Number(v.colorAmount)) : null
+      if (sharpen) passes.push(sharpen)
       if (v.fxaaEnabled) passes.push(fxaaPass())
+      presetValues = x => {
+        chain.samples = Number(x.samples) > 1 ? Number(x.samples) : 0
+        ip?.values(x)
+        bloom?.values(bloomValues(x))
+        sharpen?.amounts(Number(x.edgeAmount), Number(x.colorAmount))
+      }
     } else {
       samples = Number(v.samples)
       if (v.bloomEnabled) threeBloom = new UnrealBloomPass(new THREE.Vector2(256, 256), Number(v.bloomStrength), Number(v.bloomRadius), Number(v.bloomThreshold))
       threeOut = tonemapPass(String(v.toneMapping) as ToneMode, Number(v.toneMappingExposure))
+      presetValues = x => {
+        chain.samples = Number(x.samples)
+        if (threeBloom) { threeBloom.strength = Number(x.bloomStrength); threeBloom.radius = Number(x.bloomRadius); threeBloom.threshold = Number(x.bloomThreshold) }
+        threeOut!.m.uniforms.toneMappingExposure!.value = Number(x.toneMappingExposure)
+      }
     }
   } else {
-    for (const s of doc.post.steps) {
+    for (const [i, s] of doc.post.steps.entries()) {
       if (!s.enabled) continue
+      let p: Pass | null = null
       switch (s.type) {
-        case 'antialias': samples = s.samples > 1 ? s.samples : 0; if (s.fxaa) passes.push(fxaaPass()); break
-        case 'bloom': passes.push(genericBloom(s)); break
-        case 'exposure': passes.push(exposurePass(s.ev)); break
-        case 'tonemap': passes.push(tonemapPass(s.mode)); break
-        case 'color': passes.push(colorPass(s.contrast, s.saturation)); break
-        case 'lut': passes.push(lutPass(files.lut(s.file), s.strength)); break
-        case 'vignette': passes.push(vignettePass(s.strength, s.radius, s.color)); break
-        case 'sharpen': passes.push(sharpenPass(s.edge)); break
-        case 'shader': passes.push(glslPass(s.shader.file, files.glsl(s.shader.file), s.shader.entry, s.shader.inputs, s.shader.space, s.params, files)); break
-        case 'part': passes.push(partPass(s.part, s.params, files)); break
+        case 'antialias': samples = s.samples > 1 ? s.samples : 0; if (s.fxaa) p = fxaaPass(); break
+        case 'bloom': p = genericBloom(s); break
+        case 'exposure': p = exposurePass(s.ev); break
+        case 'tonemap': p = tonemapPass(s.mode); break
+        case 'color': p = colorPass(s.contrast, s.saturation); break
+        case 'lut': p = lutPass(files.lut(s.file), s.strength); break
+        case 'vignette': p = vignettePass(s.strength, s.radius, s.color); break
+        case 'sharpen': p = sharpenPass(s.edge); break
+        case 'shader': p = glslPass(s.shader.file, files.glsl(s.shader.file), s.shader.entry, s.shader.inputs, s.shader.space, s.params, files); break
+        case 'part': p = partPass(s.part, s.params, files); break
       }
+      if (p) { passes.push(p); byStep[i] = p }
     }
   }
   const targets = new Targets()
@@ -552,7 +624,7 @@ function chainOf(doc: LookdevDoc, files: StepFiles, made: THREE.ShaderMaterial[]
   const encode = simple('c = bbToDisplay(clamp(c, 0.0, 1e6)); c = clamp(c, 0.0, 1.0);', () => 'display')
   const needsGBuffer = passes.some(p => p.needsGBuffer)
   const usesTime = passes.some(p => p.usesTime)
-  return {
+  const chain: Chain = {
     samples,
     precision,
     needsGBuffer,
@@ -580,6 +652,17 @@ function chainOf(doc: LookdevDoc, files: StepFiles, made: THREE.ShaderMaterial[]
       for (const m of made) { const e = shaderError(r, m, 'lookdev post'); if (e) return e }
       return null
     },
+    update(next, steps) {
+      if ('preset' in next.post) { presetValues?.(next.post.values); return }
+      let n = 0
+      for (const [i, s] of next.post.steps.entries()) {
+        if (!s.enabled) continue
+        if (s.type === 'antialias') n = s.samples > 1 ? s.samples : 0
+        if (!steps || steps.has(i)) byStep[i]?.set?.(s)
+      }
+      chain.samples = n
+    },
     dispose() { passes.forEach(p => p.dispose()); threeOut?.dispose(); encode.dispose(); threeBloom?.dispose(); targets.dispose(); quad.dispose() }
   }
+  return chain
 }

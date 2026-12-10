@@ -2,14 +2,17 @@
  * One LookDev on one loaded model (ADR-075): its lights in the stage's scene, a material for each of the model's
  * materials (by the shading rules), its background, and its post chain. `render` draws the model with it into an
  * off-screen image and runs the post; the stage then puts that image on screen (in its region, when split).
+ * `applyValues` takes another document of the same structure (a scene's look at another moment, ADR-113) by changing
+ * values only; `setShadowRegion` fixes where the suns' shadows fall so their edges hold still while things move.
  */
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import type { LookdevContribution } from '@bowerbird/plugin-sdk/web'
 import {
-  BACKGROUND_FIELDS, LIGHT_FIELDS, type GlslRef, type Light, type LookdevDoc, type Params, type ShaderRef, type Space
+  BACKGROUND_FIELDS, type Background, type GlslRef, type Light, type LookdevDoc, type Params, type PointLight, type ShaderRef, type Space,
+  type SpotLight, type SunLight, type Vec3
 } from '../../shared/lookdev/format'
-import { blenderPowerToIntensity, matches, normalize3, toThreeDir, toThreePos, type MatchTarget } from '../../shared/lookdev/space'
+import { blenderPowerToIntensity, matches, type MatchTarget } from '../../shared/lookdev/space'
 import type { RenderHub } from '../three/hub'
 import { hdrEnvironment } from '../three/env'
 import { patchMaterial, U } from '../three/materials'
@@ -17,6 +20,7 @@ import type { Resolved } from './catalog'
 import { buildChain, parseCube, type Chain, type Encoding, type StepFiles } from './post'
 import { gbufferClearMaterial, gbufferMaterial, surfaceMaterial, UNLIT_GLSL, type ShaderSource, type SurfaceMaterial } from './shading'
 import { bindParams, checkEntry, shaderError, uniformValue, ShaderFileError, USER_BEGIN } from './glsl'
+import { boundLightValue, changedValues, sameStructure, shadowRegionOf } from './values'
 
 /** What the stage gives a LookDev: the model and its scene. */
 export interface StageLike {
@@ -42,14 +46,41 @@ const HIDDEN_GBUF = new THREE.MeshBasicMaterial({ visible: false })
 
 type Parts = Array<{ plugin: string; contribution: LookdevContribution }>
 
-interface Built { sm: SurfaceMaterial | null; extra: Array<{ sm: SurfaceMaterial; side: THREE.Side }> }
+interface Built {
+  sm: SurfaceMaterial | null
+  extra: Array<{ sm: SurfaceMaterial; side: THREE.Side }>
+  /** The shading rule it was built for (-1: the default). */
+  ri: number
+  /** Take new values of the params it was built with (see `paramsFor`): uniforms only. */
+  set(params: Params): void
+}
+
+/** A light with a three.js light of its own that can cast a shadow. */
+type Caster = SunLight | PointLight | SpotLight
+
+/** The params a material gets: its rule's alone when the rule brings another shader, else the default's with the rule's on top. */
+function paramsFor(d: LookdevDoc, ri: number): Params {
+  const rule = ri >= 0 ? d.shading.rules[ri]! : null
+  return rule?.shader !== undefined && rule.shader !== d.shading.default.shader ? { ...(rule.params ?? {}) } : { ...d.shading.default.params, ...(rule?.params ?? {}) }
+}
+
+/** Indexes of the post steps that have a changed value. */
+function changedSteps(changed: Set<string>): Set<number> {
+  const out = new Set<number>()
+  for (const k of changed) { const m = /^post\.steps\[(\d+)\]/.exec(k); if (m) out.add(Number(m[1])) }
+  return out
+}
 
 /** Loads everything a document needs, then can draw. Throws errors that name the file, field or line. */
 export class LookdevScene {
   readonly group = new THREE.Group()
   private env: THREE.Texture | null = null
   private envLight: Extract<Light, { type: 'environment' }> | null = null
-  private suns: Array<{ light: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight; def: Light }> = []
+  /** Suns, point and spot lights; `index` is the light's place in the document's `lights`. */
+  private suns: Array<{ light: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight; def: Caster; index: number }> = []
+  private hemis: Array<{ light: THREE.HemisphereLight; index: number }> = []
+  /** Where the suns' shadows fall when fixed by the caller (`setShadowRegion`). */
+  private region: { center: THREE.Vector3; radius: number } | null = null
   private built = new Map<string, Built>()
   private perMesh = new Map<THREE.Mesh, Array<THREE.Material | null>>()
   private gbufBuilt = new Map<string, THREE.ShaderMaterial | null>()
@@ -60,22 +91,29 @@ export class LookdevScene {
   private surfaces: SurfaceMaterial[] = []
   private chain: Chain | null = null
   private sceneRT: THREE.WebGLRenderTarget | null = null
-  private bg: { mat: THREE.ShaderMaterial; screen: THREE.ShaderMaterial; post: boolean; usesTime: boolean; update(cam: THREE.Camera, w: number, h: number, time?: number): void } | null = null
+  private bg: {
+    mat: THREE.ShaderMaterial; screen: THREE.ShaderMaterial; post: boolean; usesTime: boolean
+    update(cam: THREE.Camera, w: number, h: number, time?: number): void
+    /** Take the values of a background of the same type and shader (bound lights read again): uniforms only. */
+    set(b: Background): void
+  } | null = null
   private quad = new FullScreenQuad()
   private textures = new Map<string, THREE.Texture>()
   private glsl = new Map<string, string>()
   private luts = new Map<string, THREE.Data3DTexture>()
   private camQuat = new THREE.Quaternion()
   private checked = false
-  readonly doc: LookdevDoc
   /** A sun casts a shadow (the ground is shown only then). */
   hasShadow = false
 
-  private constructor(readonly hub: RenderHub, readonly stage: StageLike, readonly resolved: Resolved, readonly asset: AssetInfo, private parts: Parts) {
-    this.doc = resolved.doc
+  private constructor(readonly hub: RenderHub, readonly stage: StageLike, private current: Resolved, readonly asset: AssetInfo, private parts: Parts) {
     this.group.visible = false
-    this.group.name = 'lookdev:' + resolved.id
+    this.group.name = 'lookdev:' + current.id
   }
+
+  /** The preset drawn now: the one it was built from, or the last one `applyValues` took. */
+  get resolved(): Resolved { return this.current }
+  get doc(): LookdevDoc { return this.current.doc }
 
   /** Read the document's files and build the scene objects. */
   static async create(hub: RenderHub, stage: StageLike, resolved: Resolved, asset: AssetInfo, parts: Parts, signal?: AbortSignal): Promise<LookdevScene> {
@@ -126,18 +164,18 @@ export class LookdevScene {
 
   /** A light value for `{ from: "<id>.<field>" }`, in three.js space; colours in the shader's space, strengths as written. */
   lightValue(from: string, space: Space): unknown {
+    const v = boundLightValue(this.doc, from)
+    if (v === undefined) return 0
     const [id, field] = from.split('.') as [string, string]
-    const l = this.doc.lights.find(x => x.id === id)
-    if (!l || !LIGHT_FIELDS[l.type].includes(field)) return 0
-    const v = (l as unknown as Record<string, unknown>)[field]
+    const camera = this.doc.lights.find(x => x.id === id)?.follow === 'camera'
     if (field === 'direction') {
-      const d = new THREE.Vector3(...normalize3(toThreeDir(v as [number, number, number], this.doc.coordinates)))
-      if (l.follow === 'camera') d.applyQuaternion(this.camQuat)
+      const d = new THREE.Vector3(...(v as Vec3))
+      if (camera) d.applyQuaternion(this.camQuat)
       return d.normalize()
     }
     if (field === 'position') {
-      const p = new THREE.Vector3(...toThreePos(v as [number, number, number], this.doc.coordinates))
-      if (l.follow === 'camera') p.sub(this.stage.info.center).applyQuaternion(this.camQuat).add(this.stage.info.center)
+      const p = new THREE.Vector3(...(v as Vec3))
+      if (camera) p.sub(this.stage.info.center).applyQuaternion(this.camQuat).add(this.stage.info.center)
       return p
     }
     if (typeof v === 'string') return this.color(v, space)
@@ -157,16 +195,18 @@ export class LookdevScene {
   private build(): void {
     const d = this.doc, st = this.stage
     const { center, radius } = st.info
-    /* lights */
-    for (const l of d.lights) {
+    /* lights (a sun's shadow camera is sized by `place`) */
+    for (const [index, l] of d.lights.entries()) {
       if (!l.enabled || l.type === 'environment') continue
-      if (l.type === 'hemisphere') { this.group.add(new THREE.HemisphereLight(new THREE.Color(l.sky), new THREE.Color(l.ground), l.strength)); continue }
+      if (l.type === 'hemisphere') {
+        const h = new THREE.HemisphereLight(new THREE.Color(l.sky), new THREE.Color(l.ground), l.strength)
+        this.group.add(h)
+        this.hemis.push({ light: h, index })
+        continue
+      }
       let light: THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight
       if (l.type === 'sun') {
         const s = new THREE.DirectionalLight(new THREE.Color(l.color), l.strength)
-        s.shadow.camera.left = s.shadow.camera.bottom = -radius * 1.6
-        s.shadow.camera.right = s.shadow.camera.top = radius * 1.6
-        s.shadow.camera.near = radius * 0.05; s.shadow.camera.far = radius * 10
         s.target.position.copy(center)
         this.group.add(s.target)
         light = s
@@ -179,14 +219,14 @@ export class LookdevScene {
       }
       light.castShadow = l.shadow
       if (l.shadow) {
-        light.shadow.mapSize.set(2048, 2048)
+        light.shadow.mapSize.set(l.shadowMap.size, l.shadowMap.size)
         light.shadow.bias = -0.0005
         light.shadow.normalBias = radius * 0.004
         light.shadow.radius = 3
         if (l.type === 'sun') this.hasShadow = true
       }
       this.group.add(light)
-      this.suns.push({ light, def: l })
+      this.suns.push({ light, def: l, index })
     }
     this.place()
     st.scene.add(this.group)
@@ -200,11 +240,10 @@ export class LookdevScene {
         const ri = d.shading.rules.findIndex(r => matches(r.match, target))
         const rule = ri >= 0 ? d.shading.rules[ri]! : null
         const shader = rule?.shader ?? d.shading.default.shader
-        const params = rule?.shader !== undefined && rule.shader !== d.shading.default.shader ? { ...(rule.params ?? {}) } : { ...d.shading.default.params, ...(rule?.params ?? {}) }
         const key = o.uuid + '|' + ri
         let b = this.built.get(key)
         if (!b) {
-          b = this.buildFor(o, shader, params, ctx)
+          b = this.buildFor(o, shader, paramsFor(d, ri), ctx, ri)
           this.built.set(key, b)
         }
         list.push(b.sm ? b.sm.material : null)
@@ -240,10 +279,12 @@ export class LookdevScene {
     }
   }
 
-  private buildFor(o: THREE.Material, shader: ShaderRef, params: Params, ctx: Parameters<typeof surfaceMaterial>[3]): Built {
-    if (shader === 'pbr') return { sm: null, extra: [] }
+  private buildFor(o: THREE.Material, shader: ShaderRef, params: Params, ctx: Parameters<typeof surfaceMaterial>[3], ri: number): Built {
+    if (shader === 'pbr') return { sm: null, extra: [], ri, set: () => {} }
     let src: ShaderSource
     let extra: Built['extra'] = []
+    /** A part's own defaults under the document's params, and its extra passes pushed out by a param. */
+    let partOf: { defaults: Record<string, unknown>; extrude: Array<string | number | undefined> } | null = null
     if (shader === 'unlit') src = { file: 'unlit', src: UNLIT_GLSL, entry: 'bbUnlit', inputs: ['baseColor', 'alpha'], space: this.doc.space }
     else if ('part' in shader) {
       const p = this.part('shading', shader.part) as (LookdevContribution['shading'] extends Record<string, infer P> | undefined ? P : never) | null
@@ -258,10 +299,17 @@ export class LookdevScene {
         return { sm, side: sm.material.side }
       })
       params = merged as Params
+      partOf = { defaults: { ...(p.params ?? {}) }, extrude: (p.passes ?? []).map(pass => pass.extrude) }
     } else src = this.source(shader)
     const sm = surfaceMaterial(o, src, params, ctx)
     this.surfaces.push(sm)
-    return { sm, extra }
+    const set = (next: Params) => {
+      if (!partOf) { sm.setParams(next); return }
+      const merged = { ...partOf.defaults, ...next } as Record<string, unknown>
+      sm.setParams(merged)
+      partOf.extrude.forEach((ex, i) => { if (typeof ex === 'string') extra[i]!.sm.material.uniforms.bbExtrude!.value = Number(merged[ex] ?? 0) })
+    }
+    return { sm, extra, ri, set }
   }
 
   private addExtra(mesh: THREE.Mesh & { isSkinnedMesh?: boolean }, material: THREE.Material): void {
@@ -287,6 +335,21 @@ export class LookdevScene {
     if (b.type === 'transparent') return null
     const work = this.doc.space
     let bgUsesTime = false
+    /* a shader background: its source, entry and params, read once for both materials */
+    let shader: { src: ShaderSource; sig: ReturnType<typeof checkEntry>; binds: ReturnType<typeof bindParams> } | null = null
+    if (b.type === 'shader') {
+      const ref = b.shader
+      let src: ShaderSource
+      if ('part' in ref) {
+        const p = this.part('background', ref.part) as { glsl: string; entry: string; inputs: string[]; space: Space; params?: Params } | null
+        if (!p) throw new ShaderFileError(ref.part, null, ref.part, 'entry')
+        src = { file: ref.part, src: p.glsl, entry: p.entry, inputs: p.inputs, space: p.space }
+      } else src = this.source(ref)
+      if (src.inputs.includes('time')) bgUsesTime = true
+      const sig = checkEntry(src.file, src.src, src.entry, src.inputs, BACKGROUND_FIELDS)
+      shader = { src, sig, binds: bindParams(src.file, src.src, b.params) }
+    }
+    const shaderColor = (space: Space) => (h: string) => this.color(h, space).toArray() as [number, number, number]
     const make = (target: 'work' | 'display'): THREE.ShaderMaterial => {
       let body: string, head = '', uniforms: Record<string, THREE.IUniform> = {}, defines: Record<string, string | number> = {}
       const outConv = (space: Space) => target === 'display' ? (space === 'linear' ? 'bbEncode(c)' : 'c') : space === work ? 'c' : space === 'gamma' ? 'bbDecode(c)' : 'bbEncode(c)'
@@ -304,17 +367,9 @@ export class LookdevScene {
         head = '#include <common>\n#include <cube_uv_reflection_fragment>\nuniform vec3 bbColor; uniform sampler2D bbEnv; uniform float bbOpacity; uniform float bbBlur; uniform float bbStrength;'
         body = `vec3 e = textureCubeUV(bbEnv, bbRot * bbDir(), bbBlur).rgb * bbStrength; vec3 c = mix(bbColor, e, bbOpacity); c = ${outConv('linear')}; gl_FragColor = vec4(c, 1.0);`
       } else {
-        const ref = b.shader
-        let src: ShaderSource
-        if ('part' in ref) {
-          const p = this.part('background', ref.part) as { glsl: string; entry: string; inputs: string[]; space: Space; params?: Params } | null
-          if (!p) throw new ShaderFileError(ref.part, null, ref.part, 'entry')
-          src = { file: ref.part, src: p.glsl, entry: p.entry, inputs: p.inputs, space: p.space }
-        } else src = this.source(ref)
-        if (src.inputs.includes('time')) bgUsesTime = true
-        const sig = checkEntry(src.file, src.src, src.entry, src.inputs, BACKGROUND_FIELDS)
-        for (const [name, { decl, bound }] of bindParams(src.file, src.src, b.params)) {
-          uniforms[name] = { value: bound.kind === 'texture' ? this.textures.get(bound.path) : bound.kind === 'light' ? this.lightValue(bound.from, src.space) : uniformValue(decl.type, bound.value, h => this.color(h, src.space).toArray() as [number, number, number]) }
+        const { src, sig, binds } = shader!
+        for (const [name, { decl, bound }] of binds) {
+          uniforms[name] = { value: bound.kind === 'texture' ? this.textures.get(bound.path) : bound.kind === 'light' ? this.lightValue(bound.from, src.space) : uniformValue(decl.type, bound.value, shaderColor(src.space)) }
         }
         const args = src.inputs.map(i => (i === 'viewDir' ? 'bbDir()' : i === 'uv' ? 'vUv' : i === 'time' ? 'bbTime' : 'bbRes'))
         head = `${USER_BEGIN}\n${src.src}\n// ---- bowerbird lookdev: user file ends ----`
@@ -342,9 +397,29 @@ void main() { ${body} }`,
     const mat = make('work'), screen = patchMaterial(make('display'), 'region') as THREE.ShaderMaterial
     const virt = new THREE.PerspectiveCamera(40, 1, 0.1, 10)
     const rot = new THREE.Matrix4()
-    return {
+    const out: NonNullable<LookdevScene['bg']> = {
       mat, screen, post: b.type === 'shader' || b.type === 'environment' || b.type === 'color' ? b.post : true,
       usesTime: bgUsesTime,
+      set: nb => {
+        if (nb.type === 'transparent') return
+        out.post = nb.post
+        for (const m of [mat, screen]) {
+          const u = m.uniforms
+          if (nb.type === 'color' || nb.type === 'environment') { const c = new THREE.Color(nb.color); u.bbColor!.value.set(c.r, c.g, c.b) }
+          if (nb.type === 'environment') {
+            u.bbOpacity!.value = this.env ? nb.opacity : 0
+            u.bbBlur!.value = nb.blur
+            u.bbStrength!.value = nb.strength
+          }
+          if (nb.type === 'shader' && shader) {
+            const { src, binds } = shader
+            for (const [name, { decl, bound }] of binds) {
+              if (bound.kind === 'value' && nb.params[name] !== undefined) u[name]!.value = uniformValue(decl.type, nb.params[name], shaderColor(src.space))
+              else if (bound.kind === 'light') u[name]!.value = this.lightValue(bound.from, src.space)
+            }
+          }
+        }
+      },
       update: (cam, w, h, time = 0) => {
         let proj = cam as THREE.PerspectiveCamera
         if ((cam as THREE.OrthographicCamera).isOrthographicCamera) { virt.aspect = w / h; virt.updateProjectionMatrix(); proj = virt }
@@ -359,25 +434,39 @@ void main() { ${body} }`,
         }
       }
     }
+    return out
   }
 
   /* ───────────── per frame ───────────── */
 
+  /**
+   * Where a sun's shadow falls, in three.js space: the light's own `extent` / `center` when written, else the region
+   * the caller fixed (`setShadowRegion`), else what is on screen — a clip may carry the model out of the rest pose's
+   * box. `half` is the half-width of the shadow camera; `reach` sizes the sun's distance and depth range (the radius
+   * covered: half-width = reach × 1.6, as when it follows the model).
+   */
+  private shadowRegion(def: SunLight): { center: THREE.Vector3; half: number; reach: number } {
+    const auto = this.region ?? this.stage.focus ?? this.stage.info
+    const own = shadowRegionOf(def, this.doc.coordinates)
+    const center = own.center ? new THREE.Vector3(...own.center) : auto.center
+    return own.extent !== undefined ? { center, half: own.extent, reach: own.extent / 1.6 } : { center, half: auto.radius * 1.6, reach: auto.radius }
+  }
+
   /** Lights placed from their directions (following the camera when asked). */
   private place(): void {
-    // the sun aims at what is on screen and its shadow covers that: a clip may carry the model out of the rest pose's box
-    const { center, radius } = this.stage.focus ?? this.stage.info
     for (const { light, def } of this.suns) {
       if (def.type === 'sun') {
+        // the sun aims at its shadow region and its shadow camera covers that
+        const { center, half, reach } = this.shadowRegion(def)
         const d = this.lightValue(def.id + '.direction', 'linear') as THREE.Vector3
         const sun = light as THREE.DirectionalLight
-        sun.position.copy(center).addScaledVector(d, -radius * 4)
+        sun.position.copy(center).addScaledVector(d, -reach * 4)
         sun.target.position.copy(center)
         const c = sun.shadow.camera
-        if (c.right !== radius * 1.6) {
-          c.left = c.bottom = -radius * 1.6
-          c.right = c.top = radius * 1.6
-          c.near = radius * 0.05; c.far = radius * 10
+        if (c.right !== half || c.near !== reach * 0.05 || c.far !== reach * 10) {
+          c.left = c.bottom = -half
+          c.right = c.top = half
+          c.near = reach * 0.05; c.far = reach * 10
           c.updateProjectionMatrix()
         }
       } else if (def.type === 'point' || def.type === 'spot') {
@@ -388,6 +477,75 @@ void main() { ${body} }`,
         }
       }
     }
+  }
+
+  /**
+   * Fix where the suns' shadows fall (three.js space; half-width = radius × 1.6), e.g. over a scene's whole timeline,
+   * so their edges do not move while things play. `null`: follow what is on screen again. A light's own
+   * `extent` / `center` still comes first.
+   */
+  setShadowRegion(region: { center: THREE.Vector3; radius: number } | null): void {
+    this.region = region ? { center: region.center.clone(), radius: region.radius } : null
+    this.place()
+  }
+
+  /**
+   * Take the values of `next` — the same LookDev with other numbers, colours and switches, e.g. a scene's look at
+   * another moment — in place: light colours, strengths, directions, positions, cone, shadow map size and region;
+   * shading, post and background params (`{ from }` params read the lights again); exposure; the internal
+   * resolution. No shader is compiled again. Returns false and changes nothing when `next` would build other objects
+   * (`sameStructure`: other lights, shaders, steps, switches, files); the caller builds a new scene then.
+   */
+  applyValues(next: Resolved): boolean {
+    const prev = this.doc, doc = next.doc
+    if (!sameStructure(prev, doc)) return false
+    const changed = changedValues(prev, doc)
+    // `follow` is no value but turns a light (and what reads it) with the camera: the built lights must know it
+    const turned = prev.lights.some((l, i) => l.follow !== doc.lights[i]!.follow)
+    this.current = next
+    if (!changed.size && !turned) return true
+    const any = (prefix: string) => { for (const k of changed) if (k.startsWith(prefix)) return true; return false }
+    const lights = turned || any('lights.')
+    if (lights) this.applyLights()
+    if (lights || any('shading.')) for (const b of this.built.values()) b.set(paramsFor(doc, b.ri))
+    if (any('post.')) this.chain?.update(doc, changedSteps(changed))
+    if (lights || any('background.')) this.bg?.set(doc.background)
+    // `resolution` is read at each render; the scene, G-buffer and post targets follow its size
+    return true
+  }
+
+  /** The three.js lights take the current document's values (same lights as built). */
+  private applyLights(): void {
+    const d = this.doc
+    for (const h of this.hemis) {
+      const l = d.lights[h.index] as Extract<Light, { type: 'hemisphere' }>
+      h.light.color.set(l.sky)
+      h.light.groundColor.set(l.ground)
+      h.light.intensity = l.strength
+    }
+    for (const s of this.suns) {
+      const l = d.lights[s.index] as Caster
+      const size = s.def.shadowMap.size
+      s.def = l
+      s.light.color.set(l.color)
+      if (l.type === 'sun') s.light.intensity = l.strength
+      else {
+        s.light.intensity = blenderPowerToIntensity(l.power)
+        if (l.type === 'spot') {
+          const sp = s.light as THREE.SpotLight
+          sp.angle = ((l.angle / 2) * Math.PI) / 180
+          sp.penumbra = l.blend
+        }
+      }
+      if (l.shadow && l.shadowMap.size !== size) {
+        // three makes the map again at the new size on the next draw
+        s.light.shadow.mapSize.set(l.shadowMap.size, l.shadowMap.size)
+        s.light.shadow.map?.dispose()
+        s.light.shadow.map = null
+      }
+    }
+    this.envLight = d.lights.find((l): l is Extract<Light, { type: 'environment' }> => l.type === 'environment' && l.enabled) ?? null
+    this.place()
   }
 
   /** Put this LookDev's materials, lights, environment and extra passes in place. */

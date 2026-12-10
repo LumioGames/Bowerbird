@@ -15,6 +15,7 @@ import { createSceneRuntime, type SceneRuntime } from '../runtime/index'
 import { DEFAULT_SCENE_SETTINGS } from '../settings'
 import { en, zh } from '../i18n'
 import { MomentStore } from '../viewer/clock'
+import { componentViewsOf, type ComponentInspectorProps, type SceneComponentView } from '../components'
 import { pickObject } from '../viewer/engine'
 import { baseLightOf, lightFields, SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from '../viewer/SceneWorkspace'
 import { SceneFile } from '../viewer/writer'
@@ -59,7 +60,7 @@ const DOCK: TimelineDock = {
 }
 
 /** The viewer's wiring of one selection: the workspace, and the handles over the picture. */
-function mount(rt: SceneRuntime) {
+function mount(rt: SceneRuntime, views?: ReadonlyMap<string, SceneComponentView>) {
   const select: { current: (p: string | null) => void } = { current: () => undefined }
   const handles = React.createRef<HandlesApi>()
   function Harness() {
@@ -68,7 +69,7 @@ function mount(rt: SceneRuntime) {
     const moments = React.useMemo(() => new MomentStore(), [])
     return (
       <SceneWorkspace rt={rt} revision={0} moments={moments} selected={selected} onSelect={setSelected} onEditTransform={null}
-        pending={new Map()} looksReady={false} timeline={DOCK} settings={DEFAULT_SCENE_SETTINGS}>
+        pending={new Map()} looksReady={false} timeline={DOCK} settings={DEFAULT_SCENE_SETTINGS} {...(views ? { views } : {})}>
         <div data-picture className="relative">
           <SceneHandles ref={handles} rt={rt} revision={0} selected={selected} onSelect={setSelected} />
         </div>
@@ -139,6 +140,37 @@ describe('one selection for the picture, the outliner and the timeline', () => {
     expect(el('cart/lamp').style.transform).toBe('translate(10px, 20px) translate(-50%, -50%)')
     expect(el('cart/lamp').style.visibility).toBe('')
     expect(el('cams/close').style.visibility).toBe('hidden')
+  })
+})
+
+describe('another plugin\'s component (its manifest and web module)', () => {
+  const WIND = { ...YARD, objects: [...YARD.objects, { name: 'tree', components: { 'acme.fx:wind': { gust: 2 } } }],
+    timeline: { ...YARD.timeline, tracks: [...YARD.timeline.tracks, { object: 'tree', component: 'acme.fx:wind', property: 'gust', keys: [{ t: 0, value: 2 }, { t: 4, value: 6 }] }] } }
+  function WindPanel(p: ComponentInspectorProps) {
+    return <p data-wind>{p.path} {String(p.values.gust)} {p.driven('gust') ? 'driven' : 'still'}</p>
+  }
+  const shell = {
+    contributions: (point: string) => point === 'bowerbird.scene:components'
+      ? [{ plugin: 'acme.fx', items: [{ id: 'wind', displayName: 'Wind', icon: 'wind', fields: { type: 'object', properties: { gust: { type: 'number' } } }, animatable: ['gust'] }] }]
+      : [],
+    webContributions: (point: string) => point === 'bowerbird.scene:components' ? [{ plugin: 'acme.fx', items: [{ type: 'wind', Inspector: WindPanel }] }] : []
+  }
+
+  it('the runtime reads it with the declarations the shell\'s plugins contribute; the outliner, details and timeline name it; its inspector shows', async () => {
+    const rt = await createSceneRuntime({ json: structuredClone(WIND), file: 'stage/yard.scene.json' }, { shell: shell as never })
+    expect(rt.components.map(d => d.type)).toEqual(['acme.fx:wind'])
+    expect(rt.notices).toEqual([])
+    const m = mount(rt, componentViewsOf(shell))
+    fire.click(m.q('[data-scene-outliner] [role=treeitem][data-path="tree"]')!)
+    const section = m.q('[data-scene-details] section[data-component="acme.fx:wind"]')!
+    expect(section.textContent).toContain('Wind')
+    expect(section.textContent).toContain('acme.fx')
+    expect(section.querySelector('[data-wind]')!.textContent).toBe('tree 2 driven')
+    expect(m.q('[data-scene-timeline]')!.textContent).toContain('Wind')
+    // without the shell's declarations, the same file names the plugin as not enabled
+    const bare = await runtimeOf(WIND)
+    expect(bare.components).toEqual([])
+    expect(bare.notices.join('\n')).toContain('acme.fx')
   })
 })
 

@@ -330,8 +330,8 @@ class Reader {
       const k = (TRANSFORM_PROPS as Record<string, ValueKind[]>)[property]
       if (!k) this.fail(`${label}.property`, `变换里不能给 ${property} 打关键帧（能打的：${Object.keys(TRANSFORM_PROPS).join('、')}）`)
       kinds = k!
-    } else if (!decl) {
-      kinds = 'any' // another plugin's component that is not enabled: kept, not checked
+    } else if (!decl || decl.loose) {
+      kinds = 'any' // another plugin's component that is not enabled, or whose schema is not readable here: kept, not checked
     } else if (decl.animatable === 'lookdev-path') {
       const segs = parseSetPath(property)
       if (typeof segs === 'string') this.fail(`${label}.property`, segs)

@@ -64,6 +64,7 @@ import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
 import { SceneFile } from './writer'
 import { LookDefaults } from './LookDefaults'
+import { componentViewsOf } from '../components'
 import {
   baseRefFor, defaultsChange, editFile, fmtTime, frameRect, internalSize, isTemp, newCameraParent, readTempView, startTime, tempViewParams,
   withClipFile, withClipFileV3, withoutCameraV3, type CameraChoice, type DefaultsWanted, type TempView
@@ -185,6 +186,10 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const trRef = React.useRef(tr)
   trRef.current = tr
   const compact = mode === 'quicklook' || mode === 'compare'
+  // other plugins' web parts for their components (an inspector, a gizmo), read once per viewer
+  const views = React.useMemo(() => componentViewsOf(shell), [shell])
+  const viewsRef = React.useRef(views)
+  viewsRef.current = views
   // the page address (the detail page only: quick look, compare and the render page write none)
   const vp = mode === 'detail' ? shell.viewParams ?? null : null
   const vpRef = React.useRef(vp)
@@ -304,6 +309,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     if (!hub || !canvas) { setLoad({ phase: 'error', error: new NoWebGLError() }); return }
     const engine: SceneViewerEngine = new SceneViewerEngine(hub, canvas, stRef.current, {
       compact,
+      componentViews: viewsRef.current,
       pixelRatio: () => pixelRatio(modelSettings().maxPixelRatio),
       onFrame: f => {
         const s = stRef.current
@@ -1190,7 +1196,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       )}
       <SceneWorkspace rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select}
         onEditTransform={rt && !compact ? (p, patch) => editTransform(p, patch) : null} pending={pending} looksReady={looksReady}
-        timeline={dock} settings={settings}>
+        timeline={dock} settings={settings} views={views}>
         {picture}
       </SceneWorkspace>
       {!compact && loaded && <ShotDialog open={shotOpen} onOpenChange={setShotOpen} asset={asset} shoot={shoot} params={shotParams} />}

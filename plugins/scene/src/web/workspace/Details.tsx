@@ -9,6 +9,7 @@
 import * as React from 'react'
 import { Checkbox, cn } from '@bowerbird/plugin-sdk/web'
 import type { ComponentDecl, FieldSchema, ValueKind } from '../../shared/v3/components'
+import type { SceneComponentView } from '../components'
 import type { SceneObject, Vec3 } from '../../shared/v3/types'
 import { useT, type T } from '../i18n'
 import { COMPONENT_COLOURS, declIcon, WsIcon } from './icons'
@@ -22,6 +23,8 @@ export interface DetailsProps {
   path: string | null
   object: SceneObject | null
   decls: ComponentDecl[]
+  /** Other plugins' web parts by component type: an `Inspector` is shown instead of the generated fields. */
+  views?: ReadonlyMap<string, SceneComponentView>
   /**
    * Values at the current moment (keyed ones included), per component type; the transform under `transform`
    * (`position`, `rotation`, `scale`, `visible`). A look's `set` values under `volume.set`. Anything missing is read from
@@ -251,7 +254,14 @@ function VolumeFields({ object, value, now, base, driven, keyAt, tr }: {
 
 /* ───────────── the panel ───────────── */
 
-export function Details({ path, object, decls, values, driven, keyAt, lookBase, editable, onEditTransform }: DetailsProps) {
+/** A plugin's inspector that throws is replaced by a line saying so; the rest of the details stay. */
+class InspectorBoundary extends React.Component<{ failed: React.ReactNode; children: React.ReactNode }, { error: boolean }> {
+  override state = { error: false }
+  static getDerivedStateFromError(): { error: boolean } { return { error: true } }
+  override render(): React.ReactNode { return this.state.error ? this.props.failed : this.props.children }
+}
+
+export function Details({ path, object, decls, views, values, driven, keyAt, lookBase, editable, onEditTransform }: DetailsProps) {
   const tr = useT()
   const [folded, setFolded] = React.useState<ReadonlySet<string>>(() => new Set())
   const toggle = (k: string) => setFolded(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n })
@@ -309,11 +319,20 @@ export function Details({ path, object, decls, values, driven, keyAt, lookBase, 
           const base = lookOn === type ? lookBase : undefined
           const hasFields = !!decl && (!!decl.fields.properties || typeof decl.fields.additionalProperties === 'object' || decl.fields.additionalProperties === true)
           const current = type === 'volume' ? { ...value, ...now } : { ...base, ...value, ...now }
+          const Inspector = views?.get(type)?.Inspector
           return (
             <Section key={type} type={type} title={title} icon={declIcon(decl?.icon ?? 'puzzle')} {...(COMPONENT_COLOURS[type] ? { colour: COMPONENT_COLOURS[type] } : {})}
               plugin={decl?.plugin ?? type} open={!folded.has(type)} onToggle={() => toggle(type)} value={current}
               revert={type === 'volume' || (type === 'light' && !!base)}>
-              {type === 'volume'
+              {Inspector
+                ? (
+                  <div data-inspector={type} className="px-3 py-1">
+                    <InspectorBoundary key={`${path}\u0000${type}`} failed={<p data-inspector-failed className="text-[11px] text-danger-ink">{tr('ws.inspectorFailed')}</p>}>
+                      <Inspector type={type} path={path} values={current} driven={f => driven(type, f)} keyAt={f => keyAt(type, f)} />
+                    </InspectorBoundary>
+                  </div>
+                )
+                : type === 'volume'
                 ? <VolumeFields key={path} object={object} value={value} now={now} {...(base ? { base } : {})} driven={driven} keyAt={keyAt} tr={tr} />
                 : decl && hasFields
                   ? <GenericFields type={type} decl={decl} value={value} now={now} {...(base ? { base } : {})} driven={driven} keyAt={keyAt} tr={tr} decls={decls} />

@@ -34,6 +34,11 @@ export interface ComponentDecl {
   animatable: Record<string, ValueKind> | 'lookdev-path'
   /** Components that must also be on the same object. */
   requires?: string[]
+  /**
+   * Its `fields` schema is a file this side cannot read (the browser): field values and keyed values are not checked
+   * here, any property can be keyed — the server, which reads the file, checks them.
+   */
+  loose?: true
 }
 
 export const SCENE_PLUGIN_ID = 'bowerbird.scene'

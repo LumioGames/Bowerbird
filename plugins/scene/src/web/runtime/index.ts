@@ -17,6 +17,7 @@ import { resolveLookdev, type Resolved } from '@bowerbird/three-kit/web/lookdev/
 import { readScene, type ReadScene, type ReadSceneOptions } from '../../shared/read'
 import type { Origin } from '../../shared/v3/convert'
 import type { ComponentDecl } from '../../shared/v3/components'
+import { componentDeclsOf } from '../components'
 import {
   bindTracks, cameraAt, changesLook, evaluateSceneV3, fileTransform, hasOwnLook, keyAtTime, lookChangesV3, modelPositionSamples,
   movingAncestor, movingObjects, openingTime, pointInParent, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
@@ -47,6 +48,8 @@ export interface SceneRuntime {
   readonly doc: SceneDocV3
   readonly index: SceneIndex
   readonly sourceVersion: 1 | 2 | 3
+  /** Other plugins' component declarations the file is read with (the outliner, details and timeline name them). */
+  readonly components: readonly ComponentDecl[]
   /** The scene's root: the top-level objects' nodes are its children. */
   readonly root: THREE.Object3D
   objectOf(path: string): THREE.Object3D | undefined
@@ -145,7 +148,7 @@ export interface RuntimeDeps {
   /** The shell members, bases and paired files are read through (null: none — a scene with members fails `noShell`). */
   shell: ShellApi | null
   signal?: AbortSignal
-  /** Component types of enabled plugins beyond the built-in five. */
+  /** Component types of enabled plugins beyond the built-in five; default: what the shell's plugins contribute (`componentDeclsOf`). */
   components?: ComponentDecl[]
   /** Read the bases of the scene's own look at once (`loadLooks(previewLook ?? null)`); default: not until asked. */
   previewLook?: string | null
@@ -178,7 +181,8 @@ function usesOf(doc: SceneDocV3, index: SceneIndex, path: string, bound: BoundTr
  * Read the scene (any version) and load its member models. `source.file` is the scene's library path: member files
  * are relative to it. Throws `SceneFormatError` for a file that does not check, `SceneMemberError` naming a member.
  */
-export async function createSceneRuntime(source: { json: unknown; file: string }, deps: RuntimeDeps): Promise<SceneRuntime> {
+export async function createSceneRuntime(source: { json: unknown; file: string }, given: RuntimeDeps): Promise<SceneRuntime> {
+  const deps: RuntimeDeps = { ...given, components: given.components ?? componentDeclsOf(given.shell) }
   const tr = deps.tr ?? t
   const file = source.file
   const read = readLegacyAware(source.json, file, { components: deps.components })
@@ -295,6 +299,8 @@ class Runtime implements SceneRuntime {
   }
 
   get time(): number { return this.current }
+
+  get components(): readonly ComponentDecl[] { return this.deps.components ?? [] }
 
   nameOf(path: string): string { return nameIn(this.origins, path) }
 

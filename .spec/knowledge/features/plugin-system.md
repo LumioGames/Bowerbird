@@ -139,6 +139,9 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 - **谁来读**：定义者在服务端用 `ctx.contributions(point)`，在网页用 `shell.contributions(point)`（清单里的贡献）与 `shell.webContributions(point)`（网页模块里的贡献）；两边都按插件标识排序，返回 `{ plugin, items }[]`，含定义者自己的。服务端的每一项还带 `root`：贡献者的插件包文件夹（绝对路径，只读），贡献里写的相对文件路径从这里读，定义者要检查路径落在这个文件夹里面。
 - **声明读别的插件的设置**：另一件通用能力。插件在清单的 `reads.settings` 里列出要读的插件，才能用 `ctx.settingsOf(插件标识)` 或 `shell.settingsOf(库, 插件标识)` 读到那个插件的资产库范围设置（没写的用它清单里的默认值）。读到的是只读的冻结对象；本机范围的设置（凭据一类）读不到；没声明就抛错。
 - **插件页**：每个插件一行多显示它定义的扩展点、它往别人扩展点里加了什么（「→ bowerbird.scene:components · 2 项」）和「读取：某插件 的设置」。
+- **例：场景的组件 `bowerbird.scene:components`**（格式由场景插件规定，详见 [`scene-plugin.md`](scene-plugin.md)「组件扩展点」）：
+  - 清单里每项是一个组件声明 `{ id, displayName, icon, fields, animatable, requires? }`。`fields` 写 JSON Schema 对象，或贡献者插件文件夹里 schema 文件的相对路径；`animatable` 写能打关键帧的字段名数组、`{ 字段: 类型 }` 或 `"lookdev-path"`。场景文件里写成 `<贡献者标识>:<id>`。服务端照这些声明检查场景文件；网页也读同样的声明，用来检查、命名、画图标，不过网页读不到文件，`fields` 是路径时这个组件的值在网页上不检查，交给服务端检查。
+  - 网页模块里（可选）每项是 `{ type, Inspector?, gizmo? }`，类型 `SceneComponentView` 由场景插件网页端导出（`plugins/scene/src/web/components.ts`）。`type` 写 `<插件标识>:<类型>`，只写类型时算贡献者自己的。`Inspector` 是 React 组件，细节面板用它代替按声明生成的字段，拿到 `{ type, path, values, driven(field), keyAt(field) }`，`values` 是当前时刻的值；这一期只读，它出错时那一栏换成一句提示，别的栏照常。`gizmo(fields)` 按当前时刻的值返回辅助图形：`point`、`line`、`box`、`sphere`、`arrow`、`text`。坐标是带这个组件的物体自己的局部坐标，用场景的坐标系，可以带 `color`（`#RRGGBB`）。场景查看器用自己的 three.js 把它们画在画面上层，选中的物体换高亮色；缩略图和出图不画这些图形。内置的五种组件这两样都不用。
 
 ### 服务端接口
 

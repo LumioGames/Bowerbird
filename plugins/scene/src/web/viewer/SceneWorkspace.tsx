@@ -9,7 +9,9 @@ import * as React from 'react'
 import { cn } from '@bowerbird/plugin-sdk/web'
 import { baseSetValue } from '../../shared/scene/compose'
 import { globalVolume } from '../../shared/v3/look'
+import type { ComponentDecl } from '../../shared/v3/components'
 import type { SceneObject } from '../../shared/v3/types'
+import type { SceneComponentView } from '../components'
 import type { SceneRuntime } from '../runtime/index'
 import { useT } from '../i18n'
 import type { SceneSettings } from '../settings'
@@ -76,6 +78,8 @@ export interface SceneWorkspaceProps {
   /** The timeline under the picture; null: the scene does not move. */
   timeline: TimelineDock | null
   settings: SceneSettings
+  /** Other plugins' web parts per component type (`componentViewsOf`): an `Inspector` the details show. */
+  views?: ReadonlyMap<string, SceneComponentView>
   /** The picture (it takes the space left). */
   children: React.ReactNode
 }
@@ -112,7 +116,7 @@ function SidePart(props: Part) {
   return (
     <aside data-scene-side className="flex w-[300px] shrink-0 flex-col border-l border-line-hairline bg-surface-panel">
       <div className="flex h-[42%] min-h-[120px] flex-col overflow-hidden">
-        <Outliner doc={doc} index={index} selected={selected} onSelect={onSelect} decls={[]} animated={animated} {...(lookLights ? { lookLights } : {})} />
+        <Outliner doc={doc} index={index} selected={selected} onSelect={onSelect} decls={rt.components as ComponentDecl[]} animated={animated} {...(lookLights ? { lookLights } : {})} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col border-t border-line-hairline">
         <DetailsPart {...props} />
@@ -126,7 +130,7 @@ function TimelinePart({ rt, revision, moments, selected, onSelect, settings, tim
   const tr = useT()
   const time = useMomentPart(moments, m => m.time)
   const playing = useMomentPart(moments, m => m.playing)
-  const model = React.useMemo(() => buildTimelineModel(rt.doc, rt.index, [], {
+  const model = React.useMemo(() => buildTimelineModel(rt.doc, rt.index, rt.components, {
     t: tr,
     valueAt(path, component, property, t) {
       try {
@@ -157,7 +161,7 @@ const NOTHING = () => false
  * top), which are driven and keyed, and the base its look builds on. A base light the file has no object for is shown
  * from the look of that moment, read only.
  */
-function DetailsPart({ rt, revision, moments, selected, onEditTransform, pending, looksReady }: Part) {
+function DetailsPart({ rt, revision, moments, selected, onEditTransform, pending, looksReady, views }: Part) {
   const time = useMomentPart(moments, m => m.time)
   const camera = useMomentPart(moments, m => m.camera)
   const coords = rt.doc.coordinates
@@ -201,7 +205,7 @@ function DetailsPart({ rt, revision, moments, selected, onEditTransform, pending
   }, [rt, revision, path, entry, baseLight, time, camera, pending, looksReady, onEditTransform, coords])
 
   return (
-    <Details path={data ? path : null} object={data?.object ?? null} decls={[]} values={data?.values ?? {}}
+    <Details path={data ? path : null} object={data?.object ?? null} decls={rt.components as ComponentDecl[]} {...(views ? { views } : {})} values={data?.values ?? {}}
       driven={data?.driven ?? NOTHING} keyAt={data?.keyAt ?? NOTHING} {...(data?.lookBase ? { lookBase: data.lookBase } : {})}
       editable={{ transform: !!data?.editable }}
       onEditTransform={patch => { if (path && data?.editable) onEditTransform?.(path, patch) }} />

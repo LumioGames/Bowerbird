@@ -275,15 +275,15 @@ LookDev 里太阳（以及点光、聚光）的 `shadow` 除了 `true` / `false`
 ```jsonc
 {
   "lookdev": "assets/3d/lookdev/clearwater-day.lookdev.json",
-  "lookdevByFolder": {
-    "ui/icons-3d": "assets/3d/lookdev/icon.lookdev.json",
-    "explore/look/sample": "explore/look/sample/sample-hd2.lookdev.json"
-  },
+  "lookdevByFolder": [
+    { "folder": "ui/icons-3d", "lookdev": "assets/3d/lookdev/icon.lookdev.json" },
+    { "folder": "explore/look/sample", "lookdev": "explore/look/sample/sample-hd2.lookdev.json" }
+  ],
   "thumbnails": "preview"
 }
 ```
 
-- `lookdevByFolder`：文件夹 → 预览设定，子文件夹继承，最深的那一条生效。角色、道具、界面用的 3D 图标这类分别通常就是按文件夹分的。
+- `lookdevByFolder`：一行一个文件夹和它的预览设定（设置页里是一张可增删的表），子文件夹继承，最深的那一条生效；同一个文件夹写了两行报错。角色、道具、界面用的 3D 图标这类分别通常就是按文件夹分的。
 - `thumbnails`：缩略图怎么画，三选一：
   - `studio`：一律用内置「工作室」（旧设置 `thumbnailLookdev: false`，新资产库的默认）；
   - `preview`：用上面取到的预览设定，不画背景，只做逐像素的后期（旧设置 `thumbnailLookdev: true`）；

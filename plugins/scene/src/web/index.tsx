@@ -24,16 +24,18 @@ const isSceneOr3D: Is3D = format => format === MODEL_FORMAT || format === FORMAT
 
 export function sceneTechRows(asset: AssetDetail, tr: T): Array<[string, string]> | null {
   const tech = asset.tech
-  if (typeof tech.items !== 'number') return null
+  // `objects` since version 3 scenes; `items` is what an older cache still holds
+  const count = typeof tech.objects === 'number' ? tech.objects : tech.items
+  if (typeof count !== 'number') return null
   const rows: Array<[string, string]> = [
-    [tr('tech.items'), String(tech.items)],
+    typeof tech.objects === 'number' ? [tr('tech.objects'), String(count)] : [tr('tech.items'), String(count)],
     [tr('tech.cameras'), String(typeof tech.cameras === 'number' ? tech.cameras : 0)]
   ]
   if (typeof tech.coordinates === 'string') rows.push([tr('tech.coordinates'), tech.coordinates])
   return rows
 }
 
-const SCENE_TECH_KEYS = ['items', 'models', 'cameras', 'coordinates'] as const
+const SCENE_TECH_KEYS = ['objects', 'items', 'models', 'cameras', 'coordinates'] as const
 
 export const sceneFormat: FormatView = {
   Viewer: SceneViewer,

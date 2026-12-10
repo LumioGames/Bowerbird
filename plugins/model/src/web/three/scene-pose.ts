@@ -23,7 +23,7 @@ export function clipTime(time: number, duration: number, loop: boolean): number 
  * The `inPlace` correction last written into a member's root node. The mixer writes a node only when the value it
  * computes changes, so before anything else the node gets back the value the mixer believes it holds.
  */
-const shifted = new WeakMap<LoadedSceneItem, { node: THREE.Object3D; dx: number; dz: number }>()
+const shifted = new WeakMap<LoadedSceneItem, { node: THREE.Object3D; by: [number, number, number] }>()
 
 /**
  * Pose one member: `pose` null is the rest pose (the file's own node transforms); otherwise the clip at its clip
@@ -33,8 +33,9 @@ const shifted = new WeakMap<LoadedSceneItem, { node: THREE.Object3D; dx: number;
 export function poseMember(it: LoadedSceneItem, pose: PoseState | null, scene = ''): void {
   const undo = shifted.get(it)
   if (undo) {
-    undo.node.position.x += undo.dx
-    undo.node.position.z += undo.dz
+    undo.node.position.x += undo.by[0]
+    undo.node.position.y += undo.by[1]
+    undo.node.position.z += undo.by[2]
     shifted.delete(it)
   }
   const use = pose ? it.clips.get(clipKey(pose.clip, pose.clipFile)) : undefined
@@ -53,10 +54,11 @@ export function poseMember(it: LoadedSceneItem, pose: PoseState | null, scene = 
   if (pose.inPlace && d > 0) {
     const rm = memberRootMotion(scene, it, use.clip, pose.clip)
     const k = tau / d
-    const dx = rm.dx * k, dz = rm.dz * k
-    rm.node.position.x -= dx
-    rm.node.position.z -= dz
-    shifted.set(it, { node: rm.node, dx, dz })
+    const by: [number, number, number] = [rm.drift[0] * k, rm.drift[1] * k, rm.drift[2] * k]
+    rm.node.position.x -= by[0]
+    rm.node.position.y -= by[1]
+    rm.node.position.z -= by[2]
+    shifted.set(it, { node: rm.node, by })
   }
 }
 

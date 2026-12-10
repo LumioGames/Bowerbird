@@ -18,9 +18,9 @@
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
 import type { FileSource, RenderOptions, RenderSink, RenderSummary, ShellApi } from '@bowerbird/plugin-sdk/web'
+import type { CameraDef } from '@bowerbird/three-kit/shared/camera'
 import { getHub, canvasToBlob, type RenderHub } from '@bowerbird/three-kit/web/three/hub'
 import { framed } from '@bowerbird/three-kit/web/three/bounds'
-import { buildThreeCamera } from '@bowerbird/three-kit/web/three/camera'
 import { analyze } from '@bowerbird/three-kit/web/three/analyze'
 import type { ModelStage } from '@bowerbird/three-kit/web/three/stage'
 import { LookdevScene } from '@bowerbird/three-kit/web/lookdev/runtime'
@@ -33,15 +33,12 @@ import {
   abortError, autoCamera, buildLook, chooseLook, isAbort, lookLabel, lookLine, MODEL_PARAMS, noCamera, outputSize,
   parseCommon, RenderParamError, seconds, type LookChoice
 } from '@bowerbird/three-kit/web/render'
-import { loadScene, type LoadedScene } from './three/scene-load'
-import { applySceneState, computeShadowRegion } from './three/scene-pose'
 import { SceneStage } from './three/stage'
-import { sceneBaseId } from './lookdev/catalog'
-import { momentLook, type SceneLook } from './lookdev/scene-look'
-import type { SceneDoc } from '../shared/scene/format'
-import { evaluateScene, itemPositionSamples } from '../shared/scene/timeline'
-import type { SceneState } from '../shared/scene/state'
-import { idleClips, isSequence, lookChanges, planFps, planFrames, shotRuns, type PlannedFrame } from './render-plan'
+import { createSceneRuntime, readSceneJson, type SceneRuntime } from './runtime/index'
+import { drawsMomentLook, RuntimeLook } from './runtime/look'
+import { checkScene, type SceneDoc } from '../shared/scene/format'
+import { openingTime } from '../shared/v3/evaluate'
+import { idleClips, idleClipsV3, isSequence, lookChanges, planFps, planFrames, shotRuns, type PlannedFrame } from './render-plan'
 import { t } from './i18n'
 import './failure'
 
@@ -54,9 +51,9 @@ const SCENE_PARAMS = [...MODEL_PARAMS, 'range', 'shot']
 
 /* ───────────── the look ───────────── */
 
-/** The look drawn at each moment: a scene's look follows the timeline; any other look stays as it is. */
+/** The look drawn at each moment: a scene's look follows the timeline and the camera; any other look stays as it is. */
 interface MomentLook {
-  at(state: SceneState): Promise<LookdevScene>
+  at(time: number, camera: string | null): Promise<LookdevScene>
   setShadowRegion(region: Parameters<LookdevScene['setShadowRegion']>[0]): void
   dispose(): void
 }
@@ -69,22 +66,23 @@ interface SceneLookRun { look: MomentLook; choice: LookChoice; line: string; dat
 
 /**
  * The scene's look (scenes.md「画面设定」): the `lookdev` parameter as a whole, else the look per moment the viewer
- * and thumbnails take too (`momentLook`: the scene's own look, or the preview look with the timeline's values on it),
- * else the preview look as it is.
+ * and thumbnails take too (the scene's own look, or the preview look with the scene's changes on it), else the preview
+ * look as it is. `legacy`: the file as version 1 or 2 wrote it, whose summary says its changes as before.
  */
-async function sceneLook(hub: RenderHub, stage: ModelStage, shell: ShellApi | null, asset: AssetDetail, doc: SceneDoc, given: string | null, signal?: AbortSignal): Promise<SceneLookRun> {
+async function sceneLook(hub: RenderHub, stage: ModelStage, shell: ShellApi | null, asset: AssetDetail, rt: SceneRuntime, legacy: SceneDoc | null, given: string | null, signal?: AbortSignal): Promise<SceneLookRun> {
   const info = { name: asset.name, path: asset.path, tags: asset.tags ?? [] }
-  const changes = lookChanges(doc)
+  const changes = legacy ? lookChanges(legacy) : rt.lookChanges()
   const choice = await chooseLook(shell, asset, given, signal)
   if (choice.source === 'param') {
     const look = fixedLook(await buildLook(hub, stage, shell, choice.id, info, signal))
     const line = changes.count > 0 ? t('render.sum.lookParam', { look: lookLabel(choice.id) }) : lookLine(choice, t)
     return { look, choice, line, data: { ...choice, changes, applied: false } }
   }
-  let look: SceneLook | null = null
-  if (shell) {
+  const preview = choice.source === 'scene' ? null : choice.id
+  let look: RuntimeLook | null = null
+  if (shell && drawsMomentLook(rt, preview)) {
     try {
-      look = await momentLook({ hub, stage, shell, scenePath: asset.path, doc, lookId: choice.source === 'scene' ? null : choice.id, asset: info, signal })
+      look = await RuntimeLook.create(rt, preview, { hub, stage, shell, asset: info, signal })
     } catch (e) {
       if (isAbort(e)) throw e
       throw new RenderParamError(describeLookdevError(e, t))
@@ -94,7 +92,7 @@ async function sceneLook(hub: RenderHub, stage: ModelStage, shell: ShellApi | nu
     const still = fixedLook(await buildLook(hub, stage, shell, choice.id, info, signal))
     return { look: still, choice, line: lookLine(choice, t), data: { ...choice, changes, applied: true } }
   }
-  const base = choice.source === 'scene' && doc.lookdev ? sceneBaseId(asset.path, doc.lookdev.base) : choice.id
+  const base = rt.ownLook ? rt.baseId()! : choice.id
   return {
     look, choice,
     line: t('render.sum.look', { look: lookLabel(base), n: changes.count }),
@@ -106,10 +104,10 @@ async function sceneLook(hub: RenderHub, stage: ModelStage, shell: ShellApi | nu
  * The shading rules of `doc` each member's materials take (the first rule that matches, as the LookDev runtime picks):
  * the rules taken, each with the members that take it.
  */
-function rulesTaken(loaded: LoadedScene, stage: ModelStage, look: LookdevScene): Array<{ rule: number; match: unknown; shader: unknown; items: string[] }> {
+function rulesTaken(rt: SceneRuntime, stage: ModelStage, look: LookdevScene): Array<{ rule: number; match: unknown; shader: unknown; items: string[] }> {
   const rules = look.doc.shading.rules
   const taken = new Map<number, Set<string>>()
-  for (const it of loaded.items) {
+  for (const it of rt.members) {
     it.wrapper.traverse(o => {
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh) return
@@ -143,39 +141,45 @@ async function streamScene(asset: AssetDetail, source: FileSource, options: Rend
     return new RenderParamError(f.detail ? `${f.title}: ${f.detail}` : f.title)
   }
 
-  let loaded: LoadedScene
+  let rt: SceneRuntime
+  let legacy: SceneDoc | null = null
   try {
-    loaded = await loadScene(asset, source, shell, { signal: options.signal })
+    const src = await readSceneJson(asset, source, options.signal)
+    rt = await createSceneRuntime(src, { shell, signal: options.signal })
+    // the summary of a version 1 or 2 file says its changes and members as that file writes them
+    if (rt.sourceVersion !== 3) legacy = checkScene(src.json)
   } catch (e) { throw sceneError(e) }
   let stage: SceneStage
   let info: ReturnType<typeof analyze>
   try {
-    info = analyze(loaded.model)
-    stage = new SceneStage(loaded.model, info, loaded.items)
-  } catch (e) { loaded.model.dispose(); throw sceneError(e) }
+    info = analyze(rt.model)
+    stage = new SceneStage(rt.model, info, rt.members)
+  } catch (e) { rt.model.dispose(); throw sceneError(e) }
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
 
   let look: MomentLook | null = null
   try {
-    const doc = loaded.doc
+    const doc = rt.doc
     const pr = options.params
     const frames: PlannedFrame[] = planFrames(doc, pr)
     const sequence = isSequence(pr)
     const fps = sequence ? planFps(doc, pr) : null
-    const sizeFrom = options.sizeGiven === false ? (doc.defaults.size ? 'scene' : 'default') : 'param'
-    const [W, H] = options.sizeGiven === false ? (doc.defaults.size ?? DEFAULT_SIZE) : outputSize(options)
-    if (cfg.cameraName !== null && !doc.cameras[cfg.cameraName]) throw noCamera(cfg.cameraName, doc.cameras)
+    const size = doc.defaults?.size
+    const sizeFrom = options.sizeGiven === false ? (size ? 'scene' : 'default') : 'param'
+    const [W, H] = options.sizeGiven === false ? (size ?? DEFAULT_SIZE) : outputSize(options)
+    const asked = cfg.cameraName !== null ? rt.cameraNamed(cfg.cameraName) : null
+    if (cfg.cameraName !== null && asked === null) throw noCamera(cfg.cameraName, rt.cameras() as unknown as Record<string, CameraDef>)
 
-    const run = await sceneLook(hub, stage, shell, asset, doc, cfg.lookdev, options.signal)
+    const run = await sceneLook(hub, stage, shell, asset, rt, legacy, cfg.lookdev, options.signal)
     look = run.look
     // the shadow covers the whole timeline, fixed for the whole run: its edges do not move between frames
-    look.setShadowRegion(computeShadowRegion(loaded, itemPositionSamples(doc), doc.coordinates))
+    look.setShadowRegion(rt.shadowRegion())
 
     // an automatically framed view frames the scene as it opens (defaults.time), whatever moment is drawn
-    const pose = (state: SceneState) => {
-      try { applySceneState(loaded, state, doc.coordinates) } catch (e) { throw sceneError(e) }
+    const pose = (time: number) => {
+      try { rt.setTime(time) } catch (e) { throw sceneError(e) }
     }
-    pose(evaluateScene(doc, doc.defaults.time))
+    pose(openingTime(doc))
     const opening = framed(stage.bounds())
     let auto: THREE.Camera | null = null
     const autoCam = () => (auto ??= autoCamera(opening, cfg.view, cfg.projection, W, H))
@@ -186,18 +190,18 @@ async function streamScene(asset: AssetDetail, source: FileSource, options: Rend
     let first: LookdevScene | null = null
     for (const f of frames) {
       if (options.signal?.aborted) throw abortError()
-      const state = evaluateScene(doc, f.time)
-      pose(state)
+      pose(f.time)
+      // the camera the picture comes from: the one asked for, else the shot's (else `defaults.camera`); its volume
+      // is part of the look of this moment
+      const path = cfg.viewGiven ? null : asked ?? rt.cameraAt(f.time)
       let lk: LookdevScene
-      try { lk = await look.at(state) } catch (e) {
+      try { lk = await look.at(f.time, path) } catch (e) {
         if (isAbort(e)) throw e
         throw new RenderParamError(describeLookdevError(e, t))
       }
       first ??= lk
-      const name = cfg.viewGiven ? null : cfg.cameraName ?? state.camera
-      const def = name !== null ? state.cameras[name] : undefined
-      const cam = def ? buildThreeCamera(def, W / H, doc.coordinates, info.radius) : autoCam()
-      stage.setDisplay({ ground: cfg.background !== 'transparent' && (def ? true : cfg.projection === 'persp') })
+      const cam = path !== null ? rt.threeCamera(f.time, path, W / H, info.radius) : autoCam()
+      stage.setDisplay({ ground: cfg.background !== 'transparent' && (path !== null ? true : cfg.projection === 'persp') })
       hub.draw(null, W, H, r => {
         r.toneMapping = THREE.ACESFilmicToneMapping
         r.toneMappingExposure = 1
@@ -209,30 +213,31 @@ async function streamScene(asset: AssetDetail, source: FileSource, options: Rend
         if (e) throw new RenderParamError(describeLookdevError(e, t))
       }
       const png = await canvasToBlob(hub.snapshot(W, H), 'image/png')
-      const camera = def ? name : null
+      const camera = path !== null ? rt.nameOf(path) : null
       await sink.frame(png, { time: f.time, ...(f.shot !== null ? { shot: f.shot } : {}), ...(camera !== null ? { camera } : {}) })
       drawn.push({ time: f.time, shot: f.shot, camera })
     }
 
     /* the summary */
     const runs = shotRuns(drawn)
-    const idle = idleClips(doc, loaded.items.map(it => it.model.animations.map((c, i) => c.name || String(i))))
+    const clips = rt.members.map(it => it.model.animations.map((c, i) => c.name || String(i)))
+    const idle = legacy ? idleClips(legacy, clips) : idleClipsV3(doc, rt.index, rt.memberPaths, clips, p => rt.nameOf(p))
     const lines = [run.line, sequence
       ? t('render.sum.frames', { width: W, height: H, shots: runs.filter(r => r.shot !== null).length, frames: drawn.length })
       : t('render.sum.still', { width: W, height: H, time: seconds(frames[0]!.time) })]
     return {
       lines,
       data: {
-        scene: asset.path, version: doc.version,
+        scene: asset.path, version: rt.sourceVersion,
         look: run.data,
         width: W, height: H, size: sizeFrom, frames: drawn.length, fps,
         camera: cfg.cameraName, view: cfg.viewGiven ? { view: cfg.view, projection: cfg.projection } : null,
         shots: runs,
-        items: loaded.items.map(it => ({
+        items: rt.members.map(it => ({
           name: it.item.name, file: it.item.file, path: it.asset.path, hash: it.asset.hash, tags: it.item.tags,
-          clips: loaded.clipSources.filter(c => c.item === it.index).map(({ clip, file, implicit }) => ({ clip, file, implicit }))
+          clips: rt.clipSources.filter(c => c.item === it.index).map(({ clip, file, implicit }) => ({ clip, file, implicit }))
         })),
-        shading: first ? rulesTaken(loaded, stage, first) : []
+        shading: first ? rulesTaken(rt, stage, first) : []
       },
       warnings: idle.map(x => t('render.warn.idleClips', { item: x.item, clips: x.clips.join(t('listSep')) }))
     }

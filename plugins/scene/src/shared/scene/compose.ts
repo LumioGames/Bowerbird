@@ -237,6 +237,9 @@ function same(a: unknown, b: unknown): boolean {
 /** A base LookDev as read: its raw JSON and the name messages give it (its path or id). */
 export interface LookBase { raw: Record<string, unknown>; name: string }
 
+/** The field an error about the base of the volume on `objectPath` names. */
+export function volumeLookdevField(objectPath: string): string { return `${objectPath} 上的 volume.lookdev` }
+
 export interface MomentLookOptions {
   /** The scene file's library path (files the scene writes itself are read relative to it). */
   scenePath: string
@@ -257,6 +260,20 @@ export interface MomentLookResult {
   key: string
 }
 
+/** What the look of a moment is composed from, without composing it. */
+function momentValues(doc: SceneDocV3, index: SceneIndex, t: number | null, cameraPath: string | null, opts: Pick<MomentLookOptions, 'look' | 'bound'>) {
+  const volume = volumeLook(doc, index, cameraPath)
+  const bound = opts.bound ?? bindTracks(doc, index)
+  const keyed = t === null ? {} : lookSet(index, opts.look ?? evaluateSceneV3(doc, index, t, bound).look, cameraPath)
+  const extraSet = { ...volume.extraSet, ...keyed }
+  return { volume, bound, keyed, extraSet, key: JSON.stringify([volume.baseObject, volume.base, extraSet]) }
+}
+
+/** `momentLook(…).key` without composing (cheap enough for every frame): equal keys, the same look. */
+export function momentLookKey(doc: SceneDocV3, index: SceneIndex, t: number | null, cameraPath: string | null, opts: Pick<MomentLookOptions, 'look' | 'bound'> = {}): string {
+  return momentValues(doc, index, t, cameraPath, opts).key
+}
+
 /**
  * The look of a version 3 scene at moment `t` seen through `cameraPath` (scene-plugin.md「画面 volume」): the global
  * volume's base, its `set` and the light objects, then the volume of the camera the picture comes from, then the
@@ -274,11 +291,7 @@ export function momentLook(
   base: LookBase | ((lookdev: string | null, from: string | null) => LookBase),
   opts: MomentLookOptions
 ): MomentLookResult {
-  const volume = volumeLook(doc, index, cameraPath)
-  const bound = opts.bound ?? bindTracks(doc, index)
-  const keyed = t === null ? {} : lookSet(index, opts.look ?? evaluateSceneV3(doc, index, t, bound).look, cameraPath)
-  const extraSet = { ...volume.extraSet, ...keyed }
-  const key = JSON.stringify([volume.baseObject, volume.base, extraSet])
+  const { volume, bound, keyed, extraSet, key } = momentValues(doc, index, t, cameraPath, opts)
   const b = typeof base === 'function' ? base(volume.base, volume.baseObject) : base
   const tracks = Object.keys(keyed).length ? lookTrackFields(doc, index, bound) : {}
   const where = (field: string): string => {

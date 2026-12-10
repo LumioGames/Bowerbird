@@ -201,7 +201,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     const out: Contribution[] = []
     for (const a of this.ordered()) {
       const items = (a.k.manifest?.contributes as Record<string, unknown> | undefined)?.[point]
-      if (Array.isArray(items)) out.push({ plugin: a.k.id, items: [...items] })
+      if (Array.isArray(items)) out.push({ plugin: a.k.id, items: [...items], root: a.k.dir })
     }
     return out.sort((x, y) => x.plugin < y.plugin ? -1 : x.plugin > y.plugin ? 1 : 0)
   }

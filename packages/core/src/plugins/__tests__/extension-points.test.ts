@@ -46,11 +46,15 @@ describe('plugin-defined extension points and declared settings reads', () => {
     writePlugin(builtin, 'n', { id: 'x.n' })
     await h.discover()
     await h.forLibrary(fakeLibrary(base, libraryJson()))
-    expect(ctxOf('x.scene').contributions('x.scene:components')).toEqual([
+    const list = ctxOf('x.scene').contributions('x.scene:components')
+    expect(list.map(({ plugin, items }) => ({ plugin, items }))).toEqual([
       { plugin: 'x.a', items: [{ id: 'a1' }] },
       { plugin: 'x.b', items: [{ id: 'b1' }, { id: 'b2' }] },
       { plugin: 'x.scene', items: [{ id: 'own' }] }
     ])
+    // each with the contributing plugin's own folder, where a relative path in its items is read from
+    expect(list.map(c => path.relative(builtin, c.root))).toEqual(['a', 'b', 'scene'])
+    for (const c of list) expect(path.isAbsolute(c.root)).toBe(true)
     const info = Object.fromEntries(h.list().map(p => [p.id, p]))
     expect(info['x.scene']).toMatchObject({ extensionPoints: [{ id: 'components', description: 'panels' }], readsSettings: ['x.look'], pluginContributions: [{ key: 'x.scene:components', items: [{ id: 'own' }] }] })
     expect(info['x.b']!.pluginContributions).toEqual([{ key: 'x.scene:components', items: [{ id: 'b1' }, { id: 'b2' }] }])

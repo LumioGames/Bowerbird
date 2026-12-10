@@ -136,7 +136,7 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 - **定义**：在清单的 `extensionPoints` 里写 `{ id, description? }`；完整的扩展点名是 `<插件标识>:<id>`，例如 `bowerbird.scene:components`。
 - **贡献**：别的插件（也包括定义者自己）在 `contributes` 里用这个完整名做键，值是对象数组。内核不看对象里写了什么，格式由定义者自己规定和校验。键里的插件标识部分必须是合法的插件标识、扩展点部分必须符合 `extensionPoints[].id` 的写法，不符合的键照旧被忽略。
 - **没有依赖**：定义者没启用，或没声明这个扩展点时，别人的贡献不生效，只在调试日志里记一条，不报错，也不影响贡献者自己的启用。所以这不是插件依赖，没有启用顺序，也没有「被依赖的不能停用」。
-- **谁来读**：定义者在服务端用 `ctx.contributions(point)`，在网页用 `shell.contributions(point)`（清单里的贡献）与 `shell.webContributions(point)`（网页模块里的贡献）；两边都按插件标识排序，返回 `{ plugin, items }[]`，含定义者自己的。
+- **谁来读**：定义者在服务端用 `ctx.contributions(point)`，在网页用 `shell.contributions(point)`（清单里的贡献）与 `shell.webContributions(point)`（网页模块里的贡献）；两边都按插件标识排序，返回 `{ plugin, items }[]`，含定义者自己的。服务端的每一项还带 `root`：贡献者的插件包文件夹（绝对路径，只读），贡献里写的相对文件路径从这里读，定义者要检查路径落在这个文件夹里面。
 - **声明读别的插件的设置**：另一件通用能力。插件在清单的 `reads.settings` 里列出要读的插件，才能用 `ctx.settingsOf(插件标识)` 或 `shell.settingsOf(库, 插件标识)` 读到那个插件的资产库范围设置（没写的用它清单里的默认值）。读到的是只读的冻结对象；本机范围的设置（凭据一类）读不到；没声明就抛错。
 - **插件页**：每个插件一行多显示它定义的扩展点、它往别人扩展点里加了什么（「→ bowerbird.scene:components · 2 项」）和「读取：某插件 的设置」。
 
@@ -163,7 +163,7 @@ export interface PluginContext {
   readonly cache: CacheWriter            // 写入本插件产生的缓存文件
   readonly settings: SettingsReader      // 读取本插件的设置
   /** 各插件对「本插件定义的扩展点」的贡献，按插件标识排序，含自己的；点名不是自己在 extensionPoints 里声明的就抛错 */
-  contributions(point: string): Array<{ plugin: string; items: unknown[] }>
+  contributions(point: string): Array<{ plugin: string; items: unknown[]; root: string }>   // root：贡献者的插件文件夹，只读
   /** 只读另一个插件的资产库范围设置，没写的用它清单里的默认值，返回冻结对象；没在 reads.settings 里声明就抛错 */
   settingsOf(pluginId: string): Readonly<Record<string, unknown>>
   readonly log: Logger

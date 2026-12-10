@@ -48,7 +48,15 @@ export interface SettingsReader {
 }
 
 /** One plugin's contributions to a plugin-defined extension point (ADR-116); the kernel does not look inside `items`. */
-export interface Contribution { plugin: string; items: unknown[] }
+export interface Contribution {
+  plugin: string
+  items: unknown[]
+  /**
+   * The contributing plugin's package folder (absolute): a relative file path in `items` is read from here, and
+   * only from inside it. Read only — a plugin never writes into another plugin's folder.
+   */
+  readonly root: string
+}
 
 export interface ExecOptions { cwd?: string; timeoutMs?: number; input?: Uint8Array | string; signal?: AbortSignal }
 export interface ExecResult { code: number; stdout: Uint8Array; stderr: string }

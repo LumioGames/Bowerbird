@@ -30,9 +30,15 @@ export function kindOfField(f: FieldSchema | undefined): ValueKind | null {
 export interface ComponentSources {
   /** Folder of the scene plugin itself: its own `fields` paths are read from here. */
   ownDir: string
-  /** Where a path in another plugin's entry is read from; none means a path there cannot be read. */
-  dirOf?(pluginId: string): string | null
   warn(message: string): void
+}
+
+/** `rel` inside `root`, or null when it leads out of it (`..`, an absolute path, another drive). */
+export function insideRoot(root: string, rel: string): string | null {
+  if (path.isAbsolute(rel)) return null
+  const abs = path.resolve(root, rel)
+  const back = path.relative(path.resolve(root), abs)
+  return back === '' || back.startsWith('..') || path.isAbsolute(back) ? null : abs
 }
 
 const fileCache = new Map<string, { mtimeMs: number; schema: FieldSchema }>()
@@ -74,19 +80,22 @@ function animatableOf(raw: unknown, fields: FieldSchema): ComponentDecl['animata
 }
 
 /**
- * One manifest entry as a declaration, or why it is not one. `plugin` is who contributed it; the type is written
- * `plugin:id` in scene files (the scene plugin's own are bare).
+ * One manifest entry as a declaration, or why it is not one. `plugin` is who contributed it, `root` its package
+ * folder (the kernel's `Contribution.root`: a `fields` path is read from inside it); the type is written `plugin:id`
+ * in scene files (the scene plugin's own are bare).
  */
-export function declFromEntry(plugin: string, entry: unknown, src: ComponentSources): ComponentDecl | string {
+export function declFromEntry(plugin: string, entry: unknown, src: ComponentSources, root?: string | null): ComponentDecl | string {
   if (!isObj(entry)) return '应是对象'
   const id = entry.id ?? entry.type // `type` is accepted for `id`
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id)) return 'id 要写小写字母、数字、连字符'
   let fields: FieldSchema | null = null
   if (isObj(entry.fields)) fields = entry.fields as FieldSchema
   else if (typeof entry.fields === 'string') {
-    const dir = plugin === SCENE_PLUGIN_ID ? src.ownDir : (src.dirOf?.(plugin) ?? null)
+    const dir = root || (plugin === SCENE_PLUGIN_ID ? src.ownDir : null)
     if (dir) {
-      try { fields = readSchemaFile(path.resolve(dir, entry.fields)) } catch (e) { return `读不出字段的 schema ${entry.fields}（${(e as Error).message}）` }
+      const file = insideRoot(dir, entry.fields)
+      if (!file) return `fields 的路径 ${entry.fields} 不在插件 ${plugin} 自己的文件夹里（只能写插件文件夹里的相对路径）`
+      try { fields = readSchemaFile(file) } catch (e) { return `读不出字段的 schema ${entry.fields}（${(e as Error).message}）` }
     } else {
       src.warn(`组件 ${plugin}:${id} 的 fields 是文件路径 ${entry.fields}，读不到那个插件的文件夹，字段不检查（可以改成直接写 JSON Schema 对象）`)
       fields = UNCHECKED
@@ -116,7 +125,7 @@ export function declsFromContributions(contributions: Contribution[], src: Compo
   for (const c of contributions) {
     if (c.plugin === SCENE_PLUGIN_ID) continue
     c.items.forEach((item, i) => {
-      const d = declFromEntry(c.plugin, item, src)
+      const d = declFromEntry(c.plugin, item, src, c.root)
       if (typeof d === 'string') src.warn(`插件 ${c.plugin} 的组件声明第 ${i + 1} 项不能用：${d}`)
       else out.push(d)
     })

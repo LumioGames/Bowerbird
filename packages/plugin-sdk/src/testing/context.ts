@@ -32,8 +32,8 @@ export interface TestContextOptions {
   settings?: Record<string, unknown>
   library?: Partial<LibraryReader>
   dataDir?: string
-  /** Contributions `ctx.contributions(point)` returns, by point (`<plugin>:<point>`). */
-  contributions?: Record<string, Contribution[]>
+  /** Contributions `ctx.contributions(point)` returns, by point (`<plugin>:<point>`); `root` defaults to ''. */
+  contributions?: Record<string, Array<Omit<Contribution, 'root'> & { root?: string }>>
   /** Library-scope settings of other plugins `ctx.settingsOf(id)` can read; an id not listed here throws. */
   settingsOf?: Record<string, Record<string, unknown>>
   /**
@@ -85,7 +85,8 @@ export function createTestContext(opts: TestContextOptions = {}): TestContext {
     pluginId: opts.pluginId ?? 'test.plugin',
     pluginVersion: opts.pluginVersion ?? '0.0.0',
     library, cache, settings, log,
-    contributions: point => [...(opts.contributions?.[point] ?? [])].sort((a, b) => a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0),
+    contributions: point => (opts.contributions?.[point] ?? []).map(c => ({ ...c, root: c.root ?? '' }))
+      .sort((a, b) => a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0),
     settingsOf: id => {
       const v = opts.settingsOf?.[id]
       if (!v) throw new Error(`plugin ${id} is not in this test context's settingsOf`)

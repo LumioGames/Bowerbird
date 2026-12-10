@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import type { AssetDetail } from '@bowerbird/schema'
-import type { ViewerMode } from '@bowerbird/plugin-sdk/web'
+import { ShellContext, type ViewerMode, type ViewParams } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { usePluginRegistry, createFileSource } from '../plugins/registry'
@@ -30,24 +30,30 @@ export function viewerProblem(asset: Pick<AssetDetail, 'flags' | 'missingPlugin'
   return null
 }
 
-export function ViewerHost({ lib, asset, mode = 'detail', versionHash, className }: {
+export function ViewerHost({ lib, asset, mode = 'detail', versionHash, className, viewParams }: {
   lib: string
   asset: AssetDetail
   mode?: ViewerMode
   /** Show this version's content instead of the current file (version plugin). */
   versionHash?: string | null
   className?: string
+  /** The detail page's address-backed viewer state; every other host leaves it out (the viewer then gets null). */
+  viewParams?: ViewParams
 }) {
   const reg = usePluginRegistry()
   const fv = reg.formatView(asset.format)
   /* the source object stays the same while the content is the same, so a viewer never reloads for metadata edits */
   const source = React.useMemo(() => createFileSource(lib, asset, versionHash), [lib, asset.id, asset.hash, versionHash]) // eslint-disable-line react-hooks/exhaustive-deps
+  const base = React.useContext(ShellContext)
+  const shell = React.useMemo(() => (base ? { ...base, viewParams: viewParams ?? null } : null), [base, viewParams])
   if (!reg.ready && !fv) return <div className={className}><Skeleton rows={3} /></div>
   const problem = viewerProblem(asset, !!fv)
   if (problem) return <div className={className}><ViewerProblemView lib={lib} asset={asset} problem={problem} /></div>
   return (
     <div className={className} data-plugin={fv!.pluginId}>
-      <PluginView lib={lib} pluginId={fv!.pluginId} component={fv!.view.Viewer} props={{ asset, source, mode }} assets={[asset]} />
+      <ShellContext.Provider value={shell}>
+        <PluginView lib={lib} pluginId={fv!.pluginId} component={fv!.view.Viewer} props={{ asset, source, mode }} assets={[asset]} />
+      </ShellContext.Provider>
     </div>
   )
 }

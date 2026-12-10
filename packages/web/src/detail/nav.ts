@@ -55,3 +55,6 @@ export function closeTarget(lib: string, state: DetailState): { to: string } {
 let list: string[] = []
 export function setDetailList(ids: string[]): void { list = ids.slice() }
 export function getDetailList(): string[] { return list }
+
+/** Query keys the detail page reads itself; a plugin's view params may not use them (ShellApi.viewParams). */
+export const DETAIL_OWNED_PARAMS = ['tab', 'relTo', 'relType', 'relSlot'] as const

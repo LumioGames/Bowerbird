@@ -49,6 +49,13 @@ describe('composeLookdev', () => {
     expect(lightsOf(kept)[1]).not.toHaveProperty('enabled')
   })
 
+  it('turns on a light the base has off with enabled: true', () => {
+    const b = base(); lightsOf(b)[1]!.enabled = false
+    const out = composeLookdev(b, look({ lights: [{ id: 'sun', enabled: true }] }), opts)
+    expect(lightsOf(out)[1]!.enabled).toBe(true)
+    expect(checkLookdev(out).lights[1]!.enabled).toBe(true)
+  })
+
   it('allows the same type, refuses another', () => {
     expect(() => composeLookdev(base(), look({ lights: [{ id: 'sun', type: 'sun', strength: 1 }] }), opts)).not.toThrow()
     const e = fail(() => composeLookdev(base(), look({ lights: [{ id: 'sun', type: 'point' }] }), opts))
@@ -133,6 +140,20 @@ describe('composeLookdev', () => {
     // other values are not converted
     const other = composeLookdev(base(), look({ set: { 'lights.sun.strength': 3 } }), o)
     expect(lightsOf(other)[1]!.strength).toBe(3)
+  })
+
+  it('converts a shadow centre the same way, from a lights patch, set or a moment of the timeline', () => {
+    const o = { ...opts, sceneCoordinates: 'blender' as const }
+    const b = base(); lightsOf(b)[1]!.shadow = { size: 2048, extent: 4, center: [0, 0, 0] }
+    const patch = composeLookdev(b, look({ lights: [{ id: 'sun', shadow: { size: 2048, extent: 4, center: [1, 2, 3] } }] }), o)
+    expect((lightsOf(patch)[1]!.shadow as { center: number[] }).center).toEqual([1, 3, -2])
+    const viaSet = composeLookdev(b, look({ set: { 'lights.sun.shadow.center': [1, 2, 3] } }), o)
+    expect((lightsOf(viaSet)[1]!.shadow as { center: number[] }).center).toEqual([1, 3, -2])
+    const moment = composeLookdev(b, look(), { ...o, extraSet: { 'lights.sun.shadow.center': [1, 2, 3] } })
+    expect((lightsOf(moment)[1]!.shadow as { center: number[] }).center).toEqual([1, 3, -2])
+    // the extent is a length, not a place
+    const extent = composeLookdev(b, look({ set: { 'lights.sun.shadow.extent': 6 } }), o)
+    expect((lightsOf(extent)[1]!.shadow as { extent: number }).extent).toBe(6)
   })
 
   it('reports a composed document that breaks the LookDev rules', () => {

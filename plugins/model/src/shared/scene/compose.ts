@@ -82,6 +82,8 @@ export function composeLookdev(baseRaw: Record<string, unknown>, look: SceneLook
         throw new SceneLookError(`${field}.type`, 'lightType', { id, base: String(target.type), scene: String(rest.type) })
       }
       if (enabled === false) { lights.splice(at, 1); return }
+      // on: a light the base has off is turned on (one that is on by default gets no `enabled` written)
+      if (enabled === true && target.enabled !== undefined) target.enabled = true
       for (const [k, v] of Object.entries(rest)) {
         if (k === 'id' || k === 'type') continue
         target[k] = lightValue(k, clone(v), sc, baseCoords, opts.scenePath)
@@ -156,7 +158,9 @@ export function composeLookdev(baseRaw: Record<string, unknown>, look: SceneLook
     if (shapeOf(value) !== expected) throw new SceneLookError(field, 'valueType', { path, expected })
     let v: SetValue = Array.isArray(value) ? [...value] : value
     const owner = parent as Obj
+    // places and directions are written in the scene's coordinates, as a lights patch writes them (lightValue)
     if ((last === 'direction' || last === 'position') && (lights as unknown[]).includes(owner) && isVec3(v)) v = convert(last, v, sc, baseCoords)
+    if (last === 'center' && lights.some(l => l.shadow === owner) && isVec3(v)) v = convert('position', v, sc, baseCoords)
     ;(parent as Record<string | number, unknown>)[last] = v
     applied.push({ canon, field })
   }

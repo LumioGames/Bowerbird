@@ -114,12 +114,13 @@ metadata:
 
 - **`base`**：内置名（`builtin:studio`）、资产库里的 `*.lookdev.json`（相对这份场景，或以 `/` 从资产库根算）、或 `插件标识:名字`。不写 `lookdev` 时用默认预览设定（见下文「默认预览设定」）。
 - **`lights`**：一组光，按 `id` 对上底子里的光：
-  - `id` 对得上：只改写出来的字段，例如 `{ "id": "sun", "direction": [-0.3, -1, 0.2] }`；`{ "id": "sun", "enabled": false }` 关掉它。不能改 `type`。
+  - `id` 对得上：只改写出来的字段，例如 `{ "id": "sun", "direction": [-0.3, -1, 0.2] }`；`{ "id": "sun", "enabled": false }` 关掉它，底子里关着的光写 `"enabled": true` 打开。不能改 `type`。
   - `id` 对不上：是新加的一盏，要写全（`type` 和那种光要的字段），按 LookDev 的规则检查。
 - **`set`**：改底子里的某个值。键是这个值在 LookDev 里的路径，值的类型和形状要和原来一样：
   - 路径用 `.` 分隔；光按 `id`（`lights.sun.direction`）；`post.steps`、`shading.rules` 按序号（`post.steps[1].params.pxEdgeDark`），后期步骤写了可选的 `id` 时也可以按 `id`（`post.steps.edge.params.pxEdgeDark`）。
   - 能改的是数、数组、`#RRGGBB` 颜色和布尔。路径在底子里不存在、或类型不对，报错。
-- 场景里写的方向和位置（光的 `direction`、`position`）一律按场景的 `coordinates` 读，由插件换算。
+- 场景里写的方向和位置（光的 `direction`、`position`、阴影的 `center`，不论写在 `lights`、`set` 还是关键帧里）一律按场景的 `coordinates` 读，由插件换算。
+- 场景自己写的文件（例如新加的环境光的 `hdr`）和成员的 `file` 一样相对场景文件读；底子里原有的文件仍相对底子。
 - 先套 `lights`，再套 `set`，合成以后的整份设定再按 LookDev 的规则检查一遍，出错时报场景文件里的字段，例如「share.scene.json 的 lookdev.set["post.steps[1].params.pxEdgeDark"]：底子 share-3x.lookdev.json 的 post.steps[1] 没有这个参数」。
 - 灯光要影响自定义着色，着色文件得通过 `params` 的 `{ "from": "光的id.参数" }` 接到光上；用内置 `pbr` 时三维引擎的光直接生效。底子把太阳方向写死在着色参数里时，场景改太阳方向只会改阴影的方向，要么底子改成 `from`，要么场景用 `set` 一起改那个参数。
 - 场景不加着色规则，也不内嵌整份 LookDev：画风留在 LookDev 里。要让某个成员套上已有的规则，给它写 `tags`（见下文「成员」）。

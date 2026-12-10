@@ -594,6 +594,7 @@ const zh: Record<string, string> = {
   'set.p.attention': '有插件需要处理',
   'set.ps.required': '必填',
   'set.ps.number': '填一个数字',
+  'set.ps.unset': '未设置',
   'set.ps.min': '不能小于 {n}',
   'set.ps.max': '不能大于 {n}',
   'set.tbl.add': '添加一行',

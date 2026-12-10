@@ -580,6 +580,7 @@ const en: Record<string, string> = {
   'set.p.attention': 'A plugin needs attention',
   'set.ps.required': 'Required',
   'set.ps.number': 'Enter a number',
+  'set.ps.unset': 'Not set',
   'set.ps.min': 'At least {n}',
   'set.ps.max': 'At most {n}',
   'set.tbl.add': 'Add a row',

@@ -174,7 +174,20 @@ test('设置页的「3D 模型」插件设置里有「按文件夹的预览设�
   await expect(card).toBeVisible()
   await expect(card.locator('..')).toContainText('随资产库')
   const thumbs = body.getByRole('combobox', { name: '缩略图' })
-  await expect(thumbs.locator('option')).toHaveText(['内置工作室', '预览设定（不画背景）', '和查看器一样'])
+  await expect(thumbs.locator('option:not([disabled])')).toHaveText(['内置工作室', '预览设定（不画背景）', '和查看器一样'])
+})
+
+// P2-11: `thumbnails` has no manifest default (so the server sees the old switch); with only the old switch saved the
+// dropdown is「未设置」, not「内置工作室」, and picking「内置工作室」saves.
+test('只存了旧开关 thumbnailLookdev 的库：「缩略图」显示「未设置」，选「内置工作室」能存下', async ({ page }) => {
+  await settings({ thumbnailLookdev: true })
+  await page.goto(libPath(bb, `/settings/${MODEL}`))
+  const thumbs = page.locator('.w2-st__body').getByRole('combobox', { name: '缩略图' })
+  await expect(thumbs.locator('option:checked')).toHaveText('未设置')
+  await thumbs.selectOption({ label: '内置工作室' })
+  await expect.poll(async () => (await bb.api.plugins.librarySettings(bb.lib, MODEL)).values)
+    .toEqual({ thumbnailLookdev: true, thumbnails: 'studio' })
+  await expect(thumbs.locator('option:checked')).toHaveText('内置工作室')
 })
 
 // A list setting of plain-text rows is a table on the settings page (TableEditor in

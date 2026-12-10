@@ -156,6 +156,9 @@ interface Prop {
   default?: unknown
 }
 
+/** The value of a choice setting's「未设置」entry: no choice has it. */
+const UNSET = '__bowerbird_unset__'
+
 /** Properties of a plugin settings JSON Schema; credentials are always machine-only (plugin-system.md 设置). */
 export function schemaProps(schema: Record<string, unknown> | null): Prop[] {
   const props = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>
@@ -742,11 +745,18 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
             const secretSet = x.secret && isMaskedSecret(v)
             let control: React.ReactNode
             if (x.type === 'boolean') control = <Switch checked={!!v} onCheckedChange={c => void save(x, c)} aria-label={x.title} />
-            else if (x.enum) control = (
-              <select className="w2-st__in" value={String(v ?? '')} aria-label={x.title} onChange={e => void save(x, x.enum!.find(o => String(o) === e.target.value))}>
-                {x.enum.map((o, i) => <option key={String(o)} value={String(o)}>{enumLabel(x, o, i)}</option>)}
-              </select>
-            )
+            else if (x.enum) {
+              // a value that is none of the choices (nothing saved and no default, or an old value) shows as「未设置」, not
+              // as the first choice: picking that choice would change nothing and not save (the browser shows the first
+              // option for a value no option has)
+              const chosen = x.enum.find(o => String(o) === String(v))
+              control = (
+                <select className="w2-st__in" value={chosen === undefined ? UNSET : String(chosen)} aria-label={x.title} onChange={e => void save(x, x.enum!.find(o => String(o) === e.target.value))}>
+                  {chosen === undefined && <option value={UNSET} disabled>{t('set.ps.unset')}</option>}
+                  {x.enum.map((o, i) => <option key={String(o)} value={String(o)}>{enumLabel(x, o, i)}</option>)}
+                </select>
+              )
+            }
             else control = (
               <input className={cn('w2-st__in', (x.type === 'number' || x.type === 'integer') && 'w2-st__in--num')} type={x.secret ? 'password' : 'text'} aria-label={x.title}
                 value={draft[x.key] ?? (secretSet || v == null ? '' : String(v))} placeholder={secretSet ? '已保存本机密钥（留空保留）' : undefined}

@@ -117,9 +117,11 @@ describe('settings', () => {
     const props = pkg.bowerbird.contributes.settings.properties
     expect(props.lookdev!.default).toBe('builtin:studio')
     expect(props.lookdev!.scope).toBe('library')
-    expect(props.thumbnailLookdev!.default).toBe(false)
+    expect(props.thumbnails!.default).toBe('studio')
+    expect(props.lookdevByFolder!.scope).toBe('library')
+    expect(props.thumbnailLookdev).toBeUndefined()
     for (const loc of ['en', 'ja', 'ko'] as const) {
-      for (const k of ['lookdev', 'thumbnailLookdev'] as const) expect(pkg.bowerbird.l10n[loc]![props[k]!.title!], `${loc} ${k}`).toMatch(/\S/)
+      for (const k of ['lookdev', 'lookdevByFolder', 'thumbnails'] as const) expect(pkg.bowerbird.l10n[loc]![props[k]!.title!], `${loc} ${k}`).toMatch(/\S/)
     }
   })
   it('reads the old defaultEnvironment as the built-in preset of the same name (ADR-075 §2)', () => {

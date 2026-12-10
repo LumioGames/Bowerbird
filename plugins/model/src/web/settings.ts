@@ -1,22 +1,27 @@
 /**
  * The plugin's settings (manifest): `lookdev` — the library's default LookDev preset (ADR-075 §9) — and
- * `thumbnailLookdev` (with the library), `maxPixelRatio` (this machine). A library that still has the old
+ * `lookdevByFolder` and `thumbnails` (with the library), `maxPixelRatio` (this machine). A library that still has the old
  * `defaultEnvironment` (工作室 / 日落 / 阴天 / 夜晚) opens on the built-in preset of the same name.
  * Read once through the API; until then (or when it fails) the defaults apply.
  */
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
 import { legacyEnvironment, settingToId } from '../shared/lookdev/builtin'
+import { folderLooks, thumbnailsSetting, type FolderLook, type ThumbnailMode } from '../shared/preview-look'
 
 export const PLUGIN_ID = 'bowerbird.model'
 
 export interface ModelSettings {
   /** Preset id: `builtin:…`, `lib:<path>` or `<plugin id>:<name>`. */
   lookdev: string
-  /** Thumbnails and summary pictures with the library's default preset instead of the built-in studio (ADR-075 §11). */
-  thumbnailLookdev: boolean
+  /** Folder rows: the deepest one holding the asset wins over `lookdev` (ADR-114). */
+  lookdevByFolder: FolderLook[]
+  /** Which thumbnails to draw: the built-in studio, the preview look without a background, or as the viewer. */
+  thumbnails: ThumbnailMode
   maxPixelRatio: number
+  /** @deprecated K3 removes */
+  thumbnailLookdev: boolean
 }
-export const DEFAULT_SETTINGS: ModelSettings = { lookdev: 'builtin:studio', thumbnailLookdev: false, maxPixelRatio: 2 }
+export const DEFAULT_SETTINGS: ModelSettings = { lookdev: 'builtin:studio', lookdevByFolder: [], thumbnails: 'studio', maxPixelRatio: 2, thumbnailLookdev: false }
 
 /** The preset a library's saved values name. */
 export function lookdevSetting(values: Record<string, unknown> | undefined): string {
@@ -40,10 +45,13 @@ export function loadSettings(shell: Pick<ShellApi, 'api' | 'library'>): Promise<
       shell.api.plugins.machineSettings(PLUGIN_ID).catch(() => null)
     ])
     const pr = machine?.values?.maxPixelRatio
+    const thumbnails = thumbnailsSetting(lib?.values)
     current = {
       lookdev: lookdevSetting(lib?.values),
-      thumbnailLookdev: lib?.values?.thumbnailLookdev === true,
-      maxPixelRatio: typeof pr === 'number' && pr > 0 ? pr : DEFAULT_SETTINGS.maxPixelRatio
+      lookdevByFolder: folderLooks(lib?.values),
+      thumbnails,
+      maxPixelRatio: typeof pr === 'number' && pr > 0 ? pr : DEFAULT_SETTINGS.maxPixelRatio,
+      thumbnailLookdev: thumbnails !== 'studio'
     }
     return current
   })()

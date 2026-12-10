@@ -1,7 +1,7 @@
 /**
  * A scene's thumbnail and summary picture (ADR-025, ADR-113), drawn with the kit's stills (`@bowerbird/three-kit/web/thumbnail`).
- * A scene loads on its runtime (any version, read as version 3), every member model, the scene as it opens
- * (`registerPreparer`, so the compare views load it the same way). It is shot at `defaults.time`, through the camera of that moment when it has one (the shot
+ * A scene loads on its runtime (any version, read as version 3), every member model, as its file places them
+ * (`registerPreparer`, so the compare views load it the same way and show it so). It is shot at `defaults.time`, through the camera of that moment when it has one (the shot
  * playing, else `defaults.camera`); a scene with a look of its own is always drawn as the scene — its look at that
  * moment, background and all post, the aspect of `defaults.size`. The grid's hover preview of a scene starts from the
  * same shot (`shootScene`). A picture with nothing in it is a failure, not a thumbnail.
@@ -35,8 +35,12 @@ export type { StillView, ThumbnailChoice } from '@bowerbird/three-kit/web/thumbn
 /** A still prepared in this plugin: a scene on its runtime (`scene`), or a model or animation the kit loaded (null). */
 export interface Prepared extends StillPrepared { scene: SceneRuntime | null }
 
-/** Load a scene for stills: every member model, the scene as it opens (`defaults.time`). */
-async function prepareScene(source: FileSource, detail: AssetDetail, shell: ShellApi | null, signal?: AbortSignal): Promise<Prepared> {
+/**
+ * Load a scene for stills: every member model where the file puts it — its own transform, no timeline evaluated, a
+ * version 1 or 2 `clip` at 0 — as the compare views showed it before the runtime (2020bf3). A thumbnail, the summary
+ * and the grid's hover take it to `defaults.time` themselves (`shoot`, `shootScene`).
+ */
+export async function prepareScene(source: FileSource, detail: AssetDetail, shell: ShellApi | null, signal?: AbortSignal): Promise<Prepared> {
   const rt = await createSceneRuntime(await readSceneJson(detail, source, signal), { shell, signal })
   let stage: SceneStage
   let info: ReturnType<typeof analyze>
@@ -45,7 +49,6 @@ async function prepareScene(source: FileSource, detail: AssetDetail, shell: Shel
     stage = new SceneStage(rt.model, info)
   } catch (e) { rt.model.dispose(); throw e }
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
-  rt.setTime(openingTime(rt.doc))
   const shot = framed(stage.bounds())
   stage.focus = shot
   return { stage, info, look: null, shot, scene: rt }

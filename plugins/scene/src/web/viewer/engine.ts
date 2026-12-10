@@ -1,155 +1,143 @@
 /**
- * The viewer's render loop for a `*.scene.json` (the kit's `ViewerEngine` with the scene's timeline on top).
+ * The viewer's render loop for a `*.scene.json` (the kit's `ViewerEngine` with the scene's runtime on top).
  *
- * A scene that moves (ADR-113, scenes.md「打开即所见」) plays its own timeline instead of a clip: every frame the moment is
- * evaluated (`evaluateScene`), put on the members (`applySceneState`) and given to the scene's look (`SceneLook.at`);
- * the camera is the shot's (or `defaults.camera`) until one is picked by hand or the view is moved; the shadow covers
- * one region fixed for the whole timeline. Members can be picked in the picture and moved with a gizmo.
+ * A scene plays its own timeline (ADR-113, scenes.md「打开即所见」): every frame the runtime puts every object, model
+ * and pose where the moment says (`SceneRuntime.setTime`) and the scene's look takes the look of that moment through
+ * the camera drawing it (`RuntimeLook.at`); the camera is the shot's (or `defaults.camera`) until one is picked by hand
+ * or the view is moved; the shadow covers one region fixed for the whole timeline. Objects are picked in the picture
+ * (a member's model; cameras and lights through their handles, which the viewer draws) and moved with a gizmo.
  */
 import * as THREE from 'three'
 import { TransformControls, type TransformControlsMode } from 'three/addons/controls/TransformControls.js'
 import type { RenderHub } from '@bowerbird/three-kit/web/three/hub'
 import { ViewerEngine, type EngineOptions, type ViewState } from '@bowerbird/three-kit/web/viewer/engine'
 import type { LookdevScene } from '@bowerbird/three-kit/web/lookdev/runtime'
-import type { Coordinates, Vec3 } from '@bowerbird/three-kit/shared/lookdev/format'
+import type { CameraDef } from '@bowerbird/three-kit/shared/camera'
 import { toThreePos } from '@bowerbird/three-kit/shared/lookdev/space'
-import { applyItemTransform, readItemTransform, type LoadedScene, type LoadedSceneItem } from '../three/scene-load'
-import type { CameraDef, SceneDoc } from '../../shared/scene/format'
-import type { SceneState } from '../../shared/scene/state'
-import { evaluateScene, itemPositionSamples } from '../../shared/scene/timeline'
-import { applySceneState, computeShadowRegion } from '../three/scene-pose'
-import type { SceneLook, ShadowRegion } from '../lookdev/scene-look'
+import { advance, openingTime, scale3, sceneMoves } from '../../shared/v3/evaluate'
+import type { Vec3 } from '../../shared/v3/types'
+import { applyItemTransform, readItemTransform } from '../three/scene-load'
+import type { SceneRuntime } from '../runtime/index'
+import type { RuntimeLook, ShadowRegion } from '../runtime/look'
 import type { SceneStage } from '../three/stage'
-import { advance, cameraFor, sceneMoves, type CameraChoice } from './scene-view'
+import type { SceneMoment } from './clock'
+import { cameraFor, type CameraChoice } from './scene-view'
 
-/** Where a scene's timeline is: its time, whether it plays, the shot there and the camera drawing it. */
-export interface SceneMoment {
-  time: number
-  playing: boolean
-  shot: string | null
-  /** The named camera drawing it; null: a free camera. */
-  camera: string | null
-  /** The camera follows the shots (nothing picked by hand). */
-  following: boolean
-  projection: 'persp' | 'ortho'
-  fov: number
-}
+export type { SceneMoment } from './clock'
+
+/** An object's own transform, in the scene's coordinates, relative to its parent. */
+export interface HeldTransform { position: Vec3; rotation: Vec3; scale: Vec3; visible?: boolean }
 
 export interface SceneEngineOptions extends EngineOptions {
-  /** Scene member clicked in viewport (-1 when background clicked). */
-  onSceneItemSelect?(index: number): void
-  /** Scene member moved/rotated/scaled via 3D gizmo (values in scene's coordinates). */
-  onSceneItemChange?(index: number, transform: { position: Vec3; rotation: Vec3; scale: Vec3 }): void
-  /** A scene's time moved (every frame while it plays): for read-outs written without React. */
-  onSceneTime?(m: SceneMoment): void
-  /** What a scene's view is changed: playing, the shot, the camera or its following. */
+  /** An object was clicked in the picture (null: the background). */
+  onPick?(path: string | null): void
+  /** The gizmo moved the selected object; `done` once the drag ended. */
+  onObjectMoved?(path: string, t: HeldTransform, done: boolean): void
+  /** The moment changed (every frame while it plays): for what follows the time without the whole viewer. */
+  onMoment?(m: SceneMoment): void
+  /** What a scene's view is changed: playing, the shot, the camera or its following, the projection. */
   onSceneChange?(m: SceneMoment): void
   /** A moment of the scene could not be shown (a clip, a look value): playing stops, the last picture stays. */
   onSceneError?(e: unknown): void
 }
 
 interface SceneRun {
-  loaded: LoadedScene
-  doc: SceneDoc
-  coords: Coordinates
-  /** It has a timeline or a member playing a clip: time runs. */
+  rt: SceneRuntime
+  /** It has a timeline or an animator playing its own clip: time runs. */
   moves: boolean
   playing: boolean
   range: [number, number] | null
   /** null: follow the shots; free: the orbit (its pose as `def` when it came from the address). */
   choice: CameraChoice | null
-  look: SceneLook | null
-  /**
-   * The preset id its look per moment stands for (`momentLookId`): its own `scene:<path>`, or the preview look when
-   * the timeline changes that one; null: none.
-   */
+  /** The path of the scene camera drawing now (null: free). */
+  camPath: string | null
+  /** That camera turns with its object (no `target`): the picture takes the object's turn, roll included. */
+  camTurns: boolean
+  look: RuntimeLook | null
+  /** The preset id its look per moment stands for: its own `scene:<path>`, or the preview look it changes; null: none. */
   lookId: string | null
-  /** The moment's look values asked for last (JSON of `SceneState.set`), one at a time. */
+  /** The moment's look asked for last (`RuntimeLook.keyAt`), one at a time. */
   lookKey: string | null
   lookBusy: boolean
-  lookNext: SceneState | null
+  lookNext: { t: number; camera: string | null } | null
   region: ShadowRegion
   regioned: WeakSet<LookdevScene>
   last: SceneMoment | null
-  /** Members moved by hand (gizmo, the「场景成员」fields) since the file was read: they stay where they were put. */
-  edits: Map<number, { position: Vec3; rotation: Vec3; scale: Vec3; visible?: boolean }>
 }
 
 export class SceneViewerEngine extends ViewerEngine {
-  private sceneItems: LoadedSceneItem[] = []
-  private sceneCoords: Coordinates = 'gltf'
+  private sc: SceneRun | null = null
   private transform: TransformControls | null = null
-  private selectedItem = -1
+  private selected: string | null = null
   private transformMode: TransformControlsMode = 'translate'
   private gizmoDragging = false
   private raycaster = new THREE.Raycaster()
-  private sc: SceneRun | null = null
+  /** Objects put by hand whose new transform the runtime has not read back from the file yet. */
+  private kept = new Map<string, HeldTransform>()
   /** What `attach` was given, read by the hooks it calls. */
-  private pending: { scene: LoadedScene | null; lookId: string | null } = { scene: null, lookId: null }
+  private pending: { rt: SceneRuntime | null; lookId: string | null } = { rt: null, lookId: null }
 
   constructor(hub: RenderHub, canvas: HTMLCanvasElement, initial: ViewState, private sopts: SceneEngineOptions) {
     super(hub, canvas, initial, sopts)
   }
 
-  /** `sceneLookId`: the preset id of the scene's look per moment (`momentLookId`), set with `setSceneLook` once it is built. */
-  override attach(stage: SceneStage, scene: LoadedScene | null = null, sceneLookId: string | null = null): void {
-    this.pending = { scene, lookId: sceneLookId }
+  /** `lookId`: the preset id of the scene's look per moment, set with `setSceneLook` once it is built. */
+  override attach(stage: SceneStage, rt: SceneRuntime | null = null, lookId: string | null = null): void {
+    this.pending = { rt, lookId }
     super.attach(stage)
   }
 
+  get runtime(): SceneRuntime | null { return this.sc?.rt ?? null }
+
   protected override attaching(): void {
-    const { scene, lookId: sceneLookId } = this.pending
-    this.sceneItems = scene?.items ?? []
-    this.sceneCoords = scene?.doc.coordinates ?? 'gltf'
-    this.selectedItem = -1
-    this.sc = scene ? {
-      loaded: scene, doc: scene.doc, coords: scene.doc.coordinates, moves: sceneMoves(scene.doc),
-      playing: false, range: null, choice: null, look: null, lookId: sceneLookId,
-      lookKey: null, lookBusy: false, lookNext: null, region: null, regioned: new WeakSet(), last: null, edits: new Map()
+    const { rt, lookId } = this.pending
+    this.selected = null
+    this.kept.clear()
+    this.sc = rt ? {
+      rt, moves: sceneMoves(rt.doc, rt.index), playing: false, range: null, choice: null, camPath: null, camTurns: false,
+      look: null, lookId, lookKey: null, lookBusy: false, lookNext: null, region: null, regioned: new WeakSet(), last: null
     } : null
-    if (this.sc) {
-      this.time = scene!.doc.defaults.time
+    if (rt) {
+      this.time = openingTime(rt.doc)
+      rt.setTime(this.time)
       // one region for the whole timeline, so the shadow's edges hold still while things move (scenes.md「阴影」)
-      this.sc.region = computeShadowRegion(scene!, itemPositionSamples(scene!.doc), scene!.doc.coordinates)
+      this.sc!.region = rt.shadowRegion()
     }
   }
 
   protected override attached(): void {
     const stage = this.stage!
-    if (!this.opts.compact && this.sceneItems.length > 0) {
-      const tc = new TransformControls(this.persp, this.canvas)
-      tc.setMode(this.transformMode)
-      tc.addEventListener('change', () => { this.dirty = true })
-      tc.addEventListener('dragging-changed', e => {
-        this.gizmoDragging = Boolean((e as { value?: unknown }).value)
-      })
-      tc.addEventListener('objectChange', () => {
-        const it = this.sceneItems[this.selectedItem]
-        if (!it) return
-        it.wrapper.updateMatrixWorld(true)
-        this.poseDirty = true
-        this.dirty = true
-        const t = readItemTransform(it.wrapper, this.sceneCoords)
-        this.sc?.edits.set(this.selectedItem, { ...this.sc.edits.get(this.selectedItem), ...t })
-        this.sopts.onSceneItemChange?.(this.selectedItem, t)
-      })
-      this.transform = tc
-      stage.setTransformHelper(tc.getHelper(), false)
-    }
+    if (this.opts.compact || !this.sc) return
+    const tc = new TransformControls(this.persp, this.canvas)
+    tc.setMode(this.transformMode)
+    tc.addEventListener('change', () => { this.dirty = true })
+    tc.addEventListener('dragging-changed', e => {
+      const on = Boolean((e as { value?: unknown }).value)
+      this.gizmoDragging = on
+      if (!on) this.gizmoMoved(true)
+    })
+    tc.addEventListener('objectChange', () => this.gizmoMoved(false))
+    this.transform = tc
+    stage.setTransformHelper(tc.getHelper(), false)
   }
 
-  private get sceneStage(): SceneStage | null { return this.stage as SceneStage | null }
+  /** The gizmo moved the selected object: it stays there (`kept`) and the viewer hears of it. */
+  private gizmoMoved(done: boolean): void {
+    const sc = this.sc, path = this.selected, node = path ? sc?.rt.objectOf(path) : undefined
+    if (!sc || !path || !node) return
+    node.updateMatrixWorld(true)
+    const r4 = (v: Vec3): Vec3 => v.map(n => Math.round(n * 1e4) / 1e4 + 0) as Vec3
+    const t = readItemTransform(node, sc.rt.doc.coordinates)
+    const now: HeldTransform = { position: r4(t.position), rotation: r4(t.rotation), scale: r4(t.scale) }
+    this.kept.set(path, { ...this.kept.get(path), ...now })
+    this.poseDirty = true
+    this.dirty = true
+    this.sopts.onObjectMoved?.(path, now, done)
+  }
 
   protected override applyPose(): void {
     if (this.stage && this.sc) { this.sceneMoment(); return }
     super.applyPose()
-  }
-
-  protected override poseRest(time: number): boolean {
-    const s = this.sceneStage
-    if (!s?.hasSceneClips) return false
-    s.poseScene(time)
-    return true
   }
 
   protected override stateCamera(st: ViewState, prev: ViewState): void {
@@ -164,15 +152,14 @@ export class SceneViewerEngine extends ViewerEngine {
     super.stateCamera(st, prev)
   }
 
-  /** The scene's own look is built per moment (SceneLook), never as a still preset. */
+  /** The scene's look is built per moment (RuntimeLook), never as a still preset. */
   protected override presetIds(): string[] {
     return this.lookIds().filter(id => id !== this.sc?.lookId)
   }
 
   protected override stateApplied(): void {
-    if (this.sc?.look && this.st.look === this.sc.lookId) {
-      try { this.askLook(evaluateScene(this.sc.doc, this.time)) } catch (e) { this.sceneFailed(e) }
-    }
+    const sc = this.sc
+    if (sc?.look && this.st.look === sc.lookId) this.askLook(this.time, sc.camPath)
   }
 
   /** The LookDev that draws preset `id`: the scene's own look at this moment, or a preset built for the stage. */
@@ -184,11 +171,21 @@ export class SceneViewerEngine extends ViewerEngine {
     return look
   }
 
-  /** Whether any LookDev on screen uses `time` or the scene has animated members (a scene that moves has its own bar). */
+  /** Whether any LookDev on screen uses `time` (a scene that moves has its own timeline). */
   override hasClock(): boolean {
     if (this.sc?.moves) return false
-    if (this.sceneStage?.hasSceneClips) return true
     return super.hasClock()
+  }
+
+  /** A scene camera without `target` turns with its object, roll included (as `bb render` draws it). */
+  protected override place(W: number, H: number, pw: number): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    const cam = super.place(W, H, pw)
+    const sc = this.sc
+    if (sc && this.activeCam && sc.camPath && sc.camTurns) {
+      const node = sc.rt.objectOf(sc.camPath)
+      if (node) { cam.quaternion.copy(node.getWorldQuaternion(new THREE.Quaternion())); cam.updateMatrixWorld(true) }
+    }
+    return cam
   }
 
   protected override placed(cam: THREE.PerspectiveCamera | THREE.OrthographicCamera): void {
@@ -200,13 +197,15 @@ export class SceneViewerEngine extends ViewerEngine {
     super.clearActiveCamera()
   }
 
-  /* ───────────── scene editing (TransformControls) ───────────── */
+  /* ───────────── the selected object and its gizmo ───────────── */
 
-  selectSceneItem(index: number): void {
-    this.selectedItem = index >= 0 && index < this.sceneItems.length ? index : -1
+  /** The object selected (null: none); `gizmo`: it can be moved by hand in the current mode. */
+  select(path: string | null, gizmo: boolean): void {
+    this.selected = path
+    const node = path && gizmo ? this.sc?.rt.objectOf(path) : undefined
     if (!this.transform || !this.stage) return
-    if (this.selectedItem >= 0) {
-      this.transform.attach(this.sceneItems[this.selectedItem]!.wrapper)
+    if (node) {
+      this.transform.attach(node)
       this.stage.setTransformHelper(this.transform.getHelper(), true)
     } else {
       this.transform.detach()
@@ -221,14 +220,40 @@ export class SceneViewerEngine extends ViewerEngine {
     this.dirty = true
   }
 
-  updateSceneItem(index: number, patch: { position: Vec3; rotation: Vec3; scale: Vec3; visible?: boolean }): void {
-    const it = this.sceneItems[index]
-    if (!it) return
-    this.sc?.edits.set(index, patch)
-    applyItemTransform(it.wrapper, patch, this.sceneCoords)
-    this.poseDirty = true
-    this.dirty = true
+  /** Put `path` as `t` says (an edit not read back from the file yet): it stays there until `refresh`. */
+  hold(path: string, t: { position?: Vec3; rotation?: Vec3; scale?: number | Vec3; visible?: boolean }): void {
+    const sc = this.sc
+    if (!sc) return
+    const now = this.kept.get(path) ?? sc.rt.moment(this.time).transforms[path]
+    if (!now) return
+    this.kept.set(path, {
+      position: t.position ?? now.position, rotation: t.rotation ?? now.rotation, scale: t.scale !== undefined ? scale3(t.scale) : now.scale,
+      ...(t.visible !== undefined ? { visible: t.visible } : now.visible !== undefined ? { visible: now.visible } : {})
+    })
+    this.sceneMoment()
   }
+
+  /**
+   * The runtime read the file again (`SceneRuntime.reread`): what was kept goes, the moment and the shadow's region
+   * are worked out from what it says now, the look of the moment asked for again.
+   */
+  refresh(): void {
+    const sc = this.sc
+    if (!sc) return
+    this.kept.clear()
+    sc.moves = sceneMoves(sc.rt.doc, sc.rt.index)
+    sc.playing = sc.playing && sc.moves
+    try {
+      sc.rt.setTime(this.time)
+      sc.region = sc.rt.shadowRegion()
+    } catch (e) { this.sceneFailed(e); return }
+    sc.look?.setShadowRegion(sc.region)
+    sc.regioned = new WeakSet()
+    sc.lookKey = null
+    this.sceneMoment()
+  }
+
+  /* ───────────── time ───────────── */
 
   /** Nothing is drawn rather than another look: before the look is decided, and while the scene's own look is missing. */
   protected override held(): boolean {
@@ -246,14 +271,10 @@ export class SceneViewerEngine extends ViewerEngine {
     return true
   }
 
-  /* ───────────── time ───────────── */
-
   override setTime(t: number): void {
     if (this.sc) { this.seekScene(t); return }
     super.setTime(t)
   }
-
-  /* ───────────── a scene's timeline ───────────── */
 
   /**
    * Where a scene starts: at `time`, playing or not (a scene that does not move never plays), looping `range`, with
@@ -268,8 +289,8 @@ export class SceneViewerEngine extends ViewerEngine {
     this.setChoice(o.choice)
   }
 
-  /** The scene's look per moment and the preset id it stands for (`momentLookId`); a null look with an id: held till it is built. */
-  setSceneLook(look: SceneLook | null, id: string | null): void {
+  /** The scene's look per moment and the preset id it stands for; a null look with an id: held till it is built. */
+  setSceneLook(look: RuntimeLook | null, id: string | null): void {
     const sc = this.sc
     if (!sc) { look?.dispose(); return }
     if (sc.look && sc.look !== look) sc.look.dispose()
@@ -283,9 +304,9 @@ export class SceneViewerEngine extends ViewerEngine {
     if (!look || this.st.look !== id) this.sceneMoment()
   }
 
-  get sceneLook(): SceneLook | null { return this.sc?.look ?? null }
+  get sceneLook(): RuntimeLook | null { return this.sc?.look ?? null }
 
-  /** The preset id the scene's look per moment stands for (its own `scene:<path>`, or its preview look); null: none. */
+  /** The preset id the scene's look per moment stands for; null: none. */
   get sceneLookId(): string | null { return this.sc?.lookId ?? null }
 
   playScene(on: boolean): void {
@@ -293,7 +314,7 @@ export class SceneViewerEngine extends ViewerEngine {
     if (!sc) return
     sc.playing = on && sc.moves
     this.last = performance.now()
-    this.sceneNotify()
+    this.notify()
   }
 
   /** Loop `range` (null: on and on); the time comes inside it. */
@@ -308,18 +329,6 @@ export class SceneViewerEngine extends ViewerEngine {
   seekScene(t: number): void {
     if (!this.sc) return
     this.time = this.clampScene(t)
-    this.sceneMoment()
-  }
-
-  /**
-   * The scene file as it is now written (after the viewer saved it: members, cameras, defaults): moments are evaluated
-   * from it. Members moved by hand stay where they were put (`keepEdits`), else go back to what it says.
-   */
-  setSceneDoc(doc: SceneDoc, keepEdits = false): void {
-    const sc = this.sc
-    if (!sc) return
-    sc.doc = doc
-    if (!keepEdits) sc.edits.clear()
     this.sceneMoment()
   }
 
@@ -341,15 +350,16 @@ export class SceneViewerEngine extends ViewerEngine {
   private freeCamera(): void {
     const sc = this.sc
     if (!sc || sc.choice?.kind === 'free') return
-    sc.choice = { kind: 'free', def: this.captureCamera(sc.coords) ?? { projection: 'persp', position: [0, 0, 1], target: [0, 0, 0], fov: this.st.fov } }
+    sc.choice = { kind: 'free', def: this.captureCamera(sc.rt.doc.coordinates) ?? { projection: 'persp', position: [0, 0, 1], target: [0, 0, 0], fov: this.st.fov } }
     this.activeCam = null
-    this.sceneNotify()
+    sc.camPath = null
+    this.notify()
   }
 
   /** Put the orbit (and the projection) where `def` is, so moving on from it starts there. */
   private putOnOrbit(def: CameraDef): void {
     if (!this.orbit || !this.sc) return
-    const c = this.sc.coords
+    const c = this.sc.rt.doc.coordinates
     const p = toThreePos(def.position, c)
     const t = toThreePos(def.target, c)
     const unit = c === 'unreal' ? 0.01 : 1
@@ -361,49 +371,59 @@ export class SceneViewerEngine extends ViewerEngine {
   }
 
   private clampScene(t: number): number {
-    const d = this.sc?.doc.timeline?.duration
+    const d = this.sc?.rt.doc.timeline?.duration
     const v = Number.isFinite(t) ? Math.max(0, t) : 0
     return d === undefined ? v : Math.min(v, d)
   }
 
   /**
-   * Show the scene at `this.time`: the moment evaluated, put on the members, its camera (the shot's unless one was
-   * picked by hand), its look values asked of the scene's look; then the read-outs.
+   * Show the scene at `this.time`: every object put there by the runtime (what is kept by hand on top), its camera
+   * (the shot's unless one was picked by hand), the look of that moment asked of the scene's look; then the moment.
    */
   private sceneMoment(): void {
     const sc = this.sc
     if (!sc || !this.stage) return
-    let state: SceneState
+    const rt = sc.rt
+    const coords = rt.doc.coordinates
+    let shot: string | null
     try {
-      state = evaluateScene(sc.doc, this.time)
-      applySceneState(sc.loaded, state, sc.coords)
+      rt.setTime(this.time)
+      shot = rt.shotAt(this.time)?.name ?? null
     } catch (e) { this.sceneFailed(e); return }
-    for (const [i, t] of sc.edits) { const it = this.sceneItems[i]; if (it) applyItemTransform(it.wrapper, t, sc.coords) }
+    for (const [p, t] of this.kept) { const n = rt.objectOf(p); if (n) applyItemTransform(n, t, coords) }
     this.poseDirty = true
     this.dirty = true
-    const cam = cameraFor(state.camera, sc.choice)
-    const def = cam.name !== null ? state.cameras[cam.name] ?? null : null
-    this.activeCam = def ? { def, coordinates: sc.coords } : null
-    if (sc.look && this.st.look === sc.lookId) this.askLook(state)
-    this.sceneNotify(state.shot, cam.name, cam.following, def)
+    const cam = cameraFor(rt.cameraAt(this.time), sc.choice, name => rt.cameraNamed(name))
+    sc.camPath = cam.path
+    let def: CameraDef | null = null
+    if (cam.path !== null) {
+      try {
+        def = rt.cameraDef(this.time, cam.path)
+        sc.camTurns = rt.valuesAt(this.time, cam.path).camera?.target === undefined
+      } catch (e) { this.sceneFailed(e); return }
+    }
+    this.activeCam = def ? { def, coordinates: coords } : null
+    if (sc.look && this.st.look === sc.lookId) this.askLook(this.time, cam.path)
+    this.notify(shot, def)
   }
 
-  /** The moment's look values, asked one at a time (a newer moment waits; the latest one wins). */
-  private askLook(state: SceneState): void {
+  /** The moment's look, asked one at a time (a newer moment waits; the latest one wins). */
+  private askLook(t: number, camera: string | null): void {
     const sc = this.sc!
-    const key = JSON.stringify(state.set)
-    if (sc.lookBusy) { sc.lookNext = key === sc.lookKey ? null : state; return }
+    const look = sc.look!
+    let key: string
+    try { key = look.keyAt(t, camera) } catch (e) { this.sceneFailed(e); return }
+    if (sc.lookBusy) { sc.lookNext = key === sc.lookKey ? null : { t, camera }; return }
     if (key === sc.lookKey) return
     sc.lookKey = key
     sc.lookBusy = true
-    const look = sc.look!
-    look.at(state).then(() => {
+    look.at(t, camera).then(() => {
       if (this.sc !== sc || sc.look !== look) return
       sc.lookBusy = false
       this.dirty = true
       const next = sc.lookNext
       sc.lookNext = null
-      if (next) this.askLook(next)
+      if (next) this.askLook(next.t, next.camera)
     }, e => {
       if (this.sc !== sc || sc.look !== look) return
       sc.lookBusy = false
@@ -417,26 +437,25 @@ export class SceneViewerEngine extends ViewerEngine {
     if (!sc) return
     sc.playing = false
     this.sopts.onSceneError?.(e)
-    this.sceneNotify()
+    this.notify()
   }
 
-  private sceneNotify(shot?: string | null, camera?: string | null, following?: boolean, def?: CameraDef | null): void {
+  private notify(shot?: string | null, def?: CameraDef | null): void {
     const sc = this.sc
     if (!sc) return
     const prev = sc.last
-    const name = camera !== undefined ? camera : prev?.camera ?? null
     const d = def !== undefined ? def : this.activeCam?.def ?? null
     const m: SceneMoment = {
       time: this.time,
       playing: sc.playing,
       shot: shot !== undefined ? shot : prev?.shot ?? null,
-      camera: sc.choice?.kind === 'free' ? null : name,
-      following: sc.choice === null && (following ?? true),
+      camera: sc.choice?.kind === 'free' ? null : sc.camPath,
+      following: sc.choice === null,
       projection: d ? d.projection : this.st.ortho ? 'ortho' : 'persp',
       fov: d && d.projection === 'persp' ? Math.round(d.fov) : this.st.fov
     }
     sc.last = m
-    this.sopts.onSceneTime?.(m)
+    this.sopts.onMoment?.(m)
     if (!prev || prev.playing !== m.playing || prev.shot !== m.shot || prev.camera !== m.camera || prev.following !== m.following || prev.projection !== m.projection || prev.fov !== m.fov) {
       this.sopts.onSceneChange?.(m)
     }
@@ -444,6 +463,9 @@ export class SceneViewerEngine extends ViewerEngine {
 
   /** The scene's moment now (null: not a scene). */
   sceneMomentNow(): SceneMoment | null { return this.sc?.last ?? null }
+
+  /** Whether the scene moves (a timeline, or an animator playing its own clip). */
+  get moves(): boolean { return this.sc?.moves ?? false }
 
   /* ───────────── input ───────────── */
 
@@ -458,30 +480,37 @@ export class SceneViewerEngine extends ViewerEngine {
   }
 
   protected override clicked(clientX: number, clientY: number): void {
-    if (!this.gizmoDragging && this.sceneItems.length > 0) this.pickSceneItem(clientX, clientY)
+    if (!this.gizmoDragging && this.sc) this.sopts.onPick?.(this.pickAt(clientX, clientY))
   }
 
-  private pickSceneItem(clientX: number, clientY: number): void {
+  /** The object of the member model under client `x`, `y` (one hidden at this moment is not picked); null: none. */
+  pickAt(clientX: number, clientY: number): string | null {
+    const sc = this.sc
     const rect = this.canvas.getBoundingClientRect()
-    if (!(rect.width > 0 && rect.height > 0)) return
-    const ndc = new THREE.Vector2(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1
-    )
+    if (!sc || !(rect.width > 0 && rect.height > 0)) return null
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
     const cam = this.place(this.W, this.H, this.pw)
     this.raycaster.setFromCamera(ndc, cam)
-    const roots = this.sceneItems.filter(it => it.wrapper.visible).map(it => it.wrapper)
-    const hits = this.raycaster.intersectObjects(roots, true)
-    let hitIndex = -1
-    for (const h of hits) {
-      let cur: THREE.Object3D | null = h.object
-      while (cur) {
-        if (typeof cur.userData?.bbSceneItem === 'number') { hitIndex = cur.userData.bbSceneItem; break }
-        cur = cur.parent
+    const shown = (o: THREE.Object3D | null): boolean => { for (let at = o; at; at = at.parent) if (!at.visible) return false; return true }
+    const roots = sc.rt.members.map(it => it.wrapper).filter(w => shown(w))
+    for (const h of this.raycaster.intersectObjects(roots, true)) {
+      if (!shown(h.object)) continue
+      for (let at: THREE.Object3D | null = h.object; at; at = at.parent) {
+        const p = at.userData?.scenePath
+        if (typeof p === 'string') return p
       }
-      if (hitIndex >= 0) break
     }
-    this.sopts.onSceneItemSelect?.(hitIndex)
+    return null
+  }
+
+  /** Where the object at `path` is in a `W × H` picture seen by `cam` (CSS pixels), or null when it is not in front. */
+  screenOf(path: string, cam: THREE.Camera, W: number, H: number, out = new THREE.Vector3()): { x: number; y: number } | null {
+    const node = this.sc?.rt.objectOf(path)
+    if (!node) return null
+    node.getWorldPosition(out)
+    out.project(cam)
+    if (out.z < -1 || out.z > 1) return null
+    return { x: (out.x + 1) / 2 * W, y: (1 - out.y) / 2 * H }
   }
 
   protected override disposing(): void {

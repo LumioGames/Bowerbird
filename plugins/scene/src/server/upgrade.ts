@@ -3,15 +3,17 @@
  * in place. Without `confirm` it only says what would change (a line per change and the size of the result; the
  * whole file with `showJson`); with `confirm: true` it hands the new content to the kernel (`ActionResult.replace`),
  * which commits each file as「替换内容」— the library's write lock, the actor, a version record, the GUID and the
- * `.bmeta` kept. The action itself never writes into the library folder.
+ * `.bmeta` kept — only while the file is still the one the action read (`ifHash`: the hash of the bytes it read). The
+ * action itself never writes into the library folder.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import type { Action, ActionReplacement, AssetInfo } from '@bowerbird/plugin-sdk'
 import { FORMAT_SCENE } from '../shared/scene/format.js'
 import { readScene } from '../shared/read.js'
 import { describeUpgrade, type LegacySceneJson } from '../shared/v3/index.js'
 import { serializeV3 } from '../shared/v3/write.js'
-import { loadScene, type SceneHandlerContext, type LoadedScene } from './scene.js'
+import { loadScene, sceneText, type SceneHandlerContext, type LoadedScene } from './scene.js'
 
 export interface UpgradeParams {
   /** Write the files. Absent or false: only list what would change. */
@@ -45,7 +47,8 @@ export const UPGRADE_PARAMS = {
 export function planUpgrade(path: string, s: LoadedScene, ctx: Pick<SceneHandlerContext, 'components'>): UpgradeFile {
   const from = s.read.sourceVersion
   if (from === 3) return { path, fromVersion: 3, status: 'skipped', lines: ['已经是 version 3，不用升级'] }
-  const lines = describeUpgrade(s.json as LegacySceneJson, from)
+  // the first line is「version N → 3」, which the file's heading already says
+  const lines = describeUpgrade(s.json as LegacySceneJson, from).slice(1)
   const json = serializeV3(s.read.doc)
   // what is written must read back the same
   const again = readScene(JSON.parse(json), path, { components: ctx.components() })
@@ -94,10 +97,13 @@ export function upgradeAction(ctx: SceneHandlerContext & { library: SceneHandler
         try {
           const abs = await ctx.library.filePath(a.id)
           if (!abs) throw new Error(`${a.path}：找不到文件`)
-          const s = await loadScene(ctx, { path: a.path, name: a.name, absPath: abs, read: async () => new Uint8Array(await fs.readFile(abs)) })
+          // read once: what is upgraded and the hash the kernel checks before writing are the same bytes
+          const bytes = new Uint8Array(await fs.readFile(abs))
+          const ifHash = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+          const s = await loadScene(ctx, { path: a.path, name: a.name, absPath: abs, read: async () => bytes }, sceneText(a.name, bytes))
           const plan = planUpgrade(a.path, s, ctx)
           if (confirm && plan.status === 'preview') {
-            replace.push({ id: a.id, data: plan.json!, note: `升级到 version 3（原来是 version ${plan.fromVersion}）` })
+            replace.push({ id: a.id, data: plan.json!, note: `升级到 version 3（原来是 version ${plan.fromVersion}）`, ifHash })
             plan.status = 'write'
           }
           files.push(plan)

@@ -370,7 +370,9 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 - **`timeline`**：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`、`shots`。
   - **关键帧轨道**：`object`（路径）、`component`（不写就是变换）、`property`，加 `interp` 和 `keys`。变换能打 `position`、`rotation`、`scale`、`visible`；镜头能打 `target`、`fov`、`height`；灯能打 `color`、`strength`、`direction` 等那种灯自己有的数和颜色；画面的 `property` 写路径（同 `set` 的键）；模型没有。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。画面和灯的轨道上，关键帧的 `value` 可以写 `null`：从这一帧起时间轴不再改这个值，用画面自己的值（底子、`set`、灯物体）；`null` 只能用在 `step` 上（它和它前一帧到它的这一段都要是 `step`），别的组件和变换不能写 `null`。一条轨道在第一帧之前用第一帧的值，所以要「开头不改」就在 0 秒写一个 `null`。同一个物体的同一个组件的同一个属性只能有一条轨道。
   - **动作轨道**：`{ "object": "boy", "component": "animator", "clips": [ … ] }`，每段写 `clip`（可选 `clipFile`）、`from`、`to`，可选 `offset`（默认 0）、`speed`（默认 1）、`loop`（默认 `true`）、`sample`（每秒换几次姿势）、`inPlace`（原地做，默认 `false`）。片段里的时间 = `offset` + (时刻 − `from`) × `speed`。各段按 `from` 排好、不重叠。
-  - **分镜** `shots`：`name`、`camera`（镜头物体的路径）、`from`、`to`；按时间排好、不重叠；不在任何一段里的时刻用 `defaults.camera`。分镜不带 `set`：只在这一段换的画面挂在这段的镜头物体上，写成它的 `volume`。
+  - **分镜** `shots`：`name`、`camera`（镜头物体的路径）、`from`、`to`；按时间排好、不重叠；不在任何一段里的时刻用 `defaults.camera`。分镜不带 `set`；画面要跟着改时，按想要的意思二选一：
+    - **一段时间里换**（version 2 分镜 `set` 的意思）：在全局画面上打 `step` 关键帧，这段开始时写这个值，结束时写 `null`（交回画面自己的值）。它跟着时间走：这段时间里不管从哪个镜头出画面都生效，`bb render` 给了 `camera` 或 `view` 出这段时间的帧也生效；这段时间以外不生效。
+    - **从某个镜头看时就换**：写成这个镜头物体的 `volume`。它跟着镜头走：凡是从这个镜头出画面都生效，包括分镜以外 `defaults.camera` 是它的时刻、查看器里切到它看、`bb render --param camera=它` 出的每一帧；从别的镜头看、用 `view` 自动取景出图时不生效。
 - **别的插件的组件**写成 `"插件标识:类型": { … }`，字段按那个插件在清单里声明的 schema 检查。那个插件没启用时文件照常打开，只提醒「组件 … 来自没启用的插件 …」，保存时原样保留。
 - **上游提醒**：场景自动建立指向各模型、动作文件、画面设定文件（含镜头上的画面）的 `source` 关系。其中任何一个更新后，`bb health --type stale-upstream` 会提示场景「上游已更新」，确认后可用 `bb resolve --type stale-upstream --action acknowledge` 消警。
 - **查看器交互**：打开场景后在画面里点物体（镜头和灯点它们的图标）、在层级里点、在时间轴的轨道头点，三处同时选中同一个物体；用 3D 变换手柄（移动 / 旋转 / 缩放）或检查器里的数值框微调后「保存场景」写回文件。

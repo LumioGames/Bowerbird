@@ -166,15 +166,30 @@ describe('relations', () => {
 })
 
 describe('problems found at probe time', () => {
-  it('names the scene file, the object and the cause when the look does not compose (version 2 file)', async () => {
-    const d = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'nope', strength: 1 }], set: {} } })
+  it('names the scene file, the field and the cause when the look does not compose (version 2 file: its own field)', async () => {
+    const d = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sun', strength: 2 }, { id: 'nope', strength: 1 }], set: {} } })
+    await expect(probe(d)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.lights\[1\]：底子 look\/day\.lookdev\.json 里没有灯 nope/)
+    const retype = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sun', type: 'point' }], set: {} } })
+    await expect(probe(retype)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.lights\[0\]\.type：/)
+    const set = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [], set: { 'post.steps.nope.strength': 1 } } })
+    await expect(probe(set)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.set\["post\.steps\.nope\.strength"\]：底子 look\/day\.lookdev\.json 里没有 post\.steps\.nope\.strength/)
+    const invalid = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sun', strength: -1 }], set: {} } })
+    await expect(probe(invalid)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.lights\[0\]\.strength：合成后的画面设定不合格/)
+  })
+
+  it('the same problems in a version 3 file name the object and the component', async () => {
+    const d = v3()
+    ;(d.objects as Array<{ children?: unknown[] }>)[0]!.children!.push({ name: 'nope', components: { light: { strength: 1 } } })
     await expect(probe(d)).rejects.toThrow(/scenes\/dock\.scene\.json 的 画面\/nope 上的 light.*nope/)
   })
 
-  it('a base that is not a valid LookDev says so, in the words the web uses (scene.err.look.badBase), and names the object', async () => {
+  it('a base that is not a valid LookDev says so, in the words the web uses (scene.err.look.badBase), and names the field', async () => {
     put('look/bad.lookdev.json', { bowerbird: 'nope' })
     const d = v2({ lookdev: { base: '../look/bad.lookdev.json', lights: [], set: {} } })
-    await expect(probe(d)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 画面 上的 volume\.lookdev：底子 look\/bad\.lookdev\.json 不是有效的画面设定（.+）$/)
+    await expect(probe(d)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.base：底子 look\/bad\.lookdev\.json 不是有效的画面设定（.+）$/)
+    const d3 = v3()
+    ;(d3.objects as Array<{ components?: { volume?: { lookdev?: string } } }>)[0]!.components!.volume!.lookdev = '../look/bad.lookdev.json'
+    await expect(probe(d3)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 画面 上的 volume\.lookdev：底子 look\/bad\.lookdev\.json 不是有效的画面设定（.+）$/)
   })
 
   it('a value a camera\'s volume sets that the base does not have names that camera object', async () => {
@@ -194,7 +209,8 @@ describe('problems found at probe time', () => {
     const f = path.join(dir, 'broken.lookdev.json')
     fs.writeFileSync(f, 'not json {')
     const mk = (exists: boolean) => handler({}, [], { getByPath: async (p: string) => (exists && p === 'look/day.lookdev.json' ? { id: 'b' } : null), filePath: async () => f })
-    await expect(mk(true).probe!(sceneAsset(v2()))).rejects.toThrow(/scenes\/dock\.scene\.json 的 画面 上的 volume\.lookdev：.*look\/day\.lookdev\.json.*读不出来/)
+    await expect(mk(true).probe!(sceneAsset(v2()))).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.base：.*look\/day\.lookdev\.json.*读不出来/)
+    await expect(mk(true).probe!(sceneAsset(v3()))).rejects.toThrow(/^scenes\/dock\.scene\.json 的 画面 上的 volume\.lookdev：.*look\/day\.lookdev\.json.*读不出来/)
     expect(paths(await mk(false).probe!(sceneAsset(v2())))).toContain('look/day.lookdev.json')
   })
 

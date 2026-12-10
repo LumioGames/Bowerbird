@@ -14,7 +14,7 @@ import { framed } from '@bowerbird/three-kit/web/three/bounds'
 import { buildThreeCamera } from '@bowerbird/three-kit/web/three/camera'
 import type { LoadedModel } from '@bowerbird/three-kit/web/three/load'
 import { resolveLookdev, type Resolved } from '@bowerbird/three-kit/web/lookdev/catalog'
-import { readScene, type ReadScene, type ReadSceneOptions } from '../../shared/read'
+import { legacyPlaces, readScene, type ReadScene, type ReadSceneOptions } from '../../shared/read'
 import type { Origin } from '../../shared/v3/convert'
 import type { ComponentDecl } from '../../shared/v3/components'
 import { componentDeclsOf } from '../components'
@@ -22,7 +22,7 @@ import {
   bindTracks, cameraAt, changesLook, evaluateSceneV3, fileTransform, hasOwnLook, keyAtTime, lookChangesV3, modelPositionSamples,
   movingAncestor, movingObjects, openingTime, pointInParent, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
 } from '../../shared/v3/evaluate'
-import { globalVolume } from '../../shared/v3/look'
+import { globalVolume, type LegacyPlaces } from '../../shared/v3/look'
 import { indexObjects, type SceneIndex } from '../../shared/v3/paths'
 import type { SceneDocV3, ShotV3, Vec3 } from '../../shared/v3/types'
 import { momentLook as composeMoment, momentLookKey, volumeLookdevField, type MomentLookResult } from '../../shared/scene/compose'
@@ -261,6 +261,8 @@ class Runtime implements SceneRuntime {
   sourceVersion: 1 | 2 | 3
   origins: ReadonlyMap<string, Origin> | null
   notices: string[]
+  /** A file read from version 1 or 2: its look's errors name its own fields. */
+  private legacy: LegacyPlaces | null
   readonly model: LoadedModel
   readonly members: LoadedSceneItem[]
   readonly clipSources: SceneRuntime['clipSources']
@@ -289,6 +291,7 @@ class Runtime implements SceneRuntime {
     this.doc = read.doc
     this.sourceVersion = read.sourceVersion
     this.origins = read.origins ?? null
+    this.legacy = legacyPlaces(read)
     this.notices = read.notices
     this.members = loader.items
     this.clipSources = loader.clipSources
@@ -314,6 +317,7 @@ class Runtime implements SceneRuntime {
     this.bound = bound
     this.sourceVersion = read.sourceVersion
     this.origins = read.origins ?? null
+    this.legacy = legacyPlaces(read)
     this.notices = read.notices
     this.ownLook = hasOwnLook(index)
     this.changesLook = changesLook(this.doc, index)
@@ -485,7 +489,7 @@ class Runtime implements SceneRuntime {
       for (const p of this.index.order) {
         const v = this.index.get(p)!.object.components?.volume
         if (v?.lookdev === undefined || into.has(v.lookdev)) continue
-        into.set(v.lookdev, await resolveSceneBase(shell, this.file, { base: v.lookdev }, signal, this.tr, volumeLookdevField(p)))
+        into.set(v.lookdev, await resolveSceneBase(shell, this.file, { base: v.lookdev }, signal, this.tr, volumeLookdevField(p, this.legacy)))
       }
       if (fresh || preview !== this.previewId) {
         into.delete(null)
@@ -507,7 +511,7 @@ class Runtime implements SceneRuntime {
       composed = composeMoment(this.doc, this.index, t, cameraPath, lookdev => {
         base = this.baseFor(lookdev)
         return { raw: base.raw, name: base.path ?? base.id }
-      }, { scenePath: this.file, ...(t !== null ? { look: this.moment(t).look } : {}), bound: this.bound })
+      }, { scenePath: this.file, ...(t !== null ? { look: this.moment(t).look } : {}), bound: this.bound, legacy: this.legacy })
       return { raw: composed.raw, base: base! }
     }, this.tr)
     return { ...r, key: composed!.key, baseObject: composed!.volume.baseObject }

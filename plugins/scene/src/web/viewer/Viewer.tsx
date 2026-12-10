@@ -26,7 +26,7 @@ import { analyze, type ModelAnalysis } from '@bowerbird/three-kit/web/three/anal
 import { initialState, PANEL_W, channelOnly, lookOf, type ViewState, type SplitMode } from '@bowerbird/three-kit/web/viewer/engine'
 import { channelName, initialStrips, initialWipe, nextStrip, parseChannel, NO_CAPS } from '@bowerbird/three-kit/web/lib/channels'
 import { ChannelMenu } from '@bowerbird/three-kit/web/viewer/ChannelMenu'
-import { WipeOverlay, StripsOverlay, ClockBar, Note, LoadingRing, LookChoices, type ClockBarHandle } from '@bowerbird/three-kit/web/viewer/Overlays'
+import { WipeOverlay, StripsOverlay, ClockBar, LoadingRing, LookChoices, type ClockBarHandle } from '@bowerbird/three-kit/web/viewer/Overlays'
 import { LookSource, type ShownSource } from '@bowerbird/three-kit/web/viewer/LookSource'
 import { Panel, type HdrAsset } from '@bowerbird/three-kit/web/viewer/Panel'
 import { ShotDialog } from '@bowerbird/three-kit/web/viewer/ShotDialog'
@@ -47,7 +47,7 @@ import { rememberShell } from '@bowerbird/three-kit/web/lookdev/shell'
 import type { CameraDef } from '@bowerbird/three-kit/shared/camera'
 import { momentLook as composeMomentLook, SceneLookError } from '../../shared/scene/compose'
 import { parseScene, SceneError, withSceneCamera } from '../../shared/scene/format'
-import { readScene } from '../../shared/read'
+import { legacyPlaces, readScene } from '../../shared/read'
 import { loopRange, sceneMoves } from '../../shared/v3/evaluate'
 import { indexObjects } from '../../shared/v3/paths'
 import type { CameraComponent, SceneObject } from '../../shared/v3/types'
@@ -62,6 +62,7 @@ import { TIMELINE_MIN_HEIGHT } from '../workspace'
 import { SceneViewerEngine, type HeldTransform } from './engine'
 import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
+import { gizmoTop, PILL_TEXT_MIN, PROBLEM_MIN, topNotesBox } from './overlay-layout'
 import { SceneFile } from './writer'
 import { LookDefaults } from './LookDefaults'
 import { componentViewsOf } from '../components'
@@ -258,6 +259,19 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const stageBoxRef = React.useRef<HTMLDivElement>(null)
   const clockBarRef = React.useRef<ClockBarHandle>(null)
   const camInputRef = React.useRef<HTMLInputElement>(null)
+  /** How wide the temporary-switch pill's buttons are (the pill never cuts them: overlay-layout.ts). */
+  const [tempActionsW, setTempActionsW] = React.useState(0)
+  const tempActionsObs = React.useRef<ResizeObserver | null>(null)
+  const tempActionsRef = React.useCallback((el: HTMLSpanElement | null) => {
+    tempActionsObs.current?.disconnect()
+    tempActionsObs.current = null
+    if (!el) return
+    const measure = () => setTempActionsW(el.offsetWidth)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    tempActionsObs.current = new ResizeObserver(measure)
+    tempActionsObs.current.observe(el)
+  }, [])
   const handlesRef = React.useRef<HandlesApi>(null)
   const engineRef = React.useRef<SceneViewerEngine | null>(null)
   const stRef = React.useRef(st)
@@ -809,9 +823,10 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         // the scene's lights and values on the new base, as the global look composes them
         const base = await lookdevStore.get(shell, want.look!, tr)
         const next = editFile({ json: l.file.json, version: l.file.version, ...(l.file.origins ? { origins: l.file.origins } : {}) }, [edits.setDefaults(patch)])
-        const doc = readScene(next.json, asset.path).doc
+        const read = readScene(next.json, asset.path)
+        const doc = read.doc
         try {
-          composeMomentLook(doc, indexObjects(doc), null, null, { raw: base.raw, name: patch.lookdev }, { scenePath: asset.path })
+          composeMomentLook(doc, indexObjects(doc), null, null, { raw: base.raw, name: patch.lookdev }, { scenePath: asset.path, legacy: legacyPlaces(read) })
         } catch (e) {
           if (!(e instanceof SceneLookError || e instanceof SceneError)) throw e
           shell.toast({ title: tr('sv.mismatch', { base: base.title }), description: new SceneLookDocError(asset.path, e, tr).message, kind: 'error' })
@@ -1042,10 +1057,15 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     onFold: f => { setTlFoldedPref(f); shell.storage.set(STORE_TL_FOLDED, f) }
   } : null
 
+  /* the notes at the top of the picture: beside the gizmo when they fit there, else under it (overlay-layout.ts) */
+  const missingNote = missing.length > 0
+  const notesNeed = Math.max(tempText ? tempActionsW + PILL_TEXT_MIN : 0, sceneProblem || missingNote || vcolNote ? PROBLEM_MIN : 0)
+  const notes = topNotesBox(size.W, pw, split, notesNeed)
+
   /* nothing is drawn rather than a picture the file does not describe (scenes.md「报错」) */
   const failure = load.phase === 'error' ? load.error : load.phase === 'ready' ? (sceneLookFailed && st.look === momentId ? sceneLookFailed : lookProblem && !envTouched.current ? lookProblem : null) : null
   const picture = (
-    <div ref={viewRef} className={cn('relative min-h-0 flex-1 overflow-hidden', resolved?.doc.background.type === 'transparent' && !framed && 'bbm-checker')}
+    <div ref={viewRef} data-scene-picture className={cn('relative min-h-0 flex-1 overflow-hidden', resolved?.doc.background.type === 'transparent' && !framed && 'bbm-checker')}
       style={framed ? { background: '#000' } : viewBg}>
       {/* the picture: the whole area, or the frame of the scene's size */}
       <div ref={stageBoxRef} data-stage-box className={cn('absolute', framed && resolved?.doc.background.type === 'transparent' && 'bbm-checker')}
@@ -1075,13 +1095,18 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       </div>
       {/* quick look's title bar: which look, from where */}
       {compact && mode === 'quicklook' && lookSource && <div className="pointer-events-none absolute top-2 left-2 max-w-[70%]">{lookSource}</div>}
-      {!compact && (tempText || sceneProblem) && (
-        <div className="pointer-events-none absolute top-2 grid -translate-x-1/2 justify-items-center gap-1.5" style={{ left: `calc(50% - ${pw / 2}px)`, maxWidth: `calc(100% - ${pw}px - 112px)` }}>
+      {!compact && (tempText || sceneProblem || missingNote || vcolNote) && (
+        // stacked and centred inside the picture, left of the options panel and clear of the gizmo's corner
+        <div data-scene-notes className="pointer-events-none absolute flex flex-col items-center gap-1.5"
+          style={{ top: notes.top, left: notes.left, right: notes.right }}>
           {tempText && (
-            <div data-scene-temp className={cn('pointer-events-auto flex min-h-7 max-w-full items-center gap-1 py-0.5 pr-1 pl-3 text-xs', floatPill)}>
-              <span className="min-w-0 truncate" title={tempText}>{tempText}</span>
-              <Button size="xs" variant="ghost" className="shrink-0 rounded-full" onClick={resetScene}>{tr('sv.reset')}</Button>
-              <Button size="xs" variant="secondary" className="shrink-0 rounded-full" disabled={defaultsBusy} onClick={() => void saveSceneDefaults()}>{tr('sv.saveDefault')}</Button>
+            <div data-scene-temp className={cn('pointer-events-auto flex min-h-7 max-w-full items-center gap-1 py-0.5 pr-1 pl-3 text-xs', floatPill,
+              notes.wrap && 'flex-wrap justify-center rounded-2xl px-2 py-1')}>
+              <span className={cn('min-w-0 truncate', notes.wrap && 'basis-full text-center')} title={tempText}>{tempText}</span>
+              <span ref={tempActionsRef} className="flex shrink-0 items-center gap-1">
+                <Button size="xs" variant="ghost" className="shrink-0 rounded-full" onClick={resetScene}>{tr('sv.reset')}</Button>
+                <Button size="xs" variant="secondary" className="shrink-0 rounded-full" disabled={defaultsBusy} onClick={() => void saveSceneDefaults()}>{tr('sv.saveDefault')}</Button>
+              </span>
             </div>
           )}
           {sceneProblem && (
@@ -1091,25 +1116,27 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
               <button type="button" aria-label={tr('sv.dismiss')} onClick={() => setSceneProblem(null)} className="grid size-6 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-fill-hover"><Icon name="x" size={12} /></button>
             </div>
           )}
+          {missingNote && (
+            <div data-scene-missing className={cn('pointer-events-auto flex h-7 max-w-full items-center gap-2 pr-1 pl-3 text-xs whitespace-nowrap', floatPill)}>
+              <Icon name="unlink" size={12} className="shrink-0 text-danger-ink" />
+              <span className="min-w-0 truncate">{tr('missingBefore')} <b className="font-mono font-normal">{missing[0]}</b>{missing.length > 1 ? tr('missingMore', { n: missing.length }) : ''}</span>
+              <Button size="xs" variant="secondary" className="shrink-0 rounded-full" onClick={() => shell.navigate({ to: 'asset', id: asset.id, tab: 'relations' })}>{tr('viewProblem')}</Button>
+            </div>
+          )}
+          {!missingNote && vcolNote && (
+            <div className={cn('pointer-events-auto flex h-7 max-w-full items-center px-3 text-xs whitespace-nowrap', floatPill)}><span className="min-w-0 truncate">{tr('noVcol')}</span></div>
+          )}
         </div>
       )}
       {loaded && !compact && !moves && clock.active && (
         <ClockBar ref={clockBarRef} pw={pw} playing={clock.playing} onToggle={toggleClock} onReset={resetClock} />
       )}
-      {!compact && missing.length > 0 && (
-        <Note pw={pw} error>
-          <Icon name="unlink" size={12} className="text-danger-ink" />
-          <span>{tr('missingBefore')} <b className="font-mono font-normal">{missing[0]}</b>{missing.length > 1 ? tr('missingMore', { n: missing.length }) : ''}</span>
-          <Button size="xs" variant="secondary" className="rounded-full" onClick={() => shell.navigate({ to: 'asset', id: asset.id, tab: 'relations' })}>{tr('viewProblem')}</Button>
-        </Note>
-      )}
-      {!compact && missing.length === 0 && vcolNote && <Note pw={pw}>{tr('noVcol')}</Note>}
       {load.phase === 'loading' && load.ring && <LoadingRing pw={pw} loaded={0} total={null} />}
       {failure !== null && <Failure error={failure} url={source.url} name={asset.name} onRetry={() => { setLookVersion(v => v + 1); setReload(n => n + 1) }} />}
       {!compact && (
         <svg ref={gizmoRef} viewBox="0 0 72 72" aria-label={tr('viewCube')} role="group"
           className={cn('bbm-gizmo absolute size-[72px] transition-[top,right] duration-snappy ease-settle', load.phase !== 'ready' && 'hidden')}
-          style={{ top: split ? 40 : 8, right: 8 + pw }}
+          style={{ top: gizmoTop(split), right: 8 + pw }}
           onClick={e => { const g = (e.target as Element).closest('[data-view]'); if (g) { engineRef.current?.setView(g.getAttribute('data-view')!); set({ turn: false }) } }} />
       )}
       {!compact && loaded && (

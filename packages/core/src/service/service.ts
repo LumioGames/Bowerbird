@@ -1379,12 +1379,12 @@ export class LibraryServiceImpl implements LibraryService {
 
   /* ───────────── content ───────────── */
 
-  async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext): Promise<AssetDetail> {
+  async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext, opts: { ifHash?: string } = {}): Promise<AssetDetail> {
     // ADR-095: wait for what the version store is already doing (a first copy of a large library takes minutes)
     // before taking the library lock, so other writes are not held up; what still waits is handed over inside
     await this.committer.settled()
     return this.write('asset.content', ctx, { id }, async () => {
-      await this.doReplaceContent(this.row404(id), fileOf(file)!, note, this.actor(ctx))
+      await this.doReplaceContent(this.row404(id), fileOf(file)!, note, this.actor(ctx), opts.ifHash !== undefined ? { ifHash: opts.ifHash } : undefined)
       return this.detail(id)
     })
   }
@@ -1393,13 +1393,20 @@ export class LibraryServiceImpl implements LibraryService {
    * Replace content (sync-and-integrity.md「替换内容」): GUID kept, new hash and version record, review back to pending
    * (effective), pipeline reruns, source downstream becomes stale, uses referrers redo thumbnails.
    */
-  private async doReplaceContent(rowIn: AssetRow, file: UploadSource, note: string | undefined, by: string, extra?: { restoredFrom?: number }): Promise<boolean> {
+  private async doReplaceContent(rowIn: AssetRow, file: UploadSource, note: string | undefined, by: string, extra?: { restoredFrom?: number; ifHash?: string }): Promise<boolean> {
     if (rowIn.bundle) throw new CoreError('validation_failed', '包式资产不能用单个文件替换内容')
     // ADR-095: hand the version store what is still waiting in the commit window, so the content about to be
     // overwritten is saved before it is gone (register, replace, restore within five seconds of each other)
     await this.committer.flush()
     // ADR-046: before touching the file, take in an outside edit of the sidecar (or stop at an unreadable one)
     const { row, meta: freshMeta } = await this.freshRow(rowIn)
+    // the writer read the file earlier (an action's ifHash): it is written only if it is still what was read — hashed
+    // from disk here, inside the lock, so an edit the scanner has not seen yet counts too
+    if (extra?.ifHash !== undefined) {
+      let now: string | null = null
+      try { now = await this.fs.hash(row.path) } catch { now = null }
+      if (now !== extra.ifHash) throw new CoreError('conflict', `${row.path} 在动作读取以后改过了，没有写；重新运行这个动作`, { hash: now })
+    }
     if (file.kind === 'bytes') await this.fs.writeFile(row.path, file.data)
     else if (file.kind === 'path') await this.fs.copyIn(file.abs, row.path)
     else throw new CoreError('validation_failed', '替换内容需要上传文件')
@@ -3421,7 +3428,7 @@ export class LibraryServiceImpl implements LibraryService {
     pipelineIssue: (id, s, e) => this.pipelineIssue(id, s, e),
     register: (req, ctx) => this.registerFromPlugin(req, ctx),
     replaceAsset: (id, req, ctx) => this.replaceAssetFromPlugin(id, req, ctx),
-    replaceContent: (id, file, note, ctx) => this.replaceContent(id, file, note, ctx)
+    replaceContent: (id, file, note, ctx, opts) => this.replaceContent(id, file, note, ctx, opts)
   }
 
   /* ───────────── full-scan hooks ───────────── */

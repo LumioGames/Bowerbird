@@ -133,12 +133,15 @@ export default defineServerPlugin({
 return {
   message: '升级了 2 个文件',
   replace: [
-    { id: asset.id, data: newJsonText, note: '升级到新格式' }   // data 可以是字符串（按 UTF-8）或 Uint8Array
+    // data 可以是字符串（按 UTF-8）或 Uint8Array；ifHash 是读到的那份文件的内容哈希
+    { id: asset.id, data: newJsonText, note: '升级到新格式', ifHash: 'sha256:' + sha256Hex(bytesRead) }
   ]
 }
 ```
 
-内核逐项按「替换内容」写回：拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录（`note`，不给用动作名）、重跑处理流程，GUID 与 `.bmeta` 不变。只能替换这次选中的资产，别的 `id` 那一项不写并在任务消息里说明，其余照常写；每一项的结果追加在任务的消息里。
+内核逐项按「替换内容」写回：拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录（`note`，不给用动作名）、发 `asset.updated` 事件（`fields` 含 `content`）、重跑处理流程，GUID 与 `.bmeta` 不变。只能替换这次选中的资产，别的 `id` 那一项不写并在任务消息里说明，其余照常写；每一项的结果追加在任务的消息里。
+
+新内容是照读到的文件算出来的，就带上 `ifHash`（读到的字节的 `sha256:<hex>`，和索引的写法一样）：内核拿到写锁以后、写之前从磁盘重新算一次，对不上说明动作读完以后文件被改过，这一项不写，任务消息里说「<路径> 在动作读取以后改过了，没有写；重新运行这个动作」。不带 `ifHash` 就不检查，后写的为准。
 
 ### 登记产出
 

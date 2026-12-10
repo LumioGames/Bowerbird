@@ -13,6 +13,7 @@
  * - Precedence (keys → camera volume → global volume and light objects → base) is the order the caller merges
  *   `extraSet` and keyed values in: `{ ...extraSet, ...keyed }`.
  */
+import { trackOriginField, type Origin, type TrackOrigin } from './convert.js'
 import type { IndexedObject, SceneIndex } from './paths.js'
 import type { KeyTrackV3, SceneDocV3, SceneObject, SetValue, Vec3 } from './types.js'
 
@@ -25,8 +26,23 @@ export interface VolumeLook {
   set: Record<string, SetValue>
   /** The camera volume's `set` when it builds on the global look. */
   extraSet: Record<string, SetValue>
-  /** Where a field the composer names comes from: `lookdev.base`, `lookdev.lights[i]…`, `lookdev.set["p"]`, or an extraSet path. */
+  /**
+   * Where a field the composer names (`lookdev.base`, `lookdev.lights[i]…`, `lookdev.set["p"]`, `lookdev`, an extraSet
+   * path) is in the file: for version 3 the object and the component (`画面 上的 volume.set["p"]`); for a file read from
+   * version 1 or 2 (`legacy`) the file's own field (`lookdev.lights[2].strength`).
+   */
   where(field: string): string
+}
+
+/**
+ * How a file read from version 1 or 2 names its places (shared/read.ts `legacyPlaces`): where each object and each
+ * track of the converted document came from.
+ */
+export interface LegacyPlaces {
+  version: 1 | 2
+  origins: ReadonlyMap<string, Origin>
+  /** One per `doc.timeline.tracks`. */
+  tracks: readonly TrackOrigin[]
 }
 
 const isCamera = (o: SceneObject) => !!o.components?.camera
@@ -82,7 +98,7 @@ function visibleChain(index: SceneIndex, path: string): boolean {
   return true
 }
 
-export function volumeLook(doc: SceneDocV3, index: SceneIndex, cameraPath: string | null): VolumeLook {
+export function volumeLook(doc: SceneDocV3, index: SceneIndex, cameraPath: string | null, legacy: LegacyPlaces | null = null): VolumeLook {
   const global = globalVolume(index)
   const cam = cameraPath ? index.get(cameraPath) : undefined
   const camVolume = cam && isCamera(cam.object) ? volumeOf(cam.object) : undefined
@@ -109,6 +125,7 @@ export function volumeLook(doc: SceneDocV3, index: SceneIndex, cameraPath: strin
   const extraSet = !own && camVolume ? { ...(camVolume.set ?? {}) } : {}
   const sourceName = source?.path ?? '(默认预览设定)'
   const where = (field: string): string => {
+    if (legacy) return legacyWhere(doc, index, legacy, lightPaths, field)
     if (field === 'lookdev.base' || field.startsWith('lookdev.base')) return `${sourceName} 上的 volume.lookdev`
     const li = /^lookdev\.lights\[(\d+)\](.*)$/.exec(field)
     if (li) return `${lightPaths[Number(li[1])] ?? '?'} 上的 light${li[2] ? li[2] : ''}`
@@ -117,8 +134,24 @@ export function volumeLook(doc: SceneDocV3, index: SceneIndex, cameraPath: strin
     if (cam && field in extraSet) return `${cam.path} 上的 volume.set[${JSON.stringify(field)}]`
     return field
   }
-  void doc
   return { base: vol?.lookdev ?? null, baseObject: source?.path ?? null, lights, set, extraSet, where }
+}
+
+/**
+ * A composer's field in a converted version 1 / 2 file's own words. The global volume is the file's `lookdev` (its
+ * `lookdev`, `set` and the composer's `lookdev.set["p"]` are the file's), a light object is its entry in
+ * `lookdev.lights` — or, for a light only a track or a shot's `set` names, that track or shot.
+ */
+function legacyWhere(doc: SceneDocV3, index: SceneIndex, legacy: LegacyPlaces, lightPaths: string[], field: string): string {
+  if (field.startsWith('lookdev.base')) return 'lookdev.base'
+  const li = /^lookdev\.lights\[(\d+)\](.*)$/.exec(field)
+  if (!li) return field
+  const path = lightPaths[Number(li[1])]
+  const o = path !== undefined ? legacy.origins.get(path) : undefined
+  if (o?.kind === 'light' && o.index !== undefined) return `lookdev.lights[${o.index}]${li[2]}`
+  const made = (doc.timeline?.tracks ?? []).findIndex(t => { try { return index.resolve(t.object).path === path } catch { return false } })
+  const from = made >= 0 ? legacy.tracks[made] : undefined
+  return from ? trackOriginField(from) : 'lookdev'
 }
 
 /**

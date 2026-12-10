@@ -6,7 +6,8 @@
  */
 import { checkScene } from './scene/format.js'
 import type { ComponentDecl } from './v3/components.js'
-import { convertDetailed, type LegacySceneJson, type Origin } from './v3/convert.js'
+import { convertDetailed, type LegacySceneJson, type Origin, type TrackOrigin } from './v3/convert.js'
+import type { LegacyPlaces } from './v3/look.js'
 import { parseSceneV3 } from './v3/parse.js'
 import type { SceneDocV3 } from './v3/types.js'
 
@@ -20,6 +21,8 @@ export interface ReadScene {
   sourceVersion: 1 | 2 | 3
   /** Where each object of a converted file came from (for writing edits back in the file's own version). */
   origins?: Map<string, Origin>
+  /** Where each track of a converted file came from: a version 2 track, or shots' `set` (one per `doc.timeline.tracks`). */
+  trackOrigins?: TrackOrigin[]
   /** Not errors: components of plugins that are not enabled, conversion notes. */
   notices: string[]
 }
@@ -36,7 +39,17 @@ export function readScene(json: unknown, file: string, opts: ReadSceneOptions = 
   }
   checkScene(json)
   const version = sceneVersion(json) === 2 ? 2 : 1
-  const { doc, origins, notes } = convertDetailed(json as LegacySceneJson, version)
+  const { doc, origins, tracks, notes } = convertDetailed(json as LegacySceneJson, version)
   const parsed = parseSceneV3(doc, file, { components: opts.components })
-  return { doc: parsed.doc, sourceVersion: version, origins, notices: [...parsed.notices, ...notes.slice(1)] }
+  return { doc: parsed.doc, sourceVersion: version, origins, trackOrigins: tracks, notices: [...parsed.notices, ...notes.slice(1)] }
+}
+
+/**
+ * How a file read from version 1 or 2 names its own places (`lookdev.base`, `lookdev.lights[i]`, `timeline.tracks[i]`,
+ * `timeline.shots[i].set["p"]`): errors about its look say the fields the file has, as before (ADR-115 §7). Null for
+ * version 3, whose errors name the object and the component.
+ */
+export function legacyPlaces(read: Pick<ReadScene, 'sourceVersion' | 'origins' | 'trackOrigins'>): LegacyPlaces | null {
+  if (read.sourceVersion === 3) return null
+  return { version: read.sourceVersion, origins: read.origins ?? new Map(), tracks: read.trackOrigins ?? [] }
 }

@@ -335,14 +335,25 @@ export interface ActionResult {
   /**
    * New content for assets of the selection, committed by the kernel one by one as「替换内容」: under the library's
    * write lock, by the action's actor, with a version record (`note`, default the action's title), the
-   * `asset.content` event and the pipeline run again — the GUID and the `.bmeta` stay. A string is written as UTF-8.
-   * An id outside the selection is refused for that entry; the others still commit. What happened to each entry is
-   * in the job's message. Actions never write into the library folder themselves.
+   * `asset.updated` event (`fields` holds `content`) and the pipeline run again — the GUID and the `.bmeta` stay. A
+   * string is written as UTF-8. An id outside the selection is refused for that entry, and so is an entry whose
+   * `ifHash` no longer matches the file; the others still commit. What happened to each entry is in the job's
+   * message. Actions never write into the library folder themselves.
    */
   replace?: ActionReplacement[]
   message?: string
 }
-export interface ActionReplacement { id: Guid; data: Uint8Array | string; note?: string }
+export interface ActionReplacement {
+  id: Guid
+  data: Uint8Array | string
+  note?: string
+  /**
+   * The content hash (`sha256:<hex>`, as the index writes it) of the file as the action read it. Inside the write
+   * lock, before writing, the kernel hashes the file on disk again; when it differs (the file changed after the action
+   * read it), that entry is not written and the job says so. Absent: no check (the last writer wins).
+   */
+  ifHash?: string
+}
 export interface Action {
   id: string
   title: string

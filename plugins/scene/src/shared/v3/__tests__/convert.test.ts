@@ -29,7 +29,7 @@ describe('convertToV3: the mapping table', () => {
       { name: 'sun', components: { light: { direction: [0, -1, 0] } } },
       { name: 'lamp', position: [1, 2, 3], components: { light: { type: 'point', color: '#ffeedd', power: 5 } } }
     ])
-    expect(origins.get('画面/lamp')).toEqual({ kind: 'light', id: 'lamp' })
+    expect(origins.get('画面/lamp')).toEqual({ kind: 'light', id: 'lamp', index: 1 })
   })
 
   it('no lookdev → no 画面 object', () => {
@@ -250,6 +250,47 @@ describe('convertToV3: a shot\'s set becomes step keys that end in null (version
     const { doc } = convertToV3(v2, 2)
     expect(doc.timeline?.tracks).toEqual([{ object: '画面', component: 'volume', property: 'lights.sun.enabled', interp: 'step', keys: [{ t: 0, value: true }, { t: 2, value: false }] }])
     expect(() => parseOk(doc)).not.toThrow()
+  })
+
+  it('two shots spelling one path two ways share one track (C1: the file still reads)', () => {
+    const v2 = withShots([
+      { name: 'a', camera: 'wide', from: 0, to: 2, set: { 'post.steps[1].ev': -2 } },
+      { name: 'b', camera: 'follow', from: 4, to: 6, set: { 'post.steps[01].ev': -4 } }
+    ])
+    const { doc, tracks } = convertToV3(v2, 2)
+    expect(doc.timeline?.tracks).toEqual([{
+      object: '画面', component: 'volume', property: 'post.steps[1].ev', interp: 'step',
+      keys: [{ t: 0, value: -2 }, { t: 2, value: null }, { t: 4, value: -4 }, { t: 6, value: null }]
+    }])
+    // each shot keeps its own spelling for the errors that name it
+    expect(tracks).toEqual([{ kind: 'shots', shots: [{ index: 0, path: 'post.steps[1].ev' }, { index: 1, path: 'post.steps[01].ev' }] }])
+    expect(() => parseOk(doc)).not.toThrow()
+    expect(convertDetailed(v2, 2).lost).toEqual([])
+  })
+
+  it('a value of another kind than the light field takes stays a LookDev path on the volume (the file still reads; its moment is refused, as in version 2)', () => {
+    const v2 = withShots([{ name: 'a', camera: 'wide', from: 0, to: 2, set: { 'lights.sun.color': 5 } }])
+    v2.timeline.tracks = [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: true }] }, { lookdev: 'lights.key.strength', keys: [{ t: 0, value: 2 }] }]
+    const { doc } = convertToV3(v2, 2)
+    expect(doc.timeline?.tracks.map(t => [t.object, (t as any).component, (t as any).property])).toEqual([
+      ['画面', 'volume', 'lights.sun.color'], ['画面', 'volume', 'lights.sun.strength'], ['画面/key', 'light', 'strength']
+    ])
+    expect(() => parseOk(doc)).not.toThrow()
+  })
+
+  it('every track says where it came from: the file\'s track index, or the shots that set the path', () => {
+    const v2 = withShots([{ name: 'b', camera: 'wide', from: 1, to: 3, set: { 'resolution.height': 100 } }, { name: 'c', camera: 'wide', from: 3, to: 5, set: { 'resolution.height': 200 } }])
+    v2.timeline.tracks = [
+      { item: 'a', property: 'position', keys: [{ t: 0, value: [0, 0, 0] }] },
+      { lookdev: 'post.steps.grade.saturation', keys: [{ t: 0, value: 1 }] }
+    ]
+    const { doc, tracks } = convertToV3(v2, 2)
+    expect(doc.timeline?.tracks).toHaveLength(3)
+    expect(tracks).toEqual([
+      { kind: 'track', index: 0 },
+      { kind: 'shots', shots: [{ index: 0, path: 'resolution.height' }, { index: 1, path: 'resolution.height' }] },
+      { kind: 'track', index: 1 }
+    ])
   })
 })
 

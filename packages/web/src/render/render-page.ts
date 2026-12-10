@@ -1,25 +1,46 @@
 import type { ApiClient, AssetDetail, LibraryInfo, PluginInfo } from '@bowerbird/schema'
 import { BowerbirdApiError } from '@bowerbird/schema'
-import type { ShellApi } from '@bowerbird/plugin-sdk/web'
+import type { RenderFrameInfo, RenderOptions, RenderSink, RenderSummary, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { api as shellApiClient } from '../lib/api'
 import { createFileSource, loadRegistry, loadWebPlugin, type PluginLoader } from '../plugins/registry'
 import { createShellApi } from '../plugins/shell-api'
 import { setPluginTexts } from '../plugins/text'
 
 /**
- * The page `bb render` opens in a headless browser (ADR-077): `/render?library=&id=&width=&height=&params=`. It loads
- * the library's web plugins, calls the asset's format view `render(asset, source, options)` — the viewer's own code —
- * and hands the PNG back on `window.__bowerbirdRender`. No shell chrome and no words of its own: the command says
- * what went wrong (from `code`), passing on the plugin's or the server's own sentence (`message`).
+ * The page `bb render` opens in a headless browser (ADR-077): `/render?library=&id=&width=&height=&sized=&params=`. It
+ * loads the library's web plugins and runs the asset's format view — the viewer's own code — once for the whole
+ * request: `renderStream` when the view has it, else `render` (one picture) or `renderSequence` (a sequence), whose
+ * pictures the page hands over itself. Each frame goes to the controlling process as soon as it is drawn, through
+ * `window.__bowerbirdFrame` (Playwright `exposeBinding`): `plan`, then every `frame`, then `done`; each call returns
+ * once the controller has stored it, so the next frame waits. The outcome is on `window.__bowerbirdRender`. No shell
+ * chrome and no words of its own: the command says what went wrong (from `code`), passing on the plugin's or the
+ * server's own sentence (`message`).
  */
-export interface RenderQuery { library: string; id: string; width: number; height: number; params: Record<string, unknown> }
+export interface RenderQuery {
+  library: string
+  id: string
+  width: number
+  height: number
+  /** `sized=1`: the caller gave the size (`--size`); `sized=0`: its default, the plugin may use the asset's own. */
+  sized: boolean
+  params: Record<string, unknown>
+}
+
+/** One message to the controlling process; frames carry the PNG as base64 and their 0-based index. */
+export type FrameMessage =
+  | { kind: 'plan'; frames: number; width: number; height: number; fps: number | null }
+  | { kind: 'frame'; index: number; png: string; info: RenderFrameInfo }
+  | { kind: 'done'; summary: RenderSummary | null }
 
 export type RenderOutcome =
+  /** Every frame went through `__bowerbirdFrame`. */
+  | { ok: true; streamed: true }
+  /** No frame channel (an older controller): the pictures in one answer. */
   | { ok: true; png: string; type: string; bytes: number }
   | { ok: true; pngs: string[]; type: string; bytes: number }
   | {
     ok: false
-    /** validation_failed: bad page address; not_found / …: the API's code; unsupported: no format view or no `render`; render_failed: `render` threw or gave no picture. */
+    /** validation_failed: bad page address; not_found / …: the API's code; unsupported: no format view or no way to render this request; render_failed: the plugin threw or gave no picture. */
     code: string
     message: string
     format?: string
@@ -29,7 +50,11 @@ export type RenderOutcome =
   }
 
 declare global {
-  interface Window { __bowerbirdRender?: Promise<RenderOutcome> }
+  interface Window {
+    __bowerbirdRender?: Promise<RenderOutcome>
+    /** Exposed by the controlling process before the page loads; resolves once it has handled the message. */
+    __bowerbirdFrame?: (msg: FrameMessage) => Promise<void>
+  }
 }
 
 const MAX_EDGE = 8192
@@ -43,16 +68,23 @@ export function parseRenderQuery(search: string): RenderQuery | { error: string 
   const height = Number(sp.get('height'))
   if (!library || !id) return { error: 'library, id' }
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > MAX_EDGE || height > MAX_EDGE) return { error: 'width, height' }
+  const sizedRaw = sp.get('sized')
+  if (sizedRaw !== null && sizedRaw !== '0' && sizedRaw !== '1') return { error: 'sized' }
   let params: Record<string, unknown> = {}
   const raw = sp.get('params')
   if (raw) {
     try { params = JSON.parse(raw) as Record<string, unknown> } catch { return { error: 'params' } }
     if (!params || typeof params !== 'object' || Array.isArray(params)) return { error: 'params' }
   }
-  return { library, id, width, height, params }
+  return { library, id, width, height, sized: sizedRaw !== '0', params }
 }
 
-async function base64Of(blob: Blob): Promise<string> {
+/** A sequence is asked for when any of `frames`, `range`, `shot` has a value; what the value means is the plugin's. */
+export function isSequenceRequest(params: Record<string, unknown>): boolean {
+  return ['frames', 'range', 'shot'].some(k => params[k] !== undefined && params[k] !== null && String(params[k]).trim() !== '')
+}
+
+async function bytesOf(blob: Blob): Promise<Uint8Array> {
   const buf = typeof blob.arrayBuffer === 'function'
     ? await blob.arrayBuffer()
     : await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -61,10 +93,27 @@ async function base64Of(blob: Blob): Promise<string> {
       r.onerror = () => reject(r.error)
       r.readAsArrayBuffer(blob)
     })
-  const bytes = new Uint8Array(buf)
+  return new Uint8Array(buf)
+}
+
+function base64Of(bytes: Uint8Array): string {
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(s)
+}
+
+/** Width and height from a PNG's header, or null when the bytes are not a PNG. */
+function pngSize(b: Uint8Array): { width: number; height: number } | null {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (b.length < 24 || sig.some((x, i) => b[i] !== x)) return null
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  return { width: dv.getUint32(16), height: dv.getUint32(20) }
+}
+
+const numberParam = (v: unknown): number | null => {
+  if (v === undefined || v === null || String(v).trim() === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
 }
 
 export interface RenderDeps {
@@ -72,6 +121,8 @@ export interface RenderDeps {
   loader: PluginLoader
   /** The file source of the asset (default: over the HTTP API). */
   source?: typeof createFileSource
+  /** Where the frames go (default: `window.__bowerbirdFrame`, when the controller exposed it). */
+  send?: (msg: FrameMessage) => Promise<void>
 }
 
 const noShell: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset'>> = {
@@ -80,7 +131,13 @@ const noShell: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset'>> = {
   pickAsset: async () => null
 }
 
-/** Render one picture; every failure comes back as an outcome, never as a thrown error. */
+/** A frame that is no picture: the command says the plugin gave none (the page has no words of its own). */
+class NoPicture extends Error {}
+
+/**
+ * Render what the page address asks for, frame by frame to `deps.send` (default: `window.__bowerbirdFrame`); every
+ * failure comes back as an outcome, never as a thrown error.
+ */
 export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellApiClient, loader: loadWebPlugin }): Promise<RenderOutcome> {
   let info: LibraryInfo
   let plugins: PluginInfo[]
@@ -99,43 +156,61 @@ export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellA
   const found = registry.formatView(asset.format)
   const failed = registry.failed?.length ? { failed: registry.failed } : {}
   const plugin = found?.pluginId ?? asset.plugin ?? undefined
-  if (!found || !found.view.render) return { ok: false, code: 'unsupported', message: '', format: asset.format, ...(plugin ? { plugin } : {}), ...failed }
+  const sequence = isSequenceRequest(q.params)
+  const view = found?.view
+  if (!found || !view || !(view.renderStream ?? (sequence ? view.renderSequence : view.render))) {
+    return { ok: false, code: 'unsupported', message: '', format: asset.format, ...(plugin ? { plugin } : {}), ...failed }
+  }
   const shell = createShellApi({ lib: q.library, info, theme: 'dark', go: () => {}, registry: () => registry, overrides: noShell })
   const source = (deps.source ?? createFileSource)(q.library, asset)
-  const wantSequence = q.params.frames !== undefined && q.params.frames !== null && String(q.params.frames).trim() !== ''
-  if (wantSequence) {
-    if (!found.view.renderSequence) {
-      return { ok: false, code: 'unsupported', message: '', format: asset.format, plugin: found.pluginId, ...failed }
-    }
-    let blobs: unknown
-    try {
-      blobs = await found.view.renderSequence(asset, source, { width: q.width, height: q.height, params: q.params, shell })
-    } catch (e) {
-      const o = (e ?? {}) as { message?: unknown }
-      const message = typeof o.message === 'string' ? o.message : typeof e === 'string' ? e : String(e)
-      return { ok: false, code: 'render_failed', message, format: asset.format, plugin: found.pluginId }
-    }
-    if (!Array.isArray(blobs) || blobs.length === 0 || !blobs.every(b => b instanceof Blob && b.size > 0)) {
-      return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
-    }
-    const pngs: string[] = []
-    let bytes = 0
-    for (const b of blobs as Blob[]) {
-      pngs.push(await base64Of(b))
-      bytes += b.size
-    }
-    return { ok: true, pngs, type: (blobs[0] as Blob).type || 'image/png', bytes }
+  const options: RenderOptions = { width: q.width, height: q.height, params: q.params, shell, sizeGiven: q.sized }
+
+  // without a frame channel (an older controller) the frames are kept and answered together
+  const channel = deps.send ?? window.__bowerbirdFrame
+  const kept: string[] = []
+  let bytes = 0
+  let type = ''
+  const send = channel ?? (async (m: FrameMessage) => { if (m.kind === 'frame') kept.push(m.png) })
+  let index = 0
+  const sendFrame = async (blob: unknown, info: RenderFrameInfo, data?: Uint8Array) => {
+    if (!(blob instanceof Blob) || blob.size === 0) throw new NoPicture()
+    const b = data ?? await bytesOf(blob)
+    bytes += blob.size
+    type ||= blob.type
+    await send({ kind: 'frame', index: index++, png: base64Of(b), info })
   }
-  let blob: unknown
+
+  let summary: RenderSummary | null = null
   try {
-    blob = await found.view.render(asset, source, { width: q.width, height: q.height, params: q.params, shell })
+    if (view.renderStream) {
+      const sink: RenderSink = {
+        plan: async p => send({ kind: 'plan', frames: p.frames, width: p.width, height: p.height, fps: p.fps }),
+        frame: async (png, frameInfo) => sendFrame(png, frameInfo)
+      }
+      summary = (await view.renderStream(asset, source, options, sink)) ?? null
+    } else {
+      // an older plugin draws everything first; the page plans from its pictures and hands them over one by one
+      const got: unknown = sequence ? await view.renderSequence!(asset, source, options) : [await view.render!(asset, source, options)]
+      if (!Array.isArray(got) || got.length === 0 || !got.every(b => b instanceof Blob && b.size > 0)) throw new NoPicture()
+      const blobs = got as Blob[]
+      const first = await bytesOf(blobs[0]!)
+      const size = pngSize(first) ?? { width: q.width, height: q.height }
+      const fpsGiven = numberParam(q.params.fps)
+      const fps = sequence ? (fpsGiven !== null && fpsGiven > 0 ? fpsGiven : 12) : null
+      const start = numberParam(q.params.time) ?? 0
+      await send({ kind: 'plan', frames: blobs.length, ...size, fps })
+      for (const [i, b] of blobs.entries()) await sendFrame(b, { time: start + (fps ? i / fps : 0) }, i === 0 ? first : undefined)
+    }
+    await send({ kind: 'done', summary })
   } catch (e) {
+    if (e instanceof NoPicture) return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
     const o = (e ?? {}) as { message?: unknown }
     const message = typeof o.message === 'string' ? o.message : typeof e === 'string' ? e : String(e)
     return { ok: false, code: 'render_failed', message, format: asset.format, plugin: found.pluginId }
   }
-  if (!(blob instanceof Blob) || blob.size === 0) return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
-  return { ok: true, png: await base64Of(blob), type: blob.type || 'image/png', bytes: blob.size }
+  if (channel) return { ok: true, streamed: true }
+  if (!kept.length) return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
+  return sequence ? { ok: true, pngs: kept, type: type || 'image/png', bytes } : { ok: true, png: kept[0]!, type: type || 'image/png', bytes }
 }
 
 /** Start the render the page address asks for, once, and publish its outcome for the controlling process. */

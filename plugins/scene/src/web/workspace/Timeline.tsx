@@ -44,6 +44,11 @@ export interface TimelineProps {
   /** Looping; the loop button shows only when `onLoop` is given. */
   loop?: boolean
   onLoop?(loop: boolean): void
+  /**
+   * A scene that moves without a timeline (an animator playing its own clip, on and on): only the play bar, with the
+   * time and no end — no frame count, no fold, nothing to zoom.
+   */
+  clockOnly?: boolean
 }
 
 const HDW = 240
@@ -121,7 +126,8 @@ function TransportButton({ icon, label, onClick, pressed, primary }: { icon: str
 }
 
 export function Timeline(props: TimelineProps) {
-  const { model, time, playing, onSeek, onPlay, onPause, onStep, selectedPath, onSelect, timeDisplay, wheel, height, onResize, folded, onFold, loop, onLoop } = props
+  const { model, time, playing, onSeek, onPlay, onPause, onStep, selectedPath, onSelect, timeDisplay, wheel, height, onResize, onFold, loop, onLoop, clockOnly } = props
+  const folded = props.folded || !!clockOnly
   const tr = useT()
   const { duration, fps } = model
   const rootRef = React.useRef<HTMLDivElement>(null)
@@ -290,7 +296,7 @@ export function Timeline(props: TimelineProps) {
       case 'ArrowRight': e.preventDefault(); onStep(1); break
       case ' ': case 'Spacebar': e.preventDefault(); if (playing) onPause(); else onPlay(); break
       case 'Home': e.preventDefault(); onSeek(start); break
-      case 'End': e.preventDefault(); onSeek(end); break
+      case 'End': e.preventDefault(); if (!clockOnly) onSeek(end); break
       case 'f': case 'F': e.preventDefault(); setView(fitView(duration)); break
     }
   }
@@ -377,12 +383,12 @@ export function Timeline(props: TimelineProps) {
         <TransportButton icon="step-back" label={tr('ws.prevFrame')} onClick={() => onStep(-1)} />
         <TransportButton icon={playing ? 'pause' : 'play'} label={tr(playing ? 'ws.pause' : 'ws.play')} onClick={() => (playing ? onPause() : onPlay())} primary />
         <TransportButton icon="step-forward" label={tr('ws.nextFrame')} onClick={() => onStep(1)} />
-        <TransportButton icon="skip-forward" label={tr('ws.toEnd')} onClick={() => onSeek(end)} />
+        {!clockOnly && <TransportButton icon="skip-forward" label={tr('ws.toEnd')} onClick={() => onSeek(end)} />}
         {onLoop && <TransportButton icon="repeat" label={tr('ws.loop')} pressed={!!loop} onClick={() => onLoop(!loop)} />}
         <span className="mx-1.5 h-[18px] w-px shrink-0 bg-line-hairline" />
         <span data-readout className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
           <b className="font-mono text-[15px] font-semibold tabular-nums">{primary}</b>
-          <span className="truncate text-xs text-ink-2 tabular-nums">{secondary}<span className="text-ink-3"> · {fps} fps</span></span>
+          {!clockOnly && <span className="truncate text-xs text-ink-2 tabular-nums">{secondary}<span className="text-ink-3"> · {fps} fps</span></span>}
         </span>
         {currentShot && (
           <span data-current-shot={currentShot.name} className="ml-2 min-w-0 truncate rounded-full px-2 text-[10.5px] leading-4 text-white" style={{ background: currentShot.color }}>
@@ -401,7 +407,7 @@ export function Timeline(props: TimelineProps) {
             <span className="mx-1 h-[18px] w-px shrink-0 bg-line-hairline" />
           </>
         )}
-        <TransportButton icon={folded ? 'panel-bottom-open' : 'panel-bottom-close'} label={tr(folded ? 'ws.unfold' : 'ws.fold')} onClick={() => onFold(!folded)} />
+        {!clockOnly && <TransportButton icon={folded ? 'panel-bottom-open' : 'panel-bottom-close'} label={tr(folded ? 'ws.unfold' : 'ws.fold')} onClick={() => onFold(!folded)} />}
       </div>
 
       {!folded && (

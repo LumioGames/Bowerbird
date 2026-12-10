@@ -1,13 +1,18 @@
 /**
  * Renders made by the page's render worker (ADR-025) and the grid's hover turntable (ADR-022), with the
- * viewer's own scene code (ADR-008): a three-quarter view, framed automatically, in the built-in studio
- * LookDev — or the library's default LookDev when its `thumbnailLookdev` setting is on (ADR-075 §11).
- * `thumb` is WebP with a 512 px long edge, no background; the summary picture is a 2 × 2 sheet of the front,
- * side, back and top views (the same views a turnaround sheet uses), with the LookDev's background.
+ * viewer's own scene code (ADR-008): a three-quarter view, framed automatically, in the asset's preview look as the
+ * library's `thumbnails` setting says (ADR-114): `studio` — the built-in studio; `preview` — the preview look
+ * (`previewLook`: the folder's, the library's, the built-in) without a background and with only the per-pixel post;
+ * `full` — the preview look as the viewer draws it. `thumb` is WebP with a 512 px long edge; with a low-resolution
+ * look (`resolution`, `filter: nearest`) it is a whole multiple of the internal picture instead (`thumbnailSize`), so
+ * every pixel block is the same size. The summary picture is a 2 × 2 sheet of the front, side, back and top views
+ * (the same views a turnaround sheet uses), in the same look with its background and all of its post.
  *
  * A model is shot in its rest pose. An animation is shot in the middle of its first clip, on the mesh of the model
- * it is paired with, or as bones (ADR-087, ADR-088); framing follows that pose (ADR-085). A picture with nothing in
- * it is a failure, not a thumbnail.
+ * it is paired with, or as bones (ADR-087, ADR-088); framing follows that pose (ADR-085). A scene is shot at
+ * `defaults.time`, through `defaults.camera` when it names one; a scene with a look of its own is always drawn as
+ * the scene — its look at that moment, background and all post, the aspect of `defaults.size` (ADR-113). A picture
+ * with nothing in it is a failure, not a thumbnail.
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -16,15 +21,22 @@ import { getHub, canvasToBlob, type RenderHub } from './three/hub'
 import { framed, type Framed } from './three/bounds'
 import { isAnimationAsset, loadShown } from './anim/partners'
 import { isSceneAsset, loadScene, type LoadedScene } from './three/scene-load'
+import { applySceneState, computeShadowRegion } from './three/scene-pose'
+import { buildThreeCamera } from './three/camera'
 import { analyze, type ModelAnalysis } from './three/analyze'
 import { ModelStage } from './three/stage'
 import { LookdevScene } from './lookdev/runtime'
 import { lookdevStore } from './lookdev/store'
 import { currentShell } from './lookdev/shell'
+import { forgetLookSettings, previewLook } from './lookdev/preview-look'
+import { SceneLook } from './lookdev/scene-look'
 import type { Shell } from './lookdev/catalog'
-import { checkLookdev } from '../shared/lookdev/format'
+import { checkLookdev, type ResolutionConfig } from '../shared/lookdev/format'
 import { forThumbnail } from '../shared/lookdev/builtin'
-import { loadSettings, modelSettings } from './settings'
+import { PreviewLookError, thumbnailsSetting, type ThumbnailMode } from '../shared/preview-look'
+import { evaluateScene, itemPositionSamples } from '../shared/scene/timeline'
+import type { SceneState } from '../shared/scene/state'
+import { PLUGIN_ID } from './settings'
 import { HOME } from './three/orbit'
 import { VIEW_DIR, VIEW_ORDER, viewExtent } from './lib/turnaround'
 import { BlankRenderError, NoWebGLError, toRenderFailure } from './failure'
@@ -84,22 +96,102 @@ const NO_SHELL = {
   lookdevContributions: () => []
 } as unknown as Shell
 
+/** The long edge of a thumbnail, and the most a low-resolution one may grow to. */
+const THUMB_EDGE = 512
+
+/** The asset a thumbnail's look is chosen for: its path and format decide (a grid cell gives the summary). */
+export type LookAsset = { name: string; path?: string; tags?: string[]; format?: string }
+
+/** What a thumbnail or summary is drawn with (ADR-114). */
+export interface ThumbnailChoice {
+  /** Preset id: the built-in studio, the asset's preview look, or the scene's own (`scene:<path>`). */
+  id: string
+  /** The scene's own look: drawn as the scene (background and all post), whatever `thumbnails` says. */
+  own: boolean
+  mode: ThumbnailMode
+}
+
 /**
- * The LookDev a thumbnail uses: the built-in studio, or the library's default when `thumbnailLookdev` is on.
- * `thumb` drops the background and the screen-wide steps; the summary keeps the whole preset.
+ * The look a thumbnail uses, from the settings as they are now: the server keyed the job by them (render-inputs.ts),
+ * so a look remembered from before would be stored under the new key. `studio` asks for no preview look, except a
+ * scene's own; a broken `lookdevByFolder` does not matter then either (the server's key ignores it too).
  */
-export async function thumbnailLook(p: Prepared, asset: { name: string; path?: string; tags?: string[] }, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
+export async function thumbnailChoice(asset: LookAsset, signal?: AbortSignal): Promise<ThumbnailChoice> {
   const shell = currentShell()
-  if (shell) await loadSettings(shell).catch(() => null)
-  const s = modelSettings()
-  const id = shell && s.thumbnailLookdev ? s.lookdev : 'builtin:studio'
-  const base = await lookdevStore.get(shell ?? NO_SHELL, id)
-  const raw = kind === 'thumb' ? forThumbnail(base.raw) : base.raw
-  const resolved = { ...base, raw, doc: checkLookdev(raw) }
+  if (!shell) return { id: 'builtin:studio', own: false, mode: 'studio' }
+  lookdevStore.attach(shell)
+  forgetLookSettings()
+  const lib = await shell.api.plugins.librarySettings(shell.library.id, PLUGIN_ID).catch(() => null)
+  const mode = thumbnailsSetting(lib?.values)
+  const studio: ThumbnailChoice = { id: 'builtin:studio', own: false, mode }
+  const scene = isSceneAsset({ format: asset.format ?? '' })
+  if (mode === 'studio' && !scene) return studio
+  let look
+  try {
+    look = await previewLook(shell, { path: asset.path ?? asset.name, format: asset.format ?? '' }, signal)
+  } catch (e) {
+    if (mode === 'studio' && e instanceof PreviewLookError) return studio
+    throw e
+  }
+  if (look.source === 'scene') return { id: look.id, own: true, mode }
+  return mode === 'studio' ? studio : { id: look.id, own: false, mode }
+}
+
+/**
+ * Build the chosen look on the prepared stage (replacing the one it had). A `thumb` in `studio` or `preview` drops the
+ * background and the screen-wide steps (`forThumbnail`); `full`, a scene's own look and the summary keep the whole preset.
+ */
+async function buildLook(p: Prepared, asset: LookAsset, choice: ThumbnailChoice, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
+  const shell = currentShell()
+  const base = await lookdevStore.get(shell ?? NO_SHELL, choice.id)
+  const trim = kind === 'thumb' && !choice.own && choice.mode !== 'full'
+  const raw = trim ? forThumbnail(base.raw) : base.raw
+  const resolved = trim ? { ...base, raw, doc: checkLookdev(raw) } : base
   const look = await LookdevScene.create(requireHub(), p.stage, resolved, { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }, shell?.lookdevContributions?.() ?? [], signal)
   p.look?.dispose()
   p.look = look
   return look
+}
+
+/**
+ * The LookDev a thumbnail uses (ADR-114, see `thumbnailChoice`), built on `p` — for the grid's hover turntable as for
+ * the render worker. A scene's own look is its look as written (no moment of its timeline).
+ */
+export async function thumbnailLook(p: Prepared, asset: LookAsset, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
+  return buildLook(p, asset, await thumbnailChoice(asset, signal), kind, signal)
+}
+
+/* ───────────── sizes ───────────── */
+
+/**
+ * A low-resolution thumbnail (ADR-114 §5): the largest whole multiple of the internal picture whose long edge is at
+ * most `maxEdge`, and never under one times.
+ */
+export function thumbnailSize(internal: { width: number; height: number }, maxEdge: number): { width: number; height: number } {
+  const w = Math.max(1, Math.round(internal.width)), h = Math.max(1, Math.round(internal.height))
+  const k = Math.max(1, Math.floor(maxEdge / Math.max(w, h)))
+  return { width: w * k, height: h * k }
+}
+
+/**
+ * The pixels of a thumbnail of `aspect` (w / h) in a look with `resolution`: with `filter: nearest`, a whole multiple of
+ * the internal picture the runtime draws at that size (`LookdevScene.render`: a fixed height, or the scale of the
+ * 512 px thumbnail); otherwise the long edge at `maxEdge`.
+ */
+export function thumbnailPixels(resolution: ResolutionConfig | undefined, aspect: number, maxEdge = THUMB_EDGE): { width: number; height: number } {
+  const { w, h } = sizeFor(aspect, maxEdge)
+  if (!resolution || !resolution.enabled || resolution.filter !== 'nearest') return { width: w, height: h }
+  if ('height' in resolution) {
+    const ih = Math.max(1, Math.min(4096, resolution.height))
+    return thumbnailSize({ width: Math.max(1, Math.min(4096, Math.round(ih * aspect))), height: ih }, maxEdge)
+  }
+  return thumbnailSize({ width: Math.max(1, Math.round(w * resolution.scale)), height: Math.max(1, Math.round(h * resolution.scale)) }, maxEdge)
+}
+
+/** A scene's picture aspect from `defaults.size`, held to 1:2 … 2:1; null without one. */
+export function sceneAspect(size: readonly [number, number] | null): number | null {
+  if (!size || !(size[0] > 0) || !(size[1] > 0)) return null
+  return THREE.MathUtils.clamp(size[0] / size[1], 0.5, 2)
 }
 
 function requireHub(): RenderHub {
@@ -154,7 +246,7 @@ export function frame(info: Pick<Framed, 'bounds' | 'center' | 'radius'>, th = H
   return { camera: cam, aspect: A, distance: d }
 }
 
-function sizeFor(aspect: number, long = 512): { w: number; h: number } {
+function sizeFor(aspect: number, long = THUMB_EDGE): { w: number; h: number } {
   return aspect >= 1 ? { w: long, h: Math.round(long / aspect) } : { w: Math.round(long * aspect), h: long }
 }
 
@@ -167,6 +259,81 @@ export function renderStill(p: Prepared, w: number, h: number, cam: THREE.Camera
   })
 }
 
+/* ───────────── a shot: the pose, the look ───────────── */
+
+interface Shot {
+  /** A scene at `defaults.time` (null: a model or an animation, as `prepare` posed it). */
+  state: SceneState | null
+  /** Seconds, for shaders that read `time`. */
+  time: number
+  /** The scene's own look, when it has one (it owns `p.look`). */
+  sceneLook: SceneLook | null
+}
+
+/**
+ * Pose `p` for a still and build its look. A scene goes to `defaults.time` (every member's transform and pose, the
+ * shadow fixed over the whole timeline as the viewer fixes it); its own look is taken at that moment.
+ */
+async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, kind: 'thumb' | 'summary'): Promise<Shot> {
+  if (!p.scene) {
+    await buildLook(p, asset, choice, kind)
+    return { state: null, time: 0, sceneLook: null }
+  }
+  const loaded = p.scene, doc = loaded.doc
+  const time = doc.defaults.time
+  const state = evaluateScene(doc, time)
+  applySceneState(loaded, state, doc.coordinates)
+  p.shot = framed(p.stage.bounds())
+  p.stage.focus = p.shot
+  const region = computeShadowRegion(loaded, itemPositionSamples(doc), doc.coordinates)
+  const shell = currentShell()
+  if (choice.own && shell && doc.version === 2 && doc.lookdev) {
+    const sceneLook = await SceneLook.create({
+      hub: requireHub(), stage: p.stage, shell, scenePath: asset.path ?? asset.name, doc,
+      asset: { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }
+    })
+    try {
+      sceneLook.setShadowRegion(region)
+      p.look?.dispose()
+      p.look = await sceneLook.at(state)
+    } catch (e) { sceneLook.dispose(); p.look = null; throw e }
+    return { state, time, sceneLook }
+  }
+  const look = await buildLook(p, asset, choice, kind)
+  look.setShadowRegion(region)
+  return { state, time, sceneLook: null }
+}
+
+function release(p: Prepared, shot: Shot | null): void {
+  if (shot?.sceneLook) shot.sceneLook.dispose()
+  else p.look?.dispose()
+  p.look = null
+  p.stage.dispose()
+}
+
+/**
+ * The thumbnail's camera and pixels. A scene that names a camera (`defaults.camera`, else the shot playing at
+ * `defaults.time`) is seen through it, at the aspect of `defaults.size` (1:1 without one); a scene with a look of its
+ * own and a `defaults.size` keeps that aspect when framed automatically; everything else is framed as before.
+ */
+function thumbnailView(p: Prepared, shot: Shot, choice: ThumbnailChoice): { camera: THREE.Camera; width: number; height: number } {
+  const res = p.look?.doc.resolution
+  const doc = p.scene?.doc
+  const name = doc && shot.state ? doc.defaults.camera ?? shot.state.camera : null
+  const def = name && shot.state ? shot.state.cameras[name] ?? null : null
+  const fixed = doc ? sceneAspect(doc.defaults.size) : null
+  if (doc && def) {
+    const px = thumbnailPixels(res, fixed ?? 1)
+    return { camera: buildThreeCamera(def, px.width / px.height, doc.coordinates, p.info.radius), ...px }
+  }
+  const f = choice.own && fixed ? frame(p.shot, HOME.th, HOME.ph, fixed) : frame(p.shot)
+  const px = thumbnailPixels(res, f.aspect)
+  // a low-resolution size is not the usual one for this aspect: frame again at the aspect it is drawn at
+  const usual = sizeFor(f.aspect)
+  const same = px.width === usual.w && px.height === usual.h
+  return { camera: same ? f.camera : frame(p.shot, HOME.th, HOME.ph, px.width / px.height).camera, ...px }
+}
+
 /** `renderThumbnail`: thumb + aspect, and the complete technical information read in the browser. */
 export function renderThumbnail(asset: AssetDetail, source: FileSource): Promise<RenderedSet> {
   return forWorker(() => thumbnailOf(asset, source))
@@ -174,24 +341,26 @@ export function renderThumbnail(asset: AssetDetail, source: FileSource): Promise
 
 async function thumbnailOf(asset: AssetDetail, source: FileSource): Promise<RenderedSet> {
   const p = await prepare(source, asset)
+  let shot: Shot | null = null
   try {
     const hub = requireHub()
-    await thumbnailLook(p, asset, 'thumb')
-    const f = frame(p.shot)
-    const { w, h } = sizeFor(f.aspect)
-    renderStill(p, w, h, f.camera, null)
-    const shot = hub.snapshot(w, h)
+    const choice = await thumbnailChoice(asset)
+    shot = await shoot(p, asset, choice, 'thumb')
+    // drawn with a background (the viewer's picture): the ground's shadow too, as the viewer shows it
+    p.stage.setDisplay({ ground: choice.own || choice.mode === 'full' })
+    const { camera, width: w, height: h } = thumbnailView(p, shot, choice)
+    renderStill(p, w, h, camera, null, shot.time)
+    const picture = hub.snapshot(w, h)
     // nothing in the picture (no mesh, no bones): say so instead of storing an empty image (ADR-087)
-    if (isBlank(shot)) throw new BlankRenderError()
-    const thumb = await canvasToBlob(shot, 'image/webp', 0.9)
+    if (isBlank(picture)) throw new BlankRenderError()
+    const thumb = await canvasToBlob(picture, 'image/webp', 0.9)
     const set: RenderedSet = { thumb, aspect: w / h }
     // GLB / glTF tech comes from the server; FBX is only lightly read there, so the browser completes it
     // (a model's; an animation's clips, length and frame rate are all in what the server read)
     if (/\.fbx$/i.test(asset.name) && !isAnimationAsset(asset)) set.tech = p.info.tech
     return set
   } finally {
-    p.look?.dispose()
-    p.stage.dispose()
+    release(p, shot)
   }
 }
 
@@ -202,9 +371,10 @@ export function renderSummary(asset: AssetDetail, source: FileSource): Promise<B
 
 async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> {
   const p = await prepare(source, asset)
+  let shot: Shot | null = null
   try {
     const hub = requireHub()
-    await thumbnailLook(p, asset, 'summary')
+    shot = await shoot(p, asset, await thumbnailChoice(asset), 'summary')
     const cell = 512
     const out = document.createElement('canvas')
     out.width = out.height = cell * 2
@@ -215,6 +385,7 @@ async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> 
     const min: [number, number, number] = [bounds.min.x, bounds.min.y, bounds.min.z]
     const max: [number, number, number] = [bounds.max.x, bounds.max.y, bounds.max.z]
     const half = Math.max(...VIEW_ORDER.map(k => { const e = viewExtent(min, max, k); return Math.max(e.xx - e.nx, e.xy - e.ny) })) / 2 / 0.88
+    const time = shot.time
     VIEW_ORDER.forEach((k, i) => {
       const { dir, up } = VIEW_DIR[k]
       const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, radius * 20)
@@ -222,12 +393,11 @@ async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> 
       cam.up.set(...up)
       cam.lookAt(c)
       cam.updateProjectionMatrix(); cam.updateMatrixWorld(true)
-      renderStill(p, cell, cell, cam, null)
+      renderStill(p, cell, cell, cam, null, time)
       ctx.drawImage(hub.snapshot(cell, cell), (i % 2) * cell, Math.floor(i / 2) * cell)
     })
     return await canvasToBlob(out, 'image/webp', 0.9)
   } finally {
-    p.look?.dispose()
-    p.stage.dispose()
+    release(p, shot)
   }
 }

@@ -80,7 +80,7 @@ export function TurnaroundCompare({ left, right, mode, split, toolbar }: Compare
   const M = modelFirst ? left : right, P = modelFirst ? right : left
   const withGrid = hasViewCells(P.asset.views)
   const model = useModel(M)
-  const { look, setLook, entries } = useCompareLook()
+  const { look, setLook, entries } = useCompareLook(M)
   const [tick, setTick] = React.useState(0)
   const looks = useStageLooks(model, M, look, () => setTick(t => t + 1))
   const sheet = useSheet(P, withGrid)

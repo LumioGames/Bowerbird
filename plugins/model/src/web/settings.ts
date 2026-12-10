@@ -18,10 +18,8 @@ export interface ModelSettings {
   /** Which thumbnails to draw: the built-in studio, the preview look without a background, or as the viewer. */
   thumbnails: ThumbnailMode
   maxPixelRatio: number
-  /** @deprecated K3 removes */
-  thumbnailLookdev: boolean
 }
-export const DEFAULT_SETTINGS: ModelSettings = { lookdev: 'builtin:studio', lookdevByFolder: [], thumbnails: 'studio', maxPixelRatio: 2, thumbnailLookdev: false }
+export const DEFAULT_SETTINGS: ModelSettings = { lookdev: 'builtin:studio', lookdevByFolder: [], thumbnails: 'studio', maxPixelRatio: 2 }
 
 /** The preset a library's saved values name. */
 export function lookdevSetting(values: Record<string, unknown> | undefined): string {
@@ -45,13 +43,11 @@ export function loadSettings(shell: Pick<ShellApi, 'api' | 'library'>): Promise<
       shell.api.plugins.machineSettings(PLUGIN_ID).catch(() => null)
     ])
     const pr = machine?.values?.maxPixelRatio
-    const thumbnails = thumbnailsSetting(lib?.values)
     current = {
       lookdev: lookdevSetting(lib?.values),
       lookdevByFolder: folderLooks(lib?.values),
-      thumbnails,
-      maxPixelRatio: typeof pr === 'number' && pr > 0 ? pr : DEFAULT_SETTINGS.maxPixelRatio,
-      thumbnailLookdev: thumbnails !== 'studio'
+      thumbnails: thumbnailsSetting(lib?.values),
+      maxPixelRatio: typeof pr === 'number' && pr > 0 ? pr : DEFAULT_SETTINGS.maxPixelRatio
     }
     return current
   })()

@@ -332,8 +332,10 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     })
     engine.setLookDecided(lookDecidedRef.current)
     engineRef.current = engine
-    const r = viewRef.current?.getBoundingClientRect()
-    if (r) engine.resize(r.width, r.height)
+    // layout size, not getBoundingClientRect(): quick look opens this view scaled down from the grid cell (a CSS
+    // transform), and a transformed size would leave the canvas at cell size, blurred and stretched
+    const box = viewRef.current
+    if (box) engine.resize(box.clientWidth, box.clientHeight)
     const ac = new AbortController()
     setLoaded(null)
     setActiveCamera(null)
@@ -589,9 +591,11 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   React.useEffect(() => {
     const el = viewRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect()
-      setSize({ W: r.width, H: r.height })
+    // contentRect is the layout size, unaffected by CSS transforms (quick look's grow-from-cell animation);
+    // the engine is sized from `size` by the frame effect below
+    const ro = new ResizeObserver(([e]) => {
+      const { width, height } = e!.contentRect
+      setSize({ W: width, H: height })
     })
     ro.observe(el)
     return () => ro.disconnect()

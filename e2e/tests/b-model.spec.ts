@@ -277,3 +277,29 @@ test('网格悬停约半秒后转台：不到半秒不转，停在上面后画�
   await page.mouse.move(5, 5)
   await expect(c.locator('canvas.bbm-cell3d')).toHaveCount(0)
 })
+
+test.describe('快速预览的画布按布局尺寸画', () => {
+  test.use({ deviceScaleFactor: 2 })
+  // quick look grows from the grid cell with a CSS scale; the canvas must still be sized from the panel's layout size
+  // (it once stayed at cell size × pixel ratio: blurred, and stretched to the cell's aspect)
+  test('空格预览：画布像素 = 显示尺寸 × 像素比，不停在格子大小', async ({ page }) => {
+    await browseFolder(page, bb, 'props/chest')
+    const c = cell(page, 'chest.glb')
+    await c.click()
+    await page.keyboard.press(' ')
+    const cv = page.locator('[data-quick-look] canvas').first()
+    await expect(cv).toBeVisible({ timeout: 30_000 })
+    const size = () => cv.evaluate(el => {
+      const e = el as HTMLCanvasElement
+      return { w: e.width, h: e.height, cw: e.clientWidth, ch: e.clientHeight, dpr: devicePixelRatio }
+    })
+    // device pixels the canvas is off from its displayed size × pixel ratio (rounding allows a pixel or two)
+    await expect.poll(async () => {
+      const s = await size()
+      return Math.max(Math.abs(s.w - s.cw * s.dpr), Math.abs(s.h - s.ch * s.dpr))
+    }, { timeout: 15_000 }).toBeLessThanOrEqual(2)
+    const s = await size()
+    expect(s.dpr).toBe(2)
+    expect(s.cw).toBeGreaterThan(400) // the panel, not the cell
+  })
+})

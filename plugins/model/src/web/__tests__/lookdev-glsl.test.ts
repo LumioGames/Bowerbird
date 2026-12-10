@@ -5,10 +5,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { bindParams, checkEntry, shaderError, signatureOf, uniformsOf, ShaderFileError, USER_BEGIN } from '../lookdev/glsl'
-import { babylonCurves, babylonKernel, parseCube } from '../lookdev/post'
-import { BACKGROUND_FIELDS, POST_FIELDS, PRESET_VALUES, SURFACE_FIELDS } from '../../shared/lookdev/format'
-import { describeLookdevError } from '../lookdev/errors'
+import { bindParams, checkEntry, shaderError, signatureOf, uniformsOf, ShaderFileError, USER_BEGIN } from '@bowerbird/three-kit/web/lookdev/glsl'
+import { babylonCurves, babylonKernel, parseCube } from '@bowerbird/three-kit/web/lookdev/post'
+import { BACKGROUND_FIELDS, POST_FIELDS, PRESET_VALUES, SURFACE_FIELDS } from '@bowerbird/three-kit/shared/lookdev/format'
+import { describeLookdevError } from '@bowerbird/three-kit/web/lookdev/errors'
 import { inLocale } from '../i18n'
 
 const CW = `

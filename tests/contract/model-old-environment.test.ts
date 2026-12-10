@@ -19,8 +19,8 @@ import { createHub, type Hub } from '@bowerbird/core'
 import { startServer, type RunningServer } from '@bowerbird/server'
 import { createApiClient, type ApiClient } from '@bowerbird/schema'
 import { makeGlb } from '@bowerbird/plugin-sdk/testing'
-import { withLibraryLook } from '../../plugins/model/src/web/viewer/scene-view'
-import { lookdevSetting } from '../../plugins/model/src/web/settings'
+import { withLibraryLook } from '../../packages/three-kit/src/web/viewer/temp-view'
+import { lookdevSetting } from '../../packages/three-kit/src/web/settings'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
 const BUILT = fs.existsSync(path.join(REPO, 'plugins', 'model', 'dist', 'server.js'))

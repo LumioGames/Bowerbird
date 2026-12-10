@@ -14,7 +14,7 @@ export type Isolated = { status: 'ok'; value: unknown } | { status: 'error'; mes
 
 /**
  * `body` is the inside of `async (data) => { … }`; it may import from `src/` with paths relative to
- * `plugins/model/src` (write them as `@src/…`).
+ * `plugins/model/src` (write them as `@src/…`), and the shared 3D code as `@bowerbird/three-kit/…`.
  */
 export function runIsolated(imports: string, body: string, data: unknown, timeoutMs = 3000): Promise<Isolated> {
   const { buildSync } = requireSdk('esbuild') as typeof import('esbuild')
@@ -25,7 +25,9 @@ import { parentPort, workerData } from 'node:worker_threads'
   .then(value => parentPort!.postMessage({ status: 'ok', value }))
   .catch((e: any) => parentPort!.postMessage({ status: 'error', message: String(e?.message ?? e) }))
 `
-  const out = buildSync({ stdin: { contents, resolveDir: src, loader: 'ts', sourcefile: 'isolated.ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent' })
+  // the shared 3D code from source, like the tests (no build needed)
+  const alias = { '@bowerbird/three-kit': path.join(ROOT, 'packages/three-kit/src') }
+  const out = buildSync({ stdin: { contents, resolveDir: src, loader: 'ts', sourcefile: 'isolated.ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent', alias })
   const code = out.outputFiles[0]!.text
   return new Promise(resolve => {
     const w = new Worker(code, { eval: true, workerData: data })

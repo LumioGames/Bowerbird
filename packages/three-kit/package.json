@@ -1,0 +1,31 @@
+{
+  "name": "@bowerbird/three-kit",
+  "version": "0.1.0",
+  "description": "Shared 3D code of the built-in model and scene plugins (loading, materials, bounds, orbit, stage, clips, LookDev, preview look, viewer engine and UI, thumbnails, renders); bundled into each plugin at build time",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "bin": {
+    "three-kit-css-source": "./bin/css-source.mjs"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@bowerbird/schema": "workspace:*",
+    "@types/react": "19.3.2",
+    "@types/three": "0.180.0",
+    "react": "19.2.9",
+    "three": "0.180.0"
+  }
+}

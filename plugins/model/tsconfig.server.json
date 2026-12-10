@@ -22,6 +22,9 @@
     },
     {
       "path": "../../packages/plugin-sdk/tsconfig.server.json"
+    },
+    {
+      "path": "../../packages/three-kit/tsconfig.shared.json"
     }
   ]
 }

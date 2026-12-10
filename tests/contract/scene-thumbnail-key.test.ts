@@ -18,7 +18,7 @@ import { createApiClient, type ApiClient, type RenderTask } from '@bowerbird/sch
 import { makeGlb } from '@bowerbird/plugin-sdk/testing'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
-const BUILT = fs.existsSync(path.join(REPO, 'plugins', 'model', 'dist', 'server.js'))
+const BUILT = ['model', 'scene'].every(p => fs.existsSync(path.join(REPO, 'plugins', p, 'dist', 'server.js')))
 const SCENE = 'scenes/dock.scene.json'
 const DAY = {
   bowerbird: 'lookdev', version: 1, name: 'Day', coordinates: 'gltf',

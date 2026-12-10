@@ -6,8 +6,8 @@
 import { deflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FileSource } from '@bowerbird/plugin-sdk/web'
-import { BLOCKED_URL, loadModel, resolveRequest } from '../three/load'
-import { inflateBounded } from '../three/inflate'
+import { BLOCKED_URL, loadModel, resolveRequest } from '@bowerbird/three-kit/web/three/load'
+import { inflateBounded } from '@bowerbird/three-kit/web/three/inflate'
 import { fbxBackwardsEnd, fbxZlibBomb, gltfRemoteRefs } from '../../__tests__/hostile'
 
 function source(main: Uint8Array | string, slots: Record<string, string> = {}): FileSource {

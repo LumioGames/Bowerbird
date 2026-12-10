@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   channelKey, channelName, initialStrips, initialWipe, nextStrip, packedLabels, parseChannel, shortTextureName, unreadable,
   type ModelCaps
-} from '../lib/channels'
-import { compareModes } from '../lib/compare-modes'
+} from '@bowerbird/three-kit/web/lib/channels'
+import { compareModes } from '@bowerbird/three-kit/web/lib/compare-modes'
 import { en, zh } from '../i18n'
 const WHY_MODEL = zh('whyModel'), WHY_NO_GRID = zh('whyNoGrid'), WHY_NO_DIFF = zh('whyNoDiff')
-import { aspectDeviation, cellsOf, impliedSizes, measureRaster, orthoFit, sheetViews, trimCell, viewBasis, viewExtent } from '../lib/turnaround'
-import { nearestEdges, pixelsPerMeter, scaleBar } from '../lib/measure'
+import { aspectDeviation, cellsOf, impliedSizes, measureRaster, orthoFit, sheetViews, trimCell, viewBasis, viewExtent } from '@bowerbird/three-kit/web/lib/turnaround'
+import { nearestEdges, pixelsPerMeter, scaleBar } from '@bowerbird/three-kit/web/lib/measure'
 
 const grid2x2 = { rows: 2, cols: 2, cells: ['front', 'side', 'back', 'top'] as Array<'front' | 'side' | 'back' | 'top'> }
 

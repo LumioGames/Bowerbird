@@ -30,6 +30,9 @@
     },
     {
       "path": "../../packages/plugin-sdk/tsconfig.web.json"
+    },
+    {
+      "path": "../../packages/three-kit/tsconfig.web.json"
     }
   ],
   "exclude": [

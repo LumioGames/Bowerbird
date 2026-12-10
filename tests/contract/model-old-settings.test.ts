@@ -17,7 +17,7 @@ import { createHub, type Hub } from '@bowerbird/core'
 import { startServer, type RunningServer } from '@bowerbird/server'
 import { createApiClient, type ApiClient } from '@bowerbird/schema'
 import { makeGlb } from '@bowerbird/plugin-sdk/testing'
-import { withFolderLook, withLibraryLook } from '../../plugins/model/src/web/viewer/scene-view'
+import { withFolderLook, withLibraryLook } from '../../packages/three-kit/src/web/viewer/temp-view'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
 const BUILT = fs.existsSync(path.join(REPO, 'plugins', 'model', 'dist', 'server.js'))

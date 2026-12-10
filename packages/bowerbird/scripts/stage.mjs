@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // prepack for the `bowerbird` package:
 // 1. Checks that `packages/bowerbird/package.json` has zero `@bowerbird/*` dependencies and covers every
-//    third-party runtime dependency of the internal runtime packages and the six built-in plugins.
+//    third-party runtime dependency of the internal runtime packages and the built-in plugins.
 // 2. Bundles the internal `@bowerbird/{cli,core,mcp,plugin-sdk,schema,server}` runtime into `dist/main.js`
 //    with all third-party packages kept external so npm installs native/runtime dependencies normally.
-// 3. Stages the six built-in plugins (`package.json`, bundled `dist/server.js`, `dist/web.js` and static assets
+// 3. Stages the built-in plugins (`package.json`, bundled `dist/server.js`, `dist/web.js` and static assets
 //    such as `dist/hdri/`) with zero `@bowerbird/*` runtime imports or dependencies, and copies `packages/web/dist`.
+//    Shared plugin code (`@bowerbird/three-kit`) is bundled into each plugin that uses it, like the runtime packages.
 // 4. Copies LICENSE and THIRD_PARTY_NOTICES.md into the package and each staged plugin (scripts/copy-legal.mjs).
 // Run `pnpm build` first. Test plugins under fixtures/ are never included; @bowerbird/web stays private.
 import fs from 'node:fs'
@@ -14,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 /** Directories under `<repo>/plugins/` that ship with the main package. */
-export const BUILTIN_PLUGINS = ['image', 'video', 'audio', 'model', 'doc', 'search-keyword', 'gen-image', 'gen-model']
+export const BUILTIN_PLUGINS = ['image', 'video', 'audio', 'model', 'scene', 'doc', 'search-keyword', 'gen-image', 'gen-model']
 /** Internal `@bowerbird/<pkg>` packages bundled into the `bowerbird` package at pack time (never published as deps). */
 export const RUNTIME_PACKAGES = [
   '@bowerbird/cli',
@@ -26,7 +27,13 @@ export const RUNTIME_PACKAGES = [
   '@bowerbird/pipeline-kit'
 ]
 
-const RUNTIME_SET = new Set(RUNTIME_PACKAGES)
+/**
+ * Internal packages only plugins use, bundled into each plugin's `dist/server.js` (and, at build time, its
+ * `dist/web.js`); never published. Optional here: a repository without them stages as before.
+ */
+export const PLUGIN_KITS = ['@bowerbird/three-kit']
+
+const RUNTIME_SET = new Set([...RUNTIME_PACKAGES, ...PLUGIN_KITS])
 const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'))
 
 /** Extract npm package name from a bare specifier (`@scope/pkg/sub` → `@scope/pkg`, `pkg/sub` → `pkg`). */
@@ -34,7 +41,7 @@ function packageNameOf(spec) {
   return spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]
 }
 
-/** Read `<repo>/packages/<pkg>/package.json` for every package in RUNTIME_PACKAGES. */
+/** Read `<repo>/packages/<pkg>/package.json` for every package in RUNTIME_PACKAGES and PLUGIN_KITS. */
 function readRuntimePackages(repo) {
   const out = new Map()
   const dir = path.join(repo, 'packages')
@@ -48,9 +55,13 @@ function readRuntimePackages(repo) {
   return out
 }
 
-/** Map every runtime `@bowerbird/<pkg>` export specifier to its compiled JS path under `<repo>/packages/<pkg>/dist/`. */
+/**
+ * Map every runtime `@bowerbird/<pkg>` export specifier to its compiled JS path under `<repo>/packages/<pkg>/dist/`.
+ * A subpath pattern (`"./*": "./dist/*.js"`) is kept in `patterns` and matched by `resolveExport`.
+ */
 function runtimeExportMap(runtimePkgs) {
   const map = new Map()
+  map.patterns = []
   for (const [name, { dir, pkg }] of runtimePkgs) {
     const exp = pkg.exports
     if (typeof exp === 'string') {
@@ -61,6 +72,12 @@ function runtimeExportMap(runtimePkgs) {
         if (sub === './package.json' || sub === './web' || sub === './testing' || sub.endsWith('.css')) continue
         const rel = typeof target === 'string' ? target : (target?.default ?? target?.import)
         if (typeof rel !== 'string') continue
+        if (sub.includes('*')) {
+          const [subHead, subTail] = sub.replace(/^\.\//, '').split('*')
+          const [relHead, relTail] = rel.split('*')
+          map.patterns.push({ head: `${name}/${subHead}`, tail: subTail, dir, relHead, relTail })
+          continue
+        }
         const key = sub === '.' ? name : `${name}/${sub.replace(/^\.\//, '')}`
         map.set(key, path.resolve(dir, rel))
       }
@@ -71,6 +88,22 @@ function runtimeExportMap(runtimePkgs) {
     }
   }
   return map
+}
+
+/**
+ * The compiled JS path of an internal specifier: an exact export, or one matched by a subpath pattern. Browser code
+ * (`<pkg>/web/…`) never resolves here, so it cannot reach a Node server bundle.
+ */
+function resolveExport(exportMap, spec) {
+  const exact = exportMap.get(spec)
+  if (exact) return exact
+  for (const { head, tail, dir, relHead, relTail } of exportMap.patterns ?? []) {
+    if (!spec.startsWith(head) || !spec.endsWith(tail) || spec.length < head.length + tail.length) continue
+    const star = spec.slice(head.length, spec.length - tail.length)
+    if (!star || star.startsWith('web/') || star === 'web' || star.split('/').includes('..')) return undefined
+    return path.resolve(dir, relHead + star + relTail)
+  }
+  return undefined
 }
 
 /**
@@ -87,7 +120,7 @@ async function bundleInternal({ repo, entry, outfile, exportMap }) {
         if (path.isAbsolute(args.path)) return null
         if (args.path.startsWith('node:')) return { path: args.path, external: true }
         if (args.path.startsWith('@bowerbird/')) {
-          const target = exportMap.get(args.path)
+          const target = resolveExport(exportMap, args.path)
           if (!target) {
             return { errors: [{ text: `unexpected internal import ${args.path} (not a runtime export)` }] }
           }
@@ -266,6 +299,10 @@ export function expectedDependencies(repo) {
     const entry = runtimePkgs.get(name)
     if (!entry) { conflicts.push(`missing workspace package ${name}`); continue }
     record(name, entry.pkg.dependencies)
+  }
+  for (const name of PLUGIN_KITS) {
+    const entry = runtimePkgs.get(name)
+    if (entry) record(name, entry.pkg.dependencies)
   }
   for (const dir of BUILTIN_PLUGINS) {
     const pkg = readJson(path.join(repo, 'plugins', dir, 'package.json'))

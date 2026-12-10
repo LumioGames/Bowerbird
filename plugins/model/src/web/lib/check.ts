@@ -7,8 +7,8 @@ import type { CheckView } from '@bowerbird/schema'
 import type { ValidatorView } from '@bowerbird/plugin-sdk/web'
 import { inLocale, type Key, type T } from '../i18n'
 import { trianglesOfBadge } from '../../shared/badge'
-import { animationOfBadge } from '../../shared/anim'
-import { SIZE_CHECK } from '../../shared/size'
+import { animationOfBadge } from '@bowerbird/three-kit/shared/anim'
+import { SIZE_CHECK } from '@bowerbird/three-kit/shared/size'
 
 const m2 = (n: number): string => n.toFixed(2)
 const AXES = new Set(['w', 'h', 'd'])
@@ -27,14 +27,6 @@ export function modelBadge(badge: string, tr: T): string {
 export function animationBadgeText(badge: string, tr: T): string {
   const a = animationOfBadge(badge)
   return a ? tr(a.clips === '1' ? 'badge.animOne' : 'badge.anim', { n: a.clips, s: a.seconds }) : badge
-}
-
-/** 「2 个模型」in a language (any other badge unchanged). */
-export function sceneBadgeText(badge: string, tr: T): string {
-  const m = /^(\d+)\s*个模型$/.exec(badge.trim())
-  if (!m) return badge
-  const n = m[1]!
-  return tr(n === '1' ? 'badge.sceneOne' : 'badge.scene', { n })
 }
 
 /**

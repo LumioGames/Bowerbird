@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import type * as THREE from 'three'
-import { LookdevScene } from '../lookdev/runtime'
-import { checkLookdev } from '../../shared/lookdev/format'
+import { LookdevScene } from '@bowerbird/three-kit/web/lookdev/runtime'
+import { checkLookdev } from '@bowerbird/three-kit/shared/lookdev/format'
 
 const look = (background: Record<string, unknown>) => checkLookdev({
   bowerbird: 'lookdev', version: 1, name: 'B', coordinates: 'gltf',

@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: completed
 ---
 
 # 3D 场景第一期「文件说了算」与默认预览设定 实施计划

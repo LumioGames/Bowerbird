@@ -3,7 +3,7 @@ name: scenes
 description: 3D 场景——一份 *.scene.json 装下一整个镜头：成员、镜头、引用 LookDev 再改、时间轴与分镜、打开即所见、出图，及统一的默认预览设定；做场景或改预览时查
 metadata:
   type: doc
-  status: 设计中
+  status: 已交付
 ---
 
 # 3D 场景

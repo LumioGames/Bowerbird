@@ -6,6 +6,7 @@
  */
 import { BUILTIN_COMPONENTS, SCENE_PLUGIN_ID, TRANSFORM_PROPS, type ComponentDecl } from '../../shared/v3/components'
 import type { SceneIndex } from '../../shared/v3/paths'
+import { parseSetPath } from '../../shared/v3/setpath'
 import { isClipTrack, type ClipSegmentV3, type SceneDocV3, type SceneObject } from '../../shared/v3/types'
 import { DICTS, t as pageT, type Key, type T } from '../i18n'
 import { declIcon, type WsIconName } from './icons'
@@ -95,12 +96,47 @@ export function componentLabel(type: string, decls: readonly ComponentDecl[], tr
   return declOf(decls, type)?.displayName ?? type
 }
 
-/** A field's name: the transform's and the built-in components' in the UI language; a LookDev path or another plugin's field as written. */
+/**
+ * A field's name — the one label source of the details and the timeline: the transform's and the built-in components'
+ * fields in the UI language; a look's LookDev path as `lookPathLabel` writes it; another plugin's field as written.
+ */
 export function fieldLabel(component: string | undefined, field: string, decls: readonly ComponentDecl[], tr: T): string {
-  const builtin = component === undefined || component === TRANSFORM || (isBuiltin(component, decls) && component !== 'volume')
+  if (component === 'volume' && isBuiltin('volume', decls)) return field === 'lookdev' ? tr('ws.f.lookdev') : field === 'set' ? tr('ws.f.set') : lookPathLabel(field, tr)
+  const builtin = component === undefined || component === TRANSFORM || (component !== 'volume' && isBuiltin(component, decls))
   if (builtin && hasKey(`ws.f.${field}`)) return tr(`ws.f.${field}` as Key)
-  if (component === 'volume' && field === 'lookdev') return tr('ws.f.lookdev')
   return field
+}
+
+/** The sections of a LookDev document a look's path starts with, by name. */
+const LOOK_SECTIONS: Readonly<Record<string, Key>> = {
+  resolution: 'ws.l.resolution', lights: 'ws.l.lights', post: 'ws.l.post', background: 'ws.l.background', shading: 'ws.l.shading'
+}
+
+/** A LookDev field's name: the look's own wording (`ws.lf.*`), else the components' (`ws.f.*`), else the LookDev panel's (`ld.*`), else as written. */
+function lookFieldName(name: string, tr: T): string {
+  for (const k of [`ws.lf.${name}`, `ws.f.${name}`, `ld.${name}`]) if (hasKey(k)) return tr(k)
+  return name
+}
+
+/**
+ * A LookDev path as the details and the timeline both write it: the section in the UI language, then what it names
+ * inside as the file writes it (a light's id, a post step), then the field in the UI language — `resolution.height`
+ * 「分辨率 · 高」, `lights.sun.strength`「灯 · sun · 强度」, `post.steps[1].ev`「后期 · steps[1] · 曝光」. Null for a
+ * path whose section is not one of LookDev's (or that does not read): it is written as it is, in both places.
+ */
+export function lookPathParts(path: string, tr: T): { key: string; section: string; field: string } | null {
+  const segs = parseSetPath(path)
+  if (typeof segs === 'string' || segs.length < 2) return null
+  const first = segs[0]!, last = segs[segs.length - 1]!
+  if (!('key' in first) || !Object.prototype.hasOwnProperty.call(LOOK_SECTIONS, first.key) || !('key' in last)) return null
+  const inside = segs.slice(1, -1).map((s, i) => ('index' in s ? `[${s.index}]` : i === 0 ? s.key : `.${s.key}`)).join('')
+  return { key: first.key, section: tr(LOOK_SECTIONS[first.key]!), field: inside ? `${inside} · ${lookFieldName(last.key, tr)}` : lookFieldName(last.key, tr) }
+}
+
+/** `lookPathParts` in one: 「分辨率 · 高」; a path it does not know, as written. */
+export function lookPathLabel(path: string, tr: T): string {
+  const p = lookPathParts(path, tr)
+  return p ? `${p.section} · ${p.field}` : path
 }
 
 /** An enum value's name (`persp` → 透视) for the built-ins; anything else as written. */

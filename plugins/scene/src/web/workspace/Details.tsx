@@ -14,7 +14,7 @@ import type { SceneObject, Vec3 } from '../../shared/v3/types'
 import { useT, type T } from '../i18n'
 import { COMPONENT_COLOURS, declIcon, WsIcon } from './icons'
 import { FieldRow, fieldKind, KeyMark, NumInput, shortValue, ValueView, valueKind, Vec3Field, type Mark } from './fields'
-import { componentLabel, declOf, fieldLabel, objectIcon, TRANSFORM } from './timeline-model'
+import { componentLabel, declOf, fieldLabel, lookPathLabel, lookPathParts, objectIcon, TRANSFORM } from './timeline-model'
 
 export type TransformPatch = Partial<{ position: Vec3; rotation: Vec3; scale: number | Vec3; visible: boolean }>
 
@@ -200,10 +200,10 @@ function VolumeFields({ object, value, now, base, driven, keyAt, tr }: {
   const onCamera = !!object.components?.camera
   const paths: string[] = [...Object.keys(base ?? {})]
   for (const p of [...Object.keys(set), ...Object.keys(setNow)]) if (!paths.includes(p)) paths.push(p)
+  // grouped by LookDev's section (`lights`, `post`, …); a path in no section of LookDev's is a row of its own, as written
   const groups = new Map<string, string[]>()
   for (const p of paths) {
-    const dot = p.indexOf('.')
-    const g = dot > 0 ? p.slice(0, dot) : ''
+    const g = lookPathParts(p, tr)?.key ?? ''
     groups.set(g, [...(groups.get(g) ?? []), p])
   }
   const changed = Object.keys(set).length
@@ -232,18 +232,20 @@ function VolumeFields({ object, value, now, base, driven, keyAt, tr }: {
           : <span className="truncate text-[11px] text-ink-2">{tr('ws.followGlobal')}</span>}
       </FieldRow>
       {[...groups].map(([g, ps]) => {
-        if (g === '' || groups.size === 1) return ps.map(p => row(p, p))
+        // the timeline's words for the same paths (timeline-model.ts `lookPathParts`): 「分辨率 · 高」, or as written
+        if (g === '' || groups.size === 1) return ps.map(p => row(p, lookPathLabel(p, tr)))
         const isOpen = open.has(g)
+        const section = lookPathParts(ps[0]!, tr)?.section ?? g
         return (
           <div key={g} data-look-group={g} aria-expanded={isOpen}>
             <button type="button" onClick={() => toggle(g)} aria-expanded={isOpen}
               className="flex h-[26px] w-full items-center gap-1.5 px-3 text-left text-xs font-medium text-ink-1 hover:bg-fill-hover">
               <WsIcon name={isOpen ? 'chevron-down' : 'chevron-right'} size={11} className="text-ink-3" />
-              <span className="truncate">{g}</span>
+              <span data-look-section className="truncate">{section}</span>
               <span className="text-[10.5px] font-normal text-ink-3 tabular-nums">{ps.length}</span>
               {ps.some(p => p in set) && <i className="size-1.5 rounded-full bg-accent-fill" />}
             </button>
-            {isOpen && ps.map(p => row(p, p.slice(g.length + 1)))}
+            {isOpen && ps.map(p => row(p, lookPathParts(p, tr)?.field ?? p))}
           </div>
         )
       })}

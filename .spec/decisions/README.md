@@ -147,5 +147,5 @@
 | [ADR-110](ADR-110-nano-banana-3-via-interactions.md) | 出图插件的 `google-gemini` 网关用 Interactions 接口支持 `gemini-nano-banana-3`：真实参数表单、遮罩转黑白、贴回范围外放 8 + 24 像素 | 生效（提议） |
 | [ADR-111](ADR-111-gateway-model-list.md) | 出图网关的模型清单从后端拉取（插件路由 `list-models`），设置页点选加入；失败照实报，不退回内置清单 | 生效（提议） |
 | [ADR-112](ADR-112-canvas-sends-only-declared-params.md) | 画布发生成请求时只带当前模型表单声明的参数（提交时向服务端要表单再裁剪，节点上不删）；取不到表单就照旧整个发出 | 生效（提议） |
-| [ADR-113](ADR-113-scene-is-a-complete-shot.md) | 场景文件装下一整个镜头：引用 LookDev 再改（`lights` 按 id、`set` 按路径）、默认视图、时间轴（关键帧与动作轨道）与分镜，`version: 2`，`bb render` 不给参数按场景出整段 | 生效（提议） |
-| [ADR-114](ADR-114-one-preview-look-everywhere.md) | 各处按同一个顺序取预览设定（场景、文件夹、全库、内置），缩略图分 `studio` / `preview` / `full` 三档，故意的差异写明 | 生效（提议） |
+| [ADR-113](ADR-113-scene-is-a-complete-shot.md) | 场景文件装下一整个镜头：引用 LookDev 再改（`lights` 按 id、`set` 按路径）、默认视图、时间轴（关键帧与动作轨道）与分镜，`version: 2`，`bb render` 不给参数按场景出整段 | 生效 |
+| [ADR-114](ADR-114-one-preview-look-everywhere.md) | 各处按同一个顺序取预览设定（场景、文件夹、全库、内置），缩略图分 `studio` / `preview` / `full` 三档，故意的差异写明 | 生效 |

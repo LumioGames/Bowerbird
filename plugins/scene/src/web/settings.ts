@@ -1,7 +1,9 @@
 /**
  * The scene plugin's own settings (manifest `contributes.settings`, this machine): how the timeline writes time
- * (`timeDisplay`), what its wheel does (`wheel`) and whether it opens folded (`timelinePanel`). Read once through the
- * API like the model settings (`@bowerbird/three-kit/web/settings`); until then, or when that fails, the defaults apply.
+ * (`timeDisplay`), what its wheel does (`wheel`) and whether it opens folded (`timelinePanel`). Read through the API
+ * each time a scene viewer mounts: the shell tells a plugin nothing when settings change (no event for machine
+ * settings), so a change made on the settings page applies to the next scene opened, without reloading the page.
+ * Until the first read, or when it fails, the defaults apply; until a later read, the last one.
  */
 import * as React from 'react'
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
@@ -30,25 +32,34 @@ export function sceneSettingsOf(values: Record<string, unknown> | null | undefin
 }
 
 let pending: Promise<SceneSettings> | null = null
+/** What the last read gave (null: none yet). */
+let last: SceneSettings | null = null
 
-/** This machine's scene settings, read once per page. */
-export function loadSceneSettings(shell: Pick<ShellApi, 'api'>): Promise<SceneSettings> {
-  pending ??= shell.api.plugins.machineSettings(SCENE_PLUGIN_ID)
-    .then(r => sceneSettingsOf(r?.values as Record<string, unknown> | undefined))
-    .catch(() => { pending = null; return DEFAULT_SCENE_SETTINGS })
+/** This machine's scene settings: the read in flight or done, or a new one (`fresh`). */
+export function loadSceneSettings(shell: Pick<ShellApi, 'api'>, fresh = false): Promise<SceneSettings> {
+  if (fresh || !pending) {
+    const read: Promise<SceneSettings> = shell.api.plugins.machineSettings(SCENE_PLUGIN_ID)
+      .then(r => {
+        const v = sceneSettingsOf(r?.values as Record<string, unknown> | undefined)
+        if (pending === read) last = v
+        return v
+      })
+      .catch(() => { if (pending === read) pending = null; return last ?? DEFAULT_SCENE_SETTINGS })
+    pending = read
+  }
   return pending
 }
 
-/** The settings once read (the defaults until then). */
+/** The settings, read again when the viewer mounts (the last read, or the defaults, until it answers). */
 export function useSceneSettings(shell: Pick<ShellApi, 'api'>): SceneSettings {
-  const [s, setS] = React.useState<SceneSettings>(DEFAULT_SCENE_SETTINGS)
+  const [s, setS] = React.useState<SceneSettings>(() => last ?? DEFAULT_SCENE_SETTINGS)
   React.useEffect(() => {
     let live = true
-    void loadSceneSettings(shell).then(v => { if (live) setS(v) })
+    void loadSceneSettings(shell, true).then(v => { if (live) setS(v) })
     return () => { live = false }
   }, [shell])
   return s
 }
 
-/** Forget what was read (tests; the settings page changed them). */
-export function forgetSceneSettings(): void { pending = null }
+/** Forget what was read (tests). */
+export function forgetSceneSettings(): void { pending = null; last = null }

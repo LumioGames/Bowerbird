@@ -74,7 +74,7 @@ function Vec3Row({ label, value, step, disallowZero, onChange }: {
   )
 }
 
-export function SceneSection({ items, selected, mode, dirty, saving, onSelect, onMode, onChange, onSave, onRevert }: {
+export function SceneSection({ items, selected, mode, dirty, saving, onSelect, onMode, onChange, onSave, onRevert, notes }: {
   items: SceneItemDraft[]
   selected: number
   mode: TransformControlsMode
@@ -85,12 +85,15 @@ export function SceneSection({ items, selected, mode, dirty, saving, onSelect, o
   onChange(index: number, patch: Partial<Pick<SceneItemDraft, 'position' | 'rotation' | 'scale' | 'visible'>>): void
   onSave(): void
   onRevert(): void
+  /** Notes about the scene shown above its members (clips found in a paired file, scenes.md「动作」). */
+  notes?: React.ReactNode
 }) {
   const tr = useT()
   const active = selected >= 0 ? items[selected] ?? null : null
 
   return (
     <div className="grid gap-2">
+      {notes}
       {items.length === 0 ? (
         <p className="text-xs text-ink-2">{tr('scene.empty')}</p>
       ) : (

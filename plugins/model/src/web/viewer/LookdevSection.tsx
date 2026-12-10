@@ -35,6 +35,8 @@ export interface LookdevSectionProps {
   onSave(): void
   onRevert(): void
   saving: boolean
+  /** The look's name and where it comes from, with「设为默认」(LookSource). */
+  source?: React.ReactNode
 }
 
 function fmt(c: Extract<Control, { kind: 'number' }>, v: number): string {
@@ -135,6 +137,7 @@ export function LookdevSection(p: LookdevSectionProps) {
   const modified = p.current.endsWith(MODIFIED)
   return (
     <>
+      {p.source}
       <div className="grid grid-cols-4 gap-1.5">
         {builtins.map(e => {
           const sw = SWATCH[e.id] ?? ['#888', '#222']

@@ -155,7 +155,22 @@ const ZH = {
   'render.noCamera': '没有镜头「{camera}」，有的是：{cameras}',
   'render.noCameras': '没有镜头「{camera}」，这个资产还没有保存任何镜头',
   'render.cameraConflict': '参数 camera 不能与 {other} 同时使用',
-  'render.sceneClip': '场景文件的动作片段写在场景文件里，不支持参数 clip'
+  'render.sceneClip': '场景文件的动作片段写在场景文件里，不支持参数 clip',
+  'sv.temp': '临时：{now}（场景默认：{def}）', 'sv.reset': '回到场景默认', 'sv.saveDefault': '存为场景默认',
+  'sv.cam': '镜头 {name}', 'sv.freeCam': '自由镜头', 'sv.followShots': '跟着分镜换镜头', 'sv.at': '停在 {t} 秒', 'sv.playing': '播放',
+  'sv.onlyShot': '只放分镜 {shot}', 'sv.allShots': '全部时间', 'sv.look': '设定 {name}',
+  'sv.saveNote': '在查看器里存为场景默认', 'sv.savedToast': '已存为场景默认：{fields}', 'sv.saveFailed': '存为场景默认失败',
+  'sv.nothing': '和场景默认一样，没有要存的', 'sv.nameFree': '自由镜头要先起名存成镜头，再存为场景默认',
+  'sv.mismatch': '换成 {base} 后场景的 lights、set 对不上，没有保存', 'sv.modifiedLook': '改过的设定要先存到资产库，才能写进场景',
+  'sv.momentFailed': '这一刻显示不了，停在上一个画面', 'sv.fileBroken': '场景改坏了，还显示上一次能用的画面',
+  'sv.shotLoop': '只循环分镜「{shot}」', 'sv.shotAll': '放全部时间',
+  'sv.trackCamera': '镜头 {name}', 'sv.trackLook': '画面 {path}', 'sv.trackActions': '{name} 的动作', 'sv.frame': '画框',
+  'sv.implicit': '动作 {clip} 来自 {file}，写明以后它更新时会提醒', 'sv.implicitWrite': '写明',
+  'sv.implicitNote': '在查看器里写明动作文件', 'sv.implicitDone': '已写明动作 {clip} 来自 {file}',
+  'src.scene': '场景自带', 'src.folder': '文件夹 {folder}', 'src.library': '全库默认', 'src.builtin': '内置', 'src.temp': '临时',
+  'src.setDefault': '设为默认', 'src.thisScene': '这个场景', 'src.thisFolder': '这个文件夹（{folder}）', 'src.wholeLibrary': '全库',
+  'src.everyone': '改的是资产库设置，所有人都会变', 'src.savedFolder': '文件夹 {folder} 默认用 {name}', 'src.savedLibrary': '全库默认用 {name}',
+  'src.saveFailed': '设为默认失败', 'src.notHere': '这份设定不能设为默认：先存到资产库', 'sv.dismiss': '不再显示'
 } as const
 export type Key = keyof typeof ZH
 
@@ -297,7 +312,22 @@ const EN: Record<Key, string> = {
   'render.noCamera': 'no camera "{camera}"; available: {cameras}',
   'render.noCameras': 'no camera "{camera}"; this asset has no saved cameras',
   'render.cameraConflict': 'parameter camera cannot be combined with {other}',
-  'render.sceneClip': 'scene files define clips per item and do not accept parameter clip'
+  'render.sceneClip': 'scene files define clips per item and do not accept parameter clip',
+  'sv.temp': 'Temporary: {now} (scene default: {def})', 'sv.reset': 'Back to scene default', 'sv.saveDefault': 'Save as scene default',
+  'sv.cam': 'camera {name}', 'sv.freeCam': 'free camera', 'sv.followShots': 'cameras follow the shots', 'sv.at': 'stopped at {t} s', 'sv.playing': 'playing',
+  'sv.onlyShot': 'only shot {shot}', 'sv.allShots': 'whole timeline', 'sv.look': 'look {name}',
+  'sv.saveNote': 'Scene default saved in the viewer', 'sv.savedToast': 'Saved as scene default: {fields}', 'sv.saveFailed': 'Could not save the scene default',
+  'sv.nothing': 'Same as the scene default: nothing to save', 'sv.nameFree': 'Name and save the free camera first, then save it as the scene default',
+  'sv.mismatch': 'On {base} the scene\'s lights and set do not fit; nothing was saved', 'sv.modifiedLook': 'Save the edited look to the library before writing it into the scene',
+  'sv.momentFailed': 'This moment cannot be shown; the last picture stays', 'sv.fileBroken': 'The scene file is broken; showing the last picture that worked',
+  'sv.shotLoop': 'Loop only shot "{shot}"', 'sv.shotAll': 'Play the whole timeline',
+  'sv.trackCamera': 'camera {name}', 'sv.trackLook': 'look {path}', 'sv.trackActions': 'actions of {name}', 'sv.frame': 'Frame',
+  'sv.implicit': 'Clip {clip} comes from {file}; write it down to be told when it changes', 'sv.implicitWrite': 'Write down',
+  'sv.implicitNote': 'Clip file written down in the viewer', 'sv.implicitDone': 'Clip {clip} now names {file}',
+  'src.scene': 'Scene\'s own', 'src.folder': 'Folder {folder}', 'src.library': 'Library default', 'src.builtin': 'Built-in', 'src.temp': 'Temporary',
+  'src.setDefault': 'Set as default', 'src.thisScene': 'This scene', 'src.thisFolder': 'This folder ({folder})', 'src.wholeLibrary': 'Whole library',
+  'src.everyone': 'Changes the library settings: everyone sees it', 'src.savedFolder': 'Folder {folder} now previews with {name}', 'src.savedLibrary': 'The library now previews with {name}',
+  'src.saveFailed': 'Could not set the default', 'src.notHere': 'This look cannot be a default: save it to the library first', 'sv.dismiss': 'Dismiss'
 }
 
 const JA: Record<Key, string> = {
@@ -438,7 +468,22 @@ const JA: Record<Key, string> = {
   'render.noCamera': 'カメラ「{camera}」がありません。使えるもの：{cameras}',
   'render.noCameras': 'カメラ「{camera}」がありません。保存されたカメラはまだありません',
   'render.cameraConflict': 'パラメーター camera は {other} と併用できません',
-  'render.sceneClip': 'シーンファイルでは各メンバー側でクリップを指定するため、clip は使えません'
+  'render.sceneClip': 'シーンファイルでは各メンバー側でクリップを指定するため、clip は使えません',
+  'sv.temp': '一時的：{now}（シーンの既定：{def}）', 'sv.reset': 'シーンの既定に戻す', 'sv.saveDefault': 'シーンの既定として保存',
+  'sv.cam': 'カメラ {name}', 'sv.freeCam': 'フリーカメラ', 'sv.followShots': 'ショットに合わせてカメラを切り替え', 'sv.at': '{t} 秒で停止', 'sv.playing': '再生',
+  'sv.onlyShot': 'ショット {shot} のみ', 'sv.allShots': 'タイムライン全体', 'sv.look': 'ルック {name}',
+  'sv.saveNote': 'ビューアでシーンの既定を保存', 'sv.savedToast': 'シーンの既定として保存しました：{fields}', 'sv.saveFailed': 'シーンの既定を保存できませんでした',
+  'sv.nothing': 'シーンの既定と同じなので保存するものはありません', 'sv.nameFree': 'フリーカメラは先に名前を付けてカメラとして保存してください',
+  'sv.mismatch': '{base} ではシーンの lights・set が合わないため保存しませんでした', 'sv.modifiedLook': '編集したルックは先にライブラリへ保存してください',
+  'sv.momentFailed': 'この時点は表示できません。直前の画面のままです', 'sv.fileBroken': 'シーンファイルが壊れています。最後に表示できた画面のままです',
+  'sv.shotLoop': 'ショット「{shot}」だけをループ', 'sv.shotAll': 'タイムライン全体を再生',
+  'sv.trackCamera': 'カメラ {name}', 'sv.trackLook': 'ルック {path}', 'sv.trackActions': '{name} のアクション', 'sv.frame': 'フレーム',
+  'sv.implicit': 'アクション {clip} は {file} にあります。明記すると更新時に通知されます', 'sv.implicitWrite': '明記する',
+  'sv.implicitNote': 'ビューアでアクションのファイルを明記', 'sv.implicitDone': 'アクション {clip} のファイルを {file} と明記しました',
+  'src.scene': 'シーン固有', 'src.folder': 'フォルダ {folder}', 'src.library': 'ライブラリの既定', 'src.builtin': '内蔵', 'src.temp': '一時的',
+  'src.setDefault': '既定に設定', 'src.thisScene': 'このシーン', 'src.thisFolder': 'このフォルダ（{folder}）', 'src.wholeLibrary': 'ライブラリ全体',
+  'src.everyone': 'ライブラリの設定を変更します。全員に反映されます', 'src.savedFolder': 'フォルダ {folder} の既定を {name} にしました', 'src.savedLibrary': 'ライブラリの既定を {name} にしました',
+  'src.saveFailed': '既定に設定できませんでした', 'src.notHere': 'このルックは既定にできません。先にライブラリへ保存してください', 'sv.dismiss': '閉じる'
 }
 
 const KO: Record<Key, string> = {
@@ -579,7 +624,22 @@ const KO: Record<Key, string> = {
   'render.noCamera': '카메라 "{camera}"이(가) 없어요. 있는 것: {cameras}',
   'render.noCameras': '카메라 "{camera}"이(가) 없어요. 저장된 카메라가 아직 없어요',
   'render.cameraConflict': '매개변수 camera는 {other}와 함께 쓸 수 없어요',
-  'render.sceneClip': '씬 파일에서는 멤버별로 클립을 지정하므로 clip 매개변수를 쓸 수 없어요'
+  'render.sceneClip': '씬 파일에서는 멤버별로 클립을 지정하므로 clip 매개변수를 쓸 수 없어요',
+  'sv.temp': '임시: {now} (씬 기본값: {def})', 'sv.reset': '씬 기본값으로 돌아가기', 'sv.saveDefault': '씬 기본값으로 저장',
+  'sv.cam': '카메라 {name}', 'sv.freeCam': '자유 카메라', 'sv.followShots': '샷에 따라 카메라 전환', 'sv.at': '{t}초에서 정지', 'sv.playing': '재생',
+  'sv.onlyShot': '샷 {shot}만', 'sv.allShots': '전체 타임라인', 'sv.look': '룩 {name}',
+  'sv.saveNote': '뷰어에서 씬 기본값 저장', 'sv.savedToast': '씬 기본값으로 저장했어요: {fields}', 'sv.saveFailed': '씬 기본값을 저장하지 못했어요',
+  'sv.nothing': '씬 기본값과 같아서 저장할 것이 없어요', 'sv.nameFree': '자유 카메라는 먼저 이름을 붙여 카메라로 저장하세요',
+  'sv.mismatch': '{base}에서는 씬의 lights·set이 맞지 않아 저장하지 않았어요', 'sv.modifiedLook': '수정한 룩은 먼저 라이브러리에 저장하세요',
+  'sv.momentFailed': '이 시점은 표시할 수 없어요. 직전 화면을 유지해요', 'sv.fileBroken': '씬 파일이 깨졌어요. 마지막으로 표시된 화면을 유지해요',
+  'sv.shotLoop': '샷 "{shot}"만 반복', 'sv.shotAll': '전체 타임라인 재생',
+  'sv.trackCamera': '카메라 {name}', 'sv.trackLook': '룩 {path}', 'sv.trackActions': '{name}의 액션', 'sv.frame': '프레임',
+  'sv.implicit': '액션 {clip}은(는) {file}에 있어요. 명시하면 바뀔 때 알려 줘요', 'sv.implicitWrite': '명시하기',
+  'sv.implicitNote': '뷰어에서 액션 파일 명시', 'sv.implicitDone': '액션 {clip}의 파일을 {file}(으)로 명시했어요',
+  'src.scene': '씬 자체', 'src.folder': '폴더 {folder}', 'src.library': '라이브러리 기본값', 'src.builtin': '내장', 'src.temp': '임시',
+  'src.setDefault': '기본값으로 설정', 'src.thisScene': '이 씬', 'src.thisFolder': '이 폴더({folder})', 'src.wholeLibrary': '라이브러리 전체',
+  'src.everyone': '라이브러리 설정을 바꿔요. 모두에게 적용돼요', 'src.savedFolder': '폴더 {folder}의 기본값을 {name}(으)로 했어요', 'src.savedLibrary': '라이브러리 기본값을 {name}(으)로 했어요',
+  'src.saveFailed': '기본값으로 설정하지 못했어요', 'src.notHere': '이 룩은 기본값으로 쓸 수 없어요. 먼저 라이브러리에 저장하세요', 'sv.dismiss': '닫기'
 }
 
 export const DICTS: Readonly<Record<Locale, Record<Key, string>>> = { 'zh-CN': ZH, en: EN, ja: JA, ko: KO }

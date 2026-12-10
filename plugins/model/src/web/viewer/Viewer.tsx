@@ -8,6 +8,11 @@
  * The same viewer shows both formats (ADR-086): a model opens in its rest pose with every clip that can be played on
  * it — its own and those of the animation assets that point at it (ADR-088); an animation opens on its first clip,
  * on the mesh of the model it is paired with, or as bones.
+ *
+ * A scene opens as its file says (ADR-113, scenes.md「打开即所见」): its look, camera and time, playing its range,
+ * the camera of each shot, a frame of `defaults.size`. What is changed here is temporary — kept in the page address
+ * (`camera`, `t`, `look`, `shot`), with「回到场景默认」and「存为场景默认」. Every asset shows which look it previews
+ * with and where that comes from, with「设为默认」(ADR-114). Quick look is the same code, writing no address.
  */
 import * as React from 'react'
 import * as THREE from 'three'
@@ -18,9 +23,11 @@ import type { TransformControlsMode } from 'three/addons/controls/TransformContr
 import { getHub, canvasToBlob, pixelRatio } from '../three/hub'
 import { ModelLoadError, type LoadedModel } from '../three/load'
 import { isSceneAsset, loadScene, type LoadedScene } from '../three/scene-load'
+import { parseScene, type SceneDoc } from '../../shared/scene/format'
+import { PreviewLookError } from '../../shared/preview-look'
 import { analyze, type ModelAnalysis } from '../three/analyze'
 import { ModelStage } from '../three/stage'
-import { ViewerEngine, initialState, PANEL_W, channelOnly, lookOf, type ViewState, type SplitMode } from './engine'
+import { ViewerEngine, initialState, PANEL_W, channelOnly, lookOf, type ViewState, type SplitMode, type SceneMoment } from './engine'
 import { channelName, initialStrips, initialWipe, nextStrip, parseChannel, NO_CAPS } from '../lib/channels'
 import { ChannelMenu } from './ChannelMenu'
 import { WipeOverlay, StripsOverlay, Timeline, ClockBar, Note, LoadingRing, LookChoices, type TimelineHandle, type ClockBarHandle } from './Overlays'
@@ -30,19 +37,27 @@ import { animationsOf, isAnimationAsset, loadClipsOf, loadShown, pairedModel } f
 import { clipNotes, FIELDS_NS, transitionPlan, withClipNote, type ClipNote } from '../anim/clips'
 import { familyOf } from '../../shared/anim'
 import { modelCameras, withModelCamera, withSceneCamera, withSceneItemTransform, type CameraDef } from '../../shared/scene/format'
+import {
+  baseRefFor, fmtTime, frameRect, idToSetting, internalSize, isTemp, lookMismatches, loopRange, readTempView, sceneMoves, sceneSaveDiff,
+  startTime, tempViewParams, withClipFile, withFolderLook, withLibraryLook, type CameraChoice, type SceneDefaultsWanted, type TempView
+} from './scene-view'
+import { Timebar, type TimebarHandle } from './Timebar'
+import { LookSource, type ShownSource } from './LookSource'
 import { Panel, type HdrAsset } from './Panel'
 import { ShotDialog } from './ShotDialog'
 import { drawGizmo, drawSize } from './frame-overlays'
 import { ensureStyles } from './styles'
 import { describeFailure, NoWebGLError } from '../failure'
-import { useT } from '../i18n'
-import { IconButton, Seg } from './ui'
+import { useT, type T } from '../i18n'
+import { floatPill, IconButton, Seg } from './ui'
 import { Icon } from '../icons'
-import { loadSettings, modelSettings } from '../settings'
+import { loadSettings, modelSettings, PLUGIN_ID } from '../settings'
 import { LookdevSection } from './LookdevSection'
 import { StageLooks } from '../lookdev/looks'
 import { lookdevStore, baseOf, MODIFIED } from '../lookdev/store'
-import { assetAt, type CatalogEntry, type Resolved } from '../lookdev/catalog'
+import { assetAt, composeSceneLook, readLibraryText, resolveSceneBase, SceneLookDocError, type CatalogEntry, type Resolved } from '../lookdev/catalog'
+import { forgetLookSettings, previewLook, type AssetLook } from '../lookdev/preview-look'
+import { SceneLook } from '../lookdev/scene-look'
 import { describeLookdevError } from '../lookdev/errors'
 import { withHdr } from '../lookdev/tune'
 import { rememberShell } from '../lookdev/shell'
@@ -63,18 +78,31 @@ interface Loaded {
 
 type Fields = Record<string, Record<string, unknown>>
 
+/** What went wrong, in the shell's language: a scene's look names the scene file and field, as its members do. */
+function failureText(error: unknown, tr: T): { title: string; detail: string | null; raw?: boolean } {
+  if (error instanceof SceneLookDocError) return { title: tr('scene.err.title'), detail: error.message }
+  if (error instanceof PreviewLookError) return { title: tr('lookFailed'), detail: tr('look.err.folderTwice', { folder: error.detail.folder || '/' }) }
+  return describeFailure(error, tr)
+}
+
+/** One line for a problem met after the scene was shown (the picture stays). */
+function problemText(error: unknown, tr: T): string {
+  const f = failureText(error, tr)
+  return f.detail ?? f.title
+}
+
 /**
  * Why the model is not shown, in the shell's language. Retry only where another try can differ (a fetch, or a
  * decode that may have been cut short); a Draco mesh or a browser without WebGL gives the same answer again.
  */
 function Failure({ error, url, name, onRetry }: { error: unknown; url: string; name: string; onRetry(): void }) {
   const tr = useT()
-  const { title, detail, raw } = describeFailure(error, tr)
+  const { title, detail, raw } = failureText(error, tr)
   const noWebgl = error instanceof NoWebGLError
   const unsupported = error instanceof ModelLoadError && error.kind === 'unsupported'
   return (
     <div className="absolute inset-0 grid place-items-center p-6">
-      <div role="alert" className="grid max-w-sm justify-items-center gap-2 text-center">
+      <div role="alert" data-viewer-failure className="grid max-w-sm justify-items-center gap-2 text-center">
         <div className="grid size-10 place-items-center rounded-full bg-fill-rest text-ink-2"><Icon name={noWebgl || unsupported ? 'circle-alert' : 'triangle-alert'} size={24} /></div>
         <h3 className="text-sm font-medium text-ink-1">{title}</h3>
         {detail && <p className={cn('text-xs text-ink-2', raw ? 'font-mono break-all' : 'text-pretty')}>{detail}</p>}
@@ -91,6 +119,13 @@ function Failure({ error, url, name, onRetry }: { error: unknown; url: string; n
 
 const STORE_PANEL = 'viewer.panel'
 const STORE_SECTIONS = 'viewer.sections'
+const STORE_FRAME = 'viewer.frame'
+
+/** What is changed here and not in the file (the look apart): kept in the page address. */
+interface ViewChoice { camera: CameraChoice | null; time: number | null; shot: string | null }
+const NO_CHOICE: ViewChoice = { camera: null, time: null, shot: null }
+
+const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 
 export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   ensureStyles()
@@ -101,12 +136,23 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const compact = mode === 'quicklook' || mode === 'compare'
   const animation = isAnimationAsset(asset)
   const sceneAsset = isSceneAsset(asset)
-  const [st, setSt] = React.useState<ViewState>(() => ({
-    // an animation opens on its first clip; in the compact form it plays instead of turning (ADR-085)
-    ...initialState(compact, modelSettings().lookdev, animation ? 0 : -1),
-    ...(animation && compact ? { play: true, turn: false } : {}),
-    panel: !compact && !!shell.storage.get<boolean>(STORE_PANEL)
-  }))
+  // the page address (the detail page only: quick look, compare and the render page write none)
+  const vp = mode === 'detail' ? shell.viewParams ?? null : null
+  const vpRef = React.useRef(vp)
+  vpRef.current = vp
+  const envTouched = React.useRef(false)
+  const [st, setSt] = React.useState<ViewState>(() => {
+    const urlLook = vp?.get('look') ?? null
+    if (urlLook) envTouched.current = true
+    return {
+      // an animation opens on its first clip; in the compact form it plays instead of turning (ADR-085); a scene
+      // shows its own camera
+      ...initialState(compact, urlLook ?? modelSettings().lookdev, animation ? 0 : -1),
+      ...(animation && compact ? { play: true, turn: false } : {}),
+      ...(sceneAsset ? { turn: false, dims: false } : {}),
+      panel: !compact && !!shell.storage.get<boolean>(STORE_PANEL)
+    }
+  })
   // The shell keeps one viewer while people go from asset to asset (prev / next, a relation, the links in the「动作」
   // list): what is posed belongs to the asset, so it starts over — a model in its rest pose, an animation on its
   // first clip — before the new file is loaded. Versions of one asset keep the clip (ADR-085).
@@ -114,7 +160,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   if (posedFor !== asset.id) {
     setPosedFor(asset.id)
     // (the compact form — quick look, compare — plays an animation and turns a model)
-    setSt(s => ({ ...s, clip: animation ? 0 : -1, blend: null, loop: true, play: animation && compact, ...(compact ? { turn: !animation } : {}) }))
+    setSt(s => ({ ...s, clip: animation ? 0 : -1, blend: null, loop: true, play: animation && compact, ...(compact ? { turn: !animation && !sceneAsset } : {}) }))
   }
   const set = React.useCallback((p: Partial<ViewState>) => setSt(s => ({ ...s, ...p })), [])
   const [load, setLoad] = React.useState<LoadState>({ phase: 'loading', loaded: 0, total: asset.size || null, ring: false, parsing: false })
@@ -139,6 +185,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const [sceneDirty, setSceneDirty] = React.useState(false)
   const [sceneSaving, setSceneSaving] = React.useState(false)
   const sceneRawRef = React.useRef<Record<string, unknown> | null>(null)
+  const loadedSceneRef = React.useRef<LoadedScene | null>(null)
   /** Bumped when clips of an animation asset were added to the stage. */
   const [clipsVersion, setClipsVersion] = React.useState(0)
   /** `fields` of the assets clips come from, as last read or written here: '' is this asset, else the source's id. */
@@ -146,8 +193,24 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   /** The asset as read after pairing a model here (the shell's copy follows a moment later). */
   const [fresh, setFresh] = React.useState<typeof asset | null>(null)
   const current = fresh && fresh.id === asset.id ? fresh : asset
-  const envTouched = React.useRef(false)
   const failedOnce = React.useRef<string | null>(null)
+  /** The look the asset previews with and where it comes from (null: not known yet; nothing is drawn till then). */
+  const [lookInfo, setLookInfo] = React.useState<AssetLook | null>(null)
+  const [lookProblem, setLookProblem] = React.useState<unknown>(null)
+  /** Bumped after the look settings or the scene's look were written here: the asset's look is asked again. */
+  const [lookVersion, setLookVersion] = React.useState(0)
+  const [choice, setChoice] = React.useState<ViewChoice>(NO_CHOICE)
+  /** The address was read for this load: from now on the view is written back to it. */
+  const [viewRead, setViewRead] = React.useState(false)
+  const [moment, setMoment] = React.useState<SceneMoment | null>(null)
+  /** The scene file as written now (it changes when the viewer saves it). */
+  const [sceneDoc, setSceneDoc] = React.useState<SceneDoc | null>(null)
+  /** The scene's own look could not be built: nothing is drawn with it. */
+  const [sceneLookFailed, setSceneLookFailed] = React.useState<unknown>(null)
+  /** A problem met after the scene was shown (a moment, a broken file): the last picture stays. */
+  const [sceneProblem, setSceneProblem] = React.useState<string | null>(null)
+  const [frameOn, setFrameOn] = React.useState(() => shell.storage.get<boolean>(STORE_FRAME) ?? true)
+  const [defaultsBusy, setDefaultsBusy] = React.useState(false)
 
   const rootRef = React.useRef<HTMLDivElement>(null)
   const viewRef = React.useRef<HTMLDivElement>(null)
@@ -155,6 +218,8 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const dimsRef = React.useRef<HTMLDivElement>(null)
   const gizmoRef = React.useRef<SVGSVGElement>(null)
   const timelineRef = React.useRef<TimelineHandle>(null)
+  const timebarRef = React.useRef<TimebarHandle>(null)
+  const stageBoxRef = React.useRef<HTMLDivElement>(null)
   const clockBarRef = React.useRef<ClockBarHandle>(null)
   const camInputRef = React.useRef<HTMLInputElement>(null)
   const engineRef = React.useRef<ViewerEngine | null>(null)
@@ -179,13 +244,36 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const plan = st.blend && clips[st.clip] && clips[st.blend.to] ? transitionPlan(clips[st.clip]!.duration, clips[st.blend.to]!.duration, st.blend.fade) : null
   const span = plan?.length ?? clips[st.clip]?.duration ?? 0
 
-  /* settings: the library's default LookDev, unless the person already picked one */
+  /* settings (the pixel ratio, …); the look is the asset's preview look, below */
   React.useEffect(() => {
     rememberShell(shell)
     lookdevStore.attach(shell)
-    void loadSettings(shell).then(s => { if (!envTouched.current) setSt(p => ({ ...p, look: s.lookdev })); engineRef.current?.invalidate() })
+    void loadSettings(shell).then(() => engineRef.current?.invalidate())
     return lookdevStore.subscribe(() => setStoreVersion(lookdevStore.version))
   }, [shell])
+
+  /*
+   * The look the asset previews with (ADR-114): the scene's own, a folder's, the library's, the built-in studio —
+   * shown unless one was picked here (or named in the address). Nothing is drawn until it is known.
+   */
+  React.useEffect(() => {
+    const ac = new AbortController()
+    previewLook(shell, current, ac.signal).then(info => {
+      if (ac.signal.aborted) return
+      setLookInfo(l => (l && l.id === info.id && l.source === info.source && l.folder === info.folder ? l : info))
+      setLookProblem(null)
+      if (!envTouched.current) setSt(p => (p.look === info.id ? p : { ...p, look: info.id }))
+    }).catch((e: unknown) => {
+      if (ac.signal.aborted || (e as Error)?.name === 'AbortError') return
+      setLookProblem(e)
+    })
+    return () => ac.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shell, asset.id, asset.path, current.format, lookVersion])
+  React.useEffect(() => { setLookInfo(null); setLookProblem(null) }, [asset.id])
+  const lookDecided = lookInfo !== null || (envTouched.current && !lookProblem)
+  const lookDecidedRef = React.useRef(lookDecided)
+  lookDecidedRef.current = lookDecided
 
   /* engine + loading; a new file (or a version) loads from scratch */
   React.useEffect(() => {
@@ -202,6 +290,8 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           else dimsRef.current.innerHTML = ''
         }
         if (gizmoRef.current && !compact) drawGizmo(gizmoRef.current, f.cam, trRef.current)
+        // the height the look draws at (its `resolution`, else the picture's), for tests and people checking it
+        stageBoxRef.current?.setAttribute('data-internal-height', String(internalSize(f.look?.doc.resolution, f.wd, f.hd).height))
       },
       onTime: (t, playing) => {
         timelineRef.current?.setTime(t)
@@ -212,7 +302,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         timelineRef.current?.setClockTime?.(t)
         setClock(c => (c.active === active && c.playing === playing ? c : { active, playing }))
       },
-      onCameraCleared: () => setActiveCamera(null),
+      onCameraCleared: () => { setActiveCamera(null); setChoice(c => (c.camera ? { ...c, camera: null } : c)) },
       onTurnChange: on => setSt(s => (s.turn === on ? s : { ...s, turn: on })),
       onDrawError: (e, s) => engine.looks?.failed(s.look, e),
       onSceneItemSelect: index => {
@@ -222,14 +312,33 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       onSceneItemChange: (index, t) => {
         setSceneDrafts(list => list.map((it, i) => (i === index ? { ...it, ...t } : it)))
         setSceneDirty(true)
+      },
+      onSceneTime: m => timebarRef.current?.setMoment(m.time),
+      onSceneChange: m => {
+        setMoment(m)
+        // the tool bar's projection and field of view follow the scene's camera
+        const ortho = m.projection === 'ortho'
+        setSt(s => (s.ortho === ortho && (ortho || s.fov === m.fov) ? s : { ...s, ortho, ...(ortho ? {} : { fov: m.fov }) }))
+      },
+      onSceneError: e => setSceneProblem(problemText(e, trRef.current)),
+      onViewMoved: () => {
+        // a scene's view moved by hand is a free camera, kept in the address where it came to rest
+        if (!sceneAsset) return
+        const def = engine.captureCamera(loadedSceneRef.current?.doc.coordinates ?? 'gltf')
+        if (def) setChoice(c => ({ ...c, camera: { kind: 'free', def } }))
       }
     })
+    engine.setLookDecided(lookDecidedRef.current)
     engineRef.current = engine
     const r = viewRef.current?.getBoundingClientRect()
     if (r) engine.resize(r.width, r.height)
     const ac = new AbortController()
     setLoaded(null)
     setActiveCamera(null)
+    setViewRead(false)
+    setMoment(null)
+    setSceneLookFailed(null)
+    setSceneProblem(null)
     setSceneSelected(-1)
     setSceneDirty(false)
     setClock({ active: false, playing: true })
@@ -260,16 +369,48 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           shell.toast({ title: trRef.current('lookFailed'), description: text, kind: 'error' })
         }
       })
-      engine.attach(stage, loadedScene)
+      // a scene's own look is built per moment (below); till it is there nothing is drawn, never another look
+      const sceneLookId = loadedScene && loadedScene.doc.version === 2 && loadedScene.doc.lookdev ? `scene:${asset.path}` : null
+      engine.attach(stage, loadedScene, sceneLookId)
+      loadedSceneRef.current = loadedScene
+      const get = (k: string) => vpRef.current?.get(k) ?? null
       if (loadedScene) {
+        const doc = loadedScene.doc
         sceneRawRef.current = loadedScene.raw
-        setSceneCameras(loadedScene.doc.cameras)
-        setSceneDrafts(itemsToDrafts(loadedScene.doc.items))
+        setSceneDoc(doc)
+        setSceneCameras(doc.cameras)
+        setSceneDrafts(itemsToDrafts(doc.items))
+        // the view the address asks for; none: the scene's default
+        const temp = readTempView(get, { cameras: doc.cameras, shots: doc.timeline?.shots.map(x => x.name) ?? [], duration: doc.timeline?.duration ?? null, defaultLook: null })
+        engine.startScene({ time: startTime(doc, temp), playing: temp.time === null, range: loopRange(doc, temp.shot), choice: temp.camera })
+        setChoice({ camera: temp.camera, time: temp.time, shot: temp.shot })
+        if (sceneLookId) {
+          SceneLook.create({ hub, stage, shell, scenePath: asset.path, doc, asset: { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, signal: ac.signal, tr: trRef.current })
+            .then(look => {
+              if (ac.signal.aborted) { look.dispose(); return }
+              engine.setSceneLook(look, sceneLookId)
+            })
+            .catch((e: unknown) => { if (!ac.signal.aborted && (e as Error)?.name !== 'AbortError') setSceneLookFailed(e) })
+        }
       } else {
         sceneRawRef.current = null
+        setSceneDoc(null)
         setSceneCameras({})
         setSceneDrafts([])
+        // a single model takes its camera and time from the address too
+        const cams = modelCameras(current.fields)
+        const temp = readTempView(get, { cameras: cams, shots: [], duration: null, defaultLook: null })
+        const named = temp.camera?.kind === 'named' ? temp.camera.name : null
+        if (named) {
+          const def = cams[named]!
+          engine.applyCamera(def, 'gltf')
+          setActiveCamera(named)
+          setSt(s => ({ ...s, ortho: def.projection === 'ortho', turn: false, ...(def.projection === 'persp' ? { fov: Math.round(def.fov) } : {}) }))
+        }
+        if (temp.time !== null) { engine.setTime(temp.time); setSt(s => ({ ...s, play: false })) }
+        setChoice({ camera: named ? { kind: 'named', name: named } : null, time: temp.time, shot: null })
       }
+      setViewRead(true)
       setLoaded({ model, analysis, stage, borrowed, failed, scene: loadedScene })
       setLoad({ phase: 'ready' })
       failedOnce.current = null
@@ -311,6 +452,73 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   }, [source.url, reload, compact, shownWith])
 
   React.useEffect(() => { engineRef.current?.setState(st) }, [st])
+  // (after the state: the look asked for first is the one decided)
+  React.useEffect(() => { engineRef.current?.setLookDecided(lookDecided) }, [lookDecided])
+
+  /* the temporary view: what differs from the file (scenes.md「打开即所见」), written to the page address */
+  const tempLook = lookInfo && st.look !== lookInfo.id ? st.look : null
+  const temp: TempView = { look: tempLook, ...choice }
+  // an edited look cannot go into an address: its file does
+  const addressLook = tempLook && baseOf(tempLook) !== lookInfo?.id ? baseOf(tempLook) : null
+  const paramsKey = JSON.stringify(tempViewParams({ ...temp, look: addressLook }))
+  React.useEffect(() => {
+    const v = vpRef.current
+    if (!v || !viewRead || !lookInfo) return
+    const p = JSON.parse(paramsKey) as Record<string, string | null>
+    if (Object.entries(p).every(([k, x]) => v.get(k) === x)) return
+    v.set(p)
+  }, [paramsKey, viewRead, lookInfo])
+
+  /* the scene file changed on disk: shown again when it works whole; when it does not, the last picture stays */
+  const writingRaw = React.useRef<Record<string, unknown> | null>(null)
+  React.useEffect(() => {
+    if (!sceneAsset) return
+    let busy = false
+    const check = async () => {
+      const { text } = await readLibraryText(shell, asset.path)
+      let raw: unknown
+      try { raw = JSON.parse(text) } catch { raw = undefined }
+      const same = (x: unknown) => x !== null && raw !== undefined && JSON.stringify(raw) === JSON.stringify(x)
+      if (same(sceneRawRef.current) || same(writingRaw.current)) return // what this viewer wrote
+      const next = await loadScene(current, source, shell)
+      try {
+        const d = next.doc
+        if (d.version === 2 && d.lookdev) composeSceneLook(asset.path, await resolveSceneBase(shell, asset.path, d.lookdev, undefined, trRef.current), d, {}, trRef.current)
+      } finally { next.model.dispose() }
+      setSceneProblem(null)
+      setLookVersion(v => v + 1)
+      setReload(n => n + 1)
+    }
+    return shell.onAssetChange(ch => {
+      if (ch.kind !== 'updated' || ch.id !== asset.id || !ch.fields.includes('content') || busy) return
+      busy = true
+      check().catch((e: unknown) => setSceneProblem(`${trRef.current('sv.fileBroken')}: ${problemText(e, trRef.current)}`)).finally(() => { busy = false })
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shell, asset.id, asset.path, sceneAsset])
+
+  /* the scene's own look read again when its base (or the scene) changed on disk; failing, the one drawn stays */
+  React.useEffect(() => {
+    const doc = sceneDoc
+    const id = doc && doc.version === 2 && doc.lookdev ? `scene:${asset.path}` : null
+    const stage = loaded?.stage
+    if (!id || !doc || !stage) return
+    let live = true
+    const off = lookdevStore.subscribe(changed => {
+      const engine = engineRef.current, hub = getHub()
+      if (!changed.has(id) || !engine || !hub) return
+      SceneLook.create({ hub, stage, shell, scenePath: asset.path, doc, asset: { name: asset.name, path: asset.path, tags: asset.tags ?? [] }, tr: trRef.current })
+        .then(look => {
+          if (!live || engineRef.current !== engine) { look.dispose(); return }
+          engine.setSceneLook(look, id)
+          setSceneLookFailed(null)
+          setSceneProblem(null)
+        })
+        .catch((e: unknown) => { if (live) setSceneProblem(problemText(e, trRef.current)) })
+    })
+    return () => { live = false; off() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, sceneDoc, asset.path, shell])
 
   /* the current preset's document, for the panel (again after an edit or a change on disk) */
   React.useEffect(() => {
@@ -379,7 +587,6 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     const ro = new ResizeObserver(() => {
       const r = el.getBoundingClientRect()
       setSize({ W: r.width, H: r.height })
-      engineRef.current?.resize(r.width, r.height)
     })
     ro.observe(el)
     return () => ro.disconnect()
@@ -402,8 +609,10 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const applyCamera = (name: string) => {
     const def = cameras[name]
     if (!def || !engineRef.current) return
+    if (sceneAsset) { pickSceneCamera(name); return }
     engineRef.current.applyCamera(def, sceneCoords)
     setActiveCamera(name)
+    setChoice(c => ({ ...c, camera: { kind: 'named', name } }))
     set({
       ortho: def.projection === 'ortho',
       turn: false,
@@ -418,15 +627,16 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         const base = sceneRawRef.current
         if (!base) return
         const nextRaw = withSceneCamera(base, name, def)
-        const text = JSON.stringify(nextRaw, null, 2) + '\n'
-        await shell.api.assets.replaceContent(lib, asset.id, new File([text], asset.name, { type: 'application/json' }), tr('cam.saveNote'))
-        sceneRawRef.current = nextRaw
+        await writeSceneFile(nextRaw, tr('cam.saveNote'))
         setSceneCameras(prev => {
           const copy = { ...prev }
           if (def === null) delete copy[name]
           else copy[name] = def
           return copy
         })
+        // the camera on screen, named now, is that camera
+        if (def !== null && (choice.camera?.kind !== 'named' || choice.camera.name === name)) pickSceneCamera(name)
+        else if (def === null && choice.camera?.kind === 'named' && choice.camera.name === name) { engineRef.current?.chooseCamera(null); setChoice(c => ({ ...c, camera: null })) }
       } else {
         const freshFields = (await shell.api.assets.get(lib, asset.id)).fields
         const ns = withModelCamera(freshFields, name, def)
@@ -496,9 +706,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       sceneDrafts.forEach((d, i) => {
         nextRaw = withSceneItemTransform(nextRaw, i, { position: d.position, rotation: d.rotation, scale: d.scale, visible: d.visible })
       })
-      const text = JSON.stringify(nextRaw, null, 2) + '\n'
-      await shell.api.assets.replaceContent(shell.library.id, asset.id, new File([text], asset.name, { type: 'application/json' }), tr('scene.saveNote'))
-      sceneRawRef.current = nextRaw
+      await writeSceneFile(nextRaw, tr('scene.saveNote'), true)
       setSceneDirty(false)
       shell.toast({ title: tr('scene.savedToast', { name: asset.name }), kind: 'success' })
     } catch (e) {
@@ -508,11 +716,151 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     }
   }
   const revertScene = () => {
-    if (!loaded?.scene) return
-    const freshDrafts = itemsToDrafts(loaded.scene.doc.items)
-    setSceneDrafts(freshDrafts)
-    freshDrafts.forEach((d, i) => engineRef.current?.updateSceneItem(i, d))
+    if (!sceneDoc) return
+    setSceneDrafts(itemsToDrafts(sceneDoc.items))
+    engineRef.current?.setSceneDoc(sceneDoc)
     setSceneDirty(false)
+  }
+
+  /**
+   * Write the scene file (the moments are evaluated from what it now says). Members moved by hand and not saved stay
+   * where they are, unless this writes them (`saved`).
+   */
+  const writeSceneFile = async (nextRaw: Record<string, unknown>, note: string, saved = false) => {
+    const doc = parseScene(JSON.stringify(nextRaw))
+    const text = JSON.stringify(nextRaw, null, 2) + '\n'
+    writingRaw.current = nextRaw
+    try {
+      await shell.api.assets.replaceContent(shell.library.id, asset.id, new File([text], asset.name, { type: 'application/json' }), note)
+    } finally { writingRaw.current = null }
+    sceneRawRef.current = nextRaw
+    setSceneDoc(doc)
+    engineRef.current?.setSceneDoc(doc, !saved)
+    return doc
+  }
+
+  /* ───────── a scene's view: camera, time, shot; back to its default; saved as its default ───────── */
+
+  const pickSceneCamera = (name: string) => {
+    engineRef.current?.chooseCamera({ kind: 'named', name })
+    setChoice(c => ({ ...c, camera: { kind: 'named', name } }))
+    set({ turn: false })
+  }
+  const toggleScenePlay = () => {
+    const e = engineRef.current
+    const m = e?.sceneMomentNow()
+    if (!e || !m) return
+    e.playScene(!m.playing)
+    setChoice(c => ({ ...c, time: m.playing ? Math.round(e.time * 1000) / 1000 : null }))
+  }
+  const seekScene = (t: number) => {
+    const e = engineRef.current
+    if (!e) return
+    e.playScene(false)
+    e.seekScene(t)
+    setChoice(c => ({ ...c, time: Math.round(e.time * 1000) / 1000 }))
+  }
+  const loopShot = (shot: string | null) => {
+    const e = engineRef.current
+    if (!e || !sceneDoc) return
+    e.loopScene(loopRange(sceneDoc, shot))
+    const from = shot ? sceneDoc.timeline?.shots.find(x => x.name === shot)?.from : undefined
+    if (from !== undefined) e.seekScene(from)
+    e.playScene(true)
+    setChoice(c => ({ ...c, shot, time: null }))
+  }
+  const resetScene = () => {
+    const e = engineRef.current
+    if (!e || !sceneDoc) return
+    e.chooseCamera(null)
+    e.loopScene(loopRange(sceneDoc, null))
+    e.seekScene(sceneDoc.defaults.time)
+    e.playScene(sceneMoves(sceneDoc))
+    setChoice(NO_CHOICE)
+    if (lookInfo && st.look !== lookInfo.id) { envTouched.current = false; set({ look: lookInfo.id }) }
+  }
+
+  /**
+   * 「存为场景默认」: the look as `lookdev.base`, the camera as `defaults.camera`, the stopped time as `defaults.time` —
+   * only what changed. A free camera is named first; a base the scene's lights and values do not fit is not written.
+   */
+  const saveSceneDefaults = async (only?: 'look') => {
+    const raw = sceneRawRef.current, doc = sceneDoc
+    if (!raw || !doc) return
+    const want: SceneDefaultsWanted = {}
+    // (「设为默认 → 这个场景」writes the look on screen, temporary or not)
+    const look = only === 'look' ? st.look : tempLook
+    if (look) {
+      if (baseRefFor(asset.path, look) === null) { shell.toast({ title: tr('sv.modifiedLook'), kind: 'warning' }); return }
+      want.look = look
+    }
+    if (only !== 'look') {
+      if (choice.camera?.kind === 'free') {
+        openSaveCamera()
+        shell.toast({ title: tr('sv.nameFree'), kind: 'info' })
+        return
+      }
+      if (choice.camera?.kind === 'named') want.camera = choice.camera.name
+      if (choice.time !== null) want.time = choice.time
+    }
+    setDefaultsBusy(true)
+    try {
+      if (want.look && doc.lookdev && (doc.lookdev.lights.length > 0 || Object.keys(doc.lookdev.set).length > 0)) {
+        const base = await lookdevStore.get(shell, want.look, tr)
+        const misses = lookMismatches(base.raw, doc.lookdev, doc.coordinates, baseRefFor(asset.path, want.look)!)
+        if (misses.length) {
+          shell.toast({ title: tr('sv.mismatch', { base: base.title }), description: misses.map(m => new SceneLookDocError(asset.path, m.error, tr).message).join('\n'), kind: 'error' })
+          return
+        }
+      }
+      const { raw: next, changed } = sceneSaveDiff(raw, doc, asset.path, want)
+      if (!changed.length) { shell.toast({ title: tr('sv.nothing') }); return }
+      await writeSceneFile(next, tr('sv.saveNote'))
+      shell.toast({ title: tr('sv.savedToast', { fields: changed.join(tr('listSep')) }), kind: 'success' })
+      // what is shown is the default now: the scene opens again from its file, the address without parameters
+      vpRef.current?.set({ camera: null, t: null, look: null, shot: null })
+      setChoice(NO_CHOICE)
+      envTouched.current = false
+      setLookVersion(v => v + 1)
+      setReload(n => n + 1)
+    } catch (e) {
+      shell.toast({ title: tr('sv.saveFailed'), description: problemText(e, tr), kind: 'error' })
+    } finally { setDefaultsBusy(false) }
+  }
+
+  /** 「设为默认」for a folder (its `lookdevByFolder` row) or the whole library (`lookdev`): the library's settings. */
+  const setLookDefault = async (where: 'folder' | 'library') => {
+    const setting = idToSetting(st.look)
+    if (!setting) return
+    const lib = shell.library.id
+    const folder = folderOf(asset.path)
+    setDefaultsBusy(true)
+    try {
+      const cur = (await shell.api.plugins.librarySettings(lib, PLUGIN_ID)).values ?? {}
+      const values = where === 'folder' ? withFolderLook(cur, folder, setting) : withLibraryLook(cur, setting)
+      await shell.api.plugins.putLibrarySettings(lib, PLUGIN_ID, values)
+      forgetLookSettings()
+      setLookVersion(v => v + 1)
+      const name = titleOf(st.look)
+      shell.toast({ title: where === 'folder' ? tr('src.savedFolder', { folder: folder || '/', name }) : tr('src.savedLibrary', { name }), kind: 'success' })
+    } catch (e) {
+      shell.toast({ title: tr('src.saveFailed'), description: (e as Error).message, kind: 'error' })
+    } finally { setDefaultsBusy(false) }
+  }
+
+  /** A clip found in a paired file, written into the scene as `clipFile` (only that member or action segment). */
+  const writeClipFile = async (src: { item: number; clip: string; file: string }) => {
+    const raw = sceneRawRef.current, doc = sceneDoc
+    if (!raw || !doc) return
+    try {
+      const { raw: next, changed } = withClipFile(raw, doc, asset.path, src)
+      if (!changed.length) return
+      await writeSceneFile(next, tr('sv.implicitNote'))
+      shell.toast({ title: tr('sv.implicitDone', { clip: src.clip, file: src.file }), kind: 'success' })
+      setReload(n => n + 1)
+    } catch (e) {
+      shell.toast({ title: tr('scene.saveFailed'), description: problemText(e, tr), kind: 'error' })
+    }
   }
 
   /* shader / scene time clock */
@@ -581,12 +929,17 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     if (!clips.length) return
     if (st.clip < 0) set({ clip: 0, blend: null, play: true })
     else set({ play: !st.play })
+    if (!st.play) setChoice(c => (c.time === null ? c : { ...c, time: null }))
   }
   const stepFrame = (n: number) => { if (st.play) set({ play: false }); engineRef.current?.stepFrame(n) }
   const onKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement
     if (compact || e.metaKey || e.ctrlKey || e.altKey) return
     if (e.key === ' ' && !target.closest('input, textarea')) {
+      if (sceneDoc && sceneMoves(sceneDoc)) {
+        e.preventDefault(); e.stopPropagation(); toggleScenePlay()
+        return
+      }
       if (clips.length) {
         e.preventDefault(); e.stopPropagation(); togglePlay()
         return
@@ -595,6 +948,14 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         e.preventDefault(); e.stopPropagation(); toggleClock()
         return
       }
+    }
+    // a scene's timeline: one frame of `timeline.fps` back / forward (Shift: ten)
+    const tl = sceneDoc?.timeline
+    if (tl && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !target.closest('input, textarea, [role="slider"], [role="menu"], [role="radiogroup"], [contenteditable="true"]')) {
+      e.preventDefault(); e.stopPropagation()
+      const n = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1)
+      seekScene(Math.min(tl.duration, Math.max(0, (Math.round((engineRef.current?.time ?? 0) * tl.fps) + n) / tl.fps)))
+      return
     }
     if (!clips.length) return
     // one frame back / forward (Shift: ten) while something is on the timeline; sliders and fields keep their arrows
@@ -696,7 +1057,85 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     : st.blend && clips[st.blend.to] ? tr('blendLabel', { a: clips[st.clip]!.label, b: clips[st.blend.to]!.label }) : clips[st.clip]!.label
   const partner = pairedModel(current)
   const cameraNames = Object.keys(cameras)
-  const liftScale = (clips.length > 0 || clock.active) && (size.W - pw) / 2 - timelineW / 2 < 172
+  const sceneBar = !compact && !!loaded && !!sceneDoc && sceneMoves(sceneDoc)
+  // the bar shows where the time already is (it may have been set before the bar was there)
+  React.useEffect(() => { const m = engineRef.current?.sceneMomentNow(); if (sceneBar && m) timebarRef.current?.setMoment(m.time) }, [sceneBar, loaded])
+  const liftScale = (clips.length > 0 || clock.active || sceneBar) && (size.W - pw) / 2 - timelineW / 2 < 172
+
+  /* the frame of a scene's `defaults.size`: the picture in its aspect, black bars outside (「查看选项」can turn it off) */
+  const sceneSize = sceneDoc?.defaults.size ?? null
+  const framed = !!sceneSize && frameOn
+  const box = framed ? frameRect(Math.max(1, size.W - pw), size.H, sceneSize) : { x: 0, y: 0, w: size.W, h: size.H }
+  const boxPw = framed ? 0 : pw
+  React.useEffect(() => {
+    const e = engineRef.current
+    if (!e) return
+    e.setFramed(framed)
+    e.resize(box.w, box.h)
+  }, [framed, box.w, box.h, loaded])
+
+  /* a scene's projection or field of view changed by hand: the view leaves the scene's camera for a free one there */
+  const setLens = (p: Partial<ViewState>) => {
+    const e = engineRef.current
+    if (sceneAsset && e && choice.camera?.kind !== 'free' && (p.ortho !== undefined || p.fov !== undefined)) {
+      const def = e.captureCamera(sceneDoc?.coordinates ?? 'gltf')
+      if (def) { e.chooseCamera({ kind: 'free', def }); setChoice(c => ({ ...c, camera: { kind: 'free', def } })) }
+    }
+    set(p)
+  }
+
+  /* the camera on screen: a scene's (the shot's, or picked), else the saved camera picked */
+  const shownCamera = sceneAsset ? moment?.camera ?? null : activeCamera
+  const freeScene = sceneAsset && choice.camera?.kind === 'free'
+  const cameraLabel = shownCamera ?? (freeScene ? tr('sv.freeCam') : tr('cam.menu'))
+
+  /* which look, from where; 「设为默认」 */
+  const shownSource: ShownSource | null = lookInfo ? (st.look === lookInfo.id ? lookInfo.source : 'temp') : null
+  const setting = idToSetting(st.look)
+  const lookSource = shownSource && (
+    <LookSource id={st.look} title={titleOf(st.look)} source={shownSource} folder={shownSource === 'folder' ? lookInfo?.folder : undefined}
+      bar={compact}
+      menu={compact ? null : {
+        scene: sceneAsset ? { enabled: baseRefFor(asset.path, st.look) !== null && !defaultsBusy, onSelect: () => void saveSceneDefaults('look') } : null,
+        folder: { folder: folderOf(asset.path), enabled: !!setting, onSelect: () => void setLookDefault('folder') },
+        library: { enabled: !!setting, onSelect: () => void setLookDefault('library') },
+        busy: defaultsBusy
+      }} />
+  )
+
+  /* 「临时：…（场景默认：…）」 */
+  let tempText: string | null = null
+  if (sceneDoc && lookInfo && isTemp(temp)) {
+    const now: string[] = [], def: string[] = []
+    const hasShots = (sceneDoc.timeline?.shots.length ?? 0) > 0
+    if (temp.look) { now.push(tr('sv.look', { name: titleOf(temp.look) })); def.push(tr('sv.look', { name: titleOf(lookInfo.id) })) }
+    if (temp.camera) {
+      now.push(temp.camera.kind === 'named' ? tr('sv.cam', { name: temp.camera.name }) : tr('sv.freeCam'))
+      def.push(hasShots ? tr('sv.followShots') : sceneDoc.defaults.camera ? tr('sv.cam', { name: sceneDoc.defaults.camera }) : tr('sv.freeCam'))
+    }
+    if (temp.time !== null) {
+      now.push(tr('sv.at', { t: fmtTime(temp.time) }))
+      def.push(sceneMoves(sceneDoc) ? tr('sv.playing') : tr('sv.at', { t: fmtTime(sceneDoc.defaults.time) }))
+    }
+    if (temp.shot) { now.push(tr('sv.onlyShot', { shot: temp.shot })); def.push(tr('sv.allShots')) }
+    tempText = tr('sv.temp', { now: now.join(' · '), def: def.join(' · ') })
+  }
+
+  /* clips found in a paired file without `clipFile` (once per member and clip) */
+  const implicitClips = (loaded?.scene?.clipSources ?? []).filter((c, i, all) => c.implicit && all.findIndex(o => o.implicit && o.item === c.item && o.clip === c.clip) === i)
+  const sceneNotes = implicitClips.length > 0 && (
+    <div className="grid gap-1">
+      {implicitClips.map(c => (
+        <div key={`${c.item}:${c.clip}`} data-implicit-clip={c.clip} className="flex items-start gap-1.5 rounded-md bg-fill-rest p-1.5 text-[11px] text-ink-2">
+          <span className="min-w-0 flex-1 text-pretty">{tr('sv.implicit', { clip: c.clip, file: c.file })}</span>
+          <Button size="xs" variant="secondary" onClick={() => void writeClipFile(c)}>{tr('sv.implicitWrite')}</Button>
+        </div>
+      ))}
+    </div>
+  )
+
+  /* nothing is drawn rather than a picture the file does not describe (scenes.md「报错」) */
+  const failure = load.phase === 'error' ? load.error : load.phase === 'ready' ? (sceneLookFailed && st.look === `scene:${asset.path}` ? sceneLookFailed : lookProblem && !envTouched.current ? lookProblem : null) : null
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="relative flex size-full flex-col overflow-hidden outline-none">
       {!compact && (
@@ -711,16 +1150,16 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           <Seg<SplitMode> label={tr('splitMode')} value={st.mode} onChange={setMode}
             items={[{ value: 'single', icon: 'square', title: tr('single') }, { value: 'wipe', icon: 'square-split-horizontal', title: tr('wipe') }, { value: 'strips', icon: 'columns-3', title: tr('strips') }]} />
           <i className="mx-1 h-4 w-px bg-line-hairline" />
-          <Seg label={tr('projection')} value={st.ortho ? 'ortho' : 'persp'} onChange={v => set({ ortho: v === 'ortho' })}
+          <Seg label={tr('projection')} value={st.ortho ? 'ortho' : 'persp'} onChange={v => setLens({ ortho: v === 'ortho' })}
             items={[{ value: 'persp', label: tr('persp') }, { value: 'ortho', label: tr('ortho') }]} />
           <IconButton icon="focus" label={tr('frame')} onClick={() => engineRef.current?.frameAll()} />
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <button type="button" disabled={!loaded} title={tr('cam.saved')}
+              <button type="button" disabled={!loaded} title={tr('cam.saved')} data-active-camera={shownCamera ?? ''}
                 className={cn('inline-flex h-7 max-w-36 items-center gap-1 rounded-md px-2 text-xs hover:bg-fill-hover disabled:opacity-40',
-                  activeCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
+                  shownCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
                 <Icon name="video" size={12} className="shrink-0" />
-                <span className="truncate">{activeCamera ?? tr('cam.menu')}</span>
+                <span className="truncate">{cameraLabel}</span>
                 <Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
               </button>
             </DropdownMenuTrigger>
@@ -729,13 +1168,13 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
                 <DropdownMenuItem disabled>{tr('cam.none')}</DropdownMenuItem>
               ) : cameraNames.map(name => (
                 <DropdownMenuItem key={name} onSelect={() => applyCamera(name)}>
-                  <span className="inline-grid w-4 place-items-center">{activeCamera === name && <Icon name="check" size={14} />}</span>{name}
+                  <span className="inline-grid w-4 place-items-center">{shownCamera === name && <Icon name="check" size={14} />}</span>{name}
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              {activeCamera && (
-                <DropdownMenuItem onSelect={() => saveCamera(activeCamera)}>
-                  <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: activeCamera })}
+              {shownCamera && (
+                <DropdownMenuItem onSelect={() => saveCamera(shownCamera)}>
+                  <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: shownCamera })}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={openSaveCamera}>
@@ -760,32 +1199,61 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
         </div>
       )}
-      <div ref={viewRef} className={cn('relative min-h-0 flex-1 overflow-hidden', resolved?.doc.background.type === 'transparent' && 'bbm-checker', liftScale && 'bbm-lift-scale')} style={viewBg}>
-        <canvas ref={canvasRef} className={cn('absolute inset-0 block size-full cursor-grab touch-none active:cursor-grabbing', load.phase === 'ready' && 'bbm-arrive')}
-          onPointerDown={onPointerDown}
-          onPointerMove={e => engineRef.current?.pointerMove(e.clientX, e.clientY)}
-          onPointerUp={e => engineRef.current?.pointerUp(e.clientX, e.clientY)} onPointerCancel={() => engineRef.current?.pointerUp()}
-          onDoubleClick={() => engineRef.current?.frameAll()} onContextMenu={e => e.preventDefault()} />
-        <div ref={dimsRef} className={cn('pointer-events-none absolute inset-0', load.phase !== 'ready' && 'hidden')} />
-        <LookChoices.Provider value={lookChoices}>
-        {loaded && !compact && st.mode === 'wipe' && (
-          <WipeOverlay W={size.W} H={size.H} pw={pw} wipe={st.wipe} caps={caps}
-            onChange={w => setSt(s => ({ ...s, wipe: { ...s.wipe, ...w } }))}
-            onPick={(i, k) => setSt(s => { const ch = [...s.wipe.ch] as [string, string]; ch[i] = k; return { ...s, wipe: { ...s.wipe, ch } } })} />
+      <div ref={viewRef} className={cn('relative min-h-0 flex-1 overflow-hidden', resolved?.doc.background.type === 'transparent' && !framed && 'bbm-checker', liftScale && 'bbm-lift-scale')}
+        style={framed ? { background: '#000' } : viewBg}>
+        {/* the picture: the whole stage, or the frame of the scene's size */}
+        <div ref={stageBoxRef} data-stage-box className={cn('absolute', framed && resolved?.doc.background.type === 'transparent' && 'bbm-checker')}
+          style={{ left: box.x, top: box.y, width: box.w, height: box.h, ...(framed ? viewBg : {}) }}>
+          <canvas ref={canvasRef} className={cn('absolute inset-0 block size-full cursor-grab touch-none active:cursor-grabbing', load.phase === 'ready' && !failure && 'bbm-arrive', failure !== null && 'invisible')}
+            onPointerDown={onPointerDown}
+            onPointerMove={e => engineRef.current?.pointerMove(e.clientX, e.clientY)}
+            onPointerUp={e => engineRef.current?.pointerUp(e.clientX, e.clientY)} onPointerCancel={() => engineRef.current?.pointerUp()}
+            onDoubleClick={() => engineRef.current?.frameAll()} onContextMenu={e => e.preventDefault()} />
+          <div ref={dimsRef} className={cn('pointer-events-none absolute inset-0', (load.phase !== 'ready' || failure !== null) && 'hidden')} />
+          <LookChoices.Provider value={lookChoices}>
+          {loaded && !compact && st.mode === 'wipe' && (
+            <WipeOverlay W={box.w} H={box.h} pw={boxPw} wipe={st.wipe} caps={caps}
+              onChange={w => setSt(s => ({ ...s, wipe: { ...s.wipe, ...w } }))}
+              onPick={(i, k) => setSt(s => { const ch = [...s.wipe.ch] as [string, string]; ch[i] = k; return { ...s, wipe: { ...s.wipe, ch } } })} />
+          )}
+          {loaded && !compact && st.mode === 'strips' && (
+            <StripsOverlay W={box.w} H={box.h} pw={boxPw} strips={st.strips} caps={caps}
+              onPick={(i, k) => setSt(s => { const strips = [...s.strips]; strips[i] = k; return { ...s, strips } })}
+              onRemove={i => setSt(s => ({ ...s, strips: s.strips.filter((_, j) => j !== i) }))}
+              onAdd={() => setSt(s => { const n = nextStrip(s.strips, caps) ?? 'full'; return { ...s, strips: [...s.strips, n] } })} />
+          )}
+          </LookChoices.Provider>
+        </div>
+        {/* quick look's title bar: which look, from where */}
+        {compact && mode === 'quicklook' && lookSource && <div className="pointer-events-none absolute top-2 left-2 max-w-[70%]">{lookSource}</div>}
+        {!compact && (tempText || sceneProblem) && (
+          <div className="pointer-events-none absolute top-2 grid -translate-x-1/2 justify-items-center gap-1.5" style={{ left: `calc(50% - ${pw / 2}px)`, maxWidth: `calc(100% - ${pw}px - 112px)` }}>
+            {tempText && (
+              <div data-scene-temp className={cn('pointer-events-auto flex min-h-7 max-w-full items-center gap-1 py-0.5 pr-1 pl-3 text-xs', floatPill)}>
+                <span className="min-w-0 truncate" title={tempText}>{tempText}</span>
+                <Button size="xs" variant="ghost" className="shrink-0 rounded-full" onClick={resetScene}>{tr('sv.reset')}</Button>
+                <Button size="xs" variant="secondary" className="shrink-0 rounded-full" disabled={defaultsBusy} onClick={() => void saveSceneDefaults()}>{tr('sv.saveDefault')}</Button>
+              </div>
+            )}
+            {sceneProblem && (
+              <div role="alert" data-scene-problem className={cn('pointer-events-auto flex max-w-full items-center gap-2 py-1 pr-1 pl-3 text-xs text-danger-ink', floatPill)}>
+                <Icon name="triangle-alert" size={12} className="shrink-0" />
+                <span className="min-w-0 text-pretty">{sceneProblem}</span>
+                <button type="button" aria-label={tr('sv.dismiss')} onClick={() => setSceneProblem(null)} className="grid size-6 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-fill-hover"><Icon name="x" size={12} /></button>
+              </div>
+            )}
+          </div>
         )}
-        {loaded && !compact && st.mode === 'strips' && (
-          <StripsOverlay W={size.W} H={size.H} pw={pw} strips={st.strips} caps={caps}
-            onPick={(i, k) => setSt(s => { const strips = [...s.strips]; strips[i] = k; return { ...s, strips } })}
-            onRemove={i => setSt(s => ({ ...s, strips: s.strips.filter((_, j) => j !== i) }))}
-            onAdd={() => setSt(s => { const n = nextStrip(s.strips, caps) ?? 'full'; return { ...s, strips: [...s.strips, n] } })} />
+        {sceneBar && (
+          <Timebar ref={timebarRef} pw={pw} timeline={sceneDoc!.timeline} playing={moment?.playing ?? false} loopShot={choice.shot} shot={moment?.shot ?? null}
+            onPlay={toggleScenePlay} onSeek={seekScene} onShot={loopShot} />
         )}
-        </LookChoices.Provider>
         {loaded && !compact && clips.length > 0 && (
           <Timeline ref={timelineRef} pw={pw} label={timelineLabel} rest={span <= 0} span={span} fps={clips[st.clip]?.fps ?? 30}
             zone={plan ? { from: plan.lead, to: plan.lead + plan.fade } : null} playing={st.play} loop={st.loop}
             onPlay={togglePlay} onLoop={() => set({ loop: !st.loop })} onStep={stepFrame} onReset={resetClock}
             clockActive={clock.active} clockPlaying={clock.playing} onClockToggle={toggleClock}
-            onSeek={t => { set({ play: false }); engineRef.current?.setTime(t) }} ClipMenu={ClipMenu} />
+            onSeek={t => { set({ play: false }); engineRef.current?.setTime(t); setChoice(c => ({ ...c, time: Math.round(t * 1000) / 1000 })) }} ClipMenu={ClipMenu} />
         )}
         {loaded && !compact && clips.length === 0 && clock.active && (
           <ClockBar ref={clockBarRef} pw={pw} playing={clock.playing} onToggle={toggleClock} onReset={resetClock} />
@@ -805,7 +1273,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           </Note>
         )}
         {load.phase === 'loading' && load.ring && <LoadingRing pw={pw} loaded={load.loaded} total={load.parsing ? null : load.total} />}
-        {load.phase === 'error' && <Failure error={load.error} url={source.url} name={asset.name} onRetry={() => setReload(n => n + 1)} />}
+        {failure !== null && <Failure error={failure} url={source.url} name={asset.name} onRetry={() => { setLookVersion(v => v + 1); setReload(n => n + 1) }} />}
         {!compact && (
           <svg ref={gizmoRef} viewBox="0 0 72 72" aria-label={tr('viewCube')} role="group"
             className={cn('bbm-gizmo absolute size-[72px] transition-[top,right] duration-snappy ease-settle', load.phase !== 'ready' && 'hidden')}
@@ -813,15 +1281,16 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
             onClick={e => { const g = (e.target as Element).closest('[data-view]'); if (g) { engineRef.current?.setView(g.getAttribute('data-view')!); set({ turn: false }) } }} />
         )}
         {!compact && loaded && (
-          <Panel open={st.panel} st={st} set={set} asset={asset} analysis={loaded.analysis} textures={loaded.model.textures}
+          <Panel open={st.panel} st={st} set={setLens} asset={asset} analysis={loaded.analysis} textures={loaded.model.textures}
             clips={clips} sections={sections} toggleSection={toggleSection}
-            cameras={cameras} activeCamera={activeCamera} camInputRef={camInputRef} camSaving={camSaving}
+            cameras={cameras} activeCamera={shownCamera} camInputRef={camInputRef} camSaving={camSaving}
             onApplyCamera={applyCamera} onSaveCamera={saveCamera} onDeleteCamera={deleteCamera}
+            frame={sceneSize ? { on: frameOn, onChange: v => { setFrameOn(v); shell.storage.set(STORE_FRAME, v) } } : null}
             sceneSection={sceneAsset && (
               <SceneSection items={sceneDrafts} selected={sceneSelected} mode={transformMode}
                 dirty={sceneDirty} saving={sceneSaving}
                 onSelect={selectSceneItem} onMode={setTransformMode} onChange={editSceneItem}
-                onSave={() => void saveScene()} onRevert={revertScene} />
+                onSave={() => void saveScene()} onRevert={revertScene} notes={sceneNotes} />
             )}
             animation={(clips.length > 0 || animation) && (
               <AnimationSection st={st} set={set} rows={clips}
@@ -832,7 +1301,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
             lookdev={<LookdevSection current={st.look} entries={entries} hdrs={hdrs} loadLists={loadLists} resolved={resolved}
               error={lookError?.id === st.look ? lookError.text : null} saving={saving}
               onPick={id => { envTouched.current = true; set({ look: id }) }} onEdit={editLook} onUseHdr={useHdr}
-              onSave={() => void saveLook()} onRevert={revertLook} />} />
+              onSave={() => void saveLook()} onRevert={revertLook} source={lookSource} />} />
         )}
       </div>
       {!compact && loaded && <ShotDialog open={shotOpen} onOpenChange={setShotOpen} asset={asset} shoot={shoot} params={shotParams} />}

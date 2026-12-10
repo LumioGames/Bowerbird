@@ -298,6 +298,7 @@ GLB 与 glTF 的信息在服务端解析得到。FBX 在服务端只做轻量解
 - `gltf-buffer`（`.bin`）：glTF 二进制缓冲（附属文件）。
 
 **场景文件、命名镜头与 LookDev 通用渲染原语（ADR-109）**：
+- **按场景打开（ADR-113、ADR-114）**：`version: 2` 场景（画面设定、`defaults`、时间轴与分镜）在查看器和空格预览里怎么打开、播放、跟着分镜换镜头、临时切换并写进网址、「回到场景默认」「存为场景默认」、显示画框，以及每个资产用哪份默认预览设定、从哪来、怎么「设为默认」，都以 [`scenes.md`](scenes.md)「打开即所见」「默认预览设定」为准；下面只记 ADR-109 的第一版格式与渲染原语。
 - **场景文件（`*.scene.json`）**：声明 `bowerbird: "scene"`、`version: 1`、`coordinates`（默认 `gltf`）、`items`（成员路径、位置、欧拉 XYZ 角度旋转、缩放、可选动作 `clip`、可选 `visible`）与可选 `cameras`；不支持嵌套。服务端探针经 `ProbeResult.relations` 自动建立指向各成员模型的 `source` 关系（成员模型改动时触发 `stale-upstream`），并在 `renderInputs` 中跟踪成员路径与 LookDev。查看器里各成员网格携带自身资产信息参与 `shading.rules` 匹配，并支持选中成员挂载 `TransformControls`（移动/旋转/缩放）与数值微调后写回文件。
 - **命名镜头**：场景存在 `*.scene.json` 的 `"cameras"`（场景坐标系），单模型/动画存在 `.bmeta` 的 `fields["bowerbird-model"].cameras`（`gltf` 坐标系）。查看器工具栏与「相机与展示」分区支持保存、切换、覆盖与删除；输出画幅变化时保持竖向视野（透视 `fov` / 正交 `height`）不变。`bb render --param camera=<名>` 精确复现镜头且不自动框满，与 `view`/`projection` 同时指定报错。
 - **内部渲染分辨率（`resolution`）**：LookDev 顶层支持可选 `resolution`（`height` 定高或 `scale` 按比例二选一，配 `filter: "linear" | "nearest"` 默认 `"linear"`、`enabled` 默认 `true`）；场景、背景、阴影、G-buffer 与全部后期在该内部缓冲上运行，最终按 `filter` 合成到输出尺寸。

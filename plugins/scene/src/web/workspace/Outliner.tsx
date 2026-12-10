@@ -19,6 +19,8 @@ export interface OutlinerProps {
   index: SceneIndex
   selected: string | null
   onSelect(path: string): void
+  /** The pointer is over a row (its object's handle shows in the picture); null: it left the rows. */
+  onHover?(path: string | null): void
   decls: ComponentDecl[]
   /** Objects that have tracks on the timeline. */
   animated: Set<string>
@@ -49,7 +51,7 @@ function rowEl(tree: HTMLElement | null, path: string): HTMLElement | null {
   return null
 }
 
-export function Outliner({ doc, index, selected, onSelect, decls, animated, lookLights }: OutlinerProps) {
+export function Outliner({ doc, index, selected, onSelect, onHover, decls, animated, lookLights }: OutlinerProps) {
   const tr = useT()
   const [query, setQuery] = React.useState('')
   const [folded, setFolded] = React.useState<ReadonlySet<string>>(() => new Set())
@@ -166,7 +168,7 @@ export function Outliner({ doc, index, selected, onSelect, decls, animated, look
           )}
         </label>
       </div>
-      <div ref={treeRef} role="tree" aria-label={tr('ws.outliner')} onKeyDown={onKey}
+      <div ref={treeRef} role="tree" aria-label={tr('ws.outliner')} onKeyDown={onKey} onPointerLeave={() => onHover?.(null)}
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:thin]">
         {rows.length === 0 && <p className="px-3 py-2 text-xs text-ink-3">{tr('ws.noObjects')}</p>}
         {rows.length > 0 && visible.length === 0 && <p className="px-3 py-2 text-xs text-ink-3">{tr('ws.noMatch', { q: query.trim() })}</p>}
@@ -183,6 +185,7 @@ export function Outliner({ doc, index, selected, onSelect, decls, animated, look
             <div key={r.path} role="treeitem" aria-level={r.depth + 1} aria-selected={sel} aria-expanded={r.kids.length ? open : undefined}
               data-path={r.path} data-virtual={r.virtual || undefined} tabIndex={sel || (!selected && r === visible[0]) ? 0 : -1}
               onClick={() => onSelect(r.path)}
+              onPointerEnter={() => onHover?.(r.path)}
               className={cn('group flex h-6 cursor-default items-center gap-1 pr-2 text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-inset',
                 sel ? 'bg-accent-fill text-accent-on' : 'hover:bg-fill-hover')}>
               <span className="shrink-0" style={{ width: 6 + r.depth * 14 }} />

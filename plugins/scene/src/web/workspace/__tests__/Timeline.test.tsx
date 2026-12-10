@@ -22,7 +22,7 @@ function shareModel(): TimelineModel {
   const { doc } = convertToV3(shareLikeV2(), 2)
   return buildTimelineModel(doc, indexObjects(doc), BUILTIN_COMPONENTS, {
     t: zh,
-    valueAt: (path, component, property) => `${path}:${component ?? ''}.${property}`,
+    valueAt: (path, component, property) => `${path.length}:${component ?? ''}.${property}`,
     clipDetail: () => ({ duration: 2.3333 })
   })
 }
@@ -103,8 +103,20 @@ describe('Timeline', () => {
     ])
     const target = s.q('[data-track="镜头/follow/camera.target"]')!
     expect(target.textContent).toContain('镜头 · 看向')
-    expect(target.querySelector('[data-value]')!.textContent).toBe('镜头/follow:camera.target')
+    expect(target.querySelector('[data-value]')!.textContent).toBe('9:camera.target')
     expect(s.q('[data-object="boy"]')!.textContent).toContain('3 条')
+    // a look's path in the words the details use
+    expect(s.q('[data-track="画面/volume.resolution.height"]')!.textContent).toContain('画面 · 分辨率 · 高')
+  })
+
+  it('a row header keeps its label whole: the value goes when both do not fit (and is in the tooltip)', () => {
+    const model = shareModel()
+    const long = { ...model, groups: model.groups.map(g => ({ ...g, rows: g.rows.map(r => ({ ...r, valueAt: () => '-12345.678 -12345.678 -12345.678' })) })) }
+    const s = setup({ model: long })
+    const row = s.q('[data-track="镜头/follow/camera.target"]')!
+    expect(row.querySelector('[data-value]')).toBeNull()
+    expect(row.textContent).toContain('镜头 · 看向')
+    expect(row.getAttribute('title')).toContain('-12345.678 -12345.678 -12345.678')
   })
 
   it('walk: one named block, a thin line per loop', () => {
@@ -278,14 +290,123 @@ describe('Timeline with a layout (1000 px lanes)', () => {
     expect(d! - c!).toBeCloseTo(D / 2, 2)
   })
 
-  it('the handle on top resizes', () => {
+  it('a shot block: its length goes first, then its camera, its name last — each whole; all of it in the tooltip', () => {
+    for (const w of [1000, 400, 260, 160, 90]) {
+      restore()
+      restore = fakeLayout(w, 300)
+      const s = setup()
+      for (const b of s.container.querySelectorAll<HTMLElement>('[data-shot]')) {
+        const parts = b.dataset.parts!.split(' ').filter(Boolean)
+        // what is shown is always the most important parts
+        expect(['name', 'camera', 'duration'].slice(0, parts.length), `${w} ${b.dataset.shot}`).toEqual(parts)
+        expect(b.getAttribute('title')).toMatch(/^.+ · 镜头\/.+ · \d+\.\d\d s（双击放大到这一段）$/)
+        if (!parts.includes('camera')) expect(b.textContent).not.toContain('镜头/')
+      }
+      if (w === 1000) expect(s.q<HTMLElement>('[data-shot="跟拍"]')!.dataset.parts).toBe('name camera duration')
+      if (w === 90) expect(s.q<HTMLElement>('[data-shot="全景"]')!.dataset.parts).toBe('')
+      cleanup()
+    }
+  })
+
+  it('the divider: dragged, ↑ ↓, the height asked for; double-click asks for the default again', () => {
+    restore()
+    restore = fakeLayout(1000, 900)
     const s = setup()
     const handle = s.q('[role="separator"]')!
+    expect(handle.getAttribute('aria-label')).toBe('拖动改变时间轴高度，双击恢复默认高度')
+    expect(handle.className).toContain('cursor-row-resize')
+    // a visible grip on it
+    expect(handle.querySelector('i')).not.toBeNull()
     fire.pointerDown(handle, { clientY: 400 })
     fire.pointerMove({ clientY: 350 })
     expect(s.props.onResize).toHaveBeenLastCalledWith(370)
     fire.pointerUp()
     fire.keyDown(handle, 'ArrowUp')
     expect(s.props.onResize).toHaveBeenLastCalledWith(340)
+    fire.dblclick(handle)
+    expect(s.props.onResize).toHaveBeenLastCalledWith(null)
+    // never more than leaves the picture its minimum
+    fire.pointerDown(handle, { clientY: 400 })
+    fire.pointerMove({ clientY: -2000 })
+    expect(s.props.onResize).toHaveBeenLastCalledWith(900 - 160)
+    fire.pointerUp()
+  })
+
+  it('the default height: every row when it fits in half the viewer — or more, while the picture only loses its bars', () => {
+    // the rows of the share scene: 5 groups, 9 rows (one of them the walk's), the bar, ruler, cuts and range bar
+    const content = 36 + 24 + 28 + 22 + 5 + 5 * 24 + 8 * 22 + 28 + 2
+    restore()
+    restore = fakeLayout(1000, 900)
+    expect(setup({ height: null }).root.style.height).toBe(`${content}px`)
+    cleanup()
+    restore()
+    restore = fakeLayout(1000, 700)
+    // a picture that fills: half of 700
+    expect(setup({ height: null }).root.style.height).toBe('350px')
+    cleanup()
+    // a wide frame (4 : 1, 250 px tall at 1000 px): the timeline may take what the bars were
+    expect(setup({ height: null, aspect: 4 }).root.style.height).toBe(`${content}px`)
+    cleanup()
+    // as dragged: that height
+    expect(setup({ height: 260 }).root.style.height).toBe('260px')
+  })
+})
+
+describe('the play bar when narrow', () => {
+  /** The bar `width` wide; its content `base` plus each part: a fixed width, or 7 px a character. */
+  function fakeBar(width: number, base: number) {
+    const proto = HTMLElement.prototype
+    const saved = { sw: Object.getOwnPropertyDescriptor(proto, 'scrollWidth'), cw: Object.getOwnPropertyDescriptor(proto, 'clientWidth') }
+    const fixed: Record<string, number> = { zoomSlider: 96, zoomButtons: 26 }
+    Object.defineProperty(proto, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.hasAttribute('data-play-bar')) return 0
+        let w = base
+        for (const el of this.querySelectorAll<HTMLElement>('[data-part]')) w += fixed[el.dataset.part!] ?? (el.textContent ?? '').length * 7
+        return w
+      }
+    })
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-play-bar') ? width : 0 } })
+    return () => {
+      if (saved.sw) Object.defineProperty(proto, 'scrollWidth', saved.sw); else delete (proto as { scrollWidth?: number }).scrollWidth
+      if (saved.cw) Object.defineProperty(proto, 'clientWidth', saved.cw); else delete (proto as { clientWidth?: number }).clientWidth
+    }
+  }
+  const parts = (s: ReturnType<typeof setup>) => [...s.container.querySelectorAll<HTMLElement>('[data-play-bar] [data-part]')].map(e => e.dataset.part)
+
+  it('leaves out the frame rate, the shot\'s camera, the zoom slider, the total frames, the zoom buttons, in that order', () => {
+    // base 300; frame「第 604 / 1112 帧」14 chars = 98, or「第 604 帧」7 = 49; fps「 · 60 fps」63; camera「 · 镜头/follow」84;
+    // slider 96; buttons 26 — all 667, then 604, 520, 424, 375 (the short frame), 349
+    const seen: Array<[string[], string]> = []
+    for (const width of [700, 620, 560, 450, 400, 360, 300]) {
+      const undo = fakeBar(width, 300)
+      const s = setup()
+      seen.push([parts(s) as string[], s.q('[data-part="frame"]')!.textContent!])
+      // the frame number and the current shot's name are always there, whole
+      expect(s.q('[data-readout]')!.textContent).toContain('第 604')
+      expect(s.q('[data-current-shot]')!.textContent).toMatch(/^跟拍/)
+      cleanup()
+      undo()
+    }
+    expect(seen).toEqual([
+      [['frame', 'fps', 'shotCamera', 'zoomButtons', 'zoomSlider'], '第 604 / 1112 帧'],
+      [['frame', 'shotCamera', 'zoomButtons', 'zoomSlider'], '第 604 / 1112 帧'],
+      [['frame', 'zoomButtons', 'zoomSlider'], '第 604 / 1112 帧'],
+      [['frame', 'zoomButtons'], '第 604 / 1112 帧'],
+      [['frame', 'zoomButtons'], '第 604 帧'],
+      [['frame'], '第 604 帧'],
+      [['frame'], '第 604 帧']
+    ])
+  })
+
+  it('too narrow even then: the readout gets a line of its own', () => {
+    const undo = fakeBar(200, 300)
+    const s = setup()
+    const bar = s.q('[data-play-bar]')!
+    expect(bar.dataset.drop).toBe('6')
+    expect(bar.className).toContain('flex-wrap')
+    expect(s.q('[data-readout]')!.textContent).toContain('第 604 帧')
+    undo()
   })
 })

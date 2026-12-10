@@ -50,6 +50,8 @@ export class SceneMemberError extends Error {
     super(`${scene}: member "${member}" (${file} -> ${path}): ${code}${detail ? ` (${detail})` : ''}`)
     this.name = 'SceneMemberError'
   }
+  /** The member is an object of a version 3 file (`member` is its path): said as「物体」, not「成员」. */
+  object = false
 }
 
 /** One clip the scene uses on a member, bound to the member's mixer. */
@@ -270,15 +272,21 @@ export class MemberLoader {
 
   /**
    * `label`: the scene as errors name it; `scenePath`: the scene file's library path, members' files are relative to
-   * it; `firstPaired`: a clip not in the model is the first paired file's that has it, silently (version 1).
+   * it; `firstPaired`: a clip not in the model is the first paired file's that has it, silently (version 1);
+   * `objects`: the members are objects of a version 3 file, and its errors say so (`SceneMemberError.object`).
    */
   constructor(
     readonly label: string,
     readonly scenePath: string,
     readonly shell: ShellApi | null,
     readonly coordinates: Coordinates,
-    readonly opts: { signal?: AbortSignal; firstPaired?: boolean } = {}
+    readonly opts: { signal?: AbortSignal; firstPaired?: boolean; objects?: boolean } = {}
   ) {}
+
+  private said<E>(e: E): E {
+    if (this.opts.objects && e instanceof SceneMemberError) e.object = true
+    return e
+  }
 
   private readClips(id: string): Promise<ClipFile> {
     let p = this.clipFiles.get(id)
@@ -292,11 +300,15 @@ export class MemberLoader {
 
   /** Throw `noShell` naming `item` when there is no shell to load members through. */
   needShell(item: SceneItem): void {
-    if (!this.shell) throw new SceneMemberError(this.label, item.name, item.file, resolvePath(this.scenePath, item.file), 'noShell')
+    if (!this.shell) throw this.said(new SceneMemberError(this.label, item.name, item.file, resolvePath(this.scenePath, item.file), 'noShell'))
   }
 
   /** Load one member (`index`: its place among the members) and every clip `uses` names; it is kept in `items`. */
   async load(index: number, item: SceneItem, uses: ClipUse[]): Promise<LoadedSceneItem> {
+    try { return await this.loadOne(index, item, uses) } catch (e) { throw this.said(e) }
+  }
+
+  private async loadOne(index: number, item: SceneItem, uses: ClipUse[]): Promise<LoadedSceneItem> {
     const { label: sceneLabel, scenePath, shell } = this
     const signal = this.opts.signal
     if (signal?.aborted) throw abortError()

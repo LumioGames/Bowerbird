@@ -14,11 +14,9 @@ import { framed } from '@bowerbird/three-kit/web/three/bounds'
 import { buildThreeCamera } from '@bowerbird/three-kit/web/three/camera'
 import type { LoadedModel } from '@bowerbird/three-kit/web/three/load'
 import { resolveLookdev, type Resolved } from '@bowerbird/three-kit/web/lookdev/catalog'
-import { registerFailureKind } from '@bowerbird/three-kit/web/failure'
 import { readScene, type ReadScene, type ReadSceneOptions } from '../../shared/read'
 import type { Origin } from '../../shared/v3/convert'
 import type { ComponentDecl } from '../../shared/v3/components'
-import { SceneFormatError } from '../../shared/v3/errors'
 import {
   bindTracks, cameraAt, changesLook, evaluateSceneV3, fileTransform, hasOwnLook, keyAtTime, lookChangesV3, modelPositionSamples,
   openingTime, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
@@ -134,13 +132,6 @@ export interface RuntimeDeps {
   tr?: T
 }
 
-/** What a member's errors say when the file has no shell (and the kit's failures know version 3 errors). */
-registerFailureKind({
-  is: e => e instanceof SceneFormatError,
-  describe: (e, tr) => ({ title: (tr as T)('scene.err.title'), detail: (e as Error).message }),
-  retryable: () => false
-})
-
 /** The JSON of a scene asset (its URL, else the shell's fetch); `SceneDocError` when it is no JSON. */
 export async function readSceneJson(asset: Pick<AssetDetail, 'name' | 'path'>, source: FileSource, signal?: AbortSignal): Promise<{ json: unknown; file: string }> {
   const file = asset.path || asset.name
@@ -180,7 +171,7 @@ export async function createSceneRuntime(source: { json: unknown; file: string }
     return o && (o.kind === 'item' || o.kind === 'camera') ? o.name : path
   }
 
-  const members = new MemberLoader(file, file, deps.shell, doc.coordinates, { signal: deps.signal, firstPaired: read.sourceVersion === 1 })
+  const members = new MemberLoader(file, file, deps.shell, doc.coordinates, { signal: deps.signal, firstPaired: read.sourceVersion === 1, objects: read.sourceVersion === 3 })
   const memberPaths: string[] = []
   const nodes = new Map<string, THREE.Object3D>()
   const root = new THREE.Group()

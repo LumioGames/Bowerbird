@@ -9,6 +9,7 @@ import { SceneLookDocError } from '../lookdev/catalog'
 import { SceneMemberError } from '../three/scene-load'
 import { SceneLookError } from '../../shared/scene/compose'
 import { SceneError } from '../../shared/scene/format'
+import { SceneFormatError } from '../../shared/v3/errors'
 
 describe('a scene that cannot be used', () => {
   const gone = () => new SceneLookError('lookdev.base', 'noBase', { base: 'stage/looks/gone.lookdev.json', reason: 'missing' })
@@ -37,5 +38,22 @@ describe('a scene that cannot be used', () => {
     expect(toRenderFailure(early, zh)).toMatchObject({ retryable: true, message: '无法加载场景: 成员「walker」（/rig/puppet.glb）需要通过资产库加载' })
     const missing = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/gone.glb', 'rig/gone.glb', 'missing')
     expect(toRenderFailure(missing, zh).retryable).toBe(false)
+  })
+})
+
+describe('a version 3 scene that cannot be used', () => {
+  it('an object whose model is not there is said as an object (its path), not as a member', () => {
+    const e = new SceneMemberError('stage/v3.scene.json', 'stage/walker', 'rig/gone.glb', 'rig/gone.glb', 'missing')
+    e.object = true
+    expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: '物体「stage/walker」的模型 rig/gone.glb（解析为 rig/gone.glb）在资产库里找不到' })
+    expect(describeFailure(e, en).detail).toBe('object "stage/walker": model rig/gone.glb (resolved to rig/gone.glb) is not in the library')
+    expect(toRenderFailure(e, zh).retryable).toBe(false)
+  })
+
+  it('a version 3 file that does not check is titled as a scene, its sentence the detail, and final', () => {
+    const e = new SceneFormatError('stage/v3.scene.json：物体 walker 的组件 model 缺少 file', 'stage/v3.scene.json', 'walker')
+    expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: e.message })
+    expect(describeFailure(e, en)).toEqual({ title: 'Could not load scene', detail: e.message })
+    expect(toRenderFailure(e, en)).toMatchObject({ retryable: false })
   })
 })

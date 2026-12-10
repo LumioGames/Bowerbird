@@ -65,13 +65,24 @@ export interface RenderRequest {
   height: number
   /** Passed through to the format plugin's `render` as they are. */
   params: Record<string, unknown>
+  /** false: no explicit size was given; the plugin may use the asset's own. */
+  sizeGiven?: boolean
 }
+
+export interface StreamFrameInfo { index: number; time: number; shot?: string; camera?: string }
+export interface StreamSink {
+  plan(p: { frames: number; width: number; height: number; fps: number | null }): Promise<void>
+  frame(png: Uint8Array, info: StreamFrameInfo): Promise<void>
+}
+export interface StreamResult { summary: { lines: string[]; data: Record<string, unknown>; warnings: string[] } | null }
+/** Streams frames to the sink as they are drawn, one at a time. */
+export type StreamRenderer = (req: RenderRequest, sink: StreamSink) => Promise<StreamResult>
 
 /** Runs the render page in a browser and answers a sequence of PNGs in one session. */
 export type SequenceRenderer = (req: RenderRequest) => Promise<Uint8Array[]>
 
 /** Runs the render page in a browser and answers the PNG; throws `unavailable` / `unsupported` / `render_failed`. */
-export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer }
+export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer; renderStream?: StreamRenderer }
 
 export interface CapResult {
   text: string

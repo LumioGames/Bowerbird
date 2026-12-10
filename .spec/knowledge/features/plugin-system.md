@@ -504,6 +504,8 @@ export interface FormatView {
   render?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }): Promise<Blob>
   /** 连续多帧出图（`bb render --param frames=N`，ADR-109）：在同一次浏览器与 WebGL 会话内按帧顺序返回 PNG 数组 */
   renderSequence?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }): Promise<Blob[]>
+  /** 逐帧交出的出图：先对 `sink.plan` 交一次计划（帧数、宽高、帧率），再按顺序对每一帧调 `sink.frame`；`frame` 的 Promise 落定前不画下一帧；返回命令要打印的摘要 */
+  renderStream?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi; sizeGiven?: boolean }, sink: RenderSink): Promise<RenderSummary>
   /** 对比页信息表里显示哪些技术信息，按顺序，带显示名 */
   techLabels?: Record<string, string>
   /** 检查器「技术信息」的行，代替每个键一行，例如「贴图 · 3 张 · 最大 1024」；对比页信息表仍按键列出（要算差值） */
@@ -539,6 +541,8 @@ export interface UiContributions {
 
 **出图页**（ADR-077）：外壳的 `/render?library=&id=&width=&height=&params=` 没有外壳的界面，只加载资产库启用的网页插件、找到资产的格式视图、调用 `render`，把结果放在 `window.__bowerbirdRender` 上交给 `bb render`。格式没有 `render` 时答「不支持」；`render` 抛出的错误原样带回它的说明。
 
+**逐帧出图**（`renderStream`）：与 `renderSequence` 不同，不攒齐所有帧再返回。插件先对 `sink.plan` 交一次 `plan`（帧数、宽高、帧率），再按顺序对每一帧调 `sink.frame`（PNG 与这一帧的时刻、镜头）；`frame` 返回的 Promise 落定（调用方已存好这一帧）之前不画下一帧，所以长序列不会在内存里堆积。最后返回摘要（命令打印的几行、`--json` 的 `summary`、不致命的警告）。`options.sizeGiven` 为 `false` 表示调用方没给 `--size`，插件可以用资产自己的尺寸。
+
 **LookDev 预设与部件**（ADR-075 §8）：`lookdev` 里可以有：
 - `presets`：一份或多份预设，格式同资产库里的 `*.lookdev.json`，名字是 `<插件标识>:<name>`；文件经 `fetchFile` 按文件里写的路径读；
 - `shading`、`post`、`background`：三类部件，各是一段 GLSL（函数名、输入字段、颜色空间、参数默认值），着色部件还可以声明再画几遍（例如只画背面、顶点沿法线外推的描边），后期步骤可以有多遍；LookDev 文件里写 `<插件标识>:<键>` 选用。
@@ -547,6 +551,7 @@ export interface UiContributions {
 **外壳的接口**（`ShellApi`）里与此相关的两项：
 - `onAssetChange(handler)`：订阅这个资产库的资产变化，转发外壳已有的事件流——新建（带路径）、更新（带改了哪些字段，文件内容改了是 `content`）、移走；返回取消订阅的函数。查看器用它在 LookDev、着色文件、贴图改了之后重新读。
 - `lookdevContributions()`：启用的网页插件带来的 LookDev，按插件顺序，每项带它来自哪个插件。
+- `viewParams`：查看器把自己的状态（选了哪个镜头、哪一刻之类）放在页面网址里的入口，`get(key)` 读、`set({键: 值})` 改（值为 `null` 是删掉这个键），改网址但不新增历史记录。只在有网址的页面上有；渲染页和渲染工作者里是 `null`（快速查看同理），用之前要判空。外壳自己占用的键（`tab`）不能用，`set` 碰到会抛错。
 
 **界面组件**用 React 编写。外壳经 `@bowerbird/plugin-sdk` 向插件提供自己在用的那一套：shadcn/ui 的基础组件（按钮、菜单、对话框、弹出面板、表单、表格等）、Magic UI 的动效，以及主题变量（颜色、间距、圆角、动效时长）；样式用 Tailwind。插件与外壳共用这一套，插件界面与外壳风格一致，键盘操作与焦点管理由基础组件处理。插件的报错、提示与操作结果用外壳的通用提示条显示；插件还拿到外壳的接口（`ShellApi`），用来调接口、打开页面、弹提示条。
 

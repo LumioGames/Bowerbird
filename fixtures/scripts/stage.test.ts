@@ -3,8 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkScene } from '../../plugins/model/src/shared/scene/format.ts'
-import { checkLookdev } from '../../plugins/model/src/shared/lookdev/format.ts'
+import { checkScene } from '../../plugins/scene/src/shared/scene/format.ts'
+import { checkLookdev } from '../../packages/three-kit/src/shared/lookdev/format.ts'
 // @ts-expect-error — plain ESM scripts without type declarations
 import { stageFiles } from './lib/stage.mjs'
 // @ts-expect-error — plain ESM scripts without type declarations

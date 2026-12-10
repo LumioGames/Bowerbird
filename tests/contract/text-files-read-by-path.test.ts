@@ -20,7 +20,7 @@ import { createHub, type Hub } from '@bowerbird/core'
 import { startServer, type RunningServer } from '@bowerbird/server'
 import { createApiClient, type ApiClient, type AssetSummary } from '@bowerbird/schema'
 import { makeGlb } from '@bowerbird/plugin-sdk/testing'
-import { libraryEntries, resolveLookdev, type Shell } from '../../plugins/model/src/web/lookdev/catalog'
+import { libraryEntries, resolveLookdev, type Shell } from '../../packages/three-kit/src/web/lookdev/catalog'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
 const BUILT = ['doc', 'model', 'search-keyword'].every(p => fs.existsSync(path.join(REPO, 'plugins', p, 'dist', 'server.js')))

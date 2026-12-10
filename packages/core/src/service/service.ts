@@ -3683,9 +3683,11 @@ export function dedupeRelations(list: Relation[]): Relation[] {
 /** library.json for a fresh library: declares every built-in plugin as `^<version>` (ADR-033). */
 export async function initialLibraryJson(host: PluginHost, handle: LibraryHandle, plugins: LibraryPlugins | null, name: string, id?: string): Promise<LibraryJson> {
   const declared: Record<string, string> = {}
-  let list: Array<{ id: string; version: string | null; builtin: boolean }> = []
+  let list: Array<{ id: string; version: string | null; builtin: boolean; optionalBuiltin?: boolean }> = []
   try { list = host.list(handle) } catch { list = [] }
-  for (const p of list) if (p.builtin && p.version) declared[p.id] = `^${p.version}`
+  // the always-on built-ins only, as for a new empty library (hub.builtinDeclarations): an optional built-in — the
+  // generation plugins — is on only where a library turns it on (ADR-104)
+  for (const p of list) if (p.builtin && !p.optionalBuiltin && p.version) declared[p.id] = `^${p.version}`
   if (!Object.keys(declared).length) for (const p of plugins?.enabled() ?? []) declared[p.id] = `^${p.version}`
   return {
     bb: FORMAT_VERSION, id: id ?? handle.id, name, created: nowIso(), plugins: declared,

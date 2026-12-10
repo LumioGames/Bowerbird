@@ -9,6 +9,7 @@ import { silentLogger } from '../../log.js'
 import { createPipelineImpl, type PipelineImpl } from '../pipeline.js'
 import { createPluginHostImpl } from '../../plugins/host.js'
 import { CanvasStore } from '../../canvases/store.js'
+import { initialLibraryJson } from '../../service/service.js'
 import { FakeDeps, fakeHandle, pluginsWith, tmp } from './fakes.js'
 import { fakeLibrary, libraryJson, machine, tmpDir, writePlugin } from '../../plugins/__tests__/helpers.js'
 
@@ -220,6 +221,24 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
 
     await h.setEnabled('bowerbird.gen-opt', false, lib)
     expect(h.list(lib).find(p => p.id === 'bowerbird.gen-opt')?.status).toBe('disabled')
+    await h.close()
+  })
+
+  it('initializing a folder that already has files declares the always-on built-ins only, not an optionalBuiltin one (ADR-104)', async () => {
+    const base = tmpDir()
+    const builtin = path.join(base, 'builtin')
+    const installDir = path.join(base, 'home', 'plugins')
+    fs.mkdirSync(installDir, { recursive: true })
+    writePlugin(builtin, 'fmt', { id: 'bowerbird.fmt', manifest: { contributes: { formats: [{ id: 'fmt', extensions: ['.fmt'] }] } }, server: 'export default { activate() {} }' })
+    writePlugin(builtin, 'gen-opt', { id: 'bowerbird.gen-opt', manifest: { optionalBuiltin: true, contributes: { creators: [{ id: 'gen' }] } }, server: 'export default { activate() {} }' })
+    const cfg = machine()
+    const h = createPluginHostImpl({ builtinDirs: [builtin], installDir, machineConfig: cfg.get, saveMachineConfig: cfg.save, log: silentLogger, events: createEventBus() })
+    await h.discover()
+    const lib = fakeLibrary(base, libraryJson({}))
+    const lp = await h.forLibrary(lib)
+    const json = await initialLibraryJson(h, lib, lp, 'rig')
+    expect(Object.keys(json.plugins)).toContain('bowerbird.fmt')
+    expect(Object.keys(json.plugins)).not.toContain('bowerbird.gen-opt')
     await h.close()
   })
 

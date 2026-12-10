@@ -265,7 +265,7 @@ MyLibrary/
     "agentSearchScope": "all",      // all：返回全部并标明状态；approved：默认只返回已通过
     "trashDays": 7,                 // 回收站保留天数，1 到 3650
     "plugins": {                    // 插件随资产库走的设置
-      "bowerbird.model": { "lookdev": "art/lookdev/day.lookdev.json", "thumbnailLookdev": false }
+      "bowerbird.model": { "lookdev": "art/lookdev/day.lookdev.json", "thumbnails": "preview" }  // 旧的 "thumbnailLookdev": true 按 preview 读
     },
     "ignoredIssues": []             // 被忽略的问题标识
   }

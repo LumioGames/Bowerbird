@@ -21,17 +21,18 @@
 
 ## 给资产库配默认 LookDev
 
-在设置页的插件分区，「3D 模型」的两项随资产库走的设置：
+在设置页的插件分区，「3D 模型」随资产库走的设置（一个资产用哪份：场景自己的 `lookdev`、按文件夹的、全库默认、内置「工作室」，第一个有的就用）：
 
 | 设置 | 作用 |
 |------|------|
-| 默认 LookDev（`lookdev`） | `builtin:studio` 这样的内置名、资产库里 `*.lookdev.json` 的路径，或 `插件标识:名字`。查看器和对比页默认用它。以前存过的「默认环境」（工作室、日落、阴天、夜晚）按同名的内置预设处理 |
-| 缩略图用默认 LookDev（`thumbnailLookdev`） | 开着时缩略图和摘要图按默认 LookDev 渲染，关着时用内置的「工作室」。缩略图不画背景，只做着色和逐像素的后期（曝光、色调映射、调色、调色表），不做暗角、泛光、锐化。改了预设或它用到的文件，缩略图会按新内容重新渲染 |
+| 默认 LookDev（`lookdev`） | `builtin:studio` 这样的内置名、资产库里 `*.lookdev.json` 的路径，或 `插件标识:名字`。查看器、空格预览、对比页和 `bb render` 在没有更具体的设定时用它。以前存过的「默认环境」（工作室、日落、阴天、夜晚）按同名的内置预设处理 |
+| 按文件夹的 LookDev（`lookdevByFolder`） | 一行一个文件夹和它的 LookDev（设置页里是一张可增删的表）。资产所在文件夹或最近的上级文件夹配了的那一份优先于默认 LookDev，最深的一条生效；同一个文件夹写了两行报错 |
+| 缩略图（`thumbnails`） | `studio`（默认）一律用内置「工作室」；`preview` 用上面取到的那份，不画背景，只做着色和逐像素的后期（曝光、色调映射、调色、调色表），不做暗角、泛光、锐化；`full` 和查看器一样，画背景、做全部后期。旧设置「缩略图用默认 LookDev」（`thumbnailLookdev: true`）按 `preview` 读。改了预设或它用到的文件，缩略图会按新内容重新渲染 |
 
 也可以直接写资产库的 `library.json`：
 
 ```jsonc
-{ "settings": { "plugins": { "bowerbird.model": { "lookdev": "art/lookdev/day.lookdev.json", "thumbnailLookdev": true } } } }
+{ "settings": { "plugins": { "bowerbird.model": { "lookdev": "art/lookdev/day.lookdev.json", "thumbnails": "preview" } } } }
 ```
 
 ## 文件格式
@@ -94,7 +95,7 @@
 - `filter`（`"linear"` 默认 | `"nearest"`）：内部缓冲最终合成到输出尺寸时的采样方式。`"linear"` 使用双线性滤波；`"nearest"` 使用最近邻（`texelFetch`）硬边采样直接铺满输出尺寸（非整数倍不留黑边，整数倍如 `384×216` → `1920×1080` 严格对应整齐的 `5×5` 块）。
 - `enabled`（布尔，默认 `true`）：可在面板里临时开关。
 - **作用范围**：3D 场景、背景、阴影、G-buffer（`depth`/`normal`）与所有后期步骤都在该内部缓冲尺寸上运行（自定义后期里的 `resolution` 给的是该内部缓冲尺寸）。`antialias` 的 MSAA 仅作用于内部缓冲，不会模糊 `filter: "nearest"` 的最终合成。
-- **缩略图**：启用 `thumbnailLookdev` 时缩略图与摘要图沿用 `resolution`；使用默认 `builtin:studio` 时不启用。
+- **缩略图**：`thumbnails` 是 `preview` 或 `full` 时缩略图与摘要图沿用这份设定的 `resolution`（`filter: "nearest"` 时输出取内部分辨率的整数倍，长边不超过 512，至少 1 倍）；`studio` 用内置「工作室」，不启用。
 
 ### 光 `lights`
 

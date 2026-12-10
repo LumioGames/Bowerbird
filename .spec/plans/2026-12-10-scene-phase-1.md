@@ -834,7 +834,7 @@ export async function renderModelStream(asset: AssetDetail, source: FileSource, 
 
 - [ ] 缩略图与摘要图用 J1 `previewLook` 取到的那份，按 `thumbnails`：`studio` 一律内置工作室；`preview` 用取到的设定、走 `forThumbnail`（不画背景、只留逐像素后期）；`full` 原样。摘要图用同一份、画背景和全部后期。
 - [ ] 写了 `lookdev` 的场景：缩略图不论 `thumbnails` 都按场景画——`defaults.camera`、`defaults.time`、背景与全部后期，宽高比取 `defaults.size` 并夹在 1:2 到 2:1。
-- [ ] 设定带 `resolution` 且 `filter: nearest` 时，缩略图输出尺寸取内部分辨率的整数倍（长边不超过 512，至少 1 倍）；`thumbnailSize(internal, maxEdge)` 纯函数测试覆盖：内部 427×240 → 854×480，内部 1000×600 → 1000×600（1 倍），长边恰好 512 的情况。
+- [ ] 设定带 `resolution` 且 `filter: nearest` 时，缩略图输出尺寸取内部分辨率的整数倍（长边不超过 512，至少 1 倍）；`thumbnailSize(internal, maxEdge)` 纯函数测试覆盖：内部 427×240 → 427×240（2 倍长边 854 超过 512，取 1 倍），内部 200×120 → 400×240（2 倍），内部 1000×600 → 1000×600（1 倍），长边恰好 512 的情况。
 - [ ] 对比页两边用同一份：第一个资产的预览设定（`useCompareLook` 初值改为 `previewLook(左边资产)`），顶栏仍可换。
 - [ ] 删掉 `ModelSettings.thumbnailLookdev` 和它在 `web/` 里的全部读处。
 - [ ] e2e（`b-preview-look.spec.ts`，`startBB({ library: 'empty' })` + `writeStage`）：

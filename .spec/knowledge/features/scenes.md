@@ -112,7 +112,7 @@ metadata:
 
 场景引用一份 LookDev 当底子，只写这个场景改了什么。可以只写底子：`"lookdev": "sample-hd2.lookdev.json"` 等于 `{ "base": "sample-hd2.lookdev.json" }`。
 
-- **`base`**：内置名（`builtin:studio`）、资产库里的 `*.lookdev.json`（相对这份场景，或以 `/` 从资产库根算）、或 `插件标识:名字`。不写 `lookdev` 时用默认预览设定（见下文「默认预览设定」）。
+- **`base`**：内置名（`builtin:studio`）、资产库里的 `*.lookdev.json`（相对这份场景，或以 `/`、`lib:` 从资产库根算）、或 `插件标识:名字`。服务端和网页按同一个规则读。不写 `lookdev` 时用默认预览设定（见下文「默认预览设定」）。
 - **`lights`**：一组光，按 `id` 对上底子里的光：
   - `id` 对得上：只改写出来的字段，例如 `{ "id": "sun", "direction": [-0.3, -1, 0.2] }`；`{ "id": "sun", "enabled": false }` 关掉它，底子里关着的光写 `"enabled": true` 打开。不能改 `type`。
   - `id` 对不上：是新加的一盏，要写全（`type` 和那种光要的字段），按 LookDev 的规则检查。

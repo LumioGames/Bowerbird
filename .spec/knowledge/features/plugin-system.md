@@ -240,7 +240,7 @@ export interface ProbeResult {
 
 浏览器渲染的格式在网页部分实现渲染函数（见下文「网页接口」）。渲染失败时可以抛出带 `retryable` 的错误：`false` 表示重试也没用（例如浏览器解不了这种编码），任务立即失败；不带时按可重试处理（ADR-052）。
 
-`renderInputs`（ADR-075 §11）只对浏览器渲染的格式有用，例如模型插件报出缩略图用的 LookDev 文件、它用到的着色文件与贴图，以及 `thumbnailLookdev`、`lookdev` 两项设置的值：
+`renderInputs`（ADR-075 §11）只对浏览器渲染的格式有用，例如模型插件报出缩略图用的 LookDev 文件、它用到的着色文件与贴图，以及 `thumbnails` 与用到的那份预览设定（`lookdevByFolder` 或 `lookdev`）的值；旧设置 `thumbnailLookdev: true` 按 `thumbnails: preview` 读：
 - 内核把文件换成内容指纹，和值一起写进缓存键的一行（格式见 [`pipeline-and-cache.md`](pipeline-and-cache.md)「缓存」）。
 - 内核记下哪些资产读了哪些文件；这些文件新建、改了、删了，或这个插件的资产库设置改了，就重算那些资产的这一行，变了就重新排队懒渲染（ADR-025）。
 - 没有这个函数的格式，键和以前一样。

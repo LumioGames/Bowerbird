@@ -238,6 +238,8 @@ test.describe('Forge（创建插件）', () => {
 
     await contextMenu(page, cell(page, 'chest_basecolor.png'))
     const items = page.getByRole('menu').last().getByRole('menuitem')
+    // the menu opens at once; the plugin actions join it when the shell has asked which apply (creators.tsx actionsFor)
+    await expect(items.filter({ hasText: /^生成变体（Forge）/ })).toBeVisible()
     const names = await items.allTextContents()
     const at = names.findIndex(n => n.startsWith('生成变体（Forge）'))
     expect(at).toBeGreaterThan(names.findIndex(n => n.startsWith('导出…')))

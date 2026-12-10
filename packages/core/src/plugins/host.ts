@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { DiagnosticReport, MachineConfig, PluginInfo } from '@bowerbird/schema'
 import { CoreError, type LibraryHandle, type LibraryPlugins, type PluginHost, type PluginHostOptions } from '../contracts.js'
-import { contributedKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, settingsProps } from './manifest.js'
+import { contributedKeys, pluginContributionKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, settingsProps } from './manifest.js'
 import { LibraryPluginsImpl, type HostInternals, type KnownPlugin } from './library-plugins.js'
 import { findOnPath } from './context.js'
 
@@ -245,6 +245,9 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       ...(reason ? { reason } : {}),
       ...(required !== undefined ? { required } : {}),
       contributes: m ? contributedKeys(m) : [],
+      ...(m?.extensionPoints?.length ? { extensionPoints: m.extensionPoints.map(p => ({ id: p.id, ...(p.description ? { description: p.description } : {}) })) } : {}),
+      ...(m && pluginContributionKeys(m).length ? { pluginContributions: pluginContributionKeys(m).map(key => ({ key, items: [...(m.contributes as Record<string, unknown[]>)[key]!] })) } : {}),
+      ...(m?.reads?.settings?.length ? { readsSettings: [...m.reads.settings] } : {}),
       formats: (m?.contributes.formats ?? []).map(x => ({ id: x.id, displayName: x.displayName, extensions: x.extensions })),
       hasWeb: !!m?.web,
       settings: (m?.contributes.settings as Record<string, unknown> | undefined) ?? null,

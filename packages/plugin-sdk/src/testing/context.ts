@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type {
-  Action, AuthProvider, CacheWriter, Creator, Enricher, ExecOptions, ExecResult, FormatHandler, LibraryReader, Logger,
+  Action, AuthProvider, CacheWriter, Contribution, Creator, Enricher, ExecOptions, ExecResult, FormatHandler, LibraryReader, Logger,
   PluginContext, Route, SearchProvider, SettingsReader, Source, Template, Validator, VersionStore
 } from '../server.js'
 
@@ -32,6 +32,10 @@ export interface TestContextOptions {
   settings?: Record<string, unknown>
   library?: Partial<LibraryReader>
   dataDir?: string
+  /** Contributions `ctx.contributions(point)` returns, by point (`<plugin>:<point>`). */
+  contributions?: Record<string, Contribution[]>
+  /** Library-scope settings of other plugins `ctx.settingsOf(id)` can read; an id not listed here throws. */
+  settingsOf?: Record<string, Record<string, unknown>>
   /**
    * External tools: off by default (the built-in plugins have none — builtin-plugins.md「外部依赖：无」), so a
    * stray `exec` fails the test. `true` runs real tools; a function stands in for them.
@@ -80,7 +84,13 @@ export function createTestContext(opts: TestContextOptions = {}): TestContext {
   return {
     pluginId: opts.pluginId ?? 'test.plugin',
     pluginVersion: opts.pluginVersion ?? '0.0.0',
-    library, cache, settings, log, dataDir, tmpDir, registered, logs,
+    library, cache, settings, log,
+    contributions: point => [...(opts.contributions?.[point] ?? [])].sort((a, b) => a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0),
+    settingsOf: id => {
+      const v = opts.settingsOf?.[id]
+      if (!v) throw new Error(`plugin ${id} is not in this test context's settingsOf`)
+      return Object.freeze({ ...v })
+    }, dataDir, tmpDir, registered, logs,
     events: { on: () => () => {} },
     exec: typeof opts.exec === 'function' ? opts.exec
       : opts.exec ? (tool, args, o) => runTool(tool, args, o)

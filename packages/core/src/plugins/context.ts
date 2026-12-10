@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { RESERVED_PLUGIN_PATHS, type MachineConfig, type PluginManifest } from '@bowerbird/schema'
 import type {
-  Action, AssetChange, AuthProvider, CacheWriter, Creator, Enricher, ExecOptions, ExecResult, FormatHandler, Logger, PluginContext, Route,
+  Action, AssetChange, AuthProvider, CacheWriter, Contribution, Creator, Enricher, ExecOptions, ExecResult, FormatHandler, Logger, PluginContext, Route,
   SearchProvider, SettingsReader, Source, Template, Validator, VersionStore
 } from '@bowerbird/plugin-sdk'
 import type { CoreLogger, LibraryHandle } from '../contracts.js'
@@ -117,6 +117,10 @@ export interface ContextInput {
   regs: Registrations
   subscribers: Set<(change: AssetChange) => void>
   onMissingTool: (tool: string) => void
+  /** Contributions of the enabled plugins to a point (the caller has checked the point is this plugin's own). */
+  contributionsOf: (point: string) => Contribution[]
+  /** Library-scope settings (manifest defaults filled in) of another plugin. */
+  librarySettingsOf: (pluginId: string) => Record<string, unknown>
 }
 
 export function createPluginContext(i: ContextInput): PluginContext {
@@ -132,6 +136,17 @@ export function createPluginContext(i: ContextInput): PluginContext {
     library: i.library.reader,
     cache: pluginCache(i.library, i.pluginId),
     settings: settingsReader(i.pluginId, i.manifest, i.library, i.machineConfig),
+    contributions(point) {
+      const own = (i.manifest.extensionPoints ?? []).some(p => `${i.pluginId}:${p.id}` === point)
+      if (!own) throw new Error(`插件 ${i.pluginId} 没有声明扩展点 ${point}（清单的 extensionPoints 里只有自己定义的扩展点才能读取贡献）`)
+      return i.contributionsOf(point)
+    },
+    settingsOf(pluginId) {
+      if (!(i.manifest.reads?.settings ?? []).includes(pluginId)) {
+        throw new Error(`插件 ${i.pluginId} 没有在清单的 reads.settings 里声明要读取 ${pluginId} 的设置`)
+      }
+      return Object.freeze(i.librarySettingsOf(pluginId))
+    },
     log,
     dataDir,
     tmpDir,

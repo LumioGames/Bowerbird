@@ -86,6 +86,18 @@ describe('settings · library', () => {
 })
 
 describe('settings · plugins', () => {
+  it('shows the extension points a plugin defines, what it adds to others, and whose settings it reads', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [
+      plugin({ id: 'bowerbird.scene', displayName: '场景', extensionPoints: [{ id: 'components' }], readsSettings: ['bowerbird.model'] }),
+      plugin({ id: 'bowerbird.model', displayName: '模型' }),
+      plugin({ id: 'studio.rig', displayName: 'Rig', builtin: false, source: 'npm', pluginContributions: [{ key: 'bowerbird.scene:components', items: [{ id: 'a' }, { id: 'b' }] }] })
+    ] })
+    renderRoutes(page, ['/libraries/lib1/settings/plugins'])
+    await screen.findByText('定义的扩展点：bowerbird.scene:components')
+    expect(screen.getByText('读取：模型 的设置')).toBeTruthy()
+    expect(screen.getByText('→ bowerbird.scene:components · 2 项')).toBeTruthy()
+  })
+
   it('lists states, reasons and warnings; built-ins have no switch; the plugin id opens its settings', async () => {
     renderRoutes(page, ['/libraries/lib1/settings/plugins?focus=community.spine'])
     await screen.findByText('插件在本机以完全信任的方式运行，能读写资产库里的所有文件。只安装来源可信的插件。')

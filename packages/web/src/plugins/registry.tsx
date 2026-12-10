@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { AssetDetail, PluginInfo } from '@bowerbird/schema'
-import { ShellContext, type FileSource, type FormatView, type LookdevContribution, type ShellApi, type UiContributions, type ValidatorView, type WebPlugin } from '@bowerbird/plugin-sdk/web'
+import { ShellContext, type Contribution, type FileSource, type FormatView, type LookdevContribution, type ShellApi, type UiContributions, type ValidatorView, type WebPlugin } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { textOf } from './text'
 
@@ -24,6 +24,12 @@ export interface PluginRegistry {
   failed?: Array<{ id: string; reason: string }>
   /** LookDev presets and parts, in plugin order, with the plugin each came from (ADR-075 §8). */
   lookdev?: Array<{ plugin: string; contribution: LookdevContribution }>
+  /** Manifest contributions to a plugin-defined point (`<definer>:<point>`), by plugin id; empty unless the definer is enabled and declares it. */
+  contributions?(point: string): Contribution[]
+  /** The same for the contributions in loaded web modules (`defineWebPlugin({ contributes })`). */
+  webContributions?(point: string): Contribution[]
+  /** What the plugin with this id declared it reads (`reads.settings`), for the shell it hands that plugin. */
+  readsSettings?(pluginId: string): string[]
 }
 
 const EMPTY_UI: PluginRegistry['ui'] = { inspectorSections: [], detailTabs: [], toolbarItems: [], sidebarSections: [], pages: [], settingsPages: [] }
@@ -47,7 +53,7 @@ export async function loadWebPlugin(info: PluginInfo): Promise<LoadedWebPlugin> 
  * are shown in the shell's language through the plugin's manifest translations (the shell remounts on a language
  * change, so this runs again).
  */
-export function mergeRegistry(loaded: readonly LoadedWebPlugin[], ready = true, failed: Array<{ id: string; reason: string }> = []): PluginRegistry {
+export function mergeRegistry(loaded: readonly LoadedWebPlugin[], ready = true, failed: Array<{ id: string; reason: string }> = [], allInfos: readonly PluginInfo[] = []): PluginRegistry {
   const formats = new Map<string, { pluginId: string; view: FormatView }>()
   const validators = new Map<string, { pluginId: string; view: ValidatorView }>()
   const ui: PluginRegistry['ui'] = { inspectorSections: [], detailTabs: [], toolbarItems: [], sidebarSections: [], pages: [], settingsPages: [] }
@@ -68,7 +74,27 @@ export function mergeRegistry(loaded: readonly LoadedWebPlugin[], ready = true, 
       }
     }
   }
-  return { plugins: [...loaded], ready, formatView: f => formats.get(f) ?? null, validatorView: v => validators.get(v) ?? null, ui, failed, lookdev }
+  // Plugins whose manifests count: every enabled one, with or without a web part (loaded ones fill in when no list is given).
+  const infos = allInfos.length ? allInfos.filter(i => i.status === 'enabled') : loaded.map(l => l.info)
+  const byPlugin = (a: { plugin: string }, b: { plugin: string }) => (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0)
+  const defined = (point: string): boolean => {
+    const at = point.lastIndexOf(':')
+    return at > 0 && infos.some(i => i.id === point.slice(0, at) && !!i.extensionPoints?.some(e => e.id === point.slice(at + 1)))
+  }
+  const contributions = (point: string): Contribution[] => {
+    if (!defined(point)) return []
+    return infos.flatMap(i => { const c = i.pluginContributions?.find(x => x.key === point); return c ? [{ plugin: i.id, items: [...c.items] }] : [] }).sort(byPlugin)
+  }
+  const webContributions = (point: string): Contribution[] => {
+    if (!defined(point)) return []
+    const enabled = new Set(infos.map(i => i.id))
+    return loaded.flatMap(p => { const items = p.module.contributes?.[point]; return Array.isArray(items) && enabled.has(p.info.id) ? [{ plugin: p.info.id, items: [...items] }] : [] }).sort(byPlugin)
+  }
+  const reads = new Map(infos.map(i => [i.id, i.readsSettings ?? []]))
+  return {
+    plugins: [...loaded], ready, formatView: f => formats.get(f) ?? null, validatorView: v => validators.get(v) ?? null, ui, failed, lookdev,
+    contributions, webContributions, readsSettings: id => reads.get(id) ?? []
+  }
 }
 
 export type PluginLoader = (info: PluginInfo) => Promise<LoadedWebPlugin>
@@ -86,7 +112,7 @@ export async function loadRegistry(plugins: readonly PluginInfo[], loader: Plugi
     if (r.status === 'fulfilled') ok.push(r.value)
     else { failed.push({ id: wanted[i]!.id, reason: String((r.reason as Error)?.message ?? r.reason) }); console.warn(`[bowerbird] plugin ${wanted[i]!.id} web module failed to load`, r.reason) }
   })
-  return mergeRegistry(ok, true, failed)
+  return mergeRegistry(ok, true, failed, plugins)
 }
 
 /** Loads the enabled plugins' web modules once the plugin list is known; failures are isolated per plugin. */
@@ -132,6 +158,34 @@ export function pluginStorage(pluginId: string): ShellApi['storage'] {
   }
 }
 
+/**
+ * Library-scope values of a plugin's settings as `shell.settingsOf` returns them: stored values over the schema's
+ * defaults, only keys the schema declares with `scope: 'library'`, frozen.
+ */
+export function effectiveLibrarySettings(values: Record<string, unknown>, schema: Record<string, unknown> | null): Readonly<Record<string, unknown>> {
+  const props = ((schema?.properties ?? {}) as Record<string, { scope?: string; default?: unknown }>)
+  const out: Record<string, unknown> = {}
+  for (const [key, p] of Object.entries(props)) {
+    if (p?.scope !== 'library') continue
+    const v = values[key] !== undefined ? values[key] : p.default
+    if (v !== undefined) out[key] = v
+  }
+  return Object.freeze(out)
+}
+
+/** The shell as one plugin sees it: its own storage namespace, and `settingsOf` limited to what its manifest `reads.settings` lists. */
+export function bindShellToPlugin(base: ShellApi, pluginId: string, reads: readonly string[]): ShellApi {
+  return {
+    ...base,
+    storage: pluginStorage(pluginId),
+    settingsOf: async (lib, otherId) => {
+      if (!reads.includes(otherId)) throw new Error(`plugin ${pluginId} did not declare reads.settings for ${otherId}`)
+      const r = await base.api.plugins.librarySettings(lib, otherId)
+      return effectiveLibrarySettings(r.values, r.schema)
+    }
+  }
+}
+
 /** Error boundary around one plugin's component: a crash shows the reason, the shell keeps working. */
 export class PluginErrorBoundary extends React.Component<{ pluginId: string; fallback?: (error: Error) => React.ReactNode; children: React.ReactNode }, { error: Error | null }> {
   override state: { error: Error | null } = { error: null }
@@ -156,7 +210,11 @@ export class PluginErrorBoundary extends React.Component<{ pluginId: string; fal
  */
 export function PluginSlot<P extends object>({ pluginId, component: C, props, fallback }: { pluginId: string; component: React.ComponentType<P>; props: P; fallback?: (error: Error) => React.ReactNode }) {
   const base = React.useContext(ShellContext)
-  const value = React.useMemo(() => (base ? { ...base, storage: pluginStorage(pluginId) } : null), [base, pluginId])
+  const registry = usePluginRegistry()
+  const reads = registry.readsSettings?.(pluginId)
+  const readsKey = (reads ?? []).join(',')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const value = React.useMemo(() => (base ? bindShellToPlugin(base, pluginId, reads ?? []) : null), [base, pluginId, readsKey])
   return (
     <PluginErrorBoundary pluginId={pluginId} fallback={fallback}>
       <ShellContext.Provider value={value}>

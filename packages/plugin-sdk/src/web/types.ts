@@ -314,6 +314,9 @@ export interface UiContributions {
   settingsPages?: SettingsPageDef[]
 }
 
+/** One plugin's contributions to a plugin-defined extension point; the kernel and shell do not look inside `items`. */
+export interface Contribution { plugin: string; items: unknown[] }
+
 export interface WebPlugin {
   /** Keyed by format id from the manifest. */
   formats?: Record<string, FormatView>
@@ -322,6 +325,13 @@ export interface WebPlugin {
   ui?: UiContributions
   /** LookDev presets and parts for the model viewer (ADR-075 §8). */
   lookdev?: LookdevContribution
+  /**
+   * Web-side contributions to plugin-defined extension points (ADR-116), keyed `"<definer plugin id>:<point id>"`
+   * (e.g. an inspector panel for a component the definer's scene plugin hosts). The shell does not look inside the
+   * items; the defining plugin reads them with `shell.webContributions(point)`. Ignored while the definer is not
+   * enabled or does not declare the point.
+   */
+  contributes?: Record<string, unknown[]>
 }
 
 export function defineWebPlugin(plugin: WebPlugin): WebPlugin { return plugin }
@@ -385,6 +395,19 @@ export interface ShellApi {
   onAssetChange(handler: (change: AssetChangeEvent) => void): () => void
   /** LookDev contributions of the enabled web plugins, with the plugin id each came from (ADR-075 §8). */
   lookdevContributions(): Array<{ plugin: string; contribution: LookdevContribution }>
+  /**
+   * What the enabled plugins' manifests contribute to a plugin-defined extension point (`<definer>:<point>`), sorted
+   * by plugin id; same shape as the server's `ctx.contributions`. Empty while the definer is not enabled or does not
+   * declare the point.
+   */
+  contributions(point: string): Contribution[]
+  /** Like `contributions`, for the contributions in the enabled plugins' web modules (`defineWebPlugin({ contributes })`). */
+  webContributions(point: string): Contribution[]
+  /**
+   * Read-only, frozen library-scope settings of another plugin, manifest defaults filled in (same fetch as
+   * `api.plugins.librarySettings`). Rejects unless the calling plugin lists `pluginId` in its manifest `reads.settings`.
+   */
+  settingsOf(lib: string, pluginId: string): Promise<Readonly<Record<string, unknown>>>
   /** The viewer's state in the page address; null where there is no address (render page, workers, quick look). */
   readonly viewParams?: ViewParams | null
 }

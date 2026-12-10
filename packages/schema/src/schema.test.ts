@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isNamespacedContributionKey,
   Bmeta, Filter, LibraryJson, ProductionRecord, ViewGrid, copyName, effectiveReview, filterChips, firstSentence, formatQueryText,
   nextFreeName, parseQueryText, parseTargetSize, serializeBmeta, actorMatches, PluginPackageJson, versionNumberOf
 } from './index.js'
@@ -160,5 +161,35 @@ describe('helpers', () => {
     const ok = PluginPackageJson.safeParse({ name: '@x/p', version: '1.0.0', bowerbird: { id: 'x.p', displayName: 'P', apiVersion: 1, contributes: { formats: [{ id: 'f', displayName: 'F', extensions: ['.foo'] }] } } })
     expect(ok.success).toBe(true)
     expect(ok.data?.bowerbird.contributes.formats?.[0]?.thumbnail).toBe('server')
+  })
+  describe('plugin-defined extension points (ADR-116)', () => {
+    const pkg = (bowerbird: Record<string, unknown>) => PluginPackageJson.safeParse({ name: '@x/p', version: '1.0.0', bowerbird: { id: 'x.p', displayName: 'P', apiVersion: 1, ...bowerbird } })
+    it('accepts extensionPoints, reads and namespaced contributions', () => {
+      const r = pkg({
+        extensionPoints: [{ id: 'components', description: 'd' }, { id: 'a-1' }],
+        reads: { settings: ['bowerbird.lookdev'] },
+        contributes: { 'bowerbird.scene:components': [{ id: 'c', anything: 1 }], formats: [] }
+      })
+      expect(r.success).toBe(true)
+      expect(r.data?.bowerbird.extensionPoints).toHaveLength(2)
+      expect(r.data?.bowerbird.reads).toEqual({ settings: ['bowerbird.lookdev'] })
+      expect((r.data?.bowerbird.contributes as Record<string, unknown>)['bowerbird.scene:components']).toEqual([{ id: 'c', anything: 1 }])
+    })
+    it('rejects bad point ids, reads ids and non-array contributions; unknown plain keys stay ignored', () => {
+      expect(pkg({ extensionPoints: [{ id: 'Bad_Id' }] }).success).toBe(false)
+      expect(pkg({ extensionPoints: [{ id: '-x' }] }).success).toBe(false)
+      expect(pkg({ reads: { settings: ['Bad Id'] } }).success).toBe(false)
+      expect(pkg({ contributes: { 'x.q:pts': { id: 'c' } } }).success).toBe(false)
+      expect(pkg({ contributes: { 'x.q:pts': ['str'] } }).success).toBe(false)
+      const r = pkg({ contributes: { widgets: [{ id: 'w' }], 'Bad Id:pts': [{ id: 'w' }] } })
+      expect(r.success).toBe(true)
+      expect(Object.keys(r.data!.bowerbird.contributes)).toEqual([])
+    })
+    it('isNamespacedContributionKey', () => {
+      expect(isNamespacedContributionKey('bowerbird.scene:components')).toBe(true)
+      expect(isNamespacedContributionKey('formats')).toBe(false)
+      expect(isNamespacedContributionKey(':x')).toBe(false)
+      expect(isNamespacedContributionKey('a:B')).toBe(false)
+    })
   })
 })

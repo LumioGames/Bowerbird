@@ -266,8 +266,47 @@ export function pointInScene(index: SceneIndex, transforms: Record<string, Trans
   return p.map(n => Math.round(n * 1e9) / 1e9 + 0) as Vec3
 }
 
+/** v turned back by Euler XYZ degrees: the inverse of `rotate` (Rz⁻¹ · Ry⁻¹ · Rx⁻¹ · v). */
+function unrotate(v: Vec3, r: Vec3): Vec3 {
+  let [x, y, z] = v
+  const [cx, sx] = [Math.cos(rad(-r[0])), Math.sin(rad(-r[0]))]
+  ;[y, z] = [y * cx - z * sx, y * sx + z * cx]
+  const [cy, sy] = [Math.cos(rad(-r[1])), Math.sin(rad(-r[1]))]
+  ;[x, z] = [x * cy + z * sy, -x * sy + z * cy]
+  const [cz, sz] = [Math.cos(rad(-r[2])), Math.sin(rad(-r[2]))]
+  ;[x, y] = [x * cz - y * sz, x * sz + y * cz]
+  return [x, y, z]
+}
+
+/**
+ * A point in scene space, in the space of `parent` (null: the scene) with the ancestors' transforms of this moment —
+ * the inverse of `pointInScene` (what a captured camera position is written as on an object under `parent`). Under
+ * ancestors that place nothing the point is returned as written.
+ */
+export function pointInParent(index: SceneIndex, transforms: Record<string, TransformV3>, moving: Set<string>, parent: string | null, v: Vec3): Vec3 {
+  let plain = true
+  for (let at = parent; at !== null; at = index.get(at)!.parent) if (!isIdentity(index.get(at)!.object, moving, at)) { plain = false; break }
+  if (plain) return [...v]
+  const chain: string[] = []
+  for (let at = parent; at !== null; at = index.get(at)!.parent) chain.unshift(at)
+  let p = v
+  for (const at of chain) {
+    const tr = transforms[at]!
+    p = [p[0] - tr.position[0], p[1] - tr.position[1], p[2] - tr.position[2]]
+    p = unrotate(p, tr.rotation)
+    p = [p[0] / tr.scale[0], p[1] / tr.scale[1], p[2] / tr.scale[2]]
+  }
+  return p.map(n => Math.round(n * 1e6) / 1e6 + 0) as Vec3
+}
+
+/** The nearest of `parent` and its ancestors whose transform a track moves (null: none does). */
+export function movingAncestor(index: SceneIndex, moving: Set<string>, parent: string | null): string | null {
+  for (let at = parent; at !== null; at = index.get(at)!.parent) if (moving.has(at)) return at
+  return null
+}
+
 /** Paths of objects whose transform is keyed (position, rotation or scale). */
-function movingObjects(bound: BoundTracks): Set<string> {
+export function movingObjects(bound: BoundTracks): Set<string> {
   const out = new Set<string>()
   for (const { path, track } of bound.keys) if (!track.component && track.property !== 'visible') out.add(path)
   return out

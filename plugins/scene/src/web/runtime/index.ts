@@ -19,7 +19,7 @@ import type { Origin } from '../../shared/v3/convert'
 import type { ComponentDecl } from '../../shared/v3/components'
 import {
   bindTracks, cameraAt, changesLook, evaluateSceneV3, fileTransform, hasOwnLook, keyAtTime, lookChangesV3, modelPositionSamples,
-  openingTime, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
+  movingAncestor, movingObjects, openingTime, pointInParent, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
 } from '../../shared/v3/evaluate'
 import { globalVolume } from '../../shared/v3/look'
 import { indexObjects, type SceneIndex } from '../../shared/v3/paths'
@@ -62,6 +62,14 @@ export interface SceneRuntime {
   driven(path: string, component: string, property: string): boolean
   /** That property has a key at `t`. */
   keyAt(t: number, path: string, component: string, property: string): boolean
+  /**
+   * A point in the scene at `t`, in the space of `parent` (null: the scene): what an object under `parent` writes as
+   * its position to be there. Null when a track moves `parent` or one of its ancestors (`movedBy` names it): the
+   * point would be right at one moment only.
+   */
+  inParent(t: number, parent: string | null, point: Vec3): Vec3 | null
+  /** The nearest of `parent` and its ancestors whose transform a track moves (null: none). */
+  movedBy(parent: string | null): string | null
   /**
    * The look at `t` (null: no timeline values) seen through `cameraPath` (null: no camera): the global look, then that
    * camera's volume, then the keys; on the preview look when the scene has no look of its own. Needs `loadLooks`.
@@ -365,9 +373,15 @@ class Runtime implements SceneRuntime {
 
   /** The point `local` (in the space of `path`'s parent) in the scene, with the ancestors of moment `m`. */
   private inScene(m: MomentV3, path: string, local: Vec3): Vec3 {
-    const moving = new Set<string>()
-    for (const { path: p, track } of this.bound.keys) if (!track.component && track.property !== 'visible') moving.add(p)
-    return pointInScene(this.index, m.transforms, moving, this.index.get(path)!.parent, local)
+    return pointInScene(this.index, m.transforms, movingObjects(this.bound), this.index.get(path)!.parent, local)
+  }
+
+  movedBy(parent: string | null): string | null { return movingAncestor(this.index, movingObjects(this.bound), parent) }
+
+  inParent(t: number, parent: string | null, point: Vec3): Vec3 | null {
+    const moving = movingObjects(this.bound)
+    if (movingAncestor(this.index, moving, parent) !== null) return null
+    return pointInParent(this.index, this.moment(t).transforms, moving, parent, point)
   }
 
   cameraDef(t: number, path: string): CameraDef {

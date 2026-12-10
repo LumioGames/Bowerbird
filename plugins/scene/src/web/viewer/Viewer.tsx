@@ -64,7 +64,7 @@ import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
 import { SceneFile } from './writer'
 import {
-  baseRefFor, defaultsChange, editFile, fmtTime, frameRect, idToSetting, internalSize, isTemp, readTempView, startTime, tempViewParams,
+  baseRefFor, defaultsChange, editFile, fmtTime, frameRect, idToSetting, internalSize, isTemp, newCameraParent, readTempView, startTime, tempViewParams,
   withClipFile, withClipFileV3, withFolderLook, withLibraryLook, withoutCameraV3, type CameraChoice, type DefaultsWanted, type TempView
 } from './scene-view'
 
@@ -674,6 +674,13 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         shell.toast({ title: tr('cam.deletedToast', { name }), kind: 'success' })
         return
       }
+      // the view is in the scene; the camera object's position is in its parent's space (`target` is in the scene)
+      const parent = path !== null ? r.index.get(path)?.parent ?? null : newCameraParent(r)
+      const position = r.inParent(r.time, parent, def.position)
+      if (position === null) {
+        shell.toast({ title: tr('sv.camParentDriven', { name, parent: r.movedBy(parent) ?? '' }), kind: 'warning' })
+        return
+      }
       if (path !== null) {
         // the camera there now: where it is and how it looks (not where a track moves it)
         if (['position'].some(p => r.driven(path, 'transform', p)) || ['target', 'fov', 'height'].some(p => r.driven(path, 'camera', p))) {
@@ -681,18 +688,16 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           return
         }
         const c = cameraComponent(def)
-        const fields: CameraPatch = { position: def.position, projection: def.projection, target: def.target, ...(c.fov !== undefined ? { fov: c.fov } : { height: c.height! }) }
+        const fields: CameraPatch = { position, projection: def.projection, target: def.target, ...(c.fov !== undefined ? { fov: c.fov } : { height: c.height! }) }
         const w = await file.edit([edits.setCamera(path, fields)], tr('cam.saveNote'))
         await reread(l, w.json)
         pickSceneCamera(name)
       } else {
         // a new one: version 1 and 2 hold it in `cameras`, version 3 as an object beside the other cameras
         if (file.version === 3) {
-          const parents = new Set(Object.values(r.cameras()).map(p => r.index.get(p)?.parent ?? null))
-          const parent = parents.size === 1 ? [...parents][0]! : null
-          const object: SceneObject = { name, position: def.position, components: { camera: cameraComponent(def) } }
+          const object: SceneObject = { name, position, components: { camera: cameraComponent(def) } }
           await file.edit([edits.addObject(parent, object)], tr('cam.saveNote'))
-        } else await file.replace(j => withSceneCamera(j as Obj, name, def), tr('cam.saveNote'))
+        } else await file.replace(j => withSceneCamera(j as Obj, name, { ...def, position }), tr('cam.saveNote'))
         // the camera on screen, named now, is that camera
         setChoice(c => ({ ...c, camera: { kind: 'named', name } }))
         vpRef.current?.set({ camera: name })

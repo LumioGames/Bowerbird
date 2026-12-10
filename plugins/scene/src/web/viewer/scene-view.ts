@@ -205,6 +205,12 @@ export function withClipFileV3(json: Obj, index: SceneIndex, scenePath: string, 
  * A version 3 file without the camera object at `path` — only an object that is a camera and nothing else (no other
  * component, no children) that no shot, track or `defaults.camera` names; null otherwise.
  */
+/** Where a new camera goes: beside the scene's cameras when they share one parent, else at the top (null). */
+export function newCameraParent(rt: { cameras(): Record<string, string>; readonly index: SceneIndex }): string | null {
+  const parents = new Set(Object.values(rt.cameras()).map(p => rt.index.get(p)?.parent ?? null))
+  return parents.size === 1 ? [...parents][0]! : null
+}
+
 export function withoutCameraV3(json: Obj, index: SceneIndex, path: string): Obj | null {
   const e = index.get(path)
   if (!e || !e.object.components?.camera) return null

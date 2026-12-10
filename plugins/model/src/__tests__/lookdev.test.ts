@@ -270,6 +270,9 @@ describe('thumbnails (ADR-075 §11)', () => {
     expect(await renderInputs({ settings: settings({ thumbnailLookdev: false }), library }, 'm/a.glb')).toEqual([])
     expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, thumbnails: 'studio' }), library }, 'm/a.glb')).toEqual([])
     expect(await renderInputs({ settings: settings({ thumbnails: 'full' }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:full' }, { value: 'look:builtin:studio' }])
+    // the older `defaultEnvironment` (ADR-075): the built-in preset of the same name, unless `lookdev` is written
+    expect(await renderInputs({ settings: settings({ thumbnails: 'full', defaultEnvironment: 'night' }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:full' }, { value: 'look:builtin:night' }])
+    expect(await renderInputs({ settings: settings({ thumbnails: 'full', defaultEnvironment: 'night', lookdev: 'builtin:sunset' }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:full' }, { value: 'look:builtin:sunset' }])
     expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library }, 'm/a.glb')).toEqual([
       { value: 'thumbnails:preview' },
       { value: 'look:lib:look/day.lookdev.json' },

@@ -129,9 +129,10 @@ test('④ 磁盘上删掉被引用的文件 → 扫描发现 → 完整性页 �
   await found.getByRole('button', { name: '查看' }).click()
   await expect(page).toHaveURL(/\/issues/)
 
-  // 文件缺失 → 确认删除 (the record goes to the trash) → chest.glb now points to a file it cannot find
+  // 文件缺失 → 确认删除 (the record goes to the trash) → chest.glb now points to a file it cannot find. Its .bmeta is
+  // still on disk, so the row says the file is gone and only the sidecar is left (missing-file reason sidecar-only, ADR-099)
   const missingRow = page.locator(`[data-issue="missing-file:${normal.id}"]`)
-  await expect(missingRow).toContainText('props/chest/chest_normal.png 不见了')
+  await expect(missingRow).toContainText('磁盘上只有 .bmeta 元数据文件，找不到 props/chest/chest_normal.png 本身')
   await missingRow.getByRole('button', { name: '确认删除' }).click()
   const confirmDel = page.getByRole('alertdialog').filter({ hasText: '确认 chest_normal.png 已经删除？' })
   await expect(confirmDel).toBeVisible()

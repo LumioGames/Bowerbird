@@ -594,6 +594,7 @@ const ja: Record<string, string> = {
   'set.p.attention': '対応が必要なプラグインがあります',
   'set.ps.required': '必須',
   'set.ps.number': '数値を入力してください',
+  'set.ps.unset': '未設定',
   'set.ps.min': '{n} 以上にしてください',
   'set.ps.max': '{n} 以下にしてください',
   'set.tbl.add': '行を追加',

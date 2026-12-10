@@ -10,9 +10,10 @@
  *
  * A model is shot in its rest pose. An animation is shot in the middle of its first clip, on the mesh of the model
  * it is paired with, or as bones (ADR-087, ADR-088); framing follows that pose (ADR-085). A scene is shot at
- * `defaults.time`, through `defaults.camera` when it names one; a scene with a look of its own is always drawn as
- * the scene — its look at that moment, background and all post, the aspect of `defaults.size` (ADR-113). A picture
- * with nothing in it is a failure, not a thumbnail.
+ * `defaults.time`, through the camera of that moment when it has one (the shot playing, else `defaults.camera`); a
+ * scene with a look of its own is always drawn as the scene — its look at that moment, background and all post, the
+ * aspect of `defaults.size` (ADR-113). The grid's hover preview of a scene starts from the same shot (`shootScene`).
+ * A picture with nothing in it is a failure, not a thumbnail.
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -159,8 +160,8 @@ async function buildLook(p: Prepared, asset: LookAsset, choice: ThumbnailChoice,
 }
 
 /**
- * The LookDev a thumbnail uses (ADR-114, see `thumbnailChoice`), built on `p` — for the grid's hover turntable, with
- * the cell's shell. A scene's own look is its look as written (no moment of its timeline).
+ * The LookDev a thumbnail uses (ADR-114, see `thumbnailChoice`), built on `p` — for the grid's hover turntable of a
+ * model or an animation, with the cell's shell. A scene is shot instead (`shootScene`): its look is the one of a moment.
  */
 export async function thumbnailLook(p: Prepared, asset: LookAsset, kind: 'thumb' | 'summary', shell: ShellApi, signal?: AbortSignal): Promise<LookdevScene> {
   return buildLook(p, asset, await thumbnailChoice(asset, signal, shell), kind, shell, signal)
@@ -276,7 +277,7 @@ export function renderStill(p: Prepared, w: number, h: number, cam: THREE.Camera
 
 /* ───────────── a shot: the pose, the look ───────────── */
 
-interface Shot {
+export interface Shot {
   /** A scene at `defaults.time` (null: a model or an animation, as `prepare` posed it). */
   state: SceneState | null
   /** Seconds, for shaders that read `time`. */
@@ -322,35 +323,59 @@ async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, k
   return { state, time, sceneLook: null }
 }
 
-function release(p: Prepared, shot: Shot | null): void {
+/** Free what `prepare` and `shoot` built: the scene's look per moment (or the look), and the stage. */
+export function release(p: Prepared, shot: Shot | null): void {
   if (shot?.sceneLook) shot.sceneLook.dispose()
   else p.look?.dispose()
   p.look = null
   p.stage.dispose()
 }
 
+/** How a still is seen: its camera and its pixels. */
+export interface StillView { camera: THREE.Camera; width: number; height: number }
+
 /**
- * The thumbnail's camera and pixels. A scene that names a camera (`defaults.camera`, else the shot playing at
- * `defaults.time`) is seen through it, at the aspect of `defaults.size` (1:1 without one); a scene with a look of its
- * own and a `defaults.size` keeps that aspect when framed automatically; everything else is framed as before.
+ * The camera and pixels of a scene's moment `state` (null: a model or an animation) as its thumbnail sees it, with the
+ * long edge at `maxEdge` — the thumbnail, and every moment of the grid's hover preview. A scene whose moment has a
+ * camera — the shot playing, else `defaults.camera` (`state.camera`, as the viewer and `bb render` take it) — is seen
+ * through it, at the aspect of `defaults.size` (1:1 without one); a scene with a look of its own and a `defaults.size`
+ * keeps that aspect when framed automatically; everything else is framed as before (`p.shot`).
  */
-function thumbnailView(p: Prepared, shot: Shot, choice: ThumbnailChoice): { camera: THREE.Camera; width: number; height: number } {
+export function thumbnailView(p: Prepared, state: SceneState | null, choice: ThumbnailChoice, maxEdge = THUMB_EDGE): StillView {
   const res = p.look?.doc.resolution
   const doc = p.scene?.doc
-  const name = doc && shot.state ? doc.defaults.camera ?? shot.state.camera : null
-  const def = name && shot.state ? shot.state.cameras[name] ?? null : null
+  const name = doc && state ? state.camera : null
+  const def = name && state ? state.cameras[name] ?? null : null
   const fixed = doc ? sceneAspect(doc.defaults.size) : null
   if (doc && def) {
-    const px = thumbnailPixels(res, fixed ?? 1)
+    const px = thumbnailPixels(res, fixed ?? 1, maxEdge)
     return { camera: buildThreeCamera(def, px.width / px.height, doc.coordinates, p.info.radius), ...px }
   }
   const f = choice.own && fixed ? frame(p.shot, HOME.th, HOME.ph, fixed) : frame(p.shot)
-  const px = thumbnailPixels(res, f.aspect)
+  const px = thumbnailPixels(res, f.aspect, maxEdge)
   // a low-resolution size is not the usual one for this aspect: frame again at the aspect it is drawn at
-  const usual = sizeFor(f.aspect)
+  const usual = sizeFor(f.aspect, maxEdge)
   const same = px.width === usual.w && px.height === usual.h
   return { camera: same ? f.camera : frame(p.shot, HOME.th, HOME.ph, px.width / px.height).camera, ...px }
 }
+
+/** A scene shot as its thumbnail is (`shootScene`): the look chosen and the moment taken. */
+export interface SceneShot { choice: ThumbnailChoice; shot: Shot }
+
+/**
+ * Shoot a prepared scene as its thumbnail is — at `defaults.time`, in the look `thumbnails` gives it (its look per
+ * moment when it has one), the ground as the thumbnail shows it — for the grid's hover preview (scene-hover.ts), with
+ * the cell's shell. `release` frees it.
+ */
+export async function shootScene(p: Prepared, asset: AssetDetail, shell: ShellApi): Promise<SceneShot> {
+  const choice = await thumbnailChoice(asset, undefined, shell)
+  const shot = await shoot(p, asset, choice, 'thumb', shell)
+  p.stage.setDisplay({ ground: groundShown(choice) })
+  return { choice, shot }
+}
+
+/** A thumbnail drawn with a background (the viewer's picture) shows the ground's shadow too, as the viewer does. */
+const groundShown = (choice: ThumbnailChoice): boolean => choice.own || choice.mode === 'full'
 
 /** `renderThumbnail`: thumb + aspect, and the complete technical information read in the browser. */
 export function renderThumbnail(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<RenderedSet> {
@@ -364,9 +389,8 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellA
     const hub = requireHub()
     const choice = await thumbnailChoice(asset, undefined, shell)
     shot = await shoot(p, asset, choice, 'thumb', shell)
-    // drawn with a background (the viewer's picture): the ground's shadow too, as the viewer shows it
-    p.stage.setDisplay({ ground: choice.own || choice.mode === 'full' })
-    const { camera, width: w, height: h } = thumbnailView(p, shot, choice)
+    p.stage.setDisplay({ ground: groundShown(choice) })
+    const { camera, width: w, height: h } = thumbnailView(p, shot.state, choice)
     renderStill(p, w, h, camera, null, shot.time)
     const picture = hub.snapshot(w, h)
     // nothing in the picture (no mesh, no bones): say so instead of storing an empty image (ADR-087)

@@ -170,3 +170,31 @@ test('低分辨率：开场 240，跟拍分镜改成 180', async ({ page }) => {
   await expect(timebar(page)).toHaveAttribute('data-scene-time', '3.000')
   await expect(stageBox(page)).toHaveAttribute('data-internal-height', '180')
 })
+
+// P2-12: the grid's hover preview of a scene starts from its thumbnail's shot (defaults.time, that moment's camera, the
+// aspect of defaults.size, the look's internal resolution) and plays the timeline on as the viewer does; a scene that
+// does not move and is seen through a camera stays its thumbnail (scene-hover.ts).
+test('网格悬停：场景从缩略图那一刻按时间轴播放，宽高比同缩略图；不动、有镜头的场景停在缩略图', async ({ page }) => {
+  test.setTimeout(240_000)
+  await browseFolder(page, bb, 'stage')
+  await thumbnailsDone()
+  await page.reload()
+  const route = cell(page, 'route.scene.json')
+  await expect(route.locator('img').first()).toBeVisible({ timeout: 15_000 })
+  await route.hover()
+  const cv = route.locator('canvas.bbm-cell3d')
+  await expect(cv).toBeVisible({ timeout: 30_000 })
+  const [w, h] = await cv.evaluate((c: HTMLCanvasElement) => [c.width, c.height])
+  // 640:360 at the internal height of dusk (240; 180 once 跟拍 plays), not the cell's square
+  expect(Math.abs(w! / h! - 640 / 360)).toBeLessThan(0.01)
+  expect([240, 180]).toContain(h)
+  const first = await cv.evaluate((c: HTMLCanvasElement) => c.toDataURL())
+  await expect.poll(() => cv.evaluate((c: HTMLCanvasElement) => c.toDataURL()), { timeout: 5000, intervals: [200] }).not.toBe(first)
+  await page.mouse.move(5, 5)
+  await expect(cv).toHaveCount(0)
+
+  const twin = cell(page, 'twin-a.scene.json')
+  await twin.hover()
+  await page.waitForTimeout(3000)
+  await expect(twin.locator('canvas.bbm-cell3d')).toHaveCount(0)
+})

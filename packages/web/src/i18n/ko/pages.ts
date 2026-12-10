@@ -594,6 +594,7 @@ const ko: Record<string, string> = {
   'set.p.attention': '확인이 필요한 플러그인이 있어요',
   'set.ps.required': '필수',
   'set.ps.number': '숫자를 입력하세요',
+  'set.ps.unset': '설정 안 함',
   'set.ps.min': '{n} 이상이어야 해요',
   'set.ps.max': '{n} 이하여야 해요',
   'set.tbl.add': '행 추가',

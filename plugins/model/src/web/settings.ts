@@ -5,8 +5,8 @@
  * Read once through the API; until then (or when it fails) the defaults apply.
  */
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
-import { legacyEnvironment, settingToId } from '../shared/lookdev/builtin'
-import { folderLooks, thumbnailsSetting, type FolderLook, type ThumbnailMode } from '../shared/preview-look'
+import { settingToId } from '../shared/lookdev/builtin'
+import { folderLooks, libraryLookSetting, thumbnailsSetting, type FolderLook, type ThumbnailMode } from '../shared/preview-look'
 
 export const PLUGIN_ID = 'bowerbird.model'
 
@@ -23,9 +23,8 @@ export const DEFAULT_SETTINGS: ModelSettings = { lookdev: 'builtin:studio', look
 
 /** The preset a library's saved values name. */
 export function lookdevSetting(values: Record<string, unknown> | undefined): string {
-  const v = values?.lookdev
-  if (typeof v === 'string' && v.trim()) return settingToId(v)
-  return legacyEnvironment(values?.defaultEnvironment) ?? DEFAULT_SETTINGS.lookdev
+  const v = libraryLookSetting(values)
+  return v === null ? DEFAULT_SETTINGS.lookdev : settingToId(v)
 }
 
 let current: ModelSettings = { ...DEFAULT_SETTINGS }

@@ -143,6 +143,38 @@ describe('settings · plugins', () => {
     }))
   })
 
+  it('a choice setting with no saved value and no default shows「未设置」, and picking its first choice saves (P2-11)', async () => {
+    // the model plugin's `thumbnails` in a library that still has only the old `thumbnailLookdev: true`
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [plugin({
+      id: 'community.thumbs', displayName: 'Thumbs', builtin: false, source: 'npm', formats: [],
+      settings: { type: 'object', properties: {
+        thumbnails: { type: 'string', title: '缩略图', enum: ['studio', 'preview', 'full'], enumNames: ['内置工作室', '预览设定', '和查看器一样'], scope: 'library' },
+        old: { type: 'boolean', title: '旧开关', scope: 'library', default: false }
+      } }
+    })] })
+    fakeApi.plugins.librarySettings.mockResolvedValue({ values: { old: true }, schema: null })
+    fakeApi.plugins.putLibrarySettings.mockResolvedValue(undefined as never)
+    renderRoutes(page, ['/libraries/lib1/settings/community.thumbs'])
+    const select = await screen.findByRole('combobox', { name: '缩略图' }) as HTMLSelectElement
+    await waitFor(() => expect(select.selectedOptions[0]!.textContent).toBe('未设置'))
+    expect(select.selectedOptions[0]!.disabled).toBe(true)
+    expect([...select.options].map(o => o.textContent)).toEqual(['未设置', '内置工作室', '预览设定', '和查看器一样'])
+    fireEvent.change(select, { target: { value: 'studio' } })
+    await waitFor(() => expect(fakeApi.plugins.putLibrarySettings).toHaveBeenCalledWith('lib1', 'community.thumbs', { old: true, thumbnails: 'studio' }))
+  })
+
+  it('a choice setting shows the saved choice, without「未设置」', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [plugin({
+      id: 'community.thumbs', displayName: 'Thumbs', builtin: false, source: 'npm', formats: [],
+      settings: { type: 'object', properties: { thumbnails: { type: 'string', title: '缩略图', enum: ['studio', 'preview'], enumNames: ['内置工作室', '预览设定'], scope: 'library' } } }
+    })] })
+    fakeApi.plugins.librarySettings.mockResolvedValue({ values: { thumbnails: 'preview' }, schema: null })
+    renderRoutes(page, ['/libraries/lib1/settings/community.thumbs'])
+    const select = await screen.findByRole('combobox', { name: '缩略图' }) as HTMLSelectElement
+    await waitFor(() => expect(select.value).toBe('preview'))
+    expect([...select.options].map(o => o.textContent)).toEqual(['内置工作室', '预览设定'])
+  })
+
   it('任务 says how many assets wait for a browser to render (waitingRender)', async () => {
     fakeApi.jobs.overview.mockResolvedValue({ stages: [], waitingRender: 5, busy: 0, scan: { running: false, phase: 'idle', done: 0, total: 0, finishedAt: '2026-11-25T04:00:00Z' }, failed: [], creates: [], processing: [] })
     renderRoutes(page, ['/libraries/lib1/settings/tasks'])

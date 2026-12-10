@@ -5,12 +5,14 @@
  * (closeout D2; packages/core action-replace.test.ts); version 3 files are skipped; a shot's change becomes step keys
  * that end in null (nothing is lost).
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { ActionResult } from '@bowerbird/plugin-sdk'
 import { readScene } from '../shared/read'
+import { describeUpgrade, type LegacySceneJson } from '../shared/v3/index'
 import { upgradeAction, planUpgrade } from '../server/upgrade'
 import { modelSettings } from '../server/settings'
 import { loadScene } from '../server/scene'
@@ -89,7 +91,8 @@ describe('preview (no confirm)', () => {
     expect(r.replace).toBeUndefined()
     expect(r.message).toContain('预览，没有写任何文件')
     expect(r.message).toContain(`${f.path}（version 2 → 3）`)
-    expect(r.message).toContain('version 2 → 3')
+    // the heading once per file, not again as the first change line (C4)
+    expect(r.message!.split('version 2 → 3').length - 1).toBe(1)
     expect(r.message).toMatch(/升级后 \d+(\.\d)? (字节|KB)，\d+ 行/)
     expect(r.message).toContain('分镜')
     // the whole file only when asked for (finding 16)
@@ -117,7 +120,8 @@ describe('preview (no confirm)', () => {
     const plan = planUpgrade(f.path, s, ctx)
     expect(plan.status).toBe('preview')
     expect(plan.fromVersion).toBe(2)
-    expect(plan.lines[0]).toBe('version 2 → 3')
+    expect(plan.lines).toEqual(describeUpgrade(v2() as LegacySceneJson, 2).slice(1))
+    expect(plan.lines).not.toContain('version 2 → 3')
     // the shot's change holds while the shot plays (version 2), then null hands the value back to the look
     const doc = JSON.parse(plan.json!)
     const volume = doc.objects.find((o: { name: string }) => o.name === '画面')
@@ -139,6 +143,8 @@ describe('confirm', () => {
     expect(fs.readFileSync(f.abs, 'utf8')).toBe(before)
     expect(r.replace).toHaveLength(1)
     expect(r.replace![0]).toMatchObject({ id: f.id, note: '升级到 version 3（原来是 version 2）' })
+    // the hash of the bytes the action read: the kernel writes only while the file is still those (C5)
+    expect(r.replace![0]!.ifHash).toBe('sha256:' + createHash('sha256').update(fs.readFileSync(f.abs)).digest('hex'))
     expect(r.message).toContain(`写回 ${f.path}（version 2 → 3）`)
     expect(r.message).not.toContain('升级后的完整内容')
     commit(r)

@@ -50,7 +50,12 @@ export async function readSceneText(asset: Pick<AssetFile, 'absPath' | 'name' | 
     if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') bytes = await asset.read()
     else throw e
   }
-  if (bytes.byteLength > MAX_SCENE_BYTES) throw new Error(`${asset.name} 超过大小上限（${MAX_SCENE_BYTES} 字节）`)
+  return sceneText(asset.name, bytes)
+}
+
+/** A scene file's bytes as text (UTF-8), refused over the size limit. */
+export function sceneText(name: string, bytes: Uint8Array): string {
+  if (bytes.byteLength > MAX_SCENE_BYTES) throw new Error(`${name} 超过大小上限（${MAX_SCENE_BYTES} 字节）`)
   return new TextDecoder('utf-8').decode(bytes)
 }
 
@@ -393,9 +398,9 @@ export interface LoadedScene {
   bases: BaseRead
 }
 
-/** Read a scene file of any version and the bases it names. */
-export async function loadScene(ctx: SceneHandlerContext, asset: Pick<AssetFile, 'absPath' | 'name' | 'path' | 'read'>): Promise<LoadedScene> {
-  const json = parseSceneJson(asset.path, await readSceneText(asset))
+/** Read a scene file of any version and the bases it names (`text`: the file, read already). */
+export async function loadScene(ctx: SceneHandlerContext, asset: Pick<AssetFile, 'absPath' | 'name' | 'path' | 'read'>, text?: string): Promise<LoadedScene> {
+  const json = parseSceneJson(asset.path, text ?? await readSceneText(asset))
   const read = readSceneFile(json, asset.path, { components: ctx.components() })
   const index = indexObjects(read.doc, asset.path)
   const bases = await readBases(ctx, asset.path, lookBases(index))

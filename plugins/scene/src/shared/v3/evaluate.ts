@@ -57,7 +57,8 @@ function tangents(ts: number[], ys: number[]): number[] {
 /**
  * Value of a key track at `t` (scenes.md「关键帧轨道」): `step` holds, `linear` per component, `smooth` monotone cubic;
  * a key's `interp` rules the span after it; booleans always step; colours per sRGB channel. Before the first key the
- * first value, after the last the last. `keys` must be non-empty and ordered by time.
+ * first value, after the last the last. `keys` must be non-empty and ordered by time. A `null` value (volume and light
+ * properties) is held like any step value: the caller reads it as "nothing set".
  */
 export function sampleKeys<V = Value>(keys: ReadonlyArray<KeyV3<V>>, trackInterp: Interp, t: number): V {
   const first = keys[0]!
@@ -76,8 +77,16 @@ export function sampleKeys<V = Value>(keys: ReadonlyArray<KeyV3<V>>, trackInterp
   const dt = b.t - a.t
   const u = (t - a.t) / dt
   if (mode === 'linear') return fromComps(a.value, ca.map((x, k) => x + (cb[k]! - x) * u)) as V
-  const ts = keys.map(k => k.t)
-  const all = keys.map(k => toComps(k.value))
+  // the tangents come from the run of keys with values around this span (a `null` key ends a run; parse keeps it
+  // off both ends of a blend), which is every key of a track without `null`
+  let lo = i
+  let hi = i + 1
+  while (lo > 0 && keys[lo - 1]!.value !== null) lo--
+  while (hi < keys.length - 1 && keys[hi + 1]!.value !== null) hi++
+  const run = keys.slice(lo, hi + 1)
+  const ts = run.map(k => k.t)
+  const all = run.map(k => toComps(k.value))
+  const j = i - lo
   const u2 = u * u
   const u3 = u2 * u
   const h00 = 2 * u3 - 3 * u2 + 1
@@ -86,7 +95,7 @@ export function sampleKeys<V = Value>(keys: ReadonlyArray<KeyV3<V>>, trackInterp
   const h11 = u3 - u2
   return fromComps(a.value, ca.map((x, k) => {
     const m = tangents(ts, all.map(c => c[k]!))
-    return h00 * x + h10 * dt * m[i]! + h01 * cb[k]! + h11 * dt * m[i + 1]!
+    return h00 * x + h10 * dt * m[j]! + h01 * cb[k]! + h11 * dt * m[j + 1]!
   })) as V
 }
 
@@ -102,7 +111,7 @@ export interface MomentV3 {
   time: number
   /** Every object (tree order), its file values with its transform key tracks applied. */
   transforms: Record<string, TransformV3>
-  /** Values of component key tracks at `time`: object path → component → property → value. */
+  /** Values of component key tracks at `time`: object path → component → property → value (a track at a `null` key is left out). */
   keyed: Record<string, Record<string, Record<string, unknown>>>
   /** The shot playing (`[from, to)`), or null. */
   shot: ShotV3 | null
@@ -110,7 +119,7 @@ export interface MomentV3 {
   camera: string | null
   /** Every object with an `animator`: its pose (null: the rest pose). */
   poses: Record<string, ClipPose | null>
-  /** Every LookDev value the timeline sets at `time` (volume and light tracks; a moving light's position), with where it applies. */
+  /** Every LookDev value the timeline sets at `time` (volume and light tracks; a moving light's position), with where it applies; a track at a `null` key sets none. */
   look: LookKey[]
   /** The values of `look` that apply seen through `camera` (`lookSet`). */
   set: Record<string, SetValue>
@@ -303,6 +312,7 @@ export function evaluateSceneV3(doc: SceneDocV3, index: SceneIndex, t: number, b
       continue
     }
     const v = sampleKeys(track.keys, interpOf(track), t)
+    if (v === null) continue // a `null` key: the timeline sets nothing here, the object's own value applies
     const forObject = (keyed[path] ??= {})
     ;(forObject[track.component] ??= {})[track.property] = v
   }
@@ -330,7 +340,10 @@ export function evaluateSceneV3(doc: SceneDocV3, index: SceneIndex, t: number, b
       lightPositionKeyed.add(path)
       if (!positioned(path, true)) continue
       look.push({ object: path, path: p, value: pointInScene(index, transforms, moving, e.parent, transforms[path]!.position), scope: scopeOf(path) })
-    } else look.push({ object: path, path: p, value: keyed[path]![track.component!]![track.property] as SetValue, scope: scopeOf(path) })
+    } else {
+      const v = keyed[path]?.[track.component!]?.[track.property]
+      if (v !== undefined) look.push({ object: path, path: p, value: v as SetValue, scope: scopeOf(path) })
+    }
   }
   // a light under a moving object moves with it
   for (const path of index.order) {

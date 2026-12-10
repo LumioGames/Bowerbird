@@ -92,9 +92,10 @@ describe('Timeline', () => {
 
   it('a group per object, a row per property with its id and the value at the playhead', () => {
     const s = setup()
-    expect([...s.container.querySelectorAll<HTMLElement>('[data-object]')].map(g => g.dataset.object)).toEqual(['boy', '镜头/wide', '镜头/follow', '镜头/dock'])
+    expect([...s.container.querySelectorAll<HTMLElement>('[data-object]')].map(g => g.dataset.object)).toEqual(['画面', 'boy', '镜头/wide', '镜头/follow', '镜头/dock'])
     const ids = [...s.container.querySelectorAll<HTMLElement>('[role="row"][data-track]')].map(r => r.dataset.track)
     expect(ids).toEqual([
+      '画面/volume.resolution.height',
       'boy/.position', 'boy/.rotation', 'boy/animator.clip',
       '镜头/wide/.position', '镜头/wide/camera.target',
       '镜头/follow/.position', '镜头/follow/camera.target',

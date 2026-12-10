@@ -267,21 +267,32 @@ describe('the scene file written back through applyEdit', () => {
     expect(f.isOwn(serializeJson(ROUTE))).toBe(false)
   })
 
-  it('a version 1 file that cannot hold it goes to version 3, said once; the next edit is in version 3', async () => {
+  it('a version 1 file taking defaults becomes version 2 (not 3, nothing said); one that cannot hold an edit goes to version 3, said once', async () => {
     const d = disk()
     const f = d.fileOf(STILL, 1, 'stage/still.scene.json')
     const setDefaults = edits.setDefaults({ camera: '镜头/main', time: 1.5 })
     const out = await f.edit([setDefaults], 'defaults')
-    expect(out.upgraded).toBe(true)
-    expect(f.version).toBe(3)
+    expect(out.upgraded).toBe(false)
+    expect(f.version).toBe(2)
     const want = applyEdit({ json: structuredClone(STILL), version: 1, origins: readScene(structuredClone(STILL), 'stage/still.scene.json').origins! }, setDefaults)
-    expect(await d.writes[0]!.text).toBe(serializeV3(want.json as SceneDocV3))
-    expect(d.onUpgraded).toHaveBeenCalledTimes(1)
+    expect(want.version).toBe(2)
+    expect(await d.writes[0]!.text).toBe(serializeJson(want.json))
+    expect(d.onUpgraded).not.toHaveBeenCalled()
+    // a version 2 file moving an item stays version 2
     await f.edit([edits.setTransform('walker', { position: [0, 0, 1] })], 'move')
-    expect(d.onUpgraded).toHaveBeenCalledTimes(1)
+    expect(f.version).toBe(2)
     const doc = readScene(JSON.parse(await d.writes[1]!.text), 'stage/still.scene.json').doc
     expect(doc.defaults).toEqual({ camera: '镜头/main', time: 1.5 })
     expect(doc.objects.find(o => o.name === 'walker')!.position).toEqual([0, 0, 1])
+    // a child object does not fit version 2: version 3, said once
+    await f.edit([edits.addObject('walker', { name: 'hat', components: { model: { file: 'hat.glb' } } })], 'hat')
+    expect(f.version).toBe(3)
+    expect(d.onUpgraded).toHaveBeenCalledTimes(1)
+    await f.edit([edits.setTransform('walker', { position: [0, 0, 2] })], 'move again')
+    expect(d.onUpgraded).toHaveBeenCalledTimes(1)
+    const v3 = readScene(JSON.parse(await d.writes[3]!.text), 'stage/still.scene.json').doc
+    expect(v3.defaults).toEqual({ camera: '镜头/main', time: 1.5 })
+    expect(v3.objects.find(o => o.name === 'walker')!.children!.map(c => c.name)).toEqual(['hat'])
   })
 
   it('edits go one after the other: the second is made on the file the first wrote', async () => {

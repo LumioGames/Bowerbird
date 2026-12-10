@@ -6,8 +6,9 @@
  * a file that was written with `JSON.stringify(x, null, 2)` (what Bowerbird's tools and generator scripts write) comes
  * back from `serializeJson` identical except for those fields. Hand-formatted JSON is re-indented to two spaces.
  */
-import { convertToV3, type LegacySceneJson, type Origin } from './convert.js'
+import { convertDetailed, convertToV3, type LegacySceneJson, type Origin } from './convert.js'
 import { SceneFormatError } from './errors.js'
+import { parseSceneV3 } from './parse.js'
 import { indexObjects, joinPath } from './paths.js'
 import type { DefaultsV3, SceneDocV3, SceneObject, Vec3 } from './types.js'
 
@@ -86,8 +87,14 @@ export const edits = {
 }
 
 export interface EditSource { json: unknown; version: 1 | 2 | 3; origins?: Map<string, Origin> }
+/** `version`: the file's version after the edit — its own, 2 for a version 1 file that takes a version 2 field (ADR-113 §4), or 3 (`upgraded`). */
 export interface EditResult { json: unknown; version: 1 | 2 | 3; upgraded: boolean }
 
+/**
+ * Apply one edit. A version 1 / 2 file that cannot hold it goes to version 3 — never losing anything: when the
+ * conversion cannot carry something over, or the result does not read as version 3, this throws a
+ * `SceneFormatError` and nothing is to be written.
+ */
 export function applyEdit(source: EditSource, edit: SceneEdit): EditResult {
   if (!isObj(source.json)) throw new SceneFormatError('场景文件的内容应是对象')
   if (source.version === 3) {
@@ -96,9 +103,13 @@ export function applyEdit(source: EditSource, edit: SceneEdit): EditResult {
   const legacy = source.json as LegacySceneJson
   const origins = source.origins ?? convertToV3(legacy, source.version).origins
   const fitted = editLegacy(structuredClone(legacy), source.version, origins, edit)
-  if (fitted) return { json: fitted, version: source.version, upgraded: false }
-  const { doc } = convertToV3(legacy, source.version)
-  return { json: editV3(orderV3(doc), edit), version: 3, upgraded: true }
+  if (fitted) return { json: fitted, version: fitted.version === 2 ? 2 : source.version, upgraded: false }
+  const { doc, lost } = convertDetailed(legacy, source.version)
+  if (lost.length) throw new SceneFormatError(`这个改动要把场景存成 version 3，但升级会丢掉：${lost.join('；')}。没有保存（这是插件的问题，请报告）`)
+  const json = editV3(orderV3(doc), edit)
+  // what is written must read back as version 3 (other plugins' components only remind, they do not fail here)
+  parseSceneV3(json, '场景文件')
+  return { json, version: 3, upgraded: true }
 }
 
 function collapse(s: number | Vec3): number | Vec3 {
@@ -167,9 +178,9 @@ function editLegacy(json: Obj, version: 1 | 2, origins: Map<string, Origin>, edi
       return json
     }
     case 'setDefaults': {
-      if (version === 1) return null
+      // version 1 has no `defaults` or `lookdev`: it takes them as version 2, the smallest step up (ADR-113 §4)
       const d = edit.defaults
-      let out = json
+      let out = version === 1 ? insertKey(json, 'version', 2, TOP_ORDER_V2) : json
       if (d.camera !== undefined || d.time !== undefined) {
         const defaults = isObj(out.defaults) ? out.defaults : {}
         if (d.camera !== undefined) {

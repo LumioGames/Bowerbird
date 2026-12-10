@@ -135,7 +135,7 @@ describe('convertToV3: the mapping table', () => {
   })
 })
 
-describe('convertToV3: a shot\'s set has two destinations', () => {
+describe('convertToV3: a shot\'s set becomes step keys that end in null (version 2 meaning, D1)', () => {
   const withShots = (shots: any[], extra: any = {}): any => miniV2({
     lookdev: { base: 'b.lookdev.json', set: { 'resolution.height': 368 } },
     cameras: {
@@ -146,55 +146,56 @@ describe('convertToV3: a shot\'s set has two destinations', () => {
     ...extra
   })
 
-  it('a camera whose shots all write the same set carries it as its own volume', () => {
+  it('never a camera volume, even when every shot of a camera writes the same set', () => {
     const v2 = withShots([
       { name: 'a', camera: 'wide', from: 0, to: 4 },
       { name: 'b', camera: 'follow', from: 4, to: 8, set: { 'resolution.height': 276 } },
       { name: 'c', camera: 'follow', from: 8, to: 12, set: { 'resolution.height': 276 } }
     ])
     const { doc } = convertToV3(v2, 2)
-    expect(find(doc, '镜头/follow').components.volume).toEqual({ set: { 'resolution.height': 276 } })
+    expect(find(doc, '镜头/follow').components.volume).toBeUndefined()
     expect(find(doc, '镜头/wide').components.volume).toBeUndefined()
-    expect(doc.timeline?.tracks).toEqual([])
+    // the two shots back to back: one key at their shared time with the later one's value, null where none follows
+    expect(doc.timeline?.tracks).toEqual([{
+      object: '画面', component: 'volume', property: 'resolution.height', interp: 'step',
+      keys: [{ t: 0, value: null }, { t: 4, value: 276 }, { t: 8, value: 276 }, { t: 12, value: null }]
+    }])
     expect(() => parseOk(doc)).not.toThrow()
   })
 
-  it('otherwise step keys on the global volume: change at the shot start, back at its end', () => {
+  it('the value at the shot start, null at its end; no base value is needed', () => {
     const v2 = withShots([
       { name: 'a', camera: 'wide', from: 0, to: 4 },
       { name: 'b', camera: 'follow', from: 4, to: 8, set: { 'resolution.height': 276 } },
       { name: 'c', camera: 'follow', from: 8, to: 12 }
     ])
-    const { doc } = convertToV3(v2, 2)
-    expect(find(doc, '镜头/follow').components.volume).toBeUndefined()
-    expect(doc.timeline?.tracks).toEqual([{
+    const r = convertDetailed(v2, 2)
+    expect(r.lost).toEqual([])
+    expect(r.doc.timeline?.tracks).toEqual([{
       object: '画面', component: 'volume', property: 'resolution.height', interp: 'step',
-      keys: [{ t: 0, value: 368 }, { t: 4, value: 276 }, { t: 8, value: 368 }]
+      keys: [{ t: 0, value: null }, { t: 4, value: 276 }, { t: 8, value: null }]
     }])
-    expect(() => parseOk(doc)).not.toThrow()
+    expect(() => parseOk(r.doc)).not.toThrow()
   })
 
-  it('different sets on one camera, back to back: the second change replaces the "back" key at the shared time', () => {
+  it('back to back with different values: the later shot\'s value replaces the null at the shared time; a shot from 0 needs no leading null', () => {
     const v2 = withShots([
       { name: 'b', camera: 'follow', from: 0, to: 4, set: { 'resolution.height': 276 } },
       { name: 'c', camera: 'follow', from: 4, to: 8, set: { 'resolution.height': 200 } }
     ])
     const { doc } = convertToV3(v2, 2)
-    expect(doc.timeline?.tracks[0]).toMatchObject({ keys: [{ t: 0, value: 276 }, { t: 4, value: 200 }, { t: 8, value: 368 }] })
+    expect(doc.timeline?.tracks[0]).toMatchObject({ keys: [{ t: 0, value: 276 }, { t: 4, value: 200 }, { t: 8, value: null }] })
     expect(() => parseOk(doc)).not.toThrow()
   })
 
-  it('the value to go back to comes from the scene\'s set, else from baseValue; without either the path is reported and left out', () => {
+  it('a path the scene set does not name converts all the same', () => {
     const v2 = withShots([{ name: 'b', camera: 'wide', from: 2, to: 4, set: { 'background.color': '#112233' } }, { name: 'c', camera: 'wide', from: 4, to: 6 }])
-    const none = convertDetailed(v2, 2)
-    expect(none.unresolved).toEqual(['background.color'])
-    expect(none.doc.timeline?.tracks).toEqual([])
-    const withBase = convertDetailed(v2, 2, { baseValue: (look, path) => (look === 'b.lookdev.json' && path === 'background.color' ? '#ffffff' : undefined) })
-    expect(withBase.unresolved).toEqual([])
-    expect(withBase.doc.timeline?.tracks[0]).toMatchObject({ property: 'background.color', keys: [{ t: 0, value: '#ffffff' }, { t: 2, value: '#112233' }, { t: 4, value: '#ffffff' }] })
+    const r = convertDetailed(v2, 2)
+    expect(r.lost).toEqual([])
+    expect(r.doc.timeline?.tracks[0]).toMatchObject({ property: 'background.color', keys: [{ t: 0, value: null }, { t: 2, value: '#112233' }, { t: 4, value: null }] })
   })
 
-  it('shots without a lookdev: step keys still need a 画面 object', () => {
+  it('shots without a lookdev: step keys on a 画面 object that has no look of its own', () => {
     const v2 = miniV2({
       cameras: { wide: { position: [0, 1, 5], target: [0, 0, 0] }, other: { position: [0, 1, 6], target: [0, 0, 0] } },
       timeline: { duration: 10, tracks: [], shots: [
@@ -202,10 +203,53 @@ describe('convertToV3: a shot\'s set has two destinations', () => {
         { name: 'y', camera: 'wide', from: 2, to: 4 }
       ] }
     })
-    const r = convertDetailed(v2, 2, { baseValue: () => 240 })
+    const r = convertDetailed(v2, 2)
     expect(find(r.doc, '画面').components.volume).toEqual({})
-    expect(r.doc.timeline?.tracks[0]).toMatchObject({ keys: [{ t: 0, value: 100 }, { t: 2, value: 240 }] })
+    expect(r.doc.timeline?.tracks[0]).toMatchObject({ keys: [{ t: 0, value: 100 }, { t: 2, value: null }] })
     expect(() => parseOk(r.doc)).not.toThrow()
+  })
+
+  it('a light field a light keys goes onto the light object; any other light path stays on the volume', () => {
+    const v2 = withShots([
+      { name: 'b', camera: 'wide', from: 1, to: 3, set: { 'lights.sun.strength': 4, 'lights.sun.enabled': false } }
+    ])
+    const { doc } = convertToV3(v2, 2)
+    expect(find(doc, '画面/sun')).toEqual({ name: 'sun', components: { light: {} } })
+    expect(doc.timeline?.tracks).toEqual([
+      { object: '画面/sun', component: 'light', property: 'strength', interp: 'step', keys: [{ t: 0, value: null }, { t: 1, value: 4 }, { t: 3, value: null }] },
+      { object: '画面', component: 'volume', property: 'lights.sun.enabled', interp: 'step', keys: [{ t: 0, value: null }, { t: 1, value: false }, { t: 3, value: null }] }
+    ])
+    expect(() => parseOk(doc)).not.toThrow()
+  })
+
+  it('a lookdev track on the same path wins at every moment in version 2: that shot set is not carried over (and said so)', () => {
+    const v2 = withShots([{ name: 'b', camera: 'wide', from: 1, to: 3, set: { 'background.blur': 0.9, 'resolution.height': 100 } }])
+    v2.timeline.tracks = [{ lookdev: 'background.blur', keys: [{ t: 0, value: 0.1 }, { t: 5, value: 0.2 }] }]
+    const r = convertDetailed(v2, 2)
+    expect(r.lost).toEqual([])
+    expect(r.doc.timeline?.tracks).toEqual([
+      { object: '画面', component: 'volume', property: 'resolution.height', interp: 'step', keys: [{ t: 0, value: null }, { t: 1, value: 100 }, { t: 3, value: null }] },
+      { object: '画面', component: 'volume', property: 'background.blur', keys: [{ t: 0, value: 0.1 }, { t: 5, value: 0.2 }] }
+    ])
+    expect(r.notes).toContain('分镜「b」的 set「background.blur」被同一项的 lookdev 轨道盖住（version 2 里也不起作用），不带过去')
+  })
+
+  it('shot step tracks go in front of the lookdev tracks (the order version 2 put values in)', () => {
+    const v2 = withShots([{ name: 'b', camera: 'wide', from: 1, to: 3, set: { 'resolution.height': 100 } }])
+    v2.timeline.tracks = [
+      { item: 'a', property: 'position', keys: [{ t: 0, value: [0, 0, 0] }] },
+      { lookdev: 'post.steps.grade.saturation', keys: [{ t: 0, value: 1 }] }
+    ]
+    const { doc } = convertToV3(v2, 2)
+    expect(doc.timeline?.tracks.map(t => (t as any).property)).toEqual(['position', 'resolution.height', 'post.steps.grade.saturation'])
+  })
+
+  it('a lookdev light path no light keys (enabled) goes onto the volume, so the version 2 file still reads', () => {
+    const v2 = withShots([])
+    v2.timeline.tracks = [{ lookdev: 'lights.sun.enabled', interp: 'step', keys: [{ t: 0, value: true }, { t: 2, value: false }] }]
+    const { doc } = convertToV3(v2, 2)
+    expect(doc.timeline?.tracks).toEqual([{ object: '画面', component: 'volume', property: 'lights.sun.enabled', interp: 'step', keys: [{ t: 0, value: true }, { t: 2, value: false }] }])
+    expect(() => parseOk(doc)).not.toThrow()
   })
 })
 
@@ -242,14 +286,15 @@ describe('convertToV3: real-looking scenes become valid version 3', () => {
     const v2 = shareLikeV2()
     const { doc } = convertToV3(v2, 2)
     expect(doc.objects.map(o => o.name)).toEqual(['画面', 'shore', 'dock', 'boy', '镜头'])
-    expect(find(doc, '镜头/follow').components.volume).toEqual({ set: { 'resolution.height': 276 } })
+    expect(find(doc, '镜头/follow').components.volume).toBeUndefined()
     expect(find(doc, '镜头/wide').components.volume).toBeUndefined()
     expect(find(doc, 'boy').components.animator).toEqual({})
     expect(doc.defaults).toEqual({ camera: '镜头/wide', time: 0, size: [1944, 1104] })
     expect(doc.timeline?.tracks.map(t => (t as any).object + (('component' in t && t.component) ? '·' + t.component : '') + ((t as any).property ? '.' + (t as any).property : ''))).toEqual([
       '镜头/wide.position', '镜头/wide·camera.target', '镜头/follow.position', '镜头/follow·camera.target', '镜头/dock.position',
-      'boy.position', 'boy.rotation', 'boy·animator'
+      'boy.position', 'boy.rotation', 'boy·animator', '画面·volume.resolution.height'
     ])
+    expect((doc.timeline?.tracks.at(-1) as any).keys).toEqual([{ t: 0, value: null }, { t: 4.5, value: 276 }, { t: 12, value: null }])
     expect(doc.timeline?.shots.map(s => s.camera)).toEqual(['镜头/wide', '镜头/follow', '镜头/dock'])
     const { doc: back, notices } = parseOk(doc)
     expect(notices).toEqual([])
@@ -269,7 +314,8 @@ describe('convertToV3: real-looking scenes become valid version 3', () => {
     }
     const route = convertToV3(read('stage/route.scene.json'), 2).doc
     expect(find(route, '画面/sun')).toEqual({ name: 'sun', components: { light: { direction: [-0.4, -1, 0.3] } } })
-    expect(find(route, '镜头/follow').components.volume).toEqual({ set: { 'resolution.height': 180 } })
+    expect(find(route, '镜头/follow').components.volume).toBeUndefined()
+    expect(route.timeline?.tracks.find(t => (t as any).property === 'resolution.height')).toMatchObject({ object: '画面', component: 'volume', interp: 'step' })
     expect(find(route, 'walker').tags).toEqual(['角色'])
     expect(route.timeline?.tracks.some(t => (t as any).object === '画面/sun' && (t as any).property === 'direction')).toBe(true)
     expect(route.defaults).toEqual({ camera: '镜头/wide', time: 0, range: [0, 6], size: [640, 360] })
@@ -281,11 +327,12 @@ describe('describeUpgrade', () => {
     const lines = describeUpgrade(shareLikeV2(), 2)
     expect(lines[0]).toBe('version 2 → 3')
     expect(lines).toContain('lookdev「sample-hd2.lookdev.json」→ 物体「画面」，挂 volume 组件（lookdev 写底子，set 的 1 项照搬）')
-    expect(lines).toContain('分镜「跟拍」的 set → 镜头/follow 上的 volume')
+    expect(lines).toContain('分镜「跟拍」的 set「resolution.height」→ 物体「画面」上的 step 关键帧（分镜开始时设，结束时写 null：交回画面自己的值）')
     expect(lines).toContain('cameras「follow」→ 物体「镜头/follow」：position 成为物体位置，其余是 camera 组件')
     expect(lines).toContain('defaults.camera「wide」→「镜头/wide」')
     expect(lines.some(l => l.startsWith('items「boy」→ 物体「boy」') && l.includes('animator'))).toBe(true)
-    expect(lines.some(l => l.includes('转到自由镜头'))).toBe(true)
+    expect(lines).toContain('分镜的画面改动在分镜播放时生效，不管用哪个镜头出图，和 version 2 一样')
+    expect(lines.some(l => l.includes('转到自由镜头') || l.includes('上的 volume'))).toBe(false)
   })
 
   it('says when a name was changed and when a shot set becomes step keys', () => {
@@ -296,7 +343,7 @@ describe('describeUpgrade', () => {
     })
     const lines = describeUpgrade(v2, 2)
     expect(lines).toContain('名字「画面」已被成员用掉，升级后的画面物体叫「画面2」')
-    expect(lines).toContain('分镜「s」的 set「x」→ 物体「画面2」上的 step 关键帧（分镜开始时变、结束时变回）')
+    expect(lines).toContain('分镜「s」的 set「x」→ 物体「画面2」上的 step 关键帧（分镜开始时设，结束时写 null：交回画面自己的值）')
   })
 
   it('has a plain list for a version 1 file', () => {

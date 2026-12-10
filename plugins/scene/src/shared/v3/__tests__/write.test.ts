@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readScene } from '../../read.js'
 import { convertToV3 } from '../convert.js'
 import { indexObjects } from '../paths.js'
 import { applyEdit, edits, serializeJson, serializeV3 } from '../write.js'
@@ -104,11 +105,19 @@ describe('applyEdit on version 2: stays in version 2 when it fits', () => {
     expect((r.json as any).lookdev).toBe('x.lookdev.json')
   })
 
-  it('version 1 has no defaults or lookdev → goes to version 3', () => {
+  it('version 1 taking defaults or a look becomes version 2, the smallest step up (ADR-113 §4), not 3', () => {
     const v1 = { bowerbird: 'scene', version: 1, items: [{ name: 'a', file: 'a.glb' }], cameras: { main: { position: [0, 1, 5], target: [0, 0, 0] } } }
-    const r = applyEdit({ json: v1, version: 1 }, edits.setDefaults({ camera: 'main' }))
-    expect(r).toMatchObject({ version: 3, upgraded: true })
-    expect((r.json as any).defaults).toEqual({ camera: '镜头/main' })
+    const r = applyEdit({ json: v1, version: 1 }, edits.setDefaults({ camera: 'main', time: 1.5 }))
+    expect(r).toMatchObject({ version: 2, upgraded: false })
+    expect(r.json).toEqual({ ...v1, version: 2, defaults: { camera: 'main', time: 1.5 } })
+    expect(Object.keys(r.json as object)).toEqual(['bowerbird', 'version', 'defaults', 'items', 'cameras'])
+    const look = applyEdit({ json: v1, version: 1 }, edits.setDefaults({ lookdev: 'builtin:night' }))
+    expect(look).toMatchObject({ version: 2, upgraded: false })
+    expect((look.json as any).lookdev).toBe('builtin:night')
+    // the version 2 file reads (the legacy checker accepts it) and means the same plus what was set
+    expect(() => readScene(r.json, 'x.scene.json')).not.toThrow()
+    expect(readScene(look.json, 'x.scene.json').sourceVersion).toBe(2)
+    expect(v1.version).toBe(1)
     const moved = applyEdit({ json: v1, version: 1 }, edits.setTransform('a', { position: [1, 1, 1] }))
     expect(moved).toMatchObject({ version: 1, upgraded: false })
   })

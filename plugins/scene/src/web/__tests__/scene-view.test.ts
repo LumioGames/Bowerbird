@@ -10,7 +10,7 @@ import { parseScene, type CameraDef } from '../../shared/scene/format'
 import { readScene } from '../../shared/read'
 import { advance, cameraAt, loopRange } from '../../shared/v3/evaluate'
 import { indexObjects } from '../../shared/v3/paths'
-import { edits } from '../../shared/v3/write'
+import { edits, serializeJson } from '../../shared/v3/write'
 import { sceneBaseId } from '../lookdev/catalog'
 import {
   baseRefFor, cameraFor, decodeFreeCamera, defaultsChange, editFile, encodeFreeCamera, fmtTime, frameRect, idToSetting, internalSize,
@@ -224,16 +224,23 @@ describe('「存为场景默认」writes only what changed, through applyEdit', 
     const short = { ...clone(ROUTE), lookdev: 'looks/dusk.lookdev.json' }
     expect((write(short, 2, { lookdev: 'builtin:sunset' }).json as { lookdev: unknown }).lookdev).toBe('builtin:sunset')
   })
-  it('version 1 cannot hold defaults: the file goes to version 3, said once by the caller', () => {
+  it('version 1 taking defaults becomes version 2 (ADR-113 §4), written as plain JSON with only what changed', () => {
     const { patch, changed } = defaultsChange(still.doc, still.index, 'stage/still.scene.json', null, { camera: '镜头/main', time: 0 })
     expect(changed).toEqual(['defaults.camera'])
     const out = write(STILL, 1, patch)
-    expect(out.upgraded).toBe(true)
-    expect(out.version).toBe(3)
-    const doc = readScene(out.json, 'stage/still.scene.json').doc
-    expect(doc.defaults?.camera).toBe('镜头/main')
-    // written in the fixed key order of version 3
-    expect(Object.keys(JSON.parse(out.text) as object).slice(0, 3)).toEqual(['bowerbird', 'version', 'name'])
+    expect(out.upgraded).toBe(false)
+    expect(out.version).toBe(2)
+    const json = out.json as any
+    expect(json.version).toBe(2)
+    expect(json.defaults).toEqual({ camera: 'main' })
+    expect(out.text).toBe(serializeJson(json))
+    const read = readScene(out.json, 'stage/still.scene.json')
+    expect(read.sourceVersion).toBe(2)
+    expect(read.doc.defaults?.camera).toBe('镜头/main')
+    // the rest of the file is as it was
+    const { version: _v, defaults: _d, ...rest } = json
+    const { version: _v1, ...was } = STILL as any
+    expect(rest).toEqual(was)
   })
   it('a version 3 file: the camera by its path, the look on the global volume', () => {
     const yard = v3Of(V3, 'stage/yard.scene.json')

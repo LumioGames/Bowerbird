@@ -14,8 +14,6 @@ import { loadScene, type SceneHandlerContext, type LoadedScene } from './scene.j
 export interface UpgradeParams {
   /** Write the files. Absent or false: only list what would change. */
   confirm?: boolean
-  /** Write a file even when some shot `set` changes cannot be carried over (the lines say which). Default: such a file is left alone. */
-  acceptLoss?: boolean
 }
 
 export type UpgradeStatus = 'preview' | 'upgraded' | 'skipped' | 'failed'
@@ -28,15 +26,12 @@ export interface UpgradeFile {
   lines: string[]
   /** The file as it will be written (preview) or was written (upgraded). */
   json?: string
-  /** Shot `set` paths that could not be carried over. */
-  unresolved?: string[]
 }
 
 export const UPGRADE_PARAMS = {
   type: 'object',
   properties: {
-    confirm: { type: 'boolean', title: '确认写入', description: '不勾选只列出每个文件会怎么变，不写任何文件；勾选后写回文件（GUID 和 .bmeta 不变）', default: false },
-    acceptLoss: { type: 'boolean', title: '带不过去的也写', description: '有些分镜的 set 底子里没有值、变回去的那一帧写不出来，这样的文件默认不写；勾选后照写，这几项不带过去', default: false }
+    confirm: { type: 'boolean', title: '确认写入', description: '不勾选只列出每个文件会怎么变，不写任何文件；勾选后写回文件（GUID 和 .bmeta 不变）', default: false }
   }
 } as const
 
@@ -44,12 +39,12 @@ export const UPGRADE_PARAMS = {
 export function planUpgrade(path: string, s: LoadedScene, ctx: Pick<SceneHandlerContext, 'components'>): UpgradeFile {
   const from = s.read.sourceVersion
   if (from === 3) return { path, fromVersion: 3, status: 'skipped', lines: ['已经是 version 3，不用升级'] }
-  const lines = describeUpgrade(s.json as LegacySceneJson, from, { baseValue: s.baseValue })
+  const lines = describeUpgrade(s.json as LegacySceneJson, from)
   const json = serializeV3(s.read.doc)
   // what is written must read back the same
   const again = readScene(JSON.parse(json), path, { components: ctx.components() })
   if (serializeV3(again.doc) !== json) throw new Error(`${path}：升级后的内容读回来和写出去的不一样，没有升级（这是插件的问题，请报告）`)
-  return { path, fromVersion: from, status: 'preview', lines, json, ...(s.read.unresolved.length ? { unresolved: s.read.unresolved } : {}) }
+  return { path, fromVersion: from, status: 'preview', lines, json }
 }
 
 /** The report text of a run (what the action returns as its message). */
@@ -85,15 +80,9 @@ export function upgradeAction(ctx: SceneHandlerContext & { library: SceneHandler
           const s = await loadScene(ctx, { path: a.path, name: a.name, absPath: abs, read: async () => new Uint8Array(await fs.readFile(abs)) })
           const plan = planUpgrade(a.path, s, ctx)
           if (confirm && plan.status === 'preview') {
-            if (plan.unresolved?.length && params.acceptLoss !== true) {
-              plan.status = 'skipped'
-              plan.lines = [...plan.lines, `没有写：有 ${plan.unresolved.length} 项带不过去（${plan.unresolved.join('、')}），确认过可以丢掉就勾选「带不过去的也写」`]
-              delete plan.json
-            } else {
-              await fs.writeFile(abs, plan.json!, 'utf8')
-              plan.status = 'upgraded'
-              actx.log.info('scene upgraded to version 3', { path: a.path, from: plan.fromVersion })
-            }
+            await fs.writeFile(abs, plan.json!, 'utf8')
+            plan.status = 'upgraded'
+            actx.log.info('scene upgraded to version 3', { path: a.path, from: plan.fromVersion })
           }
           files.push(plan)
         } catch (e) {

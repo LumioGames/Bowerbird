@@ -316,14 +316,15 @@ const SWITCH = {
 const ASSET = { name: 'dock.scene.json', path: SCENE_PATH, tags: [] }
 
 /**
- * A scene without members (its look is what is tested) on the runtime, over a library holding the base. `lookBase`:
- * the preview look a scene without its own is drawn on, as the viewer knows it before reading the scene.
+ * A scene without members (its look is what is tested) on the runtime, over a library holding the base. The runtime
+ * is made as `bb render` and thumbnails make it: without knowing the preview look first (a version 2 shot `set` needs
+ * no base value — it ends in a `null` key).
  */
-async function runtimeOf(lookdev: unknown, extra: Record<string, unknown>, files: LibFile[] = [BASE_FILE, HDR], lookBase?: string) {
+async function runtimeOf(lookdev: unknown, extra: Record<string, unknown>, files: LibFile[] = [BASE_FILE, HDR]) {
   const json = extra.version === 3 ? extra : { bowerbird: 'scene', version: 2, items: [], ...(lookdev === undefined ? {} : { lookdev }), ...extra }
   const file: LibFile = { path: SCENE_PATH, text: JSON.stringify(json), format: 'scene' }
   const lib = library([...files, file])
-  const rt = await createSceneRuntime({ json: JSON.parse(file.text!), file: SCENE_PATH }, { shell: lib.shell as unknown as ShellApi, ...(lookBase ? { lookBase } : {}) })
+  const rt = await createSceneRuntime({ json: JSON.parse(file.text!), file: SCENE_PATH }, { shell: lib.shell as unknown as ShellApi })
   return { rt, lib }
 }
 async function sceneLook(lookdev: unknown = '../look/share.lookdev.json', timeline: unknown = TIMELINE) {
@@ -431,7 +432,7 @@ describe('a look per moment for a scene without its own look whose timeline chan
   })
 
   it('the shot\'s set and the key tracks go on the preview look at each moment (keyframes, then the shot, then the base)', async () => {
-    const { rt, lib } = await runtimeOf(undefined, SHOTS, undefined, PREVIEW)
+    const { rt, lib } = await runtimeOf(undefined, SHOTS)
     const look = await create(rt, lib)
     const at = async (t: number) => fake(await look.at(t, rt.cameraAt(t))).resolved
     const one = await at(1)
@@ -445,7 +446,7 @@ describe('a look per moment for a scene without its own look whose timeline chan
   })
 
   it('the same moment composes the same values whichever caller asks: a thumbnail only trims what it draws afterwards', async () => {
-    const { rt, lib } = await runtimeOf(undefined, SHOTS, undefined, PREVIEW)
+    const { rt, lib } = await runtimeOf(undefined, SHOTS)
     const viewer = await create(rt, lib)
     const thumb = await create(rt, lib, r => ({ ...r, raw: forThumbnail(r.raw), doc: checkLookdev(forThumbnail(r.raw)) }))
     const cam = rt.cameraAt(3)
@@ -456,8 +457,7 @@ describe('a look per moment for a scene without its own look whose timeline chan
   })
 
   it('a preview look that cannot be read is said as itself, not as a lookdev.base the scene does not have', async () => {
-    // read at load for the shot's set: an unreadable one leaves the set out, and is said where the look is built
-    const { rt, lib } = await runtimeOf(undefined, SHOTS, [], PREVIEW)
+    const { rt, lib } = await runtimeOf(undefined, SHOTS, [])
     const e = await rejection(create(rt, lib))
     expect(e).toBeInstanceOf(LookdevFileError)
     expect((e as LookdevFileError).file).toBe('look/share.lookdev.json')

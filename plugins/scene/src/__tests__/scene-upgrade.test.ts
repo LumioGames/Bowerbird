@@ -1,7 +1,7 @@
 /**
  * The upgrade action `bowerbird.scene:upgrade` (scene-plugin.md「升级动作」): preview lists the changes and writes
  * nothing; with `confirm` the file is rewritten as version 3 and nothing else (the `.bmeta` and the id stay);
- * version 3 files are skipped; a file that would lose a shot's change is not written unless that is accepted.
+ * version 3 files are skipped; a shot's change becomes step keys that end in null (nothing is lost).
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -89,21 +89,20 @@ describe('preview (no confirm)', () => {
     expect(again.message).toBe(r.message)
   })
 
-  it('the lines are the ones describeUpgrade gives, with the base value looked up from the library', async () => {
+  it('the lines are the ones describeUpgrade gives; a shot set becomes step keys ending in null', async () => {
     const f = sceneFile(v2())
     const s = await loadScene(ctx, { path: f.path, name: f.name, absPath: f.abs, read: async () => fs.readFileSync(f.abs) })
     const plan = planUpgrade(f.path, s, ctx)
     expect(plan.status).toBe('preview')
     expect(plan.fromVersion).toBe(2)
     expect(plan.lines[0]).toBe('version 2 → 3')
-    expect(plan.unresolved).toBeUndefined()
-    // main appears in shots with different changes, so they became step keys on the global volume, going back to the base's own value
+    // the shot's change holds while the shot plays (version 2), then null hands the value back to the look
     const doc = JSON.parse(plan.json!)
     const volume = doc.objects.find((o: { name: string }) => o.name === '画面')
     expect(volume.components.volume.lookdev).toBe('../look/day.lookdev.json')
     expect(doc.timeline.tracks).toContainEqual({
       object: '画面', component: 'volume', property: 'background.color', interp: 'step',
-      keys: [{ t: 0, value: '#FF0000' }, { t: 2, value: '#112233' }]
+      keys: [{ t: 0, value: '#FF0000' }, { t: 2, value: null }]
     })
   })
 })
@@ -120,7 +119,7 @@ describe('confirm', () => {
     expect(fs.readFileSync(f.bmeta, 'utf8')).toBe(meta)
     expect(fs.readFileSync(f.abs, 'utf8').endsWith('\n')).toBe(true)
     // the same picture as the version 2 file reads as
-    const before = readScene(v2(), f.path, { baseValue: (_l, p) => (p === 'background.color' ? '#112233' : undefined) })
+    const before = readScene(v2(), f.path)
     expect(readScene(written, f.path).doc).toEqual(before.doc)
   })
 
@@ -159,21 +158,14 @@ describe('confirm', () => {
   })
 })
 
-describe('a change that cannot be carried over', () => {
-  // the base has no `bloom.threshold`, so the value to go back to after the shot is unknown
-  const lossy = () => v2({ 'bloom.threshold': 0.5 })
-
-  it('the preview says so, and confirm leaves the file alone unless the loss is accepted', async () => {
-    const f = sceneFile(lossy())
-    const before = fs.readFileSync(f.abs, 'utf8')
-    const preview = await action.run([f] as never, {}, actx)
-    expect(preview.message).toContain('这一项没有带过去')
-    const refused = await action.run([f] as never, { confirm: true }, actx)
-    expect(refused.message).toContain(`跳过 ${f.path}`)
-    expect(refused.message).toContain('没有写')
-    expect(fs.readFileSync(f.abs, 'utf8')).toBe(before)
-    const accepted = await action.run([f] as never, { confirm: true, acceptLoss: true }, actx)
-    expect(accepted.message).toContain(`已升级 ${f.path}`)
-    expect(JSON.parse(fs.readFileSync(f.abs, 'utf8')).version).toBe(3)
+describe('a shot change on a path the base does not name', () => {
+  // no base value is needed any more: the shot's end is a null key, whatever the base holds
+  it('is carried over like any other, with no parameter to accept a loss', async () => {
+    const f = sceneFile(v2({ 'bloom.threshold': 0.5 }))
+    const r = await action.run([f] as never, { confirm: true }, actx)
+    expect(r.message).toContain(`已升级 ${f.path}`)
+    const written = JSON.parse(fs.readFileSync(f.abs, 'utf8'))
+    expect(written.timeline.tracks).toContainEqual({ object: '画面', component: 'volume', property: 'bloom.threshold', interp: 'step', keys: [{ t: 0, value: 0.5 }, { t: 2, value: null }] })
+    expect(Object.keys((action.params as { properties: object }).properties)).toEqual(['confirm'])
   })
 })

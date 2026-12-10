@@ -54,6 +54,10 @@ export interface SceneObject {
 /* ───────────── timeline (fields as version 2) ───────────── */
 
 export type Interp = 'step' | 'linear' | 'smooth'
+/**
+ * One keyframe. On a `volume` or `light` property `value` may be `null` (step keys only): from that key on the
+ * timeline sets nothing and the look's own value applies — how a version 2 shot's `set` ends.
+ */
 export interface KeyV3<V = unknown> { t: number; value: V; interp?: Interp }
 /** `component` absent means the transform (`position`, `rotation`, `scale`, `visible`). */
 export interface KeyTrackV3 { object: string; component?: string; property: string; interp?: Interp; keys: KeyV3[] }
@@ -63,7 +67,7 @@ export interface ClipTrackV3 { object: string; component: 'animator'; clips: Cli
 export type TrackV3 = KeyTrackV3 | ClipTrackV3
 export const isClipTrack = (t: TrackV3): t is ClipTrackV3 => 'clips' in t
 
-/** A shot no longer carries `set`: a change for the shot hangs on its camera object as a `volume`. */
+/** A shot no longer carries `set`: a change for the shot is step keys on the look (or a `volume` on its camera object). */
 export interface ShotV3 { name: string; camera: string; from: number; to: number }
 export interface TimelineV3 { duration: number; fps: number; tracks: TrackV3[]; shots: ShotV3[] }
 

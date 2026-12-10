@@ -50,11 +50,9 @@ export class SceneFile {
     this.texts = [r.text, ...this.texts].slice(0, 8)
     await shell.api.assets.replaceContent(shell.library.id, asset.id, new File([r.text], asset.name, { type: 'application/json' }), note)
     this.json = r.json
+    if (r.version !== this.version) this.origins = undefined
     this.version = r.version
-    if (r.upgraded) {
-      this.origins = undefined
-      if (!this.told) { this.told = true; this.deps.onUpgraded?.() }
-    }
+    if (r.upgraded && !this.told) { this.told = true; this.deps.onUpgraded?.() }
     return r
   }
 

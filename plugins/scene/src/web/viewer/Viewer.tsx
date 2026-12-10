@@ -363,10 +363,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     const ringTimer = setTimeout(() => setLoad(l => (l.phase === 'loading' ? { ...l, ring: true } : l)), 150)
     ;(async () => {
       const src = await readSceneJson(asset, source, ac.signal)
-      // a scene without its own look: a version 2 shot `set` goes back to the preview look's values after the shot
-      const info = lookInfoRef.current ?? await previewLook(shell, asset, ac.signal).catch(() => null)
-      const lookBase = info && info.source !== 'scene' ? info.id : null
-      const runtime = await createSceneRuntime(src, { shell, signal: ac.signal, ...(lookBase ? { lookBase } : {}) })
+      const runtime = await createSceneRuntime(src, { shell, signal: ac.signal })
       let analysis: ModelAnalysis, stage: SceneStage
       try {
         if (ac.signal.aborted) throw new DOMException('aborted', 'AbortError')

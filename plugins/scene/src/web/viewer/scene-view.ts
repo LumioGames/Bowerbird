@@ -74,8 +74,9 @@ export interface EditedFile {
 }
 
 /**
- * The file with `edits` applied one after the other (`applyEdit`): in its own version when that holds them, else
- * version 3. `origins`: where the objects of a converted file came from (the runtime's).
+ * The file with `edits` applied one after the other (`applyEdit`): in its own version when that holds them (version
+ * 1 taking `defaults` or a look becomes 2), else version 3. `origins`: where the objects of a converted file came from
+ * (the runtime's). Throws `SceneFormatError` when going to version 3 would lose something: nothing is to be written.
  */
 export function editFile(source: EditSource, edits: readonly SceneEdit[]): EditedFile {
   let json = source.json
@@ -84,7 +85,9 @@ export function editFile(source: EditSource, edits: readonly SceneEdit[]): Edite
   let upgraded = false
   for (const e of edits) {
     const r = applyEdit({ json, version, ...(origins ? { origins } : {}) }, e)
-    if (r.upgraded) { upgraded = true; origins = undefined }
+    if (r.upgraded) upgraded = true
+    // a file of another version has other objects (version 2 with a look has 画面): where they came from is worked out anew
+    if (r.version !== version) origins = undefined
     json = r.json
     version = r.version
   }

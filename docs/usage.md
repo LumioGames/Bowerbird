@@ -368,7 +368,7 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 - **画面 `volume`**：挂在不是镜头的物体上是全局画面（整个场景只能有一个）：`lookdev` 写底子——`builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/`、`lib:` 从资产库根算）或 `插件标识:名字`；`set` 按路径改底子里的一个值（路径用 `.` 分隔，光按 `id`：`lights.sun.direction`，`post.steps`、`shading.rules` 按序号，值只能是数、布尔、全是数的数组或 `#RRGGBB`，类型和形状要和底子里的一样）。底子里的灯是全局画面物体的子物体：写一个同名的子物体（带 `light` 组件）就是改这盏灯，只写改了的字段，`visible: false` 关掉它；别处的灯是新加的，要写全字段。没有全局画面的场景用默认预览设定。挂在镜头上的 `volume` 只在从这个镜头出画面时生效：不写 `lookdev` 以全局画面为底，写了就整份换掉。同一个值几处都改时：时间轴的关键帧 → 镜头上的画面 → 全局画面的 `set` 和灯物体 → 底子。
 - **`defaults`**：打开时、不给参数出图时用什么：`camera`（镜头物体的路径，不写是自由镜头）、`time`（秒，默认 0）、`range`（`[从, 到]` 秒，查看器循环播放的范围，要有时间轴）、`size`（`[宽, 高]` 像素，1 到 8192 的整数）。
 - **`timeline`**：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`、`shots`。
-  - **关键帧轨道**：`object`（路径）、`component`（不写就是变换）、`property`，加 `interp` 和 `keys`。变换能打 `position`、`rotation`、`scale`、`visible`；镜头能打 `target`、`fov`、`height`；灯能打 `color`、`strength`、`direction` 等那种灯自己有的数和颜色；画面的 `property` 写路径（同 `set` 的键）；模型没有。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。同一个物体的同一个组件的同一个属性只能有一条轨道。
+  - **关键帧轨道**：`object`（路径）、`component`（不写就是变换）、`property`，加 `interp` 和 `keys`。变换能打 `position`、`rotation`、`scale`、`visible`；镜头能打 `target`、`fov`、`height`；灯能打 `color`、`strength`、`direction` 等那种灯自己有的数和颜色；画面的 `property` 写路径（同 `set` 的键）；模型没有。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。画面和灯的轨道上，关键帧的 `value` 可以写 `null`：从这一帧起时间轴不再改这个值，用画面自己的值（底子、`set`、灯物体）；`null` 只能用在 `step` 上（它和它前一帧到它的这一段都要是 `step`），别的组件和变换不能写 `null`。一条轨道在第一帧之前用第一帧的值，所以要「开头不改」就在 0 秒写一个 `null`。同一个物体的同一个组件的同一个属性只能有一条轨道。
   - **动作轨道**：`{ "object": "boy", "component": "animator", "clips": [ … ] }`，每段写 `clip`（可选 `clipFile`）、`from`、`to`，可选 `offset`（默认 0）、`speed`（默认 1）、`loop`（默认 `true`）、`sample`（每秒换几次姿势）、`inPlace`（原地做，默认 `false`）。片段里的时间 = `offset` + (时刻 − `from`) × `speed`。各段按 `from` 排好、不重叠。
   - **分镜** `shots`：`name`、`camera`（镜头物体的路径）、`from`、`to`；按时间排好、不重叠；不在任何一段里的时刻用 `defaults.camera`。分镜不带 `set`：只在这一段换的画面挂在这段的镜头物体上，写成它的 `volume`。
 - **别的插件的组件**写成 `"插件标识:类型": { … }`，字段按那个插件在清单里声明的 schema 检查。那个插件没启用时文件照常打开，只提醒「组件 … 来自没启用的插件 …」，保存时原样保留。
@@ -386,10 +386,10 @@ version 1、2 的文件照常读：读进来时在内存里按下面的对应变
 | `items[]` | 一个物体：变换、`visible`、`tags` 在物体上，`file` 是 `model` 组件；写了 `clip` 或有动作轨道的再挂 `animator` |
 | `cameras.<名字>` | 分组「镜头」下的物体：`position` 是物体位置，其余是 `camera` 组件 |
 | 轨道的 `item` / `camera` / `lookdev` | `object` + `component` + `property` |
-| 分镜的 `set` | 这个镜头只出现在写了同一份 `set` 的分镜里时挂到这个镜头的 `volume` 上；否则换成全局画面上的 `step` 关键帧（分镜开始时变、结束时变回） |
+| 分镜的 `set` | 全局画面（`lights.<id>.<字段>` 是那盏灯的物体）上的 `step` 关键帧：分镜开始时写这个值，结束时写 `null`（交回画面自己的值）；前后相接的分镜合成一条，没有后一段接着时才写 `null`。和 version 2 一样，分镜播放时不管从哪个镜头出图都生效，分镜外不生效；同一个值有 `lookdev` 轨道时轨道说了算（version 2 里也是），这个分镜的 `set` 不带过去，升级的预览会说 |
 | `defaults.camera: "wide"` | `"镜头/wide"` |
 
-- **升级动作** `bowerbird.scene:upgrade`：把 version 1、2 的场景文件改写成 version 3，只改文件内容，GUID 和 `.bmeta` 不变。网页里选中场景（可以多选）在「⋯」里点；命令行 `bb action bowerbird.scene:upgrade --on <路径…>`（确认写入加 `--param confirm=true`）；MCP 工具 `bb_action` 用同一个动作。预览的内容在这次运行的任务说明里（`bb create --job <任务号>` 查看，网页里在任务列表里）。参数 `confirm`：不给（或 `false`）只列出每个文件会怎么变、升级后的完整内容，不写任何文件；`confirm: true` 才写回。已经是 version 3 的文件跳过并说明。有些分镜的 `set` 在底子里找不到要变回去的值时，那一项带不过去，预览里会说，这样的文件默认不写，要写再加 `acceptLoss: true`。
+- **升级动作** `bowerbird.scene:upgrade`：把 version 1、2 的场景文件改写成 version 3，只改文件内容，GUID 和 `.bmeta` 不变。网页里选中场景（可以多选）在「⋯」里点；命令行 `bb action bowerbird.scene:upgrade --on <路径…>`（确认写入加 `--param confirm=true`）；MCP 工具 `bb_action` 用同一个动作。预览的内容在这次运行的任务说明里（`bb create --job <任务号>` 查看，网页里在任务列表里）。参数 `confirm`：不给（或 `false`）只列出每个文件会怎么变、升级后的完整内容，不写任何文件；`confirm: true` 才写回。已经是 version 3 的文件跳过并说明。
 - 在网页里保存旧版本的场景：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写；写不下（加了子物体、挂了新组件）才升到 version 3，并提示一次。
 - 生成场景的脚本继续写 version 2 不受影响，什么时候改写 version 3 由项目自己定。旧版本的格式 Schema 在 [`plugins/scene/scene.v2.schema.json`](../plugins/scene/scene.v2.schema.json)。
 

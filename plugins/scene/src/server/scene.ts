@@ -13,12 +13,11 @@ import type { AssetFile, FileRef, FormatHandler, MatchResult, ProbeResult, Rende
 import { FORMAT_SCENE, isScenePath, sceneBadge, SceneError } from '../shared/scene/format.js'
 import { SceneLookError, composeLookdev } from '../shared/scene/compose.js'
 import { parseSceneBase } from '../shared/scene/base.js'
-import { readScene, sceneVersion, type ReadScene } from '../shared/read.js'
+import { readScene, type ReadScene } from '../shared/read.js'
 import type { ComponentDecl } from '../shared/v3/components.js'
 import { volumeLook, globalVolume, type VolumeLook } from '../shared/v3/look.js'
 import { indexObjects, type SceneIndex } from '../shared/v3/paths.js'
-import { parseSetPath } from '../shared/v3/setpath.js'
-import type { SceneDocV3, SetValue } from '../shared/v3/types.js'
+import type { SceneDocV3 } from '../shared/v3/types.js'
 import { LookdevError, checkLookdev, referencedFiles, resolvePath, type LookdevDoc } from '@bowerbird/three-kit/shared/lookdev/format'
 import { isBuiltinId, builtinJson } from '@bowerbird/three-kit/shared/lookdev/builtin'
 import { previewSettingValues, renderInputs as lookdevRenderInputs, thumbnailMode } from '@bowerbird/three-kit/server/render-inputs'
@@ -283,7 +282,6 @@ export function sceneProbeResult({ scenePath, read, raws }: SceneProbeInput): Pr
   }
   const reminders = componentNotices(read)
   if (reminders.length) analysis.notices = reminders
-  if (read.unresolved.length) analysis.unresolved = read.unresolved
   return {
     tech,
     badge: sceneBadge(modelObjects.length),
@@ -343,9 +341,6 @@ export function sceneSummaryText(name: string, read: ReadScene): string {
 
 /* ───────────── reading the library ───────────── */
 
-/** The default base the preview settings name, for converting a scene with no look of its own. */
-export const DEFAULT_BASE = 'builtin:studio'
-
 interface BaseRead { raws: BaseRaws; /** Library path of a base that exists but cannot be read, with the object that names it. */ broken: Array<{ path: string; object: string }> }
 
 /** Read the bases a scene names through the library. */
@@ -374,49 +369,6 @@ export async function readBases(ctx: Pick<PluginContext, 'library'>, scenePath: 
   return { raws: base => map.get(base) ?? null, broken }
 }
 
-/** The value a LookDev path has in a raw LookDev document, or undefined. Lights and post steps are found by id. */
-export function lookdevValue(raw: Obj, path: string): SetValue | undefined {
-  const segs = parseSetPath(path)
-  if (typeof segs === 'string') return undefined
-  let cur: unknown = raw
-  for (const seg of segs) {
-    if ('index' in seg) {
-      if (!Array.isArray(cur)) return undefined
-      cur = cur[seg.index]
-    } else if (Array.isArray(cur)) {
-      cur = cur.find(x => x && typeof x === 'object' && (x as Obj).id === seg.key)
-    } else if (cur && typeof cur === 'object') {
-      cur = (cur as Obj)[seg.key]
-    } else return undefined
-  }
-  if (typeof cur === 'number' || typeof cur === 'boolean' || typeof cur === 'string') return cur
-  return Array.isArray(cur) && cur.every(x => typeof x === 'number') ? cur as number[] : undefined
-}
-
-/** The base string a version 1 / 2 file writes (`lookdev` as a string, or `lookdev.base`), if any. */
-export function legacyBase(json: unknown): string | null {
-  const ld = json && typeof json === 'object' ? (json as Obj).lookdev : undefined
-  if (typeof ld === 'string') return ld
-  if (ld && typeof ld === 'object' && typeof (ld as Obj).base === 'string') return (ld as Obj).base as string
-  return null
-}
-
-/**
- * Where a version 1 / 2 file's shot `set` changes go back to: the value in the base file. Looked up in the library
- * (and the built-ins); the default preview settings' base is the model plugin's `lookdev` setting, else the studio.
- */
-export async function legacyBaseValue(ctx: Pick<PluginContext, 'library'>, scenePath: string, json: unknown, defaultBase: string): Promise<(lookdev: string | null, path: string) => SetValue | undefined> {
-  const ver = sceneVersion(json)
-  if (ver !== 2) return () => undefined
-  const base = legacyBase(json) ?? defaultBase
-  const { raws } = await readBases(ctx, scenePath, [{ base, object: 'lookdev' }])
-  const raw = raws(base)
-  return (lookdev, path) => {
-    if ((lookdev ?? defaultBase) !== base) return undefined
-    return raw ? lookdevValue(raw, path) : undefined
-  }
-}
-
 /* ───────────── the handler ───────────── */
 
 export interface SceneHandlerContext {
@@ -432,19 +384,15 @@ export interface LoadedScene {
   read: ReadScene
   index: SceneIndex
   bases: BaseRead
-  /** For converting a version 2 file's shot `set` changes (see `legacyBaseValue`). */
-  baseValue: (lookdev: string | null, path: string) => SetValue | undefined
 }
 
 /** Read a scene file of any version and the bases it names. */
 export async function loadScene(ctx: SceneHandlerContext, asset: Pick<AssetFile, 'absPath' | 'name' | 'path' | 'read'>): Promise<LoadedScene> {
   const json = parseSceneJson(asset.path, await readSceneText(asset))
-  const defaultBase = typeof ctx.settings.get('lookdev') === 'string' && ctx.settings.get('lookdev') ? String(ctx.settings.get('lookdev')) : DEFAULT_BASE
-  const baseValue = await legacyBaseValue(ctx, asset.path, json, defaultBase)
-  const read = readSceneFile(json, asset.path, { components: ctx.components(), baseValue })
+  const read = readSceneFile(json, asset.path, { components: ctx.components() })
   const index = indexObjects(read.doc, asset.path)
   const bases = await readBases(ctx, asset.path, lookBases(index))
-  return { json, read, index, bases, baseValue }
+  return { json, read, index, bases }
 }
 
 export function sceneHandler(ctx: SceneHandlerContext): FormatHandler {

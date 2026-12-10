@@ -312,9 +312,9 @@ export function momentLook(
 }
 
 /**
- * The value a LookDev `set` path has in `raw` (a base), in the scene's coordinates — what a version 2 shot's `set`
- * goes back to after the shot when it becomes step keys (`readScene`'s `baseValue`). A light field the base leaves at
- * its default is the default. Undefined: no such settable value.
+ * The value a LookDev `set` path has in `raw` (a base), in the scene's coordinates — what the inspector shows as the
+ * base's value next to a changed one. A light field the base leaves at its default is the default. Undefined: no such
+ * settable value.
  */
 export function baseSetValue(raw: Record<string, unknown>, path: string, sceneCoordinates: Coordinates): SetValue | undefined {
   let segs: SetPathSegment[]

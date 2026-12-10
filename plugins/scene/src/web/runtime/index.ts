@@ -24,7 +24,7 @@ import {
 import { globalVolume } from '../../shared/v3/look'
 import { indexObjects, type SceneIndex } from '../../shared/v3/paths'
 import type { SceneDocV3, ShotV3, Vec3 } from '../../shared/v3/types'
-import { baseSetValue, momentLook as composeMoment, momentLookKey, volumeLookdevField, type MomentLookResult } from '../../shared/scene/compose'
+import { momentLook as composeMoment, momentLookKey, volumeLookdevField, type MomentLookResult } from '../../shared/scene/compose'
 import { SceneError, type SceneItem } from '../../shared/scene/format'
 import { composedSceneLook, resolveSceneBase, sceneBaseId } from '../lookdev/catalog'
 import {
@@ -141,12 +141,6 @@ export interface RuntimeDeps {
   components?: ComponentDecl[]
   /** Read the bases of the scene's own look at once (`loadLooks(previewLook ?? null)`); default: not until asked. */
   previewLook?: string | null
-  /**
-   * The look a scene without one of its own is drawn on (its preview look's id), when known before the scene is
-   * read: a version 2 shot `set` goes back to that look's values after the shot. Read once here, nothing else; an
-   * unreadable one leaves the set out (said where the look composes). `previewLook` does this too.
-   */
-  lookBase?: string | null
   /** Language of the error sentences (default: the page's). */
   tr?: T
 }
@@ -179,9 +173,7 @@ function usesOf(doc: SceneDocV3, index: SceneIndex, path: string, bound: BoundTr
 export async function createSceneRuntime(source: { json: unknown; file: string }, deps: RuntimeDeps): Promise<SceneRuntime> {
   const tr = deps.tr ?? t
   const file = source.file
-  let read = readLegacyAware(source.json, file, { components: deps.components })
-  // a version 2 shot `set` that could not move onto its camera goes back to the base's value after the shot
-  if (read.unresolved.length && deps.shell) read = await withBaseValues(source.json, file, read, deps, tr)
+  const read = readLegacyAware(source.json, file, { components: deps.components })
   const doc = read.doc
   const index = indexObjects(doc)
   const bound = bindTracks(doc, index)
@@ -252,28 +244,6 @@ function readLegacyAware(json: unknown, file: string, opts: ReadSceneOptions): R
   }
 }
 
-/** Read the file again with the base's values for the shot `set`s that need them. */
-async function withBaseValues(json: unknown, file: string, first: ReadScene, deps: RuntimeDeps, tr: T): Promise<ReadScene> {
-  const coords = first.doc.coordinates
-  const bases = new Map<string | null, Record<string, unknown> | null>()
-  for (const lookdev of new Set([globalVolume(indexObjects(first.doc))?.object.components?.volume?.lookdev ?? null])) {
-    try {
-      if (lookdev !== null) bases.set(lookdev, (await resolveSceneBase(deps.shell!, file, { base: lookdev }, deps.signal, tr)).raw)
-      else if (deps.previewLook ?? deps.lookBase) bases.set(null, (await resolveLookdev(deps.shell!, (deps.previewLook ?? deps.lookBase)!, deps.signal, tr)).raw)
-    } catch (e) {
-      if (deps.signal?.aborted || (e as Error)?.name === 'AbortError') throw e
-      // an unreadable base is said where the look is composed; the shot's change is then not carried over
-    }
-  }
-  return readLegacyAware(json, file, {
-    components: deps.components,
-    baseValue: (lookdev, path) => {
-      const raw = bases.get(lookdev)
-      return raw ? baseSetValue(raw, path, coords) : undefined
-    }
-  })
-}
-
 class Runtime implements SceneRuntime {
   doc: SceneDocV3
   sourceVersion: 1 | 2 | 3
@@ -321,8 +291,7 @@ class Runtime implements SceneRuntime {
   nameOf(path: string): string { return nameIn(this.origins, path) }
 
   async reread(json: unknown): Promise<boolean> {
-    let read = readLegacyAware(json, this.file, { components: this.deps.components })
-    if (read.unresolved.length && this.deps.shell) read = await withBaseValues(json, this.file, read, this.deps, this.tr)
+    const read = readLegacyAware(json, this.file, { components: this.deps.components })
     const index = indexObjects(read.doc)
     const bound = bindTracks(read.doc, index)
     if (structureOf(read.doc, index, bound) !== structureOf(this.doc, this.index, this.bound)) return false

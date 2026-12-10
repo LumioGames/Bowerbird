@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: completed
 ---
 
 # 场景插件：物体挂组件、version 3、W2 查看器与新时间轴 实施计划

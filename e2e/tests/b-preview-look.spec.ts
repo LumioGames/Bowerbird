@@ -177,11 +177,9 @@ test('设置页的「3D 模型」插件设置里有「按文件夹的预览设�
   await expect(thumbs.locator('option')).toHaveText(['内置工作室', '预览设定（不画背景）', '和查看器一样'])
 })
 
-// The shell draws every array-of-objects plugin setting with the generation plugins' gateway editor (ProfilesEditor in
-// packages/web/src/pages/settings/plugins.tsx): its rows are gateways (name, protocol, Base URL, API Key, models) and
-// 「新增网关」 adds one of those, not a row of the setting's own fields (`folder`, `lookdev`). This card may not change
-// the shell; the test says what should work once the shell has a generic table for such settings.
-test.fixme('设置页「按文件夹的预览设定」加一行（rig → builtin:sunset），保存后经 API 读回这一行', async ({ page }) => {
+// A list setting of plain-text rows is a table on the settings page (TableEditor in
+// packages/web/src/pages/settings/plugins.tsx): one textbox per cell, named by the field's title.
+test('设置页「按文件夹的预览设定」加一行（rig → builtin:sunset），保存后经 API 读回这一行', async ({ page }) => {
   await settings({ lookdev: DUSK, thumbnails: 'full' })
   await page.goto(libPath(bb, `/settings/${MODEL}`))
   const card = page.locator('.w2-st__body').locator('div', { has: page.locator('.w2-st__h3', { hasText: '按文件夹的预览设定' }) }).last()

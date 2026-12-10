@@ -113,6 +113,36 @@ describe('settings · plugins', () => {
     expect(validateProp({ key: 'q', title: 'q', type: 'integer', scope: 'library', secret: false, required: true }, '')).toBe('必填')
   })
 
+  it('an array of objects with plain-string fields is a table: add a row, edit its cells, remove a row, save the whole list', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [plugin({
+      id: 'community.looks', displayName: 'Looks', builtin: false, source: 'npm', formats: [],
+      settings: { type: 'object', properties: { byFolder: { type: 'array', title: '按文件夹', description: '每个文件夹一行', scope: 'library', items: { type: 'object', properties: { folder: { type: 'string', title: '文件夹' }, look: { type: 'string', title: '画面' } } } } } }
+    })] })
+    fakeApi.plugins.librarySettings.mockResolvedValue({ values: { other: 1, byFolder: [{ folder: 'props', look: 'builtin:night' }, { folder: 'ui', look: 'builtin:studio' }] }, schema: null })
+    fakeApi.plugins.putLibrarySettings.mockResolvedValue(undefined as never)
+    renderRoutes(page, ['/libraries/lib1/settings/community.looks'])
+    await screen.findByText('按文件夹')
+    expect(screen.getByText('每个文件夹一行')).toBeTruthy()
+    expect(screen.getByText('随资产库')).toBeTruthy()
+    // the rows as cells, one textbox per field, named by the field's title
+    await waitFor(() => expect(screen.getAllByRole('textbox', { name: '文件夹' }).map(x => (x as HTMLInputElement).value)).toEqual(['props', 'ui']))
+    expect(screen.queryByText(/网关/)).toBeNull()
+    const save = screen.getByRole('button', { name: '保存' })
+    expect((save as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '添加一行' }))
+    const folders = screen.getAllByRole('textbox', { name: '文件夹' })
+    fireEvent.change(folders[2]!, { target: { value: 'rig' } })
+    fireEvent.change(screen.getAllByRole('textbox', { name: '画面' })[2]!, { target: { value: 'builtin:sunset' } })
+    fireEvent.change(folders[0]!, { target: { value: 'props/big' } })
+    fireEvent.click(screen.getAllByRole('button', { name: '删除这一行' })[1]!)
+    expect((save as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(save)
+    // the whole list, the other library settings kept
+    await waitFor(() => expect(fakeApi.plugins.putLibrarySettings).toHaveBeenCalledWith('lib1', 'community.looks', {
+      other: 1, byFolder: [{ folder: 'props/big', look: 'builtin:night' }, { folder: 'rig', look: 'builtin:sunset' }]
+    }))
+  })
+
   it('任务 says how many assets wait for a browser to render (waitingRender)', async () => {
     fakeApi.jobs.overview.mockResolvedValue({ stages: [], waitingRender: 5, busy: 0, scan: { running: false, phase: 'idle', done: 0, total: 0, finishedAt: '2026-11-25T04:00:00Z' }, failed: [], creates: [], processing: [] })
     renderRoutes(page, ['/libraries/lib1/settings/tasks'])

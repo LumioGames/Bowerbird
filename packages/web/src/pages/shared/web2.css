@@ -527,6 +527,12 @@ button.w2-vtr:hover { background: var(--fill-hover); }
 .w2-st__trust { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--fill-rest); color: var(--ink-2); font-size: 12px; }
 .w2-st__plugs { display: grid; gap: var(--space-2); }
 .w2-st__h3 { margin: var(--space-4) 0 var(--space-2); font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.w2-st__tbl { padding-bottom: var(--space-3); }
+.w2-st__tbl table { border-collapse: collapse; }
+.w2-st__tbl th { padding: 0 var(--space-2) var(--space-1) 0; color: var(--ink-3); font-size: 11px; font-weight: 600; text-align: left; }
+.w2-st__tbl td { padding: 2px var(--space-2) 2px 0; }
+.w2-st__tbl-actions { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.w2-st__json { margin: var(--space-2) 0 var(--space-3); white-space: pre-wrap; font-size: 12px; }
 .w2-st__code { position: relative; border-radius: var(--radius-md); background: var(--surface-well); box-shadow: 0 0 0 1px var(--line-hairline); }
 .w2-st__code pre { margin: 0; padding: var(--space-3) var(--space-4); overflow: auto; font: 12px/18px var(--font-mono); color: var(--ink-1); user-select: text; -webkit-user-select: text; }
 .w2-st__code [data-slot="button"] { position: absolute; top: var(--space-1h); right: var(--space-1h); }

@@ -41,6 +41,16 @@ async function pickCamera(page: Page, name: string) {
   await page.getByRole('menuitem', { name, exact: true }).click()
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', name)
 }
+/**
+ * The page that is open renders the library's thumbnails (the browser render worker), on the same thread as the
+ * viewer: let them finish first, so the viewer's clock is timed on its own.
+ */
+async function thumbnailsDone() {
+  await expect.poll(async () => {
+    const r = await bb.api.search(bb.lib, { limit: 200 } as never) as { items: Array<{ path: string; thumbState: string }> }
+    return r.items.filter(x => x.thumbState === 'pending' || x.thumbState === 'render').map(x => x.path)
+  }, { timeout: 150_000, intervals: [1000] }).toEqual([])
+}
 /** Once the picture is drawn, the time moves on by itself within a second. */
 async function expectPlaying(page: Page) {
   await expect(stageBox(page)).toHaveAttribute('data-internal-height', /^\d+$/)
@@ -58,7 +68,9 @@ async function expectBlank(page: Page) {
 }
 
 test('打开即所见：场景自带的设定、defaults.camera、时间在走；刷新后一样', async ({ page }) => {
+  test.setTimeout(240_000)
   await browseFolder(page, bb, 'stage')
+  await thumbnailsDone()
   await cell(page, 'route.scene.json').dblclick()
   await expect(page.locator('.w2-dh b')).toHaveText('route.scene.json')
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', 'wide')

@@ -831,7 +831,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   /** 「设为默认」for a folder (its `lookdevByFolder` row) or the whole library (`lookdev`): the library's settings. */
   const setLookDefault = async (where: 'folder' | 'library') => {
     const setting = idToSetting(st.look)
-    if (!setting) return
+    if (!setting) { shell.toast({ title: tr('src.notHere'), kind: 'warning' }); return }
     const lib = shell.library.id
     const folder = folderOf(asset.path)
     setDefaultsBusy(true)

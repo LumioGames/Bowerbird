@@ -106,7 +106,7 @@ metadata:
 - `version: 1` 的文件照常读，含义不变，不需要迁移；里面出现新字段时报错，并说「这是 version 2 的字段，把 version 改成 2」。
 - 网页保存时：原来是 1、这次没加新字段，仍写 1；加了新字段就写 2。
 - 没升级的 Bowerbird 读到 2 会报「不支持的版本」，不会读一半。
-- JSON Schema 仍是 `plugins/model/scene.schema.json`，两个版本都描述。
+- JSON Schema：version 3 是 `plugins/scene/scene.schema.json`，version 1、2 是 `plugins/scene/scene.v2.schema.json`。version 3（物体挂组件）见 [`scene-plugin.md`](scene-plugin.md)；1、2 照读，读进来先转成 version 3。
 
 ### 画面设定 `lookdev`
 
@@ -337,8 +337,8 @@ LookDev 里太阳（以及点光、聚光）的 `shadow` 除了 `true` / `false`
 
 ## 相关
 
-- 重新设计中（物体挂组件、单独成插件、新时间轴）：[`scene-plugin.md`](scene-plugin.md)
+- version 3（物体挂组件）、场景插件 `bowerbird.scene`、新查看器与时间轴：[`scene-plugin.md`](scene-plugin.md)
 - [`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`docs/lookdev.md`](../../../docs/lookdev.md)、[`docs/usage.md`](../../../docs/usage.md)「出图」
 - [`api-and-agent.md`](api-and-agent.md)（`bb render`、MCP）、[`web-shell.md`](web-shell.md)（详情页、空格预览）、[`plugin-system.md`](plugin-system.md)（`ProbeResult.relations`、`renderInputs`）
-- 代码：`plugins/model/src/shared/scene/format.ts`、`plugins/model/src/web/three/scene-load.ts`、`plugins/model/src/web/render.ts`、`plugins/model/src/web/lookdev/runtime.ts`、`plugins/model/src/web/thumbnail.ts`、`plugins/model/src/server/scene.ts`
+- 代码：`plugins/scene/src/shared/scene/format.ts`（version 1、2）、`plugins/scene/src/shared/v3/`、`plugins/scene/src/shared/read.ts`、`plugins/scene/src/web/runtime/`、`plugins/scene/src/web/render.ts`、`plugins/scene/src/web/thumbnail.ts`、`plugins/scene/src/server/scene.ts`、`packages/three-kit/src/web/lookdev/runtime.ts`
 - ADR：[ADR-075](../../decisions/ADR-075-library-looks-and-custom-shaders.md)、[ADR-088](../../decisions/ADR-088-animations-pair-with-models-through-uses.md)、[ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md)、[ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)

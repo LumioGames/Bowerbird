@@ -94,7 +94,7 @@ Bowerbird 是一个网页版的游戏资产管理器，源码公开（ADR-058）
 | 搜索 | [`search.md`](search.md) | 查询模型、筛选语法、关键词与语义检索、结果融合 |
 | 接口与 Agent | [`api-and-agent.md`](api-and-agent.md) | HTTP API、事件流、命令行与 MCP 的能力表、安全 |
 | 网页外壳 | [`web-shell.md`](web-shell.md) | 页面、布局、交互流程、插槽、性能目标 |
-| 内置插件 | [`builtin-plugins.md`](builtin-plugins.md) | 图片、视频、音频、3D 模型、文档、关键词搜索 |
+| 内置插件 | [`builtin-plugins.md`](builtin-plugins.md) | 图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索 |
 | 版本管理 | [`versioning.md`](versioning.md) | 内核的版本记录、版本存储扩展点、Lore 与 Git LFS 插件 |
 | 工程结构 | [`engineering.md`](engineering.md) | 技术选型、代码库结构、分发、配置、测试 |
 
@@ -104,7 +104,7 @@ Bowerbird 是一个网页版的游戏资产管理器，源码公开（ADR-058）
 
 - 内核全部模块。
 - 网页外壳全部页面。
-- 内置插件：图片、视频、音频、3D 模型、文档、关键词搜索。3D 模型支持 GLB、glTF、FBX。
+- 内置插件：图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索。3D 模型支持 GLB、glTF、FBX；3D 场景是 `*.scene.json`（[`scenes.md`](scenes.md)、[`scene-plugin.md`](scene-plugin.md)）。
 - 模型对照四视图：在对比页里并排、卷帘、叠加。
 - Agent 接口：MCP 与命令行。
 - 给以后的插件留的位置：创建与动作插件要用的登记通道与出处格式已经做好；访问控制已在每个接口请求上接好；改动通知只定了接口，内核还不调用。第一期不带创建插件、访问控制插件、历史插件与版本插件。

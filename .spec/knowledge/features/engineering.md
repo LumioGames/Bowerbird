@@ -54,6 +54,7 @@ bowerbird/
 │   ├── plugin-sdk/        插件接口类型、基础组件与主题变量、测试工具
 │   ├── plugin-build/      插件构建工具 bowerbird-plugin-build（插件作者的开发依赖，不随使用者安装）
 │   ├── web/               网页外壳（私有包，只以构建产物发布）
+│   ├── three-kit/         模型与场景插件共用的三维代码（私有包，构建时打进各插件，ADR-116）
 │   ├── cli/               命令行 bb：本地命令，以及按能力表生成的其余命令；bb render 找浏览器、开出图页
 │   ├── mcp/               能力表（命令行与 MCP 共用）、找服务、MCP 服务
 │   └── bowerbird/         发布到 npm 的主包：命令 bb，带内置插件与构建好的外壳
@@ -62,6 +63,7 @@ bowerbird/
 │   ├── video/
 │   ├── audio/
 │   ├── model/
+│   ├── scene/
 │   ├── doc/
 │   └── search-keyword/
 ├── plugins-optional/      自家的可选插件：不随主包打包，不自动加载，按路径或包名安装（ADR-097）
@@ -88,7 +90,7 @@ bowerbird/
 | `web` | `schema`、`plugin-sdk` | `core`、`server` |
 | `cli` | `server`、`core`、`mcp`、`schema`；运行时还依赖 `playwright-core`（`bb render`） | `web` 的源码 |
 | `mcp` | `schema` | `core`；只通过 HTTP API 访问 |
-| 各插件 | `plugin-sdk`、`schema`；构建时 `plugin-build` | `core`、`server`、`web`、其他插件 |
+| 各插件 | `plugin-sdk`、`schema`；构建时 `plugin-build`；共用包 `pipeline-kit`、`three-kit` | `core`、`server`、`web`、其他插件 |
 
 两条硬约束：
 
@@ -116,6 +118,7 @@ bowerbird/
   - 用共同的主题编译插件自己用到的 Tailwind 工具类，在模块加载时注入一段 `<style data-bb-plugin="<插件标识>">`。
 - 下面这些模块不打进插件，运行时从外壳挂在 `globalThis.__bowerbird_shared__` 上的实例读取：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@bowerbird/plugin-sdk/web`。
 - 内置插件的构建命令是 `tsc -b && bowerbird-plugin-build`，与第三方插件相同；关键词搜索插件没有网页部分，只跑 `tsc -b`。
+- 模型插件和场景插件共用的三维代码（读模型、材质、舞台、动作、LookDev、查看器部件）在私有包 `@bowerbird/three-kit`，按子路径导出；两个插件各自把它打进自己的网页模块（各带一份 three.js，同 ADR-030），服务端用到的部分和 `pipeline-kit` 一样随主包的内部运行时分发（ADR-116）。插件之间不互相导入。
 - 插件的 `dependencies` 只写服务端代码运行时加载的包；网页部分用到的库（three、markdown-it 等）打进模块，写在开发依赖里。所以使用者安装 `bowerbird` 时不会装上构建工具、React 或网页库。
 
 **模型插件支持的格式**是 GLB、glTF、FBX。OBJ 不支持，按未知格式显示。
@@ -123,7 +126,7 @@ bowerbird/
 ### 构建与分发
 
 - **主包**（ADR-050）：
-  - `bowerbird` 主包只做包装：依赖 `@bowerbird/cli`，包内带 `plugins/`（六个内置插件的构建结果）与 `web/`（构建好的外壳）；
+  - `bowerbird` 主包只做包装：依赖 `@bowerbird/cli`，包内带 `plugins/`（全部内置插件的构建结果）与 `web/`（构建好的外壳）；
   - 装好后可以用 `bb` 或 `bowerbird` 命令；
   - `@bowerbird/*` 各包用同一个版本号一起发布；
   - 命令行已经支持主包里的这种目录结构；在代码库里运行时，用 `packages/web/dist` 与 `plugins/*`。

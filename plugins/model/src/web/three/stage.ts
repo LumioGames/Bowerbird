@@ -17,6 +17,7 @@ import { parseChannel } from '../lib/channels'
 import { ChannelMaterials, patchMaterial, U, ALL_VISIBLE, type Visibility } from './materials'
 import type { LoadedModel } from './load'
 import type { LoadedSceneItem } from './scene-load'
+import { poseMember } from './scene-pose'
 import type { ModelAnalysis } from './analyze'
 import type { AssetInfo, LookdevScene, StageLike } from '../lookdev/runtime'
 import { framed, posedBounds, PLAYING_BUDGET, type Framed } from './bounds'
@@ -168,7 +169,8 @@ export class ModelStage implements StageLike {
   }
 
   get clips(): THREE.AnimationClip[] { return this.entries.map(e => e.clip) }
-  get hasSceneClips(): boolean { return this.sceneItems.some(it => it.action !== null) }
+  /** Some member of a `*.scene.json` is animated at some moment: its own `clip`, or an action track. */
+  get hasSceneClips(): boolean { return this.sceneItems.some(it => it.clips.size > 0) }
   get meshes() { return this.mats.meshes }
   originalsOf(m: THREE.Mesh): THREE.Material[] { return this.mats.originalsOf(m) }
   assetOf(m: THREE.Mesh): AssetInfo | null { return (m.userData?.bbAsset as AssetInfo | undefined) ?? null }
@@ -183,13 +185,15 @@ export class ModelStage implements StageLike {
     if (obj) obj.visible = false
   }
 
-  /** Pose every animated member of a `*.scene.json` at the shared clock `time` (seconds, looping per member). */
+  /**
+   * Pose every member of a `*.scene.json` that has its own `clip` at the shared clock `time` (seconds, looping per
+   * member) — the version 1 meaning, and what the timeline gives such a member (scene-pose.ts). Members posed only
+   * by an action track are left as they are.
+   */
   poseScene(time: number): void {
     for (const it of this.sceneItems) {
-      if (!it.action || !it.mixer) continue
-      const d = it.clipDuration
-      it.action.time = d > 0 ? ((time % d) + d) % d : 0
-      it.mixer.update(0)
+      if (it.item.clip === undefined || !it.mixer) continue
+      poseMember(it, { clip: it.item.clip, clipFile: it.item.clipFile ?? null, time, loop: true, inPlace: false })
     }
   }
 

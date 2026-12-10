@@ -1,9 +1,9 @@
 ---
 name: scene-plugin
-description: 场景插件（设计中）——场景改成引擎式的物体树挂组件（version 3），单独成内置插件 bowerbird.scene，组件扩展点，层级、检查器与停靠的时间轴；改场景结构、写组件插件或做时间轴时查
+description: 场景插件——场景改成引擎式的物体树挂组件（version 3），单独成内置插件 bowerbird.scene，组件扩展点，层级、检查器与停靠的时间轴；改场景结构、写组件插件或做时间轴时查
 metadata:
   type: doc
-  status: 设计中
+  status: 已交付
 ---
 
 # 场景插件：物体挂组件与时间轴
@@ -108,7 +108,9 @@ metadata:
   - 灯：`color`、`strength`、`direction`（以及那种灯其余的数、颜色字段）；
   - 画面：`property` 写路径，同 `set` 的键；
   - 模型：没有。
-- **分镜** `shots`：`name`、`camera`（路径，物体上要有 `camera` 组件）、`from`、`to`。分镜不再带 `set`：只在这段换的画面挂到这段的镜头上。
+- **交回画面设定**：画面和灯的属性轨道里，`step` 关键帧的值可以写 `null`，意思是「从这一刻起时间轴不管这个值」，用镜头上的画面、全局画面和底子的值。只有 `step` 能写 `null`；变换、镜头、动作和别的组件的属性不能。
+- **分镜** `shots`：`name`、`camera`（路径，物体上要有 `camera` 组件）、`from`、`to`。分镜不再带 `set`：只在一段时间里换的画面写成画面上的 `step` 关键帧（开始时写值、结束时写 `null`）；只在某个镜头出画面时换的，挂到这个镜头的 `volume` 上。
+- **镜头上的画面按镜头生效**：从哪个镜头出画面就叠哪个镜头的 `volume`。`bb render --param camera=X` 用 X 的；给 `view` 时不用任何镜头上的画面；分镜以外的时刻用 `defaults.camera` 的。
 
 #### 报错
 
@@ -121,7 +123,7 @@ metadata:
 
 ### 旧版本与升级
 
-**version 1、2 照常读，不用迁移。** 读进来时在内存里按下表变成物体树，查看器、出图、缩略图、校验都只认一种结构；含义一处不变。
+**version 1、2 照常读，不用迁移。** 读进来时在内存里按下表变成物体树，查看器、出图、缩略图、校验都只认一种结构；含义一处不变：默认出图、指定 `camera` 或 `view` 出图、缩略图、悬停、对比页，任何时刻的画面都和 version 2 一样（对比页照旧按文件里写的位置摆，不按时间轴）。技术信息里的物体数把转换出来的「画面」「镜头」也算上。
 
 | version 2 | version 3 |
 |-----------|-----------|
@@ -129,13 +131,14 @@ metadata:
 | `items[]` | 一个物体：变换、`visible`、`tags` 在物体上，`file` 是 `model` 组件；写了 `clip` 或有动作轨道的再挂 `animator` |
 | `cameras.<名字>` | 分组「镜头」下的物体：`position` 是物体位置，其余是 `camera` 组件 |
 | 轨道 `item` / `camera` / `lookdev` | `object` + `component` + `property`；`lookdev: "lights.sun.direction"` 成为 `画面/sun` 的 `light.direction`，其余路径成为「画面」的 `volume` 属性 |
-| 分镜的 `set` | 这个镜头只出现在写了同一份 `set` 的分镜里时，挂到这个镜头的 `volume` 上；否则换成全局画面上的 `step` 关键帧（分镜开始时变、结束时变回）。按分镜出的图逐帧相同；唯一的差别是查看器里转到自由镜头看那一段时，挂在镜头上的改动不再生效 |
+| 分镜的 `set` | 全局画面上的 `step` 关键帧（`lights.<id>.<字段>` 落到那盏灯的物体上）：分镜开始时写这个值，结束时写 `null` 交回画面设定；前后相邻的分镜在交界处合并。不挂到镜头上：分镜的 `set` 按时间生效，镜头上的画面按镜头生效，指定镜头或视角出图时两者不同 |
 | `defaults.camera: "wide"` | `"镜头/wide"` |
 
 升级起的名字「画面」「镜头」已被成员用掉时，在后面加数字。
 
-- **升级动作** `bowerbird.scene:upgrade`：网页里选中场景（可以多选）在「⋯」里点，`bb action bowerbird.scene:upgrade`、MCP 同一个动作。先列出每个文件会怎么变，确认后再写；只改文件内容，GUID 和 `.bmeta` 不变。
-- **网页里保存旧版本的场景**：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写；写不下（加了子物体、挂了新组件）才升到 version 3，并提示一次。和 version 1 升 version 2 的规则一样（ADR-113）。
+- **升级动作** `bowerbird.scene:upgrade`：网页里选中场景（可以多选）在「⋯」里点，`bb action bowerbird.scene:upgrade`、MCP 同一个动作。先列出每个文件会怎么变（参数 `showJson` 为真时附上升级后的完整内容），`confirm` 为真才写；写由内核做（动作交回新内容，见 ADR-118），和网页里替换内容一样留执行者、记版本、发改动通知，GUID 不变。已经是 version 3 的跳过并说明。
+- **网页里保存旧版本的场景**：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写，version 1 改默认镜头或画面设定写成 version 2；写不下（拖动「画面」「镜头」分组、加了子物体、挂了新组件）才升到 version 3，并提示一次（ADR-113 第 4 条）。转换写不下的东西报错、不写。
+- **网页里保存镜头**：镜头的位置按它父物体此刻的变换换算成相对父物体的值再写；父物体这一刻被轨道控制时不让存，说明原因。
 - 生成场景的脚本（例如澄湖日记的 `look-share.mjs`）继续写 version 2 不受影响，什么时候改写 version 3 由项目自己定。
 
 ### 插件怎么分
@@ -185,7 +188,7 @@ metadata:
 }
 ```
 
-- 场景文件里写成 `"community.audio:emitter": { ... }`，字段按 `fields`（JSON Schema）检查。
+- 场景文件里写成 `"community.audio:emitter": { ... }`，字段按 `fields`（JSON Schema）检查。`fields` 写文件路径时相对组件插件自己的文件夹读（服务端的贡献带着贡献方插件的文件夹 `root`），不能出这个文件夹；网页里只用直接写在清单里的 `fields`，写成路径的按原样显示字段。
 - `animatable`：时间轴上能绑哪些字段；只能是数、数组、`#RRGGBB` 颜色、布尔。
 - `requires`：同一个物体上必须还有的组件（例如要有 `model`）。
 
@@ -203,6 +206,8 @@ metadata:
 | 时间显示 `timeDisplay` | 本机 | `seconds`（10.07 s · 第 604 帧，默认）、`timecode`（00:00:10:04）、`frames`（604） |
 | 滚轮 `wheel` | 本机 | `scroll`（滚轮左右移、⌘/Ctrl＋滚轮缩放，默认，同 UE、剪辑软件）、`zoom`（滚轮缩放、Shift＋滚轮左右移，同 Unity Timeline） |
 | 时间轴默认 `timelinePanel` | 本机 | `open`（默认）、`folded` |
+
+场景查看器不改模型插件的设置：没有全局画面时用的默认预览设定，在「3D 模型」的插件设置里改，查看器里给一个链接过去（ADR-116）。
 
 预览设定和缩略图档位留在 `bowerbird.model`：它们管的是「这个库的 3D 东西默认长什么样」，模型和场景一起用。写了全局画面的场景，缩略图总是按场景画（ADR-114 第 3 条，不变）。
 
@@ -243,5 +248,6 @@ metadata:
 
 ## 相关
 
-- [`scenes.md`](scenes.md)（第一期场景，本设计定稿后并回）、[`plugin-system.md`](plugin-system.md)（扩展点、清单）、[`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`engineering.md`](engineering.md)（包的依赖方向）
+- [`scenes.md`](scenes.md)（version 1、2 的写法、打开即所见、出图、默认预览设定）、[`plugin-system.md`](plugin-system.md)（扩展点、清单）、[`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`engineering.md`](engineering.md)（包的依赖方向）
 - ADR：[ADR-115](../../decisions/ADR-115-scene-objects-with-components.md)、[ADR-116](../../decisions/ADR-116-scene-plugin-and-component-extension-point.md)、[ADR-117](../../decisions/ADR-117-scene-viewer-hierarchy-inspector-timeline.md)；先前的 [ADR-030](../../decisions/ADR-030-plugin-web-shared-runtime.md)、[ADR-086](../../decisions/ADR-086-animation-format-in-the-model-plugin.md)、[ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)
+- 代码：`plugins/scene/src/shared/v3/`（格式、转换、回写、合成画面的输入、按时刻求值）、`plugins/scene/src/shared/read.ts`、`plugins/scene/src/web/runtime/`、`plugins/scene/src/web/viewer/`、`plugins/scene/src/web/workspace/`（大纲、细节、时间轴）、`plugins/scene/src/server/`（读、校验、组件扩展点、升级动作）、`packages/three-kit/`

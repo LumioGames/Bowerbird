@@ -10,7 +10,7 @@ metadata:
 
 一份 `*.scene.json` 就是一个能直接打开的镜头，像 Unity 的 Scene：摆哪些模型、用哪套画面、从哪个镜头看、随时间怎么动，都写在这一个文件里。双击就看到它该有的样子，`bb render` 不给参数就按它出图。同一处还定了「默认预览设定」：不管在缩略图、空格预览、查看器、对比页还是 `bb render` 里看一个模型，用的是同一份画面设定，哪里故意不同都写明。
 
-取舍见 [ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)（场景）与 [ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)（默认预览）。场景的第一版（成员、命名镜头、按成员匹配着色规则）见 [ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md) 与 [`builtin-plugins.md`](builtin-plugins.md)「3D 模型」。
+取舍见 [ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)（场景）与 [ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)（默认预览）。场景的第一版（成员、命名镜头、按成员匹配着色规则）见 [ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md) 与 [`builtin-plugins.md`](builtin-plugins.md)「3D 场景」。
 
 ## 背景 / 目标
 
@@ -338,7 +338,7 @@ LookDev 里太阳（以及点光、聚光）的 `shadow` 除了 `true` / `false`
 ## 相关
 
 - version 3（物体挂组件）、场景插件 `bowerbird.scene`、新查看器与时间轴：[`scene-plugin.md`](scene-plugin.md)
-- [`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`docs/lookdev.md`](../../../docs/lookdev.md)、[`docs/usage.md`](../../../docs/usage.md)「出图」
+- [`builtin-plugins.md`](builtin-plugins.md)「3D 场景」「3D 模型」、[`docs/lookdev.md`](../../../docs/lookdev.md)、[`docs/usage.md`](../../../docs/usage.md)「出图」
 - [`api-and-agent.md`](api-and-agent.md)（`bb render`、MCP）、[`web-shell.md`](web-shell.md)（详情页、空格预览）、[`plugin-system.md`](plugin-system.md)（`ProbeResult.relations`、`renderInputs`）
 - 代码：`plugins/scene/src/shared/scene/format.ts`（version 1、2）、`plugins/scene/src/shared/v3/`、`plugins/scene/src/shared/read.ts`、`plugins/scene/src/web/runtime/`、`plugins/scene/src/web/render.ts`、`plugins/scene/src/web/thumbnail.ts`、`plugins/scene/src/server/scene.ts`、`packages/three-kit/src/web/lookdev/runtime.ts`
 - ADR：[ADR-075](../../decisions/ADR-075-library-looks-and-custom-shaders.md)、[ADR-088](../../decisions/ADR-088-animations-pair-with-models-through-uses.md)、[ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md)、[ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)

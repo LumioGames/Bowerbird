@@ -61,7 +61,7 @@ describe('scene document checking', () => {
   it('reports strict field errors for bad scene files and cameras', () => {
     expect(() => parseScene('{ bad')).toThrow(SceneError)
     expect(failsScene({ bowerbird: 'lookdev', version: 1, items: [] })).toMatchObject({ field: 'bowerbird', code: 'notScene' })
-    expect(failsScene({ bowerbird: 'scene', version: 2, items: [] })).toMatchObject({ field: 'version', code: 'version' })
+    expect(failsScene({ bowerbird: 'scene', version: 3, items: [] })).toMatchObject({ field: 'version', code: 'version' })
     expect(failsScene({ bowerbird: 'scene', version: 1 })).toMatchObject({ field: 'items', code: 'required' })
     expect(failsScene({ bowerbird: 'scene', version: 1, items: [], extra: 1 })).toMatchObject({ field: 'extra', code: 'unknownField' })
     expect(failsScene({ bowerbird: 'scene', version: 1, items: [{ position: [0, 0, 0] }] })).toMatchObject({ field: 'items[0].file', code: 'required' })

@@ -197,6 +197,12 @@ describe('the look: lookdev', () => {
     expect(fails({ ...full(), lookdev: { base: 'a', lights: [{ id: ' ' }] } })).toMatchObject({ field: 'lookdev.lights[0].id', code: 'type' })
     expect(fails({ ...full(), lookdev: { base: 'a', set: [] } })).toMatchObject({ field: 'lookdev.set', code: 'type' })
   })
+  it('each light id once', () => {
+    const lights = [{ id: 'sun', direction: [0, -1, 0] }, { id: 'lamp', type: 'point', position: [0, 1, 0] }, { id: 'sun', enabled: false }]
+    expect(fails({ ...full(), lookdev: { base: 'a', lights } })).toMatchObject({
+      field: 'lookdev.lights[2].id', code: 'duplicateLight', detail: { id: 'sun', other: 'lookdev.lights[0]' }
+    })
+  })
   it('set: numbers, booleans, number arrays and #RRGGBB, at a well-formed path', () => {
     const set = { 'a.b': 1, 'post.steps[1].enabled': false, 'lights.sun.direction': [0, -1, 0], 'background.color': '#2a2c31' }
     expect(checkScene({ ...full(), lookdev: { base: 'a', set } }).lookdev!.set).toEqual(set)
@@ -421,6 +427,10 @@ describe('shots', () => {
     expect(fails(tl({ shots: [{ name: 'a', camera: 'wide', from: 0, to: 1, set: { 'a.b': 'red' } }] }))).toMatchObject({ field: 'timeline.shots[0].set["a.b"]', code: 'type' })
     expect(fails(tl({ shots: [{ name: 'a', camera: 'wide', from: 0, to: 1, look: 'x' }] }))).toMatchObject({ field: 'timeline.shots[0].look', code: 'unknownField' })
   })
+  it('each shot name once', () => {
+    const shots = [{ name: '开场', camera: 'wide', from: 0, to: 2 }, { name: '跟拍', camera: 'follow', from: 2, to: 4 }, { name: '开场', camera: 'dock', from: 4, to: 6 }]
+    expect(fails(tl({ shots }))).toMatchObject({ field: 'timeline.shots[2].name', code: 'duplicateShot', detail: { name: '开场', other: 'timeline.shots[0]' } })
+  })
 })
 
 describe('scene.schema.json describes both versions like the checker', () => {
@@ -472,7 +482,8 @@ describe('a sentence for every new error code', () => {
   const codes: Array<[SceneErrorCode, Record<string, string | number>]> = [
     ['v2Field', { field: 'tags' }], ['duplicateName', { name: 'tree', items: '0, 2' }], ['unknownItem', { item: 'girl', items: 'boy, dock' }],
     ['unknownCamera', { camera: 'main', cameras: 'wide, dock' }], ['order', { prev: 2.8 }], ['overlap', { other: 'shots[0]', from: 4.2, to: 4.5 }],
-    ['duplicateTrack', { other: 'tracks[0]' }], ['clipAndActions', { item: 'boy' }], ['setPath', { reason: 'empty name' }], ['interp', {}], ['needsTimeline', {}]
+    ['duplicateTrack', { other: 'tracks[0]' }], ['clipAndActions', { item: 'boy' }], ['setPath', { reason: 'empty name' }], ['interp', {}], ['needsTimeline', {}],
+    ['duplicateShot', { name: '开场', other: 'timeline.shots[0]' }], ['duplicateLight', { id: 'sun', other: 'lookdev.lights[0]' }]
   ]
   it('in Chinese and English, every placeholder filled', () => {
     for (const [code, detail] of codes) {
@@ -486,6 +497,10 @@ describe('a sentence for every new error code', () => {
     expect(describeSceneError(new SceneError('items[3].tags', 'v2Field', { field: 'tags' }), zh)).toBe(' 的 items[3].tags：这是 version 2 的字段 tags，把 version 改成 2')
     expect(describeSceneError(new SceneError('timeline.tracks[0].keys[2].t', 'order', { prev: 2.8 }), zh)).toContain('要比上一个关键帧（2.8）大')
     expect(describeSceneError(new SceneError('version', 'version', { supported: '1, 2' }), en)).toContain('1, 2')
+    expect(DICTS['zh-CN']['scene.err.duplicateShot']).toBe('分镜名「{name}」和 {other} 重复了')
+    expect(DICTS.en['scene.err.duplicateShot']).toBe('Shot name "{name}" is already used by {other}')
+    expect(DICTS['zh-CN']['scene.err.duplicateLight']).toBe('光的 id「{id}」和 {other} 重复了')
+    expect(DICTS.en['scene.err.duplicateLight']).toBe('Light id "{id}" is already used by {other}')
   })
   it('every message of the phase is in the dictionary, with the same placeholders in English', () => {
     const keys: Key[] = [

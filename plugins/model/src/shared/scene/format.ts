@@ -102,6 +102,7 @@ export type SceneErrorCode =
   | 'degenerateCamera' | 'cameraConflict'
   | 'v2Field' | 'duplicateName' | 'unknownItem' | 'unknownCamera' | 'order'
   | 'overlap' | 'duplicateTrack' | 'clipAndActions' | 'setPath' | 'interp' | 'needsTimeline'
+  | 'duplicateShot' | 'duplicateLight'
 
 export class SceneError extends Error {
   constructor(readonly field: string, readonly code: SceneErrorCode, readonly detail: Record<string, string | number> = {}) {
@@ -322,10 +323,14 @@ function checkSceneLookdev(v: unknown, f: string): SceneLookdev {
   const base = str(required(v, 'base', f), join(f, 'base'))
   const lightsRaw = v.lights ?? []
   if (!Array.isArray(lightsRaw)) throw new SceneError(join(f, 'lights'), 'type', { expected: 'array' })
+  const seen = new Map<string, number>()
   const lights = lightsRaw.map((l, i) => {
     const lf = join(join(f, 'lights'), i)
     const o = obj(l, lf)
-    str(required(o, 'id', lf), join(lf, 'id'))
+    const id = str(required(o, 'id', lf), join(lf, 'id'))
+    const other = seen.get(id)
+    if (other !== undefined) throw new SceneError(join(lf, 'id'), 'duplicateLight', { id, other: join(join(f, 'lights'), other) })
+    seen.set(id, i)
     return structuredClone(o) as Record<string, unknown> & { id: string }
   })
   const set = v.set === undefined ? {} : checkSet(v.set, join(f, 'set'))
@@ -506,7 +511,14 @@ function checkTimeline(v: unknown, f: string, items: SceneItem[], cameras: Recor
     return track
   })
   const sf = join(f, 'shots')
-  const shots = arrayOf(o.shots ?? [], sf, false).map((s, i) => checkShot(s, join(sf, i), ctx))
+  const names = new Map<string, number>()
+  const shots = arrayOf(o.shots ?? [], sf, false).map((s, i) => {
+    const shot = checkShot(s, join(sf, i), ctx)
+    const other = names.get(shot.name)
+    if (other !== undefined) throw new SceneError(join(join(sf, i), 'name'), 'duplicateShot', { name: shot.name, other: join(sf, other) })
+    names.set(shot.name, i)
+    return shot
+  })
   checkSegments(shots, sf, duration, 'shots')
   return { duration, fps, tracks, shots }
 }

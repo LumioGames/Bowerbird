@@ -14,9 +14,13 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../../../..')
 const pascal = (n: string) => n.split('-').map(s => s[0]!.toUpperCase() + s.slice(1)).join('')
 
+/** Words that are Lucide names but used as data, never as icons: a scene track's `component` field (ADR-115). */
+const NOT_ICONS = new Set(['component'])
+
 function namesIn(dir: string, out = new Set<string>()): Set<string> {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === 'node_modules' || e.name === 'dist') continue
+    // test helpers name cameras and docks, not icons
+    if (e.name === 'node_modules' || e.name === 'dist' || e.name === '__tests__') continue
     const p = path.join(dir, e.name)
     if (e.isDirectory()) namesIn(p, out)
     else if (/\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) && e.name !== 'icon-table.ts') {
@@ -25,6 +29,7 @@ function namesIn(dir: string, out = new Set<string>()): Set<string> {
       for (const m of src.matchAll(/['"`]([a-z][a-z0-9]*(?:-[a-z0-9]+)*)['"`]/g)) {
         // a dictionary key handed to a translate call (`t('timeline')`, `tr(…)`, `m(…)`) is not an icon name
         if (/\b(?:t|tr|m|translate)\(\s*$/.test(src.slice(Math.max(0, m.index! - 16), m.index))) continue
+        if (NOT_ICONS.has(m[1]!)) continue
         const k = pascal(m[1]!)
         const lib = Lucide as unknown as Record<string, unknown>
         if (lib[k] && typeof lib[k] === 'object' && !/^(Icon|LucideIcon)$/.test(k)) out.add(m[1]!)

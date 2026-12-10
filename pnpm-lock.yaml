@@ -378,6 +378,9 @@ importers:
         specifier: 2.0.8
         version: 2.0.8(@types/react@19.3.2)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
     devDependencies:
+      '@bowerbird/three-kit':
+        specifier: workspace:*
+        version: link:../three-kit
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@7.3.8(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0))

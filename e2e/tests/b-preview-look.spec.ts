@@ -31,6 +31,18 @@ test.beforeAll(async ({}, info) => {
 })
 test.afterAll(async () => { await bb?.stop() })
 
+/**
+ * Let the open page finish the renders a settings change queued before the test ends: Playwright closes it without
+ * pagehide, and a render task it had taken stays leased to it for 120 s (ADR-052), holding the next test's thumbnail.
+ */
+test.afterEach(async ({ page }) => {
+  if (!bb || !page.url().startsWith(bb.url)) return
+  await expect.poll(async () => {
+    const j = await bb.api.jobs.overview(bb.lib)
+    return j.busy + j.waitingRender
+  }, { timeout: 150_000, intervals: [500, 1000, 2000] }).toBe(0)
+})
+
 /** rig/ (puppet, two animation files, three loose ones) and stage/ (prop, LookDev, four scenes). */
 const STAGE_FILES = 12
 const MODEL = 'bowerbird.model'

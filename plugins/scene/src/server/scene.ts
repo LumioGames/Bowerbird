@@ -118,24 +118,6 @@ export function lookCameras(doc: SceneDocV3, index: SceneIndex): Array<string | 
 
 interface Composed { doc: LookdevDoc; at: string; look: VolumeLook }
 
-/** Light types that have no position (a `position` written on one is a LookDev error). */
-const POSITIONLESS: readonly string[] = ['environment', 'hemisphere', 'sun']
-
-/**
- * A light object under a camera's own look is an added light, and `volumeLook` then writes the object's position on
- * it; environment, hemisphere and sun lights have none, so the position is dropped from those (their type is the one
- * the scene writes, else the base's light of the same name).
- */
-function withoutPositionlessPositions(look: VolumeLook, raw: Obj): VolumeLook {
-  const baseLights = Array.isArray(raw.lights) ? (raw.lights as Obj[]) : []
-  const lights = look.lights.map(l => {
-    const type = (l.type as string | undefined) ?? (baseLights.find(b => b.id === l.id)?.type as string | undefined)
-    if (type && POSITIONLESS.includes(type) && 'position' in l) { const { position: _p, ...rest } = l; return rest as typeof l }
-    return l
-  })
-  return { ...look, lights }
-}
-
 /** The composed, checked look of one camera (null: none, or its base is not available). Throws a `SceneLookError` / `LookdevError` carrying `look` as `.look`. */
 function composedLook(scenePath: string, doc: SceneDocV3, index: SceneIndex, camera: string | null, raws: BaseRaws): Composed | null {
   const first = volumeLook(doc, index, camera)
@@ -143,7 +125,7 @@ function composedLook(scenePath: string, doc: SceneDocV3, index: SceneIndex, cam
   if (base === null) return null
   const raw = raws(base)
   if (!raw) return null
-  const look = withoutPositionlessPositions(first, raw)
+  const look = first
   const path = basePath(scenePath, base)
   try {
     const composed = composeLookdev(raw, { base, lights: look.lights, set: look.set }, {

@@ -39,11 +39,17 @@ describe('volumeLook', () => {
     expect(v.where('resolution.height')).toBe('镜头/follow 上的 volume.set["resolution.height"]')
   })
 
-  it('lets a camera volume with lookdev replace the global look', () => {
+  it('lets a camera volume with lookdev replace the global look, its child lights included', () => {
     const v = volumeLook(scene, index, '镜头/close')
     expect(v.base).toBe('b.lookdev.json')
     expect(v.set).toEqual({})
     expect(v.baseObject).toBe('镜头/close')
+    expect(v.lights).toEqual([{ id: 'lamp', type: 'point', intensity: 5, color: '#ffffff', position: [1, 2, 3] }])
+  })
+
+  it('gives an added light a position only when its type has one', () => {
+    const s = doc([{ name: 'key', position: [0, 3, 0], components: { light: { type: 'sun', direction: [0, -1, 0] } } }])
+    expect(volumeLook(s, indexObjects(s), null).lights).toEqual([{ id: 'key', type: 'sun', direction: [0, -1, 0] }])
   })
 
   it('names the object behind a composer error', () => {

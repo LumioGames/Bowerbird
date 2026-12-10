@@ -4,10 +4,12 @@
  *
  * - The global volume (on an object without `camera`) gives the base (`lookdev`) and `set`.
  * - A light object that is a direct child of the global volume object patches the base's light of the same name
- *   (only the fields it writes); any other light object adds a light. `visible: false` on it or on an ancestor turns
- *   it off. Its `position` is the object's position in the scene (ancestors' transforms applied).
+ *   (only the fields it writes, `position` only when the object writes one); any other light object adds a light,
+ *   with the object's position in the scene (ancestors' transforms applied) when its type has one (point, spot).
+ *   `visible: false` on it or on an ancestor turns it off.
  * - A volume on the camera the picture comes from: without `lookdev` its `set` goes on top of the global look
- *   (`extraSet`); with `lookdev` it replaces the global look entirely (its own base and `set`; light objects still apply).
+ *   (`extraSet`); with `lookdev` it replaces the global look entirely — its own base and `set`, and the global volume's
+ *   child lights (patches of the global base) no longer apply; added lights elsewhere still do.
  * - Precedence (keys → camera volume → global volume and light objects → base) is the order the caller merges
  *   `extraSet` and keyed values in: `{ ...extraSet, ...keyed }`.
  */
@@ -28,6 +30,8 @@ export interface VolumeLook {
 }
 
 const isCamera = (o: SceneObject) => !!o.components?.camera
+/** LookDev light types that have a position. */
+const POSITIONED: readonly unknown[] = ['point', 'spot']
 const volumeOf = (o: SceneObject) => o.components?.volume
 
 /** The global volume object (a volume on an object without `camera`); parse allows at most one. */
@@ -91,9 +95,10 @@ export function volumeLook(doc: SceneDocV3, index: SceneIndex, cameraPath: strin
     const e = index.get(p)!
     const light = e.object.components?.light
     if (!light) continue
-    const patch = !own && global !== null && e.parent === global.path
+    const child = global !== null && e.parent === global.path
+    if (child && own) continue
     const entry: Record<string, unknown> & { id: string } = { id: e.name, ...light }
-    if (!patch || e.object.position !== undefined) entry.position = scenePosition(index, p)
+    if (child ? e.object.position !== undefined : POSITIONED.includes(light.type)) entry.position = scenePosition(index, p)
     if (!visibleChain(index, p)) entry.enabled = false
     lights.push(entry)
     lightPaths.push(p)

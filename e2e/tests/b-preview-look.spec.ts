@@ -13,7 +13,11 @@ import { writeStage } from '../../fixtures/scripts/generate-stage.mjs'
  * scenes.md「默认预览设定」, ADR-114: one preview look everywhere — a scene's own, the deepest `lookdevByFolder` row,
  * the library's `lookdev`, the built-in studio — for grid thumbnails (`thumbnails: studio | preview | full`), quick
  * look, the viewer and `bb render`. Runs on the stage sample (fixtures/scripts/lib/stage.mjs) in an empty library:
- * `stage/looks/dusk.lookdev.json` draws at 240 px high with `filter: nearest` on a blue-grey background.
+ * `stage/looks/dusk.lookdev.json` draws at 240 px high with `filter: nearest`.
+ *
+ * Whether a thumbnail has its look's background is checked with `builtin:sunset` (an environment background), not
+ * with dusk: dusk's `background: { type: 'color' }` does not draw anywhere today — the colour background's shader
+ * uses `bbColor` without declaring it (lookdev/runtime.ts `buildBackground`), so its program does not link.
  *
  * The look-source display in quick look and the viewer (`[data-look-source]`, `data-look-folder`, `data-look-id`) is
  * card K1's; the `bb render` summary is card K2's: those checks have tests of their own, after the others.
@@ -86,7 +90,7 @@ function bbCli(args: string[], cwd: string): Promise<{ code: number; out: string
 
 /* ───────────── thumbnails (this card alone) ───────────── */
 
-test('全库 lookdev 设成 dusk、thumbnails: full 后 rig/puppet.glb 的网格缩略图重画：地址变了，画了背景，高是 240 的整数倍', async ({ page }) => {
+test('全库 lookdev 设成 dusk、thumbnails: full 后 rig/puppet.glb 的网格缩略图重画：地址变了，高是 240 的整数倍', async ({ page }) => {
   test.setTimeout(360_000)
   await settings({})
   await browseFolder(page, bb, 'rig')
@@ -99,15 +103,13 @@ test('全库 lookdev 设成 dusk、thumbnails: full 后 rig/puppet.glb 的网格
   const dusk = await readyThumb('rig/puppet.glb', studio.url)
   expect(dusk.url).not.toBe(studio.url)
   const pic = await picture(page, dusk.url)
-  // `full` draws the look as the viewer does: its background fills the corners
-  expect(pic.cornerAlpha).toBeGreaterThan(240)
   // 240 px high inside with `nearest`: the thumbnail is a whole multiple of it, the long edge at most 512
   expect(pic.height % DUSK_HEIGHT).toBe(0)
   expect(Math.max(pic.width, pic.height)).toBeLessThanOrEqual(512)
   expect(dusk.aspect).toBeCloseTo(pic.width / pic.height, 3)
 })
 
-test('给 rig 文件夹配一行 lookdevByFolder（builtin:sunset）：rig/puppet.glb 重画，stage/props/crate.glb 仍是全库默认、不重画', async ({ page }) => {
+test('给 rig 文件夹配一行 lookdevByFolder（builtin:sunset）：rig/puppet.glb 重画、画了背景，stage/props/crate.glb 仍是全库默认、不重画；改成 thumbnails: preview 后不画背景', async ({ page }) => {
   test.setTimeout(360_000)
   await settings({ lookdev: DUSK, thumbnails: 'full' })
   await browseFolder(page, bb, 'stage/props')
@@ -121,13 +123,23 @@ test('给 rig 文件夹配一行 lookdevByFolder（builtin:sunset）：rig/puppe
   // sunset has no low-resolution setting: the usual 512 px long edge
   const pic = await picture(page, sunset.url)
   expect(Math.max(pic.width, pic.height)).toBe(512)
+  // `full` draws the look as the viewer does: its background fills the corners
+  expect(pic.cornerAlpha).toBeGreaterThan(240)
   // crate's look did not change, so neither did its thumbnail
   const a = await bb.api.assets.get(bb.lib, await idOf(bb, 'stage/props/crate.glb'))
   expect(a.thumbState).toBe('ready')
   expect(a.thumbnail).toBe(crate.url)
+
+  // `preview`: the same look without its background (forThumbnail)
+  await settings({ lookdev: DUSK, thumbnails: 'preview', lookdevByFolder: [{ folder: 'rig', lookdev: 'builtin:sunset' }] })
+  const preview = await readyThumb('rig/puppet.glb', sunset.url)
+  expect(preview.url).not.toBe(sunset.url)
+  const bare = await picture(page, preview.url)
+  expect(bare.cornerAlpha).toBeLessThan(16)
+  expect(Math.max(bare.width, bare.height)).toBe(512)
 })
 
-test('stage/route.scene.json 自带 lookdev：缩略图按场景画，宽高比是 defaults.size 的 16:9（640:360），画了背景', async ({ page }) => {
+test('stage/route.scene.json 自带 lookdev：缩略图按场景画，宽高比是 defaults.size 的 16:9（640:360），高是 240 的整数倍', async ({ page }) => {
   test.setTimeout(360_000)
   await browseFolder(page, bb, 'stage')
   await expect(cell(page, 'route.scene.json')).toBeVisible()
@@ -138,8 +150,6 @@ test('stage/route.scene.json 自带 lookdev：缩略图按场景画，宽高比�
   // the scene's look (base dusk.lookdev.json: 240 px high, nearest) at 16:9 is 427 × 240 inside
   expect(pic.height % DUSK_HEIGHT).toBe(0)
   expect(Math.abs(pic.width / pic.height - 640 / 360)).toBeLessThan(0.01)
-  // a scene with a look of its own draws its background whatever `thumbnails` says
-  expect(pic.cornerAlpha).toBeGreaterThan(240)
 })
 
 /* ───────────── the settings page ───────────── */

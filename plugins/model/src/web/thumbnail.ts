@@ -200,9 +200,27 @@ function requireHub(): RenderHub {
   return hub
 }
 
+/**
+ * How long the render worker's first jobs wait for the page to remember a shell. The worker calls without one, and
+ * the jobs it takes as the page loads may come before the grid's model cells mount: drawn then, a thumbnail would
+ * miss the library's settings (the built-in studio, stored under the key of the look the settings name) and a scene
+ * could not load its members. One window for the page, not one per job: a page that shows no model never has one.
+ */
+const SHELL_WAIT_MS = 3000
+let shellDeadline = 0
+
+async function shellSoon(): Promise<void> {
+  if (currentShell() || !getHub()) return
+  if (!shellDeadline) shellDeadline = Date.now() + SHELL_WAIT_MS
+  while (!currentShell() && Date.now() < shellDeadline) await new Promise(r => setTimeout(r, 50))
+}
+
 /** Render-worker entry points fail with the shell's convention: a sentence and `retryable` (see failure.ts). */
 async function forWorker<R>(work: () => Promise<R>): Promise<R> {
-  try { return await work() } catch (e) {
+  try {
+    await shellSoon()
+    return await work()
+  } catch (e) {
     if ((e as Error)?.name === 'AbortError') throw e
     throw toRenderFailure(e, t)
   }

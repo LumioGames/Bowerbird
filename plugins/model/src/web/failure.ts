@@ -90,6 +90,9 @@ function retryableFailure(e: unknown): boolean {
   if (e instanceof SceneLookDocError || e instanceof PreviewLookError || e instanceof LookdevDocError || e instanceof ShaderFileError) return false
   // a LookDev file that is not there, or a plugin that is not installed, is no fetch that failed: only HTTP is retried
   if (e instanceof LookdevFileError) return e.reason === 'http'
+  // the render worker calls without a shell: a scene taken before the page's model components remembered one
+  // (lookdev/shell.ts) loads once they have
+  if (e instanceof SceneMemberError && e.code === 'noShell') return true
   if (e instanceof SceneMemberError || e instanceof ModelLoadError) return e.retryable
   return true
 }

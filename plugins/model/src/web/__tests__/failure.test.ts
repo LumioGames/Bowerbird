@@ -10,6 +10,7 @@ import { describeFailure, NoWebGLError, toRenderFailure } from '../failure'
 import { renderSummary, renderThumbnail } from '../thumbnail'
 import { en, zh } from '../i18n'
 import { LookdevDocError, LookdevFileError, SceneLookDocError } from '../lookdev/catalog'
+import { SceneMemberError } from '../three/scene-load'
 import { ShaderFileError } from '../lookdev/glsl'
 import { SceneLookError } from '../../shared/scene/compose'
 import { SceneError } from '../../shared/scene/format'
@@ -106,5 +107,12 @@ describe('a look that cannot be used', () => {
     expect(toRenderFailure(shader, zh)).toMatchObject({ retryable: false, message: "读不出这个 LookDev: look/toon.glsl 第 12 行编译不过：'x' : undeclared identifier" })
     expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'missing'), zh)).toMatchObject({ retryable: false, message: '读不出这个 LookDev: 资产库里没有 look/sky.hdr' })
     expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'http', 503), zh)).toMatchObject({ retryable: true, message: '读不出这个 LookDev: 读不到 look/sky.hdr（HTTP 503）' })
+  })
+
+  it('a scene thumbnail taken before the page remembered a shell is tried again; a member that is not there is not', () => {
+    const early = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/puppet.glb', 'rig/puppet.glb', 'noShell')
+    expect(toRenderFailure(early, zh)).toMatchObject({ retryable: true, message: '无法加载场景: 成员「walker」（/rig/puppet.glb）需要通过资产库加载' })
+    const missing = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/gone.glb', 'rig/gone.glb', 'missing')
+    expect(toRenderFailure(missing, zh).retryable).toBe(false)
   })
 })

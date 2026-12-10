@@ -308,6 +308,32 @@ describe('Timeline with a layout (1000 px lanes)', () => {
     }
   })
 
+  it('a narrow timeline: a narrower header column; hints, counts, values and a label\'s component go, whole, before anything is cut', () => {
+    const wide = setup()
+    expect(wide.q('[data-scene-timeline] [style*="--hdw"]')!.style.getPropertyValue('--hdw')).toBe('240px')
+    expect(wide.q('[data-hint]')).not.toBeNull()
+    expect(wide.q('[data-object="镜头/follow"] [data-count]')).not.toBeNull()
+    expect(wide.q('[data-track="画面/volume.resolution.height"] [data-label]')!.textContent).toBe('画面 · 分辨率 · 高')
+    cleanup()
+    restore()
+    restore = fakeLayout(216, 650)
+    const s = setup()
+    for (const g of s.container.querySelectorAll<HTMLElement>('[data-scene-timeline] [style*="--hdw"]')) expect(g.style.getPropertyValue('--hdw')).toBe('132px')
+    // the wheel's hint: in the tooltip only
+    expect(s.q('[data-hint]')).toBeNull()
+    expect(s.container.querySelector('[title="滚轮上下 · ⌘/Ctrl 滚轮缩放"]')).not.toBeNull()
+    // a long object name keeps its name and loses its count; a short one keeps both
+    expect(s.q('[data-object="镜头/follow"] [data-count]')).toBeNull()
+    expect(s.q('[data-object="boy"] [data-count]')).not.toBeNull()
+    // a label too long for the header: its field, whole; the full label and the value in the tooltip
+    const res = s.q('[data-track="画面/volume.resolution.height"]')!
+    expect(res.querySelector('[data-label]')!.textContent).toBe('分辨率 · 高')
+    expect(res.getAttribute('title')).toContain('画面 · 分辨率 · 高')
+    const target = s.q('[data-track="镜头/follow/camera.target"]')!
+    expect(target.querySelector('[data-label]')!.textContent).toBe('镜头 · 看向')
+    expect(target.querySelector('[data-value]')).toBeNull()
+  })
+
   it('the divider: dragged, ↑ ↓, the height asked for; double-click asks for the default again', () => {
     restore()
     restore = fakeLayout(1000, 900)

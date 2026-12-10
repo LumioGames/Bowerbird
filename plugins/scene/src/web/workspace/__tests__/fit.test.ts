@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  clipDetailCount, defaultTimelineHeight, dropToFit, estimateWidth, PICTURE_MIN, PLAY_BAR_DROP, playBarShown, shotBlockParts, SHOT_GAP, SHOT_ICON, SHOT_PAD
+  clipDetailCount, defaultTimelineHeight, dropToFit, estimateWidth, HEADER_MIN, HEADER_W, headerWidth, PICTURE_MIN, PLAY_BAR_DROP, playBarShown, rowLabel,
+  shotBlockParts, SHOT_GAP, SHOT_ICON, SHOT_PAD
 } from '../fit'
 
 describe('dropToFit', () => {
@@ -87,5 +88,22 @@ describe('defaultTimelineHeight', () => {
     expect(defaultTimelineHeight(2000, 500, 2000, 100, MIN)).toBe(500 - PICTURE_MIN)
     expect(defaultTimelineHeight(2000, 0, 0, null, MIN)).toBe(360)
     expect(defaultTimelineHeight(200, 0, 0, null, MIN)).toBe(200)
+  })
+})
+
+describe('the track headers', () => {
+  it('240 px, or half a timeline narrower than 480, never under 132', () => {
+    expect(headerWidth(0)).toBe(HEADER_W)
+    expect(headerWidth(1000)).toBe(240)
+    expect(headerWidth(480)).toBe(240)
+    expect(headerWidth(400)).toBe(200)
+    expect(headerWidth(216)).toBe(HEADER_MIN)
+  })
+  it('a label whole, else its field whole', () => {
+    const m = (s: string) => s.length * 10
+    expect(rowLabel('变换 · 位置', 100, m)).toBe('变换 · 位置')
+    expect(rowLabel('变换 · 位置', 60, m)).toBe('位置')
+    expect(rowLabel('画面 · 分辨率 · 高', 60, m)).toBe('分辨率 · 高')
+    expect(rowLabel('动作', 10, m)).toBe('动作')
   })
 })

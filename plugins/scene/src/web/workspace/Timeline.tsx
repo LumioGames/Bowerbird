@@ -21,7 +21,7 @@ import {
 } from './time-view'
 import { groupKeys, type TimelineGroup, type TimelineModel, type TimelineRow } from './timeline-model'
 import {
-  clipDetailCount, defaultTimelineHeight, PICTURE_MIN, PLAY_BAR_DROP, playBarShown, shotBlockParts, SHOT_GAP, SHOT_ICON, SHOT_PAD, textWidth
+  clipDetailCount, defaultTimelineHeight, headerWidth, PICTURE_MIN, PLAY_BAR_DROP, playBarShown, rowLabel, shotBlockParts, SHOT_GAP, SHOT_ICON, SHOT_PAD, textWidth
 } from './fit'
 
 export interface TimelineProps {
@@ -60,7 +60,6 @@ export interface TimelineProps {
   clockOnly?: boolean
 }
 
-const HDW = 240
 const BAR_H = 36
 const RULER_H = 24
 const SHOT_H = 28
@@ -220,6 +219,9 @@ export function Timeline(props: TimelineProps) {
   const content = CHROME_H + (model.groups.length ? layout.total : 32) + 2
   const autoHeight = defaultTimelineHeight(content, column.h, column.w, props.aspect ?? null, TIMELINE_MIN_HEIGHT)
   const height = props.height ?? autoHeight
+  /* the track headers' column: narrower in a narrow timeline, so some of the lanes still show (fit.ts `headerWidth`) */
+  const hdw = headerWidth(column.w)
+  const sansW = (s: string, size: number, weight = 400) => textWidth(s, `${weight} ${size}px ${fonts.sans}`)
   const keysOfGroup = React.useMemo(() => new Map(model.groups.map(g => [g.path, groupKeys(g)])), [model.groups])
   const span = view.t1 - view.t0
   const start = model.range ? model.range[0] : 0
@@ -506,11 +508,18 @@ export function Timeline(props: TimelineProps) {
         <>
           {/* ruler */}
           <div className="grid h-6 shrink-0 grid-cols-[var(--hdw)_minmax(0,1fr)] overflow-hidden border-b border-line-hairline bg-fill-rest/50 [scrollbar-gutter:stable]"
-            style={{ '--hdw': `${HDW}px` } as React.CSSProperties}>
-            <div className="flex min-w-0 items-center gap-2 border-r border-line-hairline px-2.5 text-[11px] text-ink-2">
-              <span>{tr('ws.tracks')}</span>
-              <span className="min-w-0 flex-1 truncate text-right text-[10.5px] text-ink-3">{tr(wheel === 'zoom' ? 'ws.hintZoom' : 'ws.hintScroll')}</span>
-            </div>
+            style={{ '--hdw': `${hdw}px` } as React.CSSProperties}>
+            {(() => {
+              // the wheel's hint only when it fits whole beside「轨道」; else in the tooltip
+              const hint = tr(wheel === 'zoom' ? 'ws.hintZoom' : 'ws.hintScroll')
+              const fits = sansW(tr('ws.tracks'), 11) + 8 + sansW(hint, 10.5) <= hdw - 21
+              return (
+                <div title={hint} className="flex min-w-0 items-center gap-2 border-r border-line-hairline px-2.5 text-[11px] text-ink-2">
+                  <span className="shrink-0">{tr('ws.tracks')}</span>
+                  {fits && <span data-hint className="min-w-0 flex-1 text-right text-[10.5px] whitespace-nowrap text-ink-3">{hint}</span>}
+                </div>
+              )
+            })()}
             <div ref={rulerRef} data-ruler aria-label={tr('ws.ruler')} title={tr('ws.ruler')}
               onPointerDown={scrub} className="relative min-w-0 cursor-ew-resize">
               <canvas ref={rulerCanvas} aria-hidden className="absolute inset-0 block" />
@@ -527,12 +536,14 @@ export function Timeline(props: TimelineProps) {
 
           {/* camera cuts */}
           <div className="grid shrink-0 grid-cols-[var(--hdw)_minmax(0,1fr)] overflow-hidden border-b border-line-hairline [scrollbar-gutter:stable]"
-            style={{ '--hdw': `${HDW}px`, height: SHOT_H } as React.CSSProperties}>
+            style={{ '--hdw': `${hdw}px`, height: SHOT_H } as React.CSSProperties}>
             <div className="flex min-w-0 items-center gap-1.5 border-r border-line-hairline px-2.5 text-xs font-semibold">
               <WsIcon name="film" size={13} className="shrink-0 text-ink-2" />
               <span className="truncate">{tr('ws.shotsRow')}</span>
               <span className="flex-1" />
-              <span className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.shotCount', { n: model.shots.length })}</span>
+              {sansW(tr('ws.shotsRow'), 12, 600) + 6 + 12 + sansW(tr('ws.shotCount', { n: model.shots.length }), 10) <= hdw - 40 && (
+                <span data-count className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.shotCount', { n: model.shots.length })}</span>
+              )}
             </div>
             <div className="relative min-w-0">
               {model.shots.map((s, i) => {
@@ -573,12 +584,12 @@ export function Timeline(props: TimelineProps) {
             {!hasRows || model.groups.length === 0 ? (
               <p className="px-3 py-2 text-xs text-ink-3">{tr('ws.noTracks')}</p>
             ) : (
-              <div className="relative grid grid-cols-[var(--hdw)_minmax(0,1fr)]" style={{ '--hdw': `${HDW}px`, height: layout.total } as React.CSSProperties}>
+              <div className="relative grid grid-cols-[var(--hdw)_minmax(0,1fr)]" style={{ '--hdw': `${hdw}px`, height: layout.total } as React.CSSProperties}>
                 <div className="relative border-r border-line-hairline" role="rowgroup">
                   {layout.rows.map(r => r.kind === 'group'
                     ? <GroupHeader key={`g:${r.group.path}`} group={r.group} y={r.y} h={r.h} open={!groupsFolded.has(r.group.path)} selected={r.group.path === selectedPath}
-                        onSelect={onSelect} onToggle={toggleGroup} />
-                    : <RowHeader key={r.row.id} row={r.row} group={r.group} y={r.y} h={r.h} time={time} selected={r.group.path === selectedPath} onSelect={onSelect} fonts={fonts} />)}
+                        onSelect={onSelect} onToggle={toggleGroup} fonts={fonts} hdw={hdw} />
+                    : <RowHeader key={r.row.id} row={r.row} group={r.group} y={r.y} h={r.h} time={time} selected={r.group.path === selectedPath} onSelect={onSelect} fonts={fonts} hdw={hdw} />)}
                 </div>
                 <div className="relative min-w-0" data-lanes>
                   <canvas ref={laneCanvas} aria-hidden className="sticky top-0 block" />
@@ -594,8 +605,8 @@ export function Timeline(props: TimelineProps) {
 
           {/* range bar */}
           <div className="grid h-[22px] shrink-0 grid-cols-[var(--hdw)_minmax(0,1fr)] items-center overflow-hidden border-t border-line-hairline [scrollbar-gutter:stable]"
-            style={{ '--hdw': `${HDW}px` } as React.CSSProperties}>
-            <span className="truncate px-2.5 text-[10.5px] text-ink-3">{tr('ws.rangeHint')}</span>
+            style={{ '--hdw': `${hdw}px` } as React.CSSProperties}>
+            <span title={tr('ws.rangeHint')} className="min-w-0 px-2.5 text-[10.5px] whitespace-nowrap text-ink-3">{sansW(tr('ws.rangeHint'), 10.5) <= hdw - 21 ? tr('ws.rangeHint') : ''}</span>
             <div ref={rangeRef} data-range-bar aria-label={tr('ws.rangeBar')} onPointerDown={jumpRange}
               className="relative mx-0.5 h-3 min-w-0 rounded-full bg-fill-rest">
               <div data-range-thumb onPointerDown={dragThumb}
@@ -612,10 +623,13 @@ export function Timeline(props: TimelineProps) {
   )
 }
 
-const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selected, onSelect, onToggle }: {
-  group: TimelineGroup; y: number; h: number; open: boolean; selected: boolean; onSelect(path: string): void; onToggle(path: string): void
+const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selected, onSelect, onToggle, fonts, hdw }: {
+  group: TimelineGroup; y: number; h: number; open: boolean; selected: boolean; onSelect(path: string): void; onToggle(path: string): void; fonts: Fonts; hdw: number
 }) {
   const tr = useT()
+  const count = tr('ws.rowCount', { n: group.rows.length })
+  // the count only beside the whole name (the header less its padding, chevron, icon and gaps)
+  const showCount = textWidth(group.label, `600 12px ${fonts.sans}`) + 4 + 12 + textWidth(count, `400 10px ${fonts.sans}`) <= hdw - 53
   return (
     <div data-object={group.path} aria-selected={selected} aria-expanded={open} role="row" onClick={() => onSelect(group.path)}
       className={cn('absolute inset-x-0 flex items-center gap-1 border-b border-line-hairline pr-2 pl-1.5 text-xs font-semibold',
@@ -627,29 +641,29 @@ const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selecte
         <WsIcon name={open ? 'chevron-down' : 'chevron-right'} size={10} />
       </button>
       <WsIcon name={group.icon} size={13} className="shrink-0 text-ink-2" style={group.color ? { color: group.color } : undefined} />
-      <span className="min-w-0 truncate">{group.label}</span>
+      <span className="min-w-0 truncate" title={group.label}>{group.label}</span>
       <span className="flex-1" />
-      <span className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.rowCount', { n: group.rows.length })}</span>
+      {showCount && <span data-count className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{count}</span>}
     </div>
   )
 })
 
-/** A row header's room for its label and value: the header less its indent, padding and gaps. */
-const ROW_TEXT_W = HDW - 30 - 8 - 2 * 6
-
-function RowHeader({ row, group, y, h, time, selected, onSelect, fonts }: {
-  row: TimelineRow; group: TimelineGroup; y: number; h: number; time: number; selected: boolean; onSelect(path: string): void; fonts: Fonts
+function RowHeader({ row, group, y, h, time, selected, onSelect, fonts, hdw }: {
+  row: TimelineRow; group: TimelineGroup; y: number; h: number; time: number; selected: boolean; onSelect(path: string): void; fonts: Fonts; hdw: number
 }) {
   const value = row.valueAt?.(time) ?? ''
-  // the label (what Details calls it) stays whole; the value goes when both do not fit, and is in the tooltip
-  const room = ROW_TEXT_W - (row.kind === 'clips' ? 12 + 6 : 0)
-  const showValue = !!value && textWidth(row.label, `400 12px ${fonts.sans}`) + 6 + textWidth(value, `400 10px ${fonts.mono}`) <= room
+  // the label (what Details calls it) stays whole — in a narrow header without its component; the value goes when
+  // both do not fit; all of it is in the tooltip. Room: the header less its indent, padding, border and gaps.
+  const room = hdw - 30 - 8 - 1 - 2 * 6 - (row.kind === 'clips' ? 12 + 6 : 0)
+  const labelFont = `400 12px ${fonts.sans}`
+  const label = rowLabel(row.label, room, s => textWidth(s, labelFont))
+  const showValue = !!value && textWidth(label, labelFont) + 6 + textWidth(value, `400 10px ${fonts.mono}`) <= room
   return (
     <div data-track={row.id} role="row" onClick={() => onSelect(group.path)} title={value ? `${row.label}  ${value}` : row.label}
       className={cn('absolute inset-x-0 flex items-center gap-1.5 border-b border-line-hairline pr-2 pl-[30px] text-xs', selected ? 'bg-accent-soft/60' : 'hover:bg-fill-hover')}
       style={{ top: y, height: h }}>
       {row.kind === 'clips' && <WsIcon name="person-standing" size={12} className="shrink-0" style={{ color: CLIP_COLOUR }} />}
-      <span className="min-w-0 truncate">{row.label}</span>
+      <span data-label className="min-w-0 truncate">{label}</span>
       <span className="flex-1" />
       {showValue && <span data-value className="shrink-0 font-mono text-[10px] text-ink-2 tabular-nums">{value}</span>}
     </div>

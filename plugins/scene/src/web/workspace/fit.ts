@@ -113,6 +113,28 @@ export function clipDetailCount(blockWidth: number, name: number, details: reado
   return n
 }
 
+/* ───────────── the track headers ───────────── */
+
+/** The track headers' column: this wide, or half a timeline narrower than twice that, but never under `HEADER_MIN`. */
+export const HEADER_W = 240
+export const HEADER_MIN = 132
+
+/** The track headers' width in a timeline `width` px wide (0: not measured yet). */
+export function headerWidth(width: number): number {
+  if (!(width > 0) || width >= 2 * HEADER_W) return HEADER_W
+  return Math.max(HEADER_MIN, Math.min(HEADER_W, Math.round(width / 2)))
+}
+
+/**
+ * A row header's label, whole: all of it when it fits in `room`, else the part after its first separator (the field
+ * without its component:「变换 · 位置」→「位置」), which stays whole too; the full label is the row's tooltip.
+ */
+export function rowLabel(label: string, room: number, measure: (s: string) => number, sep = ' · '): string {
+  if (measure(label) <= room) return label
+  const at = label.indexOf(sep)
+  return at > 0 ? label.slice(at + sep.length) : label
+}
+
 /* ───────────── the play bar ───────────── */
 
 /**

@@ -4,8 +4,7 @@
  * studio. The viewer, quick look, thumbnails, the compare page and `bb render` all ask here.
  */
 import type { AssetDetail } from '@bowerbird/schema'
-import { legacyEnvironment } from '../../shared/lookdev/builtin'
-import { folderLooks, previewLookFor, type LookSource, type PreviewLookSettings } from '../../shared/preview-look'
+import { folderLooks, libraryLookSetting, previewLookFor, type LookSource, type PreviewLookSettings } from '../../shared/preview-look'
 import { FORMAT_SCENE, parseScene, SceneError } from '../../shared/scene/format'
 import { PLUGIN_ID } from '../settings'
 import { readLibraryText, SceneLookDocError, type Shell } from './catalog'
@@ -13,13 +12,6 @@ import { readLibraryText, SceneLookDocError, type Shell } from './catalog'
 export interface AssetLook { id: string; source: LookSource; /** the matching folder when source is 'folder' */ folder?: string }
 
 /* ───────────── the library's settings ───────────── */
-
-/** The library's `lookdev` as written (or the old `defaultEnvironment`); null when it names none. */
-function libraryLook(values: Record<string, unknown> | undefined): string | null {
-  const v = values?.lookdev
-  if (typeof v === 'string' && v.trim()) return v
-  return legacyEnvironment(values?.defaultEnvironment)
-}
 
 interface Cached { at: number; settings: Promise<PreviewLookSettings> }
 const cache = new Map<string, Cached>()
@@ -34,7 +26,7 @@ function lookSettings(shell: Shell): Promise<PreviewLookSettings> {
   const hit = cache.get(shell.library.id)
   if (hit && performance.now() - hit.at < FRESH_MS) return hit.settings
   const settings = shell.api.plugins.librarySettings(shell.library.id, PLUGIN_ID).catch(() => null)
-    .then(lib => ({ lookdev: libraryLook(lib?.values), lookdevByFolder: folderLooks(lib?.values) }))
+    .then(lib => ({ lookdev: libraryLookSetting(lib?.values), lookdevByFolder: folderLooks(lib?.values) }))
   cache.set(shell.library.id, { at: performance.now(), settings })
   return settings
 }
@@ -63,6 +55,6 @@ export async function previewLook(shell: Shell, asset: Pick<AssetDetail, 'path' 
     }
     if (own) return { id: `scene:${asset.path}`, source: 'scene' }
   }
-  const settings = values ? { lookdev: libraryLook(values), lookdevByFolder: folderLooks(values) } : await lookSettings(shell)
+  const settings = values ? { lookdev: libraryLookSetting(values), lookdevByFolder: folderLooks(values) } : await lookSettings(shell)
   return previewLookFor(asset.path, settings)
 }

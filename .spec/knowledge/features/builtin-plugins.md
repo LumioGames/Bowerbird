@@ -338,7 +338,7 @@ GLB 与 glTF 的信息在服务端解析得到。FBX 在服务端只做轻量解
 - 只有取文件失败（再试一次可能就好）给「重试」，其余只给「下载原文件」。
 - 交回服务端的渲染失败带 `retryable`：只有取文件失败为 true，其余为 false，管线不会反复重试。
 
-**设置**（见 [`scenes.md`](scenes.md)「默认预览设定」）：`lookdev` 全库默认的预览设定（内置名、资产库路径或「插件标识:名字」），随资产库走，默认 `builtin:studio`；以前存过的 `defaultEnvironment` 按同名的内置预设处理。`lookdevByFolder` 按文件夹的预览设定（一行一个文件夹和它的 LookDev，最深的一条生效），随资产库走。`thumbnails` 缩略图怎么画（`studio`、`preview`、`full`），随资产库走，默认 `studio`；旧设置 `thumbnailLookdev: true` 按 `preview` 读，「设为默认」写设置时换成 `thumbnails`。`maxPixelRatio` 渲染时的像素比上限，只在本机，默认 2。
+**设置**（见 [`scenes.md`](scenes.md)「默认预览设定」）：`lookdev` 全库默认的预览设定（内置名、资产库路径或「插件标识:名字」），随资产库走，没写时用 `builtin:studio`；以前存过的 `defaultEnvironment` 仍在清单里声明（随资产库，标明已被取代，存着它的库在设置页照常能存），`lookdev` 没写时按同名的内置预设处理，网页和服务端的缓存键读法相同。`lookdevByFolder` 按文件夹的预览设定（一行一个文件夹和它的 LookDev，最深的一条生效），随资产库走。`thumbnails` 缩略图怎么画（`studio`、`preview`、`full`），随资产库走，没写时用 `studio`；旧设置 `thumbnailLookdev: true` 按 `preview` 读，「设为默认」写设置时换成 `thumbnails`（`defaultEnvironment` 同样换成 `lookdev`）。`lookdev` 和 `thumbnails` 在清单里都不写默认值：服务端的设置读取会填默认值，填了就看不到旧设置。`maxPixelRatio` 渲染时的像素比上限，只在本机，默认 2。
 
 **限制**
 

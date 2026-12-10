@@ -47,6 +47,19 @@ export function upgradeSettings(values: Record<string, unknown>): Record<string,
   return out
 }
 
+/**
+ * The library's default look as its settings write it: `lookdev`; without it the older `defaultEnvironment`
+ * (ADR-075: studio, sunset, overcast, night name the built-in preset of the same name); null when neither names one —
+ * then the built-in studio applies, as no choice of the library's. The web and the server's cache key both read it
+ * here. The manifest gives `lookdev` no default on purpose, as `thumbnails`: the server's settings reader fills
+ * defaults in, and an absent `lookdev` has to stay absent for the old setting to be seen.
+ */
+export function libraryLookSetting(values: Record<string, unknown> | undefined): string | null {
+  const v = values?.lookdev
+  if (typeof v === 'string' && v.trim()) return v
+  return legacyEnvironment(values?.defaultEnvironment)
+}
+
 const trimSlashes = (p: string): string => p.replace(/^\/+|\/+$/g, '')
 
 /** The `lookdevByFolder` rows, folders normalised; rows without a text folder and look are dropped. */

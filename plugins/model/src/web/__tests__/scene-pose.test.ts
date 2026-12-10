@@ -230,9 +230,31 @@ describe('loading the clips a scene uses', () => {
     expect('problem' in rm).toBe(false)
     if ('problem' in rm) return
     expect(rm.node).toBe(hip)
-    expect(rm.dx).toBeCloseTo(2, 6) // end − start: only the first and last keys count
-    expect(rm.dz).toBeCloseTo(-3, 6)
+    // end − start: only the first and last keys count; the height change (−0.1) is kept
+    rm.drift.forEach((v, i) => expect(v, `drift[${i}]`).toBeCloseTo([2, 0, -3][i]!, 6))
     expect(findRootMotion(new THREE.AnimationClip('r', 1, [new THREE.QuaternionKeyframeTrack('hip.quaternion', [0], [0, 0, 0, 1])]), root)).toEqual({ problem: 'noRootMotion' })
+  })
+
+  it('the drift is measured level in the model and taken out in the bone\'s parent space: a turned, scaled parent (Tripo rigs)', () => {
+    // Tripo: the hips move under a BoneRoot that is turned (and the armature may be scaled); a step forward in the
+    // model is x, y and z in the hips' parent space, and only the model's level part is drift
+    const root = new THREE.Group()
+    const boneRoot = new THREE.Object3D(); boneRoot.name = 'BoneRoot'
+    boneRoot.quaternion.set(-0.566, -0.228, -0.228, 0.759).normalize()
+    boneRoot.scale.setScalar(0.01)
+    const hip = new THREE.Bone(); hip.name = 'Hip'
+    root.add(boneRoot); boneRoot.add(hip)
+    root.updateMatrixWorld(true)
+    const toLocal = (m: [number, number, number]) => boneRoot.worldToLocal(new THREE.Vector3(...m)).toArray()
+    const clip = new THREE.AnimationClip('walk', 2, [
+      new THREE.VectorKeyframeTrack('Hip.position', [0, 2], [...toLocal([0, 0.5, 0]), ...toLocal([0.7403, 0.52, 0.1])])
+    ])
+    const rm = findRootMotion(clip, root)
+    if ('problem' in rm) throw new Error(rm.problem)
+    expect(rm.node).toBe(hip)
+    // in the model: the level step, without the rise
+    const inModel = new THREE.Vector3(...rm.drift).applyMatrix3(new THREE.Matrix3().setFromMatrix4(boneRoot.matrixWorld))
+    inModel.toArray().forEach((v, i) => expect(v, `model[${i}]`).toBeCloseTo([0.7403, 0, 0.1][i]!, 6))
   })
 })
 
@@ -252,6 +274,21 @@ function twinGlb(): Uint8Array {
   }]
   return b.glb()
 }
+
+/** A Tripo-like rig: the hips move under a turned BoneRoot; the walk steps 0.7403 forward (x) and 0.1 aside in the model. */
+function tripoGlb(): Uint8Array {
+  const b = new GltfBuilder()
+  const q = new THREE.Quaternion(-0.566, -0.228, -0.228, 0.759).normalize()
+  const parent = new THREE.Object3D(); parent.quaternion.copy(q); parent.updateMatrixWorld(true)
+  const local = (m: [number, number, number]) => parent.worldToLocal(new THREE.Vector3(...m)).toArray()
+  const hip = b.node({ name: 'Hip', mesh: b.box(0.2, 0.2, 0.2), translation: local([0, 0.5, 0]) }, false)
+  b.node({ name: 'BoneRoot', rotation: q.toArray(), children: [hip] })
+  const input = b.accessor(new Float32Array([0, 1, 2]), 'SCALAR', { minmax: true })
+  const output = b.accessor(new Float32Array([...local([0, 0.5, 0]), ...local([0.37015, 0.52, 0.05]), ...local([0.7403, 0.5, 0.1])]), 'VEC3')
+  b.json.animations = [{ name: 'walk', samplers: [{ input, output }], channels: [{ sampler: 0, target: { node: hip, path: 'translation' } }] }]
+  return b.glb()
+}
+const TRIPO: LibFile = { path: 'models/tripo.glb', bytes: tripoGlb() }
 
 /* ───────────── tags ───────────── */
 
@@ -360,6 +397,24 @@ describe('applySceneState', () => {
     expect(hips(loaded).position.x).toBeCloseTo(0, 5)
     applySceneState(loaded, state(loaded, [null]), 'gltf')
     expect(hips(loaded).position.toArray().map(v => Math.round(v * 1e6) / 1e6)).toEqual([0, 0.5, 0])
+  })
+
+  it('inPlace under a turned parent: the hips stay over their start in the model, the rise as in the clip', async () => {
+    const loaded = await open(v2([member({ file: '../models/tripo.glb' })], [seg('walk', 0, 2, { inPlace: true })]), [TRIPO])
+    const hip = loaded.items[0]!.wrapper.getObjectByName('Hip')!
+    const root = loaded.items[0]!.model.root
+    const inModel = () => { root.updateMatrixWorld(true); return root.worldToLocal(hip.getWorldPosition(new THREE.Vector3())) }
+    for (const [t, y] of [[0, 0.5], [0.5, 0.51], [1, 0.52], [1.5, 0.51], [2, 0.5]] as const) {
+      applySceneState(loaded, state(loaded, [pose('walk', t, { loop: false, inPlace: true })]), 'gltf')
+      const p = inModel()
+      expect(p.x, `x t=${t}`).toBeCloseTo(0, 5)
+      expect(p.z, `z t=${t}`).toBeCloseTo(0, 5)
+      expect(p.y, `y t=${t}`).toBeCloseTo(y, 5)
+    }
+    // without inPlace the clip walks forward in the model, x and z
+    applySceneState(loaded, state(loaded, [pose('walk', 2, { loop: false })]), 'gltf')
+    expect(inModel().x).toBeCloseTo(0.7403, 5)
+    expect(inModel().z).toBeCloseTo(0.1, 5)
   })
 
   it('a clip named with its clipFile is the one posed', async () => {

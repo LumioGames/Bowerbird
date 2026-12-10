@@ -62,12 +62,14 @@ export interface MemberClip {
   implicit: boolean
 }
 
-/** What `inPlace` takes out of a clip: the root-most node with a position track and its horizontal drift (parent space). */
+/** What `inPlace` takes out of a clip: the root-most node with a position track and its level drift over the clip. */
 export interface RootMotion {
   node: THREE.Object3D
-  /** x and z of the node's local position at the track's last key minus at its first. */
-  dx: number
-  dz: number
+  /**
+   * The node's local position at the track's last key minus at its first, less what is vertical in the model (y up),
+   * in the node's parent space: under a turned or scaled parent (Tripo's BoneRoot) a level step is x, y and z there.
+   */
+  drift: [number, number, number]
 }
 
 export interface LoadedSceneItem {
@@ -183,6 +185,8 @@ function findClipInList(
 /**
  * The node `inPlace` holds over its start: of the nodes a position track of `clip` moves (bound by name under `root`,
  * as the mixer binds them), the one fewest steps below `root`. Two at that depth: `twoRoots`; none: `noRootMotion`.
+ * Its drift is the level part of its step as the model sees it, measured with the parents between it and `root` as
+ * they stand when this is called (at load: the rest pose), and put back into its parent space to be taken out there.
  */
 export function findRootMotion(
   clip: THREE.AnimationClip,
@@ -207,7 +211,14 @@ export function findRootMotion(
   const at = (track as unknown as { createInterpolant(): THREE.Interpolant }).createInterpolant()
   const first = Array.from(at.evaluate(track.times[0]!) as ArrayLike<number>)
   const last = Array.from(at.evaluate(track.times[track.times.length - 1]!) as ArrayLike<number>)
-  return { node, dx: last[0]! - first[0]!, dz: last[2]! - first[2]! }
+  const step = new THREE.Vector3(last[0]! - first[0]!, last[1]! - first[1]!, last[2]! - first[2]!)
+  // the node's parent space → the model's (`root`'s own space), from the nodes' transforms now: the rest pose at load
+  const toModel = new THREE.Matrix4()
+  for (let o = node === root ? null : node.parent; o && o !== root; o = o.parent) { o.updateMatrix(); toModel.premultiply(o.matrix) }
+  const linear = new THREE.Matrix3().setFromMatrix4(toModel)
+  if (Math.abs(linear.determinant()) < 1e-12) return { node, drift: [step.x, 0, step.z] }
+  const level = step.applyMatrix3(linear).setY(0).applyMatrix3(linear.invert())
+  return { node, drift: [level.x, level.y, level.z] }
 }
 
 /** Root motion of `clip` on this member (`written`: the clip as the scene names it), worked out once. */

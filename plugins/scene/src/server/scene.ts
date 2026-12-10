@@ -13,9 +13,9 @@ import type { AssetFile, FileRef, FormatHandler, MatchResult, ProbeResult, Rende
 import { FORMAT_SCENE, isScenePath, sceneBadge, SceneError } from '../shared/scene/format.js'
 import { SceneLookError, composeLookdev } from '../shared/scene/compose.js'
 import { parseSceneBase } from '../shared/scene/base.js'
-import { readScene, type ReadScene } from '../shared/read.js'
+import { legacyPlaces, readScene, type ReadScene } from '../shared/read.js'
 import type { ComponentDecl } from '../shared/v3/components.js'
-import { volumeLook, globalVolume, type VolumeLook } from '../shared/v3/look.js'
+import { volumeLook, globalVolume, type LegacyPlaces, type VolumeLook } from '../shared/v3/look.js'
 import { indexObjects, type SceneIndex } from '../shared/v3/paths.js'
 import type { SceneDocV3 } from '../shared/v3/types.js'
 import { LookdevError, checkLookdev, referencedFiles, resolvePath, type LookdevDoc } from '@bowerbird/three-kit/shared/lookdev/format'
@@ -117,9 +117,13 @@ export function lookCameras(doc: SceneDocV3, index: SceneIndex): Array<string | 
 
 interface Composed { doc: LookdevDoc; at: string; look: VolumeLook }
 
-/** The composed, checked look of one camera (null: none, or its base is not available). Throws a `SceneLookError` / `LookdevError` carrying `look` as `.look`. */
-function composedLook(scenePath: string, doc: SceneDocV3, index: SceneIndex, camera: string | null, raws: BaseRaws): Composed | null {
-  const first = volumeLook(doc, index, camera)
+/**
+ * The composed, checked look of one camera (null: none, or its base is not available). Throws a `SceneLookError` /
+ * `LookdevError` carrying `look` as `.look`, whose `where` names the field (a file read from version 1 or 2, `legacy`:
+ * the file's own field).
+ */
+function composedLook(scenePath: string, doc: SceneDocV3, index: SceneIndex, camera: string | null, raws: BaseRaws, legacy: LegacyPlaces | null = null): Composed | null {
+  const first = volumeLook(doc, index, camera, legacy)
   const base = first.base
   if (base === null) return null
   const raw = raws(base)
@@ -173,10 +177,13 @@ function lookFiles(scenePath: string, doc: SceneDocV3, index: SceneIndex, raws: 
   return out
 }
 
-/** Check the look of every camera the scene has one for; throws the first problem as a sentence. */
-export function checkLooks(scenePath: string, doc: SceneDocV3, index: SceneIndex, raws: BaseRaws): void {
+/**
+ * Check the look of every camera the scene has one for; throws the first problem as a sentence. `legacy`: the file was
+ * read from version 1 or 2 (shared/read.ts `legacyPlaces`), so the sentence names its own fields (`lookdev.lights[0]`).
+ */
+export function checkLooks(scenePath: string, doc: SceneDocV3, index: SceneIndex, raws: BaseRaws, legacy: LegacyPlaces | null = null): void {
   for (const cam of lookCameras(doc, index)) {
-    try { composedLook(scenePath, doc, index, cam, raws) } catch (e) { throw lookProblem(scenePath, e) ?? e }
+    try { composedLook(scenePath, doc, index, cam, raws, legacy) } catch (e) { throw lookProblem(scenePath, e) ?? e }
   }
 }
 
@@ -245,7 +252,7 @@ export interface SceneProbeInput {
 export function sceneProbeResult({ scenePath, read, raws }: SceneProbeInput): ProbeResult {
   const doc = read.doc
   const index = indexObjects(doc, scenePath)
-  checkLooks(scenePath, doc, index, raws)
+  checkLooks(scenePath, doc, index, raws, legacyPlaces(read))
   const models = modelFiles(scenePath, index)
   const cameras = index.order.filter(p => index.get(p)!.object.components?.camera)
   const modelObjects = index.order.filter(p => index.get(p)!.object.components?.model)
@@ -402,7 +409,7 @@ export function sceneHandler(ctx: SceneHandlerContext): FormatHandler {
     async probe(asset) {
       const s = await loadScene(ctx, asset)
       const b = s.bases.broken[0]
-      if (b) throw new Error(`${asset.path} 的 ${b.object} 上的 volume.lookdev：指向的 ${b.path} 在资产库里，但读不出来（不是有效的 JSON 对象）`)
+      if (b) throw new Error(`${asset.path} 的 ${s.read.sourceVersion === 3 ? `${b.object} 上的 volume.lookdev` : 'lookdev.base'}：指向的 ${b.path} 在资产库里，但读不出来（不是有效的 JSON 对象）`)
       return sceneProbeResult({ scenePath: asset.path, read: s.read, raws: s.bases.raws })
     },
     async summarize(asset) {

@@ -47,7 +47,7 @@ import { rememberShell } from '@bowerbird/three-kit/web/lookdev/shell'
 import type { CameraDef } from '@bowerbird/three-kit/shared/camera'
 import { momentLook as composeMomentLook, SceneLookError } from '../../shared/scene/compose'
 import { parseScene, SceneError, withSceneCamera } from '../../shared/scene/format'
-import { readScene } from '../../shared/read'
+import { legacyPlaces, readScene } from '../../shared/read'
 import { loopRange, sceneMoves } from '../../shared/v3/evaluate'
 import { indexObjects } from '../../shared/v3/paths'
 import type { CameraComponent, SceneObject } from '../../shared/v3/types'
@@ -823,9 +823,10 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         // the scene's lights and values on the new base, as the global look composes them
         const base = await lookdevStore.get(shell, want.look!, tr)
         const next = editFile({ json: l.file.json, version: l.file.version, ...(l.file.origins ? { origins: l.file.origins } : {}) }, [edits.setDefaults(patch)])
-        const doc = readScene(next.json, asset.path).doc
+        const read = readScene(next.json, asset.path)
+        const doc = read.doc
         try {
-          composeMomentLook(doc, indexObjects(doc), null, null, { raw: base.raw, name: patch.lookdev }, { scenePath: asset.path })
+          composeMomentLook(doc, indexObjects(doc), null, null, { raw: base.raw, name: patch.lookdev }, { scenePath: asset.path, legacy: legacyPlaces(read) })
         } catch (e) {
           if (!(e instanceof SceneLookError || e instanceof SceneError)) throw e
           shell.toast({ title: tr('sv.mismatch', { base: base.title }), description: new SceneLookDocError(asset.path, e, tr).message, kind: 'error' })

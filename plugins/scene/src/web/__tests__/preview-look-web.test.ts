@@ -23,7 +23,7 @@ import { SceneError } from '../../shared/scene/format'
 import { PreviewLookError } from '@bowerbird/three-kit/shared/preview-look'
 import { thumbnailChoice } from '@bowerbird/three-kit/web/thumbnail'
 import { lookLine } from '@bowerbird/three-kit/web/render'
-import { LookSettingsError, toRenderFailure } from '../failure'
+import { describeFailure, LookSettingsError, toRenderFailure } from '../failure'
 import { en, zh } from '../i18n'
 
 /* ───────────── a library in memory ───────────── */
@@ -402,6 +402,126 @@ describe('RuntimeLook', () => {
     const first = look.look
     look.dispose()
     expect(fake(first).disposed).toBe(true)
+  })
+})
+
+/* ───────────── version 1 / 2: errors name the file's own fields ───────────── */
+
+/**
+ * A file read as version 1 or 2 is drawn through the runtime (viewer, thumbnails, the grid's hover, `bb render`), but
+ * its look's errors name the fields the file has, as 2020bf3 did (ADR-115 §7; 2020bf3 preview-look-web.test.ts
+ * 156-200, 378-391, failure.test.ts 75-85): `lookdev.base`, `lookdev.lights[i]`, `lookdev.set["p"]`,
+ * `timeline.tracks[i]`, `timeline.shots[i].set["p"]`, `lookdev`.
+ */
+describe('version 1 / 2 files: the look\'s errors name the file\'s own fields (as 2020bf3)', () => {
+  const lookAt = async (lookdev: unknown, extra: Record<string, unknown> = {}, files: LibFile[] = [BASE_FILE, HDR]) => {
+    const { rt, lib } = await runtimeOf(lookdev, extra, files)
+    return { rt, create: () => RuntimeLook.create(rt, null, { hub: {} as never, stage: {} as never, shell: lib.shell, asset: ASSET }, build) }
+  }
+  const failing = async (p: Promise<unknown>) => {
+    const e = await rejection(p)
+    expect(e).toBeInstanceOf(SceneLookDocError)
+    return e as SceneLookDocError
+  }
+  const CAMS = { cameras: { wide: { position: [0, 1, 5], target: [0, 0, 0] } } }
+
+  it('a missing base is lookdev.base, said with the scene file — in the viewer, a thumbnail and bb render alike', async () => {
+    const e = await failing((await lookAt({ base: '../look/missing.lookdev.json' })).create())
+    expect((e.problem as SceneLookError).code).toBe('noBase')
+    expect(e.problem.field).toBe('lookdev.base')
+    expect(e.message).toBe('scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json')
+    // the failure the viewer shows and the render worker reports (2020bf3 failure.test.ts)
+    expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: 'scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json' })
+    expect(describeFailure(e, en)).toEqual({ title: 'Could not load scene', detail: 'scenes/dock.scene.json, lookdev.base: look/missing.lookdev.json is not in the library' })
+    expect(toRenderFailure(e, zh)).toMatchObject({ retryable: false, message: '无法加载场景: scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json' })
+    // the string form of lookdev is the same field
+    const str = await failing((await lookAt('../look/missing.lookdev.json')).create())
+    expect(str.message).toBe('scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json')
+  })
+
+  it('a base that is no valid LookDev is badBase on lookdev.base', async () => {
+    const e = await failing((await lookAt({ base: '../look/share.lookdev.json' }, {}, [{ path: 'look/share.lookdev.json', text: '{ nope' }])).create())
+    expect((e.problem as SceneLookError).code).toBe('badBase')
+    expect(e.message).toMatch(/^scenes\/dock\.scene\.json 的 lookdev\.base：底子 look\/share\.lookdev\.json 不是有效的画面设定（look\/share\.lookdev\.json 的 整个文件：不是合法的 JSON（.+）$/)
+    expect(new SceneLookDocError(e.source, e.problem, en).message).toMatch(/^scenes\/dock\.scene\.json, lookdev\.base: The base look\/share\.lookdev\.json is not a valid LookDev \(.+\)$/)
+  })
+
+  it('a light patch is lookdev.lights[i] (its place in the file), a field of it lookdev.lights[i].field', async () => {
+    const lamp = await failing((await lookAt({ base: '../look/share.lookdev.json', lights: [{ id: 'lamp', power: 40 }] })).create())
+    expect(lamp.message).toBe('scenes/dock.scene.json 的 lookdev.lights[0]：底子里没有叫 lamp 的光；新加一盏要写 type')
+    const retype = await failing((await lookAt({ base: '../look/share.lookdev.json', lights: [{ id: 'sun', type: 'point' }] })).create())
+    expect(retype.message).toBe('scenes/dock.scene.json 的 lookdev.lights[0].type：不能改光的 type（底子里是 sun）')
+    // i is the index in the file's lookdev.lights; a field the composed look refuses is that patch's field
+    const second = await failing((await lookAt({ base: '../look/share.lookdev.json', lights: [{ id: 'sun', strength: 3 }, { id: 'env', strength: -1 }] })).create())
+    expect(second.problem.field).toBe('lookdev.lights[1].strength')
+    // a light only a key track names (no lookdev.lights entry) is that track
+    const keyed = await failing((await lookAt({ base: '../look/share.lookdev.json' }, {
+      timeline: { duration: 4, tracks: [{ lookdev: 'lights.key.strength', keys: [{ t: 0, value: 1 }] }], shots: [] }
+    })).create())
+    expect(keyed.problem.field).toBe('timeline.tracks[0]')
+  })
+
+  it('a value of lookdev.set is lookdev.set["p"]', async () => {
+    const e = await failing((await lookAt({ base: '../look/share.lookdev.json', set: { 'lights.sun.strength': true } })).create())
+    expect(e.message).toBe('scenes/dock.scene.json 的 lookdev.set["lights.sun.strength"]：要和底子里的一样是 number')
+  })
+
+  it('a key track\'s value is timeline.tracks[i] (the file\'s track), at the moment it is wrong', async () => {
+    // a shot `set` track goes before the file's lookdev tracks in version 3: the index is still the file's
+    const { rt, create } = await lookAt('../look/share.lookdev.json', {
+      ...CAMS,
+      timeline: {
+        duration: 4,
+        tracks: [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: true }] }],
+        shots: [{ name: 'open', camera: 'wide', from: 0, to: 4, set: { 'background.color': '#000000' } }]
+      }
+    })
+    const look = await create()
+    const e = await failing(look.at(1, rt.cameraAt(1)))
+    expect(e.problem.field).toBe('timeline.tracks[0]')
+    expect(e.message).toBe('scenes/dock.scene.json 的 timeline.tracks[0]：要和底子里的一样是 number')
+    const neg = await lookAt('../look/share.lookdev.json', { timeline: { duration: 4, tracks: [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: 1 }, { t: 2, value: -1 }] }], shots: [] } })
+    const e2 = await failing((await neg.create()).at(3, null))
+    expect(e2.problem.field).toBe('timeline.tracks[0]')
+  })
+
+  it('a shot\'s set is timeline.shots[i].set["p"] of the shot playing, as that shot spells the path', async () => {
+    const { rt, create } = await lookAt('../look/share.lookdev.json', {
+      ...CAMS,
+      timeline: {
+        duration: 6, tracks: [],
+        shots: [
+          { name: 'open', camera: 'wide', from: 0, to: 2, set: { 'post.steps[1].ev': -2 } },
+          // a value of another kind than the light field takes: still read, refused at its moment (as in version 2)
+          { name: 'mid', camera: 'wide', from: 2, to: 4, set: { 'lights.sun.color': 5 } },
+          { name: 'still', camera: 'wide', from: 4, to: 5 },
+          // the same value as the first shot's, spelt another way (C1): one track, each shot named as it spells it
+          { name: 'close', camera: 'wide', from: 5, to: 6, set: { 'post.steps[01].ev': -4 } }
+        ]
+      }
+    })
+    const look = await create()
+    expect((await failing(look.at(1, rt.cameraAt(1)))).problem.field).toBe('timeline.shots[0].set["post.steps[1].ev"]')
+    const mid = await failing(look.at(3, rt.cameraAt(3)))
+    expect(mid.message).toBe('scenes/dock.scene.json 的 timeline.shots[1].set["lights.sun.color"]：要和底子里的一样是 #RRGGBB')
+    await look.at(4.5, rt.cameraAt(4.5)) // nothing set in this shot: fine
+    expect((await failing(look.at(5.5, rt.cameraAt(5.5)))).problem.field).toBe('timeline.shots[3].set["post.steps[01].ev"]')
+    // a light the base does not have, named only by a shot's set
+    const zzz = await lookAt('../look/share.lookdev.json', {
+      ...CAMS, timeline: { duration: 4, tracks: [], shots: [{ name: 'open', camera: 'wide', from: 0, to: 4, set: { 'lights.zzz.strength': 1 } }] }
+    })
+    expect((await failing(zzz.create())).problem.field).toBe('timeline.shots[0].set["lights.zzz.strength"]')
+  })
+
+  it('a version 1 file with a version 2 field says lookdev, as before', async () => {
+    const e = await rejection(runtimeOf('../look/share.lookdev.json', { version: 1 }))
+    expect(describeFailure(e, zh).detail).toBe('scenes/dock.scene.json 的 lookdev：这是 version 2 的字段 lookdev，把 version 改成 2')
+  })
+
+  it('a version 3 file keeps naming the object and the component', async () => {
+    const v3 = { bowerbird: 'scene', version: 3, objects: [{ name: '画面', components: { volume: { lookdev: '../look/missing.lookdev.json' } } }] }
+    const e = await failing((await lookAt(undefined, v3)).create())
+    expect(e.message).toBe('scenes/dock.scene.json 的 画面 上的 volume.lookdev：资产库里没有 look/missing.lookdev.json')
   })
 })
 

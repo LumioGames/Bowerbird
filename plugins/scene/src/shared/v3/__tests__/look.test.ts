@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { indexObjects } from '../paths.js'
 import { scenePosition, trackSetPath, volumeLook } from '../look.js'
 import type { SceneDocV3 } from '../types.js'
+import { legacyPlaces, readScene } from '../../read.js'
 
 const doc = (objects: SceneDocV3['objects']): SceneDocV3 => ({ bowerbird: 'scene', version: 3, coordinates: 'gltf', objects })
 
@@ -57,6 +58,27 @@ describe('volumeLook', () => {
     expect(v.where('lookdev.base')).toBe('画面 上的 volume.lookdev')
     expect(v.where('lookdev.lights[2].type')).toBe('lamp 上的 light.type')
     expect(v.where('lookdev.set["resolution.height"]')).toBe('画面 上的 volume.set["resolution.height"]')
+  })
+
+  it('a file read from version 2 is named by its own fields (legacy places)', () => {
+    const v2 = {
+      bowerbird: 'scene', version: 2, items: [{ name: 'a', file: 'a.glb' }], cameras: { wide: { position: [0, 1, 5], target: [0, 0, 0] } },
+      lookdev: { base: 'b.lookdev.json', set: { 'resolution.height': 240 }, lights: [{ id: 'sun', strength: 2 }, { id: 'rim', type: 'spot', position: [0, 2, 0] }] },
+      timeline: { duration: 4, tracks: [{ lookdev: 'lights.key.strength', keys: [{ t: 0, value: 1 }] }], shots: [{ name: 's', camera: 'wide', from: 0, to: 2, set: { 'lights.fog.color': '#000000' } }] }
+    }
+    const read = readScene(v2, 'x.scene.json')
+    const idx = indexObjects(read.doc)
+    const v = volumeLook(read.doc, idx, null, legacyPlaces(read))
+    expect(v.lights.map(l => l.id)).toEqual(['sun', 'rim', 'key', 'fog'])
+    expect(v.where('lookdev.base')).toBe('lookdev.base')
+    expect(v.where('lookdev.lights[1].position')).toBe('lookdev.lights[1].position')
+    expect(v.where('lookdev.set["resolution.height"]')).toBe('lookdev.set["resolution.height"]')
+    expect(v.where('lookdev')).toBe('lookdev')
+    // a light only a shot's set or a track names: that shot or that track
+    expect(v.where('lookdev.lights[2]')).toBe('timeline.tracks[0]')
+    expect(v.where('lookdev.lights[3]')).toBe('timeline.shots[0].set["lights.fog.color"]')
+    // the same file as version 3 (no legacy places): objects and components
+    expect(volumeLook(read.doc, idx, null).where('lookdev.lights[1].position')).toBe('画面/rim 上的 light.position')
   })
 
   it('uses the default preview settings when there is no global volume', () => {

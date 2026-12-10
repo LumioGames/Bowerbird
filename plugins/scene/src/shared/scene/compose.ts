@@ -8,8 +8,9 @@
 import { LIGHT_FIELDS, LookdevError, checkLookdev, isColor, resolvePath, type Coordinates, type LightType } from '@bowerbird/three-kit/shared/lookdev/format'
 import { fromThreeDir, fromThreePos, toThreeDir, toThreePos } from '@bowerbird/three-kit/shared/lookdev/space'
 import { parseSetPath, SceneError, type SceneLookdev, type SetPathSegment, type SetValue } from './format.js'
-import { bindTracks, evaluateSceneV3, lookSet, lookTrackFields, type BoundTracks, type LookKey } from '../v3/evaluate.js'
-import { volumeLook, type VolumeLook } from '../v3/look.js'
+import { bindTracks, evaluateSceneV3, lookSet, lookTrackFields, shotAt, type BoundTracks, type LookKey } from '../v3/evaluate.js'
+import { trackOriginField } from '../v3/convert.js'
+import { trackSetPath, volumeLook, type LegacyPlaces, type VolumeLook } from '../v3/look.js'
 import type { SceneIndex } from '../v3/paths.js'
 import type { SceneDocV3 } from '../v3/types.js'
 
@@ -237,8 +238,10 @@ function same(a: unknown, b: unknown): boolean {
 /** A base LookDev as read: its raw JSON and the name messages give it (its path or id). */
 export interface LookBase { raw: Record<string, unknown>; name: string }
 
-/** The field an error about the base of the volume on `objectPath` names. */
-export function volumeLookdevField(objectPath: string): string { return `${objectPath} 上的 volume.lookdev` }
+/** The field an error about the base of the volume on `objectPath` names (a file read from version 1 or 2: `lookdev.base`). */
+export function volumeLookdevField(objectPath: string, legacy: LegacyPlaces | null = null): string {
+  return legacy ? 'lookdev.base' : `${objectPath} 上的 volume.lookdev`
+}
 
 export interface MomentLookOptions {
   /** The scene file's library path (files the scene writes itself are read relative to it). */
@@ -247,6 +250,8 @@ export interface MomentLookOptions {
   look?: readonly LookKey[]
   /** The scene's tracks bound once (`bindTracks`), to spare the lookups when called every frame. */
   bound?: BoundTracks
+  /** The file was read from version 1 or 2 (shared/read.ts `legacyPlaces`): errors name its own fields. */
+  legacy?: LegacyPlaces | null
 }
 
 export interface MomentLookResult {
@@ -261,8 +266,8 @@ export interface MomentLookResult {
 }
 
 /** What the look of a moment is composed from, without composing it. */
-function momentValues(doc: SceneDocV3, index: SceneIndex, t: number | null, cameraPath: string | null, opts: Pick<MomentLookOptions, 'look' | 'bound'>) {
-  const volume = volumeLook(doc, index, cameraPath)
+function momentValues(doc: SceneDocV3, index: SceneIndex, t: number | null, cameraPath: string | null, opts: Pick<MomentLookOptions, 'look' | 'bound' | 'legacy'>) {
+  const volume = volumeLook(doc, index, cameraPath, opts.legacy ?? null)
   const bound = opts.bound ?? bindTracks(doc, index)
   const keyed = t === null ? {} : lookSet(index, opts.look ?? evaluateSceneV3(doc, index, t, bound).look, cameraPath)
   const extraSet = { ...volume.extraSet, ...keyed }
@@ -293,10 +298,11 @@ export function momentLook(
 ): MomentLookResult {
   const { volume, bound, keyed, extraSet, key } = momentValues(doc, index, t, cameraPath, opts)
   const b = typeof base === 'function' ? base(volume.base, volume.baseObject) : base
-  const tracks = Object.keys(keyed).length ? lookTrackFields(doc, index, bound) : {}
+  const legacy = opts.legacy ?? null
+  const tracks = !Object.keys(keyed).length ? {} : legacy ? legacyTrackFields(doc, index, bound, legacy, t) : lookTrackFields(doc, index, bound)
   const where = (field: string): string => {
     const w = volume.where(field)
-    return w === 'lookdev' ? `${volume.baseObject ?? '(默认预览设定)'} 上的 volume` : w
+    return w === 'lookdev' && !legacy ? `${volume.baseObject ?? '(默认预览设定)'} 上的 volume` : w
   }
   try {
     const raw = composeLookdev(b.raw, { base: volume.base ?? b.name, lights: volume.lights, set: volume.set }, {
@@ -309,6 +315,23 @@ export function momentLook(
     if (e instanceof SceneError) throw new SceneError(where(e.field), e.code, e.detail)
     throw e
   }
+}
+
+/**
+ * The field of a converted version 1 / 2 file each keyed LookDev path of moment `t` comes from: the version 2 track, or
+ * the `set` of the shot playing at `t` (as 2020bf3's scene look named them: `timeline.tracks[i]`,
+ * `timeline.shots[i].set["p"]`).
+ */
+function legacyTrackFields(doc: SceneDocV3, index: SceneIndex, bound: BoundTracks, legacy: LegacyPlaces, t: number | null): Record<string, string> {
+  const playing = t === null ? null : shotAt(doc, t)
+  const shot = playing ? doc.timeline!.shots.indexOf(playing) : null
+  const out: Record<string, string> = {}
+  for (const { track, index: i } of bound.keys) {
+    const p = trackSetPath(index, track)
+    const from = legacy.tracks[i]
+    if (p !== null && from) out[p] = trackOriginField(from, shot)
+  }
+  return out
 }
 
 /**

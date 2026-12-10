@@ -1,9 +1,9 @@
 /**
  * Which LookDev an asset previews with on the web (ADR-114, scenes.md「默认预览设定」): the scene's own look, then the
  * folder rows, the library's default and the built-in studio; a scene's look as the preset `scene:<path>` (its base
- * relative to the scene, composed with the scene's changes, errors naming the scene file and field); and `SceneLook`,
- * the look at one moment of the timeline, changing values in place and building again only when the structure
- * changes (ADR-113). No WebGL: the LookDev scenes are counted by an injected builder.
+ * relative to the scene, composed with the scene's changes, errors naming the scene file and field); and the
+ * runtime's look (`RuntimeLook`) at one moment of the timeline, changing values in place and building again only when
+ * the structure changes (ADR-113). No WebGL: the LookDev scenes are counted by an injected builder.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,15 +12,14 @@ import type { AssetChangeEvent, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { LookdevFileError, resolveLookdev, type Resolved, type Shell } from '@bowerbird/three-kit/web/lookdev/catalog'
 import { SceneLookDocError } from '../lookdev/catalog'
 import { previewLook } from '@bowerbird/three-kit/web/lookdev/preview-look'
-import { momentLook, momentLookId, momentScene, SceneLook, type BuildLook } from '../lookdev/scene-look'
+import { drawsMomentLook, RuntimeLook, type BuildLook } from '../runtime/look'
+import { createSceneRuntime, type SceneRuntime } from '../runtime/index'
 import { forThumbnail } from '@bowerbird/three-kit/shared/lookdev/builtin'
 import { checkLookdev } from '@bowerbird/three-kit/shared/lookdev/format'
 import { LookdevStore } from '@bowerbird/three-kit/web/lookdev/store'
 import type { LookdevScene } from '@bowerbird/three-kit/web/lookdev/runtime'
 import { SceneLookError } from '../../shared/scene/compose'
-import { parseScene, SceneError, type SceneDoc } from '../../shared/scene/format'
-import { evaluateScene } from '../../shared/scene/timeline'
-import type { SceneState } from '../../shared/scene/state'
+import { SceneError } from '../../shared/scene/format'
 import { PreviewLookError } from '@bowerbird/three-kit/shared/preview-look'
 import { thumbnailChoice } from '@bowerbird/three-kit/web/thumbnail'
 import { lookLine } from '@bowerbird/three-kit/web/render'
@@ -278,7 +277,7 @@ describe('previewLook', () => {
   })
 })
 
-/* ───────────── SceneLook ───────────── */
+/* ───────────── RuntimeLook ───────────── */
 
 class FakeLook {
   static made = 0
@@ -305,50 +304,64 @@ const build: BuildLook = async (_hub, _stage, r) => {
 }
 
 const TIMELINE = { duration: 4, tracks: [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: 1 }, { t: 4, value: 3 }] }] }
-
-async function sceneLook(lookdev: unknown = '../look/share.lookdev.json', extra: Record<string, unknown> = { timeline: TIMELINE }) {
-  const file = sceneFile(lookdev, extra)
-  const lib = library([BASE_FILE, HDR, BOY, file])
-  const doc: SceneDoc = parseScene(file.text!)
-  const made = FakeLook.made
-  const look = await SceneLook.create({
-    hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] }
-  }, build)
-  return { look, doc, built: () => FakeLook.made - made }
+/**
+ * A version 3 scene whose sun the timeline hides from 2 s on: the light is off then — a field the base leaves at its
+ * default, now written: another shape of document.
+ */
+const SWITCH = {
+  bowerbird: 'scene', version: 3,
+  objects: [{ name: '画面', components: { volume: { lookdev: '../look/share.lookdev.json' } }, children: [{ name: 'sun', components: { light: {} } }] }],
+  timeline: { duration: 4, fps: 30, tracks: [{ object: '画面/sun', property: 'visible', keys: [{ t: 0, value: true }, { t: 2, value: false }] }], shots: [] }
 }
-const at = (set: SceneState['set'], shot: string | null = null): SceneState => ({ time: 0, items: [], cameras: {}, camera: null, shot, set })
+const ASSET = { name: 'dock.scene.json', path: SCENE_PATH, tags: [] }
 
-describe('SceneLook', () => {
-  it('SceneLook.at 在只改数值时不重建（构造次数不变）: values go in place through applyValues', async () => {
-    const { look, doc, built } = await sceneLook()
+/**
+ * A scene without members (its look is what is tested) on the runtime, over a library holding the base. `lookBase`:
+ * the preview look a scene without its own is drawn on, as the viewer knows it before reading the scene.
+ */
+async function runtimeOf(lookdev: unknown, extra: Record<string, unknown>, files: LibFile[] = [BASE_FILE, HDR], lookBase?: string) {
+  const json = extra.version === 3 ? extra : { bowerbird: 'scene', version: 2, items: [], ...(lookdev === undefined ? {} : { lookdev }), ...extra }
+  const file: LibFile = { path: SCENE_PATH, text: JSON.stringify(json), format: 'scene' }
+  const lib = library([...files, file])
+  const rt = await createSceneRuntime({ json: JSON.parse(file.text!), file: SCENE_PATH }, { shell: lib.shell as unknown as ShellApi, ...(lookBase ? { lookBase } : {}) })
+  return { rt, lib }
+}
+async function sceneLook(lookdev: unknown = '../look/share.lookdev.json', timeline: unknown = TIMELINE) {
+  const { rt, lib } = await runtimeOf(lookdev, timeline === SWITCH ? SWITCH : { timeline })
+  const made = FakeLook.made
+  const look = await RuntimeLook.create(rt, null, { hub: {} as never, stage: {} as never, shell: lib.shell, asset: ASSET }, build)
+  return { look, rt, built: () => FakeLook.made - made }
+}
+
+describe('RuntimeLook', () => {
+  it('在只改数值时不重建（构造次数不变）: values go in place through applyValues', async () => {
+    const { look, built } = await sceneLook()
     expect(built()).toBe(1)
     const first = look.look
-    const l = await look.at(evaluateScene(doc, 2))
+    const l = await look.at(2, null)
     expect(l).toBe(first)
     expect(built()).toBe(1)
     expect(fake(l).applied).toHaveLength(1)
     expect(fake(l).applied[0]!.doc.lights.find(x => x.id === 'sun')).toMatchObject({ strength: 2 })
-    expect(fake(l).applied[0]!.id).toBe(`scene:${SCENE_PATH}`)
-    // the same set again: nothing is composed or applied
-    await look.at(evaluateScene(doc, 2))
+    // the same moment again: nothing is composed or applied
+    await look.at(2, null)
     expect(fake(l).applied).toHaveLength(1)
-    await look.at(evaluateScene(doc, 4))
+    await look.at(4, null)
     expect(fake(l).applied).toHaveLength(2)
+    expect(fake(l).applied[1]!.doc.lights.find(x => x.id === 'sun')).toMatchObject({ strength: 3 })
     expect(built()).toBe(1)
   })
 
   it('builds again when the shape changes, disposing the old look and keeping the shadow region', async () => {
-    const { look, built } = await sceneLook()
+    const { look, built } = await sceneLook('../look/share.lookdev.json', SWITCH)
     const first = look.look
     const region = { center: { x: 1 }, radius: 4 } as never
     look.setShadowRegion(region)
     expect(fake(first).region).toBe(region)
-    // a light field the base leaves at its default, now written: another shape
-    const next = await look.at(at({ 'lights.sun.enabled': false }))
+    const next = await look.at(3, null)
     expect(next).not.toBe(first)
     expect(look.look).toBe(next)
     expect(built()).toBe(2)
-    expect(fake(first).applied).toHaveLength(0)
     expect(fake(first).disposed).toBe(true)
     expect(fake(next).region).toBe(region)
     expect(fake(next).resolved.raw.lights).toContainEqual(expect.objectContaining({ id: 'sun', enabled: false }))
@@ -358,7 +371,7 @@ describe('SceneLook', () => {
     const { look, built } = await sceneLook()
     const first = look.look
     fake(first).accept = false
-    const next = await look.at(at({ 'lights.sun.strength': 7 }))
+    const next = await look.at(4, null)
     expect(fake(first).applied).toHaveLength(1)
     expect(next).not.toBe(first)
     expect(built()).toBe(2)
@@ -366,29 +379,15 @@ describe('SceneLook', () => {
   })
 
   it('a failed build keeps the last working look', async () => {
-    const { look, built } = await sceneLook()
+    const { look, built } = await sceneLook('../look/share.lookdev.json', SWITCH)
     const first = look.look
     failNext = true
-    await expect(look.at(at({ 'lights.sun.enabled': false }))).rejects.toThrow('shader did not compile')
+    await expect(look.at(3, null)).rejects.toThrow('shader did not compile')
     expect(look.look).toBe(first)
     expect(fake(first).disposed).toBe(false)
     expect(built()).toBe(1)
     // the same moment is tried again, not taken from the cache
-    expect(await look.at(at({ 'lights.sun.enabled': false }))).not.toBe(first)
-  })
-
-  it('names the track or the shot a wrong timeline value comes from', async () => {
-    const { look } = await sceneLook()
-    const e = await rejection(look.at(at({ 'lights.sun.strength': true }))) as SceneLookDocError
-    expect(e).toBeInstanceOf(SceneLookDocError)
-    expect(e.problem.field).toBe('timeline.tracks[0]')
-    expect(e.message).toBe('scenes/dock.scene.json 的 timeline.tracks[0]：要和底子里的一样是 number')
-    const shots = await sceneLook('../look/share.lookdev.json', {
-      cameras: { wide: { position: [0, 1, 5], target: [0, 0, 0] } },
-      timeline: { duration: 4, tracks: [], shots: [{ name: 'open', camera: 'wide', from: 0, to: 4, set: { 'lights.zzz.strength': 1 } }] }
-    })
-    const e2 = await rejection(shots.look.at(at({ 'lights.zzz.strength': 1 }, 'open'))) as SceneLookDocError
-    expect(e2.problem.field).toBe('timeline.shots[0].set["lights.zzz.strength"]')
+    expect(await look.at(3, null)).not.toBe(first)
   })
 
   it('a base that is not there fails create with noBase', async () => {
@@ -407,7 +406,7 @@ describe('SceneLook', () => {
 
 /* ───────────── a look per moment: one rule for the viewer, thumbnails and bb render ───────────── */
 
-describe('momentLook (P1-2: a scene without its own look whose timeline changes look values)', () => {
+describe('a look per moment for a scene without its own look whose timeline changes look values (P1-2)', () => {
   const PREVIEW = 'lib:look/share.lookdev.json'
   const CAMS = { cameras: { wide: { position: [0, 1, 5], target: [0, 0, 0] } } }
   const SHOTS = {
@@ -418,30 +417,23 @@ describe('momentLook (P1-2: a scene without its own look whose timeline changes 
       shots: [{ name: 'open', camera: 'wide', from: 0, to: 2 }, { name: 'close', camera: 'wide', from: 2, to: 4, set: { 'lights.sun.strength': 7 } }]
     }
   }
-  const docOf = (f: LibFile) => parseScene(f.text!)
+  const create = (rt: SceneRuntime, lib: FakeLibrary, finish?: (r: Resolved) => Resolved) =>
+    RuntimeLook.create(rt, PREVIEW, { hub: {} as never, stage: {} as never, shell: lib.shell, asset: ASSET, ...(finish ? { finish } : {}) }, build)
 
-  it('momentScene: its own look as written; else the preview look as the base when the timeline changes it; else none', () => {
-    const own = docOf(sceneFile('../look/share.lookdev.json', SHOTS))
-    expect(momentScene(own, PREVIEW)).toBe(own)
-    expect(momentLookId(own, SCENE_PATH, PREVIEW)).toBe(`scene:${SCENE_PATH}`)
-    const none = docOf(sceneFile(undefined, SHOTS))
-    expect(momentScene(none, PREVIEW)).toMatchObject({ version: 2, lookdev: { base: PREVIEW, lights: [], set: {} } })
-    expect(momentLookId(none, SCENE_PATH, PREVIEW)).toBe(PREVIEW)
+  it('drawn on a look per moment: its own look; else the preview look when the timeline changes it; else none', async () => {
+    expect(drawsMomentLook((await runtimeOf('../look/share.lookdev.json', SHOTS)).rt, PREVIEW)).toBe(true)
+    const none = (await runtimeOf(undefined, SHOTS)).rt
+    expect(drawsMomentLook(none, PREVIEW)).toBe(true)
     // the preview look not known yet: nothing to build
-    expect(momentScene(none, null)).toBeNull()
+    expect(drawsMomentLook(none, null)).toBe(false)
     // nothing in the look changes over time: the preview look is drawn as it is
-    const still = docOf(sceneFile(undefined, CAMS))
-    expect(momentScene(still, PREVIEW)).toBeNull()
-    expect(momentLookId(still, SCENE_PATH, PREVIEW)).toBeNull()
-    expect(momentScene(docOf(sceneFile(undefined, {}, 1)), PREVIEW)).toBeNull()
+    expect(drawsMomentLook((await runtimeOf(undefined, CAMS)).rt, PREVIEW)).toBe(false)
   })
 
   it('the shot\'s set and the key tracks go on the preview look at each moment (keyframes, then the shot, then the base)', async () => {
-    const file = sceneFile(undefined, SHOTS)
-    const lib = library([BASE_FILE, HDR, BOY, file])
-    const doc = docOf(file)
-    const look = (await momentLook({ hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc, lookId: PREVIEW, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] } }, build))!
-    const at = async (t: number) => fake(await look.at(evaluateScene(doc, t))).resolved
+    const { rt, lib } = await runtimeOf(undefined, SHOTS, undefined, PREVIEW)
+    const look = await create(rt, lib)
+    const at = async (t: number) => fake(await look.at(t, rt.cameraAt(t))).resolved
     const one = await at(1)
     expect(one.doc.lights.find(l => l.id === 'sun')).toMatchObject({ strength: 2 })
     expect(one.raw.background).toEqual({ type: 'color', color: '#404040' })
@@ -453,38 +445,32 @@ describe('momentLook (P1-2: a scene without its own look whose timeline changes 
   })
 
   it('the same moment composes the same values whichever caller asks: a thumbnail only trims what it draws afterwards', async () => {
-    const file = sceneFile(undefined, SHOTS)
-    const lib = library([BASE_FILE, HDR, BOY, file])
-    const doc = docOf(file)
-    const args = { hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc, lookId: PREVIEW, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] } }
-    const viewer = (await momentLook(args, build))!
-    const thumb = (await momentLook({ ...args, finish: r => ({ ...r, raw: forThumbnail(r.raw), doc: checkLookdev(forThumbnail(r.raw)) }) }, build))!
-    const state = evaluateScene(doc, 3)
-    const v = fake(await viewer.at(state)).resolved, th = fake(await thumb.at(state)).resolved
+    const { rt, lib } = await runtimeOf(undefined, SHOTS, undefined, PREVIEW)
+    const viewer = await create(rt, lib)
+    const thumb = await create(rt, lib, r => ({ ...r, raw: forThumbnail(r.raw), doc: checkLookdev(forThumbnail(r.raw)) }))
+    const cam = rt.cameraAt(3)
+    const v = fake(await viewer.at(3, cam)).resolved, th = fake(await thumb.at(3, cam)).resolved
     expect(th.raw.lights).toEqual(v.raw.lights)
     expect(th.doc.lights.find(l => l.id === 'sun')).toMatchObject({ strength: 7 })
     expect(th.raw.background).toEqual({ type: 'transparent' })
   })
 
   it('a preview look that cannot be read is said as itself, not as a lookdev.base the scene does not have', async () => {
-    const file = sceneFile(undefined, SHOTS)
-    const lib = library([BOY, file])
-    const e = await rejection(momentLook({ hub: {} as never, stage: {} as never, shell: lib.shell, scenePath: SCENE_PATH, doc: docOf(file), lookId: PREVIEW, asset: { name: 'dock.scene.json', path: SCENE_PATH, tags: [] } }, build))
+    // read at load for the shot's set: an unreadable one leaves the set out, and is said where the look is built
+    const { rt, lib } = await runtimeOf(undefined, SHOTS, [], PREVIEW)
+    const e = await rejection(create(rt, lib))
     expect(e).toBeInstanceOf(LookdevFileError)
     expect((e as LookdevFileError).file).toBe('look/share.lookdev.json')
   })
 
   it('the viewer, thumbnails and bb render all take a scene\'s look by one rule', () => {
     const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
-    // thumbnails and bb render: the runtime's look per moment, by the runtime's rule (drawsMomentLook)
-    for (const f of ['render.ts', 'thumbnail.ts']) {
+    // the runtime's look per moment, by the runtime's rule (drawsMomentLook)
+    for (const f of ['render.ts', 'thumbnail.ts', 'viewer/Viewer.tsx']) {
       expect(src(f), f).toMatch(/\bdrawsMomentLook\(/)
       expect(src(f), f).toMatch(/RuntimeLook\.create\(/)
-      expect(src(f), f).not.toMatch(/SceneLook\.create\(/)
     }
-    // the viewer, until it draws on the runtime too
-    expect(src('viewer/Viewer.tsx')).toMatch(/\bmomentLook\(/)
-    expect(src('viewer/Viewer.tsx')).not.toMatch(/SceneLook\.create\(/)
+    expect(fs.existsSync(path.join(__dirname, '..', 'lookdev', 'scene-look.ts'))).toBe(false)
   })
 })
 

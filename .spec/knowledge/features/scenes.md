@@ -337,6 +337,7 @@ LookDev 里太阳（以及点光、聚光）的 `shadow` 除了 `true` / `false`
 
 ## 相关
 
+- 重新设计中（物体挂组件、单独成插件、新时间轴）：[`scene-plugin.md`](scene-plugin.md)
 - [`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`docs/lookdev.md`](../../../docs/lookdev.md)、[`docs/usage.md`](../../../docs/usage.md)「出图」
 - [`api-and-agent.md`](api-and-agent.md)（`bb render`、MCP）、[`web-shell.md`](web-shell.md)（详情页、空格预览）、[`plugin-system.md`](plugin-system.md)（`ProbeResult.relations`、`renderInputs`）
 - 代码：`plugins/model/src/shared/scene/format.ts`、`plugins/model/src/web/three/scene-load.ts`、`plugins/model/src/web/render.ts`、`plugins/model/src/web/lookdev/runtime.ts`、`plugins/model/src/web/thumbnail.ts`、`plugins/model/src/server/scene.ts`

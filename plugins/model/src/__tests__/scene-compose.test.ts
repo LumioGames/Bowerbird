@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest'
+import { checkLookdev } from '../shared/lookdev/format'
+import { SceneLookError, composeLookdev, sameShape } from '../shared/scene/compose'
+import type { SceneLookdev } from '../shared/scene/format'
+
+const base = (): Record<string, unknown> => ({
+  bowerbird: 'lookdev', version: 1, name: 'base', coordinates: 'gltf',
+  lights: [
+    { id: 'env', type: 'environment', hdr: 'builtin:studio', strength: 1 },
+    { id: 'sun', type: 'sun', color: '#FFFFFF', strength: 2, direction: [0, -1, 0], shadow: true }
+  ],
+  shading: { default: { shader: 'pbr' }, rules: [{ match: { tag: 'x' }, shader: 'pbr', params: { k: 0.5 } }] },
+  post: {
+    steps: [
+      { type: 'antialias', samples: 4 },
+      { id: 'vig', type: 'vignette', strength: 0.3, radius: 0.8, color: '#000000' }
+    ]
+  },
+  background: { type: 'color', color: '#112233' }
+})
+const look = (p: Partial<SceneLookdev> = {}): SceneLookdev => ({ base: 'b', lights: [], set: {}, ...p })
+const opts = { sceneCoordinates: 'gltf' as const, baseName: 'b.lookdev.json' }
+const lightsOf = (d: Record<string, unknown>) => d.lights as Array<Record<string, unknown>>
+const fail = (fn: () => unknown): SceneLookError => {
+  try { fn() } catch (e) { expect(e).toBeInstanceOf(SceneLookError); return e as SceneLookError }
+  throw new Error('did not throw')
+}
+
+describe('composeLookdev', () => {
+  it('returns the base when nothing is written, without touching it', () => {
+    const b = base(); const copy = structuredClone(b)
+    const out = composeLookdev(b, look(), opts)
+    expect(out).toEqual(copy)
+    expect(b).toEqual(copy)
+    expect(out).not.toBe(b)
+    checkLookdev(out)
+  })
+
+  it('patches one field of one light', () => {
+    const out = composeLookdev(base(), look({ lights: [{ id: 'sun', strength: 5 }] }), opts)
+    expect(lightsOf(out)[1]).toEqual({ id: 'sun', type: 'sun', color: '#FFFFFF', strength: 5, direction: [0, -1, 0], shadow: true })
+  })
+
+  it('removes a light with enabled: false and never writes enabled', () => {
+    const out = composeLookdev(base(), look({ lights: [{ id: 'sun', enabled: false }] }), opts)
+    expect(lightsOf(out).map(l => l.id)).toEqual(['env'])
+    const kept = composeLookdev(base(), look({ lights: [{ id: 'sun', enabled: true, strength: 3 }] }), opts)
+    expect(lightsOf(kept)[1]).not.toHaveProperty('enabled')
+  })
+
+  it('allows the same type, refuses another', () => {
+    expect(() => composeLookdev(base(), look({ lights: [{ id: 'sun', type: 'sun', strength: 1 }] }), opts)).not.toThrow()
+    const e = fail(() => composeLookdev(base(), look({ lights: [{ id: 'sun', type: 'point' }] }), opts))
+    expect(e.code).toBe('lightType')
+    expect(e.field).toBe('lookdev.lights[0].type')
+  })
+
+  it('adds a point light at the end; without type it is noLight', () => {
+    const out = composeLookdev(base(), look({ lights: [{ id: 'lamp', type: 'point', position: [1, 2, 3], power: 50 }] }), opts)
+    expect(lightsOf(out)[2]).toMatchObject({ id: 'lamp', type: 'point', position: [1, 2, 3] })
+    const e = fail(() => composeLookdev(base(), look({ lights: [{ id: 'env' }, { id: 'lantern', power: 5 }] }), opts))
+    expect(e).toMatchObject({ field: 'lookdev.lights[1]', code: 'noLight' })
+  })
+
+  it('points an incomplete new light at its patch', () => {
+    const e = fail(() => composeLookdev(base(), look({ lights: [{ id: 'sun', strength: 1 }, { id: 'lamp', type: 'point', power: 5 }] }), opts))
+    expect(e.code).toBe('invalid')
+    expect(e.field).toBe('lookdev.lights[1]')
+    expect(e.detail.reason).toBe('lights[2].position: required')
+  })
+
+  it('sets by light id, by index, and by step id', () => {
+    const out = composeLookdev(base(), look({
+      set: { 'lights.sun.strength': 7, 'post.steps[0].samples': 8, 'post.steps.vig.strength': 0.9, 'shading.rules[0].params.k': 0.1, 'background.color': '#FF0000', 'lights.sun.shadow': false }
+    }), opts)
+    expect(lightsOf(out)[1]).toMatchObject({ strength: 7, shadow: false })
+    const steps = (out.post as { steps: Array<Record<string, unknown>> }).steps
+    expect(steps[0]!.samples).toBe(8)
+    expect(steps[1]!.strength).toBe(0.9)
+    expect(((out.shading as { rules: Array<{ params: Record<string, number> }> }).rules[0]!.params.k)).toBe(0.1)
+    expect((out.background as Record<string, unknown>).color).toBe('#FF0000')
+  })
+
+  it('takes the shape of a defaulted light field from the checked light', () => {
+    const b = base(); delete (lightsOf(b)[1] as Record<string, unknown>).strength
+    const out = composeLookdev(b, look({ set: { 'lights.sun.strength': 3 } }), opts)
+    expect(lightsOf(out)[1]!.strength).toBe(3)
+  })
+
+  it('applies extraSet after set, and uses fieldOf for its errors', () => {
+    const out = composeLookdev(base(), look({ set: { 'lights.sun.strength': 1 } }), { ...opts, extraSet: { 'lights.sun.strength': 4 } })
+    expect(lightsOf(out)[1]!.strength).toBe(4)
+    const e = fail(() => composeLookdev(base(), look(), { ...opts, extraSet: { 'lights.sun.strength': -1 }, fieldOf: p => `timeline.tracks[2]#${p}` }))
+    expect(e).toMatchObject({ code: 'invalid', field: 'timeline.tracks[2]#lights.sun.strength' })
+    const e2 = fail(() => composeLookdev(base(), look(), { ...opts, extraSet: { 'lights.zzz.strength': 1 }, fieldOf: () => 'timeline.shots[0].set["lights.zzz.strength"]' }))
+    expect(e2.field).toBe('timeline.shots[0].set["lights.zzz.strength"]')
+  })
+
+  it('reports a missing path', () => {
+    for (const p of ['lights.moon.strength', 'post.steps[9].strength', 'post.steps.nope.strength', 'lights.sun.nothing', 'background.foo.bar', 'lights.sun.direction[5]', 'shading.rules.x']) {
+      const e = fail(() => composeLookdev(base(), look({ set: { [p]: 1 } }), opts))
+      expect(e.code, p).toBe('noPath')
+      expect(e.field).toBe(`lookdev.set[${JSON.stringify(p)}]`)
+    }
+    expect(fail(() => composeLookdev(base(), look({ set: { 'lights.sun': 1 } }), opts)).code).toBe('noPath')
+  })
+
+  it('reports a value of another type or length', () => {
+    const cases: Array<[string, unknown, string]> = [
+      ['lights.sun.strength', true, 'number'],
+      ['lights.sun.shadow', 1, 'boolean'],
+      ['lights.sun.direction', [0, 1], 'number[3]'],
+      ['lights.sun.direction', 3, 'number[3]'],
+      ['background.color', 0.5, '#RRGGBB'],
+      ['post.steps.vig.strength', '#FFFFFF', 'number']
+    ]
+    for (const [p, v, expected] of cases) {
+      const e = fail(() => composeLookdev(base(), look({ set: { [p]: v as never } }), opts))
+      expect(e).toMatchObject({ code: 'valueType', field: `lookdev.set[${JSON.stringify(p)}]` })
+      expect(e.detail.expected).toBe(expected)
+    }
+  })
+
+  it('converts scene directions and positions to the base coordinates', () => {
+    const o = { ...opts, sceneCoordinates: 'blender' as const }
+    const out = composeLookdev(base(), look({ lights: [{ id: 'sun', direction: [0, 0, -1] }] }), o)
+    expect(lightsOf(out)[1]!.direction).toEqual([0, -1, 0])
+    const added = composeLookdev(base(), look({ lights: [{ id: 'lamp', type: 'point', position: [1, 2, 3] }] }), o)
+    expect(lightsOf(added)[2]!.position).toEqual([1, 3, -2])
+    const viaSet = composeLookdev(base(), look({ set: { 'lights.sun.direction': [0, 0, -1] } }), o)
+    expect(lightsOf(viaSet)[1]!.direction).toEqual([0, -1, 0])
+    // other values are not converted
+    const other = composeLookdev(base(), look({ set: { 'lights.sun.strength': 3 } }), o)
+    expect(lightsOf(other)[1]!.strength).toBe(3)
+  })
+
+  it('reports a composed document that breaks the LookDev rules', () => {
+    const e = fail(() => composeLookdev(base(), look({ lights: [{ id: 'sun', strength: -1 }] }), opts))
+    expect(e).toMatchObject({ code: 'invalid', field: 'lookdev.lights[0].strength' })
+    expect(e.detail.reason).toBe('lights[1].strength: range')
+    const e2 = fail(() => composeLookdev(base(), look({ set: { 'post.steps[1].radius': 'x' as never } }), opts))
+    expect(e2.code).toBe('valueType')
+    const e3 = fail(() => composeLookdev(base(), look({ set: { 'lights.sun.strength': -1 } }), opts))
+    expect(e3).toMatchObject({ code: 'invalid', field: 'lookdev.set["lights.sun.strength"]' })
+    const e4 = fail(() => composeLookdev(base(), look({ lights: [{ id: 'sun', bogus: 1 }] }), opts))
+    expect(e4.code).toBe('invalid')
+    expect(e4.field).toBe('lookdev.lights[0].bogus')
+  })
+
+  it('reports a base that is not a LookDev', () => {
+    const e = fail(() => composeLookdev({ bowerbird: 'nope' }, look(), opts))
+    expect(e).toMatchObject({ code: 'noBase', field: 'lookdev.base' })
+  })
+
+  it('does not change its inputs and is repeatable', () => {
+    const b = base(); const l = look({ lights: [{ id: 'sun', direction: [1, 0, 0] }, { id: 'lamp', type: 'point', position: [0, 0, 1] }], set: { 'post.steps[0].samples': 2 } })
+    const bc = structuredClone(b); const lc = structuredClone(l)
+    const o = { ...opts, sceneCoordinates: 'unity' as const }
+    const a1 = composeLookdev(b, l, o)
+    const a2 = composeLookdev(b, l, o)
+    expect(a1).toEqual(a2)
+    expect(b).toEqual(bc)
+    expect(l).toEqual(lc)
+    lightsOf(a1)[0]!.strength = 99
+    expect(lightsOf(b)[0]!.strength).toBe(1)
+  })
+})
+
+describe('sameShape', () => {
+  it('is true when only settable values differ', () => {
+    const a = composeLookdev(base(), look(), opts)
+    const b = composeLookdev(base(), look({ lights: [{ id: 'sun', strength: 9, direction: [1, 0, 0], shadow: false }], set: { 'background.color': '#000000', 'post.steps.vig.strength': 0.1 } }), opts)
+    expect(sameShape(a, b)).toBe(true)
+  })
+  it('is false when structure differs', () => {
+    const a = composeLookdev(base(), look(), opts)
+    expect(sameShape(a, composeLookdev(base(), look({ lights: [{ id: 'sun', enabled: false }] }), opts))).toBe(false)
+    expect(sameShape(a, composeLookdev(base(), look({ lights: [{ id: 'sun', shadow: { size: 1024 } }] }), opts))).toBe(false)
+    const c = base(); (lightsOf(c)[0] as Record<string, unknown>).hdr = 'builtin:night'
+    expect(sameShape(a, c)).toBe(false)
+    const d = base(); (d.background as Record<string, unknown>).type = 'transparent'
+    expect(sameShape(a, d)).toBe(false)
+  })
+})

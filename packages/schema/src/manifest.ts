@@ -30,9 +30,61 @@ export type RelationTypeContribution = z.infer<typeof RelationTypeContribution>
 /** Static declarations of runtime-registered extension points; presence of a key = contributes it. */
 const Declared = z.array(z.object({ id: z.string() }).loose()).optional()
 
+/** Id of an extension point a plugin defines (`extensionPoints[].id`). */
+export const EXTENSION_POINT_ID = /^[a-z0-9][a-z0-9-]*$/
+/** Plugin id rule, shared by `id`, `reads.settings` and namespaced contribution keys. */
+export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/
+/** A contribution key into a plugin-defined extension point: `<plugin-id>:<point-id>`. */
+export function isNamespacedContributionKey(key: string): boolean {
+  const at = key.lastIndexOf(':')
+  return at > 0 && PLUGIN_ID_PATTERN.test(key.slice(0, at)) && EXTENSION_POINT_ID.test(key.slice(at + 1))
+}
+
+/** An extension point this plugin defines for other plugins to contribute to (ADR-116). */
+export const ExtensionPointDecl = z.object({
+  id: z.string().regex(EXTENSION_POINT_ID),
+  description: z.string().optional()
+})
+export type ExtensionPointDecl = z.infer<typeof ExtensionPointDecl>
+
+const ContributesFixed = z.object({
+  formats: z.array(FormatContribution).optional(),
+  searchProviders: Declared,
+  enrichers: Declared,
+  sources: Declared,
+  creators: Declared,
+  validators: Declared,
+  templates: Declared,
+  actions: Declared,
+  ui: z.record(z.string(), z.unknown()).optional(),
+  versionStore: z.object({ id: z.string(), displayName: z.string(), ignore: z.array(z.string()).optional() }).optional(),
+  relationTypes: z.array(RelationTypeContribution).optional(),
+  auth: Declared,
+  /** JSON Schema; each property may carry `scope: 'library' | 'machine'` (default machine). */
+  settings: z.record(z.string(), z.unknown()).optional()
+})
+
+/**
+ * The fixed extension points plus any `<plugin-id>:<point-id>` key (contributions to a plugin-defined point; the kernel
+ * does not look inside the items). Other unknown keys are dropped, as before.
+ */
+const Contributes = ContributesFixed.catchall(z.unknown()).transform((c, ctx) => {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(c)) {
+    if (k in ContributesFixed.shape) { out[k] = v; continue }
+    if (!isNamespacedContributionKey(k)) continue
+    if (!Array.isArray(v) || v.some(x => !x || typeof x !== 'object' || Array.isArray(x))) {
+      ctx.addIssue({ code: 'custom', message: 'must be an array of objects', path: [k] })
+      continue
+    }
+    out[k] = v
+  }
+  return out as z.infer<typeof ContributesFixed> & Record<string, unknown>
+})
+
 export const PluginManifest = z.object({
   /** Globally unique plugin id, e.g. `bowerbird.model`. */
-  id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/),
+  id: z.string().regex(PLUGIN_ID_PATTERN),
   displayName: z.string(),
   description: z.string().optional(),
   apiVersion: z.number().int(),
@@ -42,22 +94,11 @@ export const PluginManifest = z.object({
   server: z.string().optional(),
   /** Web entry (ES module exporting a WebPlugin as default). */
   web: z.string().optional(),
-  contributes: z.object({
-    formats: z.array(FormatContribution).optional(),
-    searchProviders: Declared,
-    enrichers: Declared,
-    sources: Declared,
-    creators: Declared,
-    validators: Declared,
-    templates: Declared,
-    actions: Declared,
-    ui: z.record(z.string(), z.unknown()).optional(),
-    versionStore: z.object({ id: z.string(), displayName: z.string(), ignore: z.array(z.string()).optional() }).optional(),
-    relationTypes: z.array(RelationTypeContribution).optional(),
-    auth: Declared,
-    /** JSON Schema; each property may carry `scope: 'library' | 'machine'` (default machine). */
-    settings: z.record(z.string(), z.unknown()).optional()
-  }).default({}),
+  contributes: Contributes.default({}),
+  /** Extension points this plugin defines; other plugins contribute to them under `contributes["<this id>:<point id>"]`. */
+  extensionPoints: z.array(ExtensionPointDecl).optional(),
+  /** Declared read-only access to other plugins' library-scope settings (`ctx.settingsOf`, `shell.settingsOf`). */
+  reads: z.object({ settings: z.array(z.string().regex(PLUGIN_ID_PATTERN)).optional() }).optional(),
   requires: z.object({ tools: z.array(z.string()).default([]) }).default({ tools: [] }),
   /** Rate limit for jobs calling external services (per minute). */
   rateLimit: z.number().optional(),

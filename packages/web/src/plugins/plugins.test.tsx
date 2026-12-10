@@ -5,7 +5,8 @@ import type { AssetDetail, PluginInfo, RenderTask } from '@bowerbird/schema'
 import type { FormatView, ShellApi, WebPlugin } from '@bowerbird/plugin-sdk/web'
 import { createFileSource, mergeRegistry, PluginRegistryProvider, PluginSlot, usePluginRegistry, type LoadedWebPlugin } from './registry'
 import { runOneRender, partsOf, renderFailure } from './render-worker'
-import { routePath } from './shell-api'
+import { createShellApi, routePath } from './shell-api'
+import { bindShellToPlugin, effectiveLibrarySettings } from './registry'
 
 afterEach(cleanup)
 
@@ -26,6 +27,56 @@ describe('plugin registry: loading and slots', () => {
     expect(r.ui.toolbarItems).toMatchObject([{ id: 'quota', pluginId: 'community.forge' }])
     expect(r.ui.pages).toMatchObject([{ id: 'pick', pluginId: 'community.forge' }])
     expect(r.ui.inspectorSections.map(s => s.id)).toEqual(['mesh', 'community.forge:mesh'])
+  })
+
+  describe('plugin-defined extension points (ADR-116)', () => {
+    const scene = info('x.scene', { extensionPoints: [{ id: 'components' }], readsSettings: ['x.look'], pluginContributions: [{ key: 'x.scene:components', items: [{ id: 'own' }] }] })
+    const b = info('x.b', { pluginContributions: [{ key: 'x.scene:components', items: [{ id: 'b1' }] }] })
+    const a = info('x.a', { hasWeb: false, pluginContributions: [{ key: 'x.scene:components', items: [{ id: 'a1' }, { id: 'a2' }] }] })
+    const mods: LoadedWebPlugin[] = [
+      { info: b, module: { contributes: { 'x.scene:components': [{ id: 'wb' }] } } },
+      { info: scene, module: { contributes: { 'x.scene:components': [{ id: 'ws' }] } } }
+    ]
+
+    it('contributions: manifest items of every enabled plugin, sorted by plugin id; webContributions: from web modules', () => {
+      const r = mergeRegistry(mods, true, [], [scene, b, a])
+      expect(r.contributions!('x.scene:components')).toEqual([
+        { plugin: 'x.a', items: [{ id: 'a1' }, { id: 'a2' }] }, { plugin: 'x.b', items: [{ id: 'b1' }] }, { plugin: 'x.scene', items: [{ id: 'own' }] }
+      ])
+      expect(r.webContributions!('x.scene:components')).toEqual([{ plugin: 'x.b', items: [{ id: 'wb' }] }, { plugin: 'x.scene', items: [{ id: 'ws' }] }])
+      expect(r.readsSettings!('x.scene')).toEqual(['x.look'])
+    })
+
+    it('empty when the definer is not enabled, or does not declare the point', () => {
+      const off = mergeRegistry(mods, true, [], [{ ...scene, status: 'disabled' }, b, a])
+      expect(off.contributions!('x.scene:components')).toEqual([])
+      expect(off.webContributions!('x.scene:components')).toEqual([])
+      const undeclared = mergeRegistry(mods, true, [], [{ ...scene, extensionPoints: [] }, b, a])
+      expect(undeclared.contributions!('x.scene:components')).toEqual([])
+      expect(mergeRegistry(mods, true, [], [scene, b, a]).contributions!('x.scene:nope')).toEqual([])
+    })
+
+    it('shell.contributions / webContributions read the registry at call time', () => {
+      let reg = mergeRegistry([], true)
+      const shell = createShellApi({ lib: 'lib', info: undefined, theme: 'dark', go: () => {}, registry: () => reg })
+      expect(shell.contributions('x.scene:components')).toEqual([])
+      reg = mergeRegistry(mods, true, [], [scene, b, a])
+      expect(shell.contributions('x.scene:components').map(c => c.plugin)).toEqual(['x.a', 'x.b', 'x.scene'])
+      expect(shell.webContributions('x.scene:components').map(c => c.plugin)).toEqual(['x.b', 'x.scene'])
+    })
+
+    it('settingsOf: only declared plugins, library scope only, defaults filled, frozen; the bare shell has none', async () => {
+      const librarySettings = vi.fn(async () => ({ values: { env: 'night' }, schema: { properties: { env: { scope: 'library', default: 'studio' }, mode: { scope: 'library', default: 'x' }, other: { scope: 'library' }, key: { scope: 'machine', default: 'm' } } } }))
+      const base = createShellApi({ lib: 'lib', info: undefined, theme: 'dark', go: () => {}, registry: () => ({}) })
+      const shell = bindShellToPlugin({ ...base, api: { plugins: { librarySettings } } as unknown as ShellApi['api'] }, 'x.scene', ['x.look'])
+      const got = await shell.settingsOf('lib', 'x.look')
+      expect(got).toEqual({ env: 'night', mode: 'x' })
+      expect(Object.isFrozen(got)).toBe(true)
+      expect(librarySettings).toHaveBeenCalledWith('lib', 'x.look')
+      await expect(shell.settingsOf('lib', 'x.other')).rejects.toThrow(/reads\.settings/)
+      await expect(base.settingsOf('lib', 'x.look')).rejects.toThrow(/reads\.settings/)
+      expect(effectiveLibrarySettings({}, null)).toEqual({})
+    })
   })
 
   it('loads only enabled plugins with a web part; one that fails to load does not stop the others', async () => {

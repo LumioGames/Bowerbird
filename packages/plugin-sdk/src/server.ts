@@ -47,6 +47,9 @@ export interface SettingsReader {
   all(): Record<string, unknown>
 }
 
+/** One plugin's contributions to a plugin-defined extension point (ADR-116); the kernel does not look inside `items`. */
+export interface Contribution { plugin: string; items: unknown[] }
+
 export interface ExecOptions { cwd?: string; timeoutMs?: number; input?: Uint8Array | string; signal?: AbortSignal }
 export interface ExecResult { code: number; stdout: Uint8Array; stderr: string }
 
@@ -66,6 +69,16 @@ export interface PluginContext {
   readonly library: LibraryReader
   readonly cache: CacheWriter
   readonly settings: SettingsReader
+  /**
+   * What the enabled plugins contribute to an extension point this plugin defines (`<own id>:<point id>`, declared in
+   * `extensionPoints`), own contributions included, sorted by plugin id. Throws for a point this plugin did not declare.
+   */
+  contributions(point: string): Contribution[]
+  /**
+   * Read-only, frozen library-scope settings of another plugin with its manifest defaults filled in. Throws unless
+   * the plugin id is listed in this plugin's manifest `reads.settings`. Machine-scope settings are not readable.
+   */
+  settingsOf(pluginId: string): Readonly<Record<string, unknown>>
   readonly log: Logger
   /**
    * A local, rebuildable data directory for this plugin and library, inside the machine data dir

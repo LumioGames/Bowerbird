@@ -6,5 +6,5 @@ export * from './server.js'
 export type {
   AssetDetail, AssetSummary, Guid, Hash, Stage, ViewGrid, Provenance, ProvenanceInput, RegisterFields, RelationInput,
   PluginManifest, CompareMode, CompareModeSupport, JobAction, CreateDelivery, DiagnosticReport, DiagnosticStep,
-  DynamicParamSchema, IoRouteRule, MediaKind
+  DynamicParamSchema, IoRouteRule, MediaKind, ExtensionPointDecl
 } from '@bowerbird/schema'

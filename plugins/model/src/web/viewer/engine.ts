@@ -521,7 +521,8 @@ export class ViewerEngine {
     this.last = performance.now()
     const loop = (now: number) => {
       this.raf = requestAnimationFrame(loop)
-      const dt = Math.min(0.05, (now - this.last) / 1000)
+      const elapsed = Math.max(0, (now - this.last) / 1000)
+      const dt = Math.min(0.05, elapsed)
       this.last = now
       let moving = false
       const s = this.stage
@@ -530,7 +531,8 @@ export class ViewerEngine {
       const sc = this.sc
       if (s && sc?.moves) {
         if (sc.playing) {
-          this.time = advance(this.time, dt * st.speed, sc.range)
+          // a scene plays on the real clock (a slow frame does not slow it down; a long pause does not jump far)
+          this.time = advance(this.time, Math.min(0.25, elapsed) * st.speed, sc.range)
           this.sceneMoment()
           moving = true
         }

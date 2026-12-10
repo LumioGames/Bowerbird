@@ -41,8 +41,9 @@ async function pickCamera(page: Page, name: string) {
   await page.getByRole('menuitem', { name, exact: true }).click()
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', name)
 }
-/** The time moves on by itself within a second. */
+/** Once the picture is drawn, the time moves on by itself within a second. */
 async function expectPlaying(page: Page) {
+  await expect(stageBox(page)).toHaveAttribute('data-internal-height', /^\d+$/)
   const t0 = await sceneTime(page)
   await expect.poll(() => sceneTime(page), { timeout: 1000, intervals: [100] }).not.toBe(t0)
 }

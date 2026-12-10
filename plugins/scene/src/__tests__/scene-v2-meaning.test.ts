@@ -155,6 +155,43 @@ describe('a shot set on a light the base drawn lacks: only that shot\'s moments 
   })
 })
 
+/**
+ * Round-3 P3-3: shots that give one path values of different shapes (a number in one, an array in another). Version 2
+ * read the file and refused only the shot whose value the look does not take, at its moments; so does the file read
+ * in place (its step track takes keys of any shape), naming that shot's own field.
+ */
+describe('shots that give one path values of different shapes: the file reads; only the wrong shot is refused (P3-3)', () => {
+  const json: Json = {
+    bowerbird: 'scene', version: 2, lookdev: 'builtin:studio', items: [{ name: 'box', file: 'box.glb' }],
+    cameras: { a: { position: [0, 1, 5], target: [0, 0, 0], fov: 40 } },
+    timeline: { duration: 10, fps: 30, tracks: [], shots: [
+      { name: 's1', camera: 'a', from: 0, to: 4, set: { 'background.blur': 0.9 } },
+      { name: 's2', camera: 'a', from: 4, to: 6, set: { 'background.blur': [1, 2] } },
+      { name: 's3', camera: 'a', from: 6, to: 10 }
+    ] }
+  }
+
+  it('as version 2 at every moment: s1 and s3 draw, s2 is refused, naming timeline.shots[1].set["background.blur"]', () => {
+    const old = parseScene(JSON.stringify(json))
+    const read = readScene(structuredClone(json), FILE)
+    const index = indexObjects(read.doc)
+    const lines = [1, 5, 8].map(t => {
+      let v2: unknown
+      try { v2 = (composeLookdev(studio.raw, old.lookdev!, { sceneCoordinates: old.coordinates, scenePath: FILE, baseName: studio.name, extraSet: evaluateScene(old, t).set }).background as Json).blur }
+      catch (e) { v2 = (e as { code: string }).code }
+      let v3: unknown
+      try { v3 = (momentLook(read.doc, index, t, cameraAt(read.doc, index, t), studio, { scenePath: FILE, legacy: legacyPlaces(read) }).raw.background as Json).blur }
+      catch (e) { v3 = `${(e as { code: string }).code} @ ${(e as { field: string }).field}` }
+      return [t, v2, v3]
+    })
+    expect(lines).toEqual([
+      [1, 0.9, 0.9],
+      [5, 'valueType', 'valueType @ timeline.shots[1].set["background.blur"]'],
+      [8, 0.5, 0.5]
+    ])
+  })
+})
+
 describe('an edit that version 2 cannot hold keeps the shot changes (probe3, finding 1)', () => {
   it('moving 画面 upgrades the file with the step keys in it, and it reads as it did', () => {
     const json = probe3()

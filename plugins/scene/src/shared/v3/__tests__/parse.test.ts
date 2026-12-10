@@ -243,6 +243,13 @@ describe('parseSceneV3: timeline', () => {
     expect(parseOk(ok).doc.timeline?.tracks).toHaveLength(6)
     expect(bad(s => { s.timeline.tracks.push({ object: '画面', component: 'volume', property: 'a[x]', keys: [{ t: 0, value: 1 }] }) })).toContain('"[x]" 不是 [0] 这样的下标')
     expect(bad(s => { s.timeline.tracks.push({ object: '画面', component: 'volume', property: 'a.b', keys: [{ t: 0, value: 1 }, { t: 1, value: [1] }] }) })).toContain('同一条轨道的值要同一种形状，应是 number')
+    // a track that only steps blends nothing: its values may differ in shape (each is checked against the look at its moment)
+    const steps = clone(sampleV3())
+    steps.timeline.tracks.push({ object: '画面', component: 'volume', property: 'a.b', interp: 'step', keys: [{ t: 0, value: 1 }, { t: 1, value: [1, 2] }, { t: 2, value: null }] })
+    expect(parseOk(steps).doc.timeline?.tracks.at(-1)).toMatchObject({ property: 'a.b', keys: [{ value: 1 }, { value: [1, 2] }, { value: null }] })
+    // one segment that blends: one shape again
+    expect(bad(s => { s.timeline.tracks.push({ object: '画面', component: 'volume', property: 'a.b', interp: 'step', keys: [{ t: 0, value: 1, interp: 'linear' }, { t: 1, value: [1] }] }) }))
+      .toContain('keys[1].value：同一条轨道的值要同一种形状，应是 number（只有每一段都是 step 的轨道可以不同）')
   })
 
   it('one track per object, component and property', () => {

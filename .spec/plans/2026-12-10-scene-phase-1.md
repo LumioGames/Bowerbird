@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in_progress
 ---
 
 # 3D 场景第一期「文件说了算」与默认预览设定 实施计划
@@ -143,6 +143,11 @@ status: pending
 | `render.tooManyFrames` | 一次最多 {max} 帧，这次要 {n} 帧 | At most {max} frames at a time; this asks for {n} |
 | `render.noTimeline` | 这个场景没有时间轴，不能用参数 {name} | This scene has no timeline, so {name} cannot be used |
 | `look.err.folderTwice` | 设置 lookdevByFolder 里文件夹 {folder} 写了两行 | Setting lookdevByFolder lists the folder {folder} twice |
+| `render.sum.look` | 画面设定 {look}（场景改了 {n} 处） | Look {look} ({n} changes in the scene) |
+| `render.sum.lookParam` | 用了参数 lookdev（{look}），场景的画面改动没有套用 | Used the lookdev parameter ({look}); the scene's look changes were not applied |
+| `render.sum.frames` | {width}×{height}，{shots} 段分镜，{frames} 帧 | {width}×{height}, {shots} shots, {frames} frames |
+| `render.sum.still` | {width}×{height}，第 {time} 秒 | {width}×{height} at {time} s |
+| `render.warn.idleClips` | 成员 {item} 有动作 {clips}，但场景没让它动 | Item {item} has clips {clips}, but the scene does not play any |
 
 ### 依赖
 
@@ -653,7 +658,7 @@ export function writeStage(dir: string): string[] // library-relative paths writ
 
 ### 验收标准
 
-- [ ] 新的预设 id `scene:<场景路径>`：`resolveLookdev` 读场景文件，按 `lookdev.base` 取底子（相对路径换成 `lib:`），用 I2 合成（`extraSet` 为空），`watched` 含场景、底子和底子用到的文件；场景没写 `lookdev` 时拒绝（报错说明该用默认预览设定）。错误用 `scene.err.doc` 包上场景文件和字段（I2 的 `field`，或 C1 的场景错误）。
+- [ ] 新的预设 id `scene:<场景路径>`：`resolveLookdev` 读场景文件，按 `lookdev.base` 取底子（相对路径换成 `lib:`），用 I2 合成（`extraSet` 为空），`watched` 含场景、底子和底子用到的文件；场景没写 `lookdev` 时不该用 `scene:` id（调用方先经 `previewLook` 判断），误用抛普通 `Error`。错误用 `scene.err.doc` 包上场景文件和字段（I2 的 `field`，或 C1 的场景错误）。
 - [ ] `previewLook(shell, asset)`：场景且写了 `lookdev` → `{ id: 'scene:<path>', source: 'scene' }`；否则 C3 的 `previewLookFor(asset.path, settings)`；返回 `{ id, source, folder? }`。`lookdevByFolder` 重复行时抛出，界面用 `look.err.folderTwice` 说。
 - [ ] `SceneLook`（`scene-look.ts`）：持有底子、场景文档与当前 `LookdevScene`；`at(state)` 用 `state.set` 合成，和上一次 `sameShape` 时调 I5 的 `applyValues`，否则重建并返回新的 `LookdevScene`；同一 `state.set` 不重复合成（缓存上次的 `set` 的 JSON 串）。
 - [ ] jsdom 测试：用假 shell（照 `web/__tests__/lib.test.ts` 里已有假 shell 的写法）覆盖：场景引用相对路径底子、底子不存在报 `noBase`、文件夹设定命中、全库默认、内置兜底、`SceneLook.at` 在只改数值时不重建（构造次数不变）。

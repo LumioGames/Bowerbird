@@ -112,6 +112,26 @@ describe('ActionResult.replace', () => {
     expect(job.outputs).toEqual([b])
   })
 
+  it('ifHash: any other refusal of such an entry — its sidecar unreadable, or now another asset\'s — says it was not written, with its own reason', async () => {
+    let t!: TestLib
+    let other = ''
+    t = await rig(async ids => {
+      const read = { a: sha(t.read('a.txt')), b: sha(t.read('b.txt')) }
+      t.write('a.txt.bmeta', '{ not json')
+      t.write('b.txt.bmeta', t.read('c.txt.bmeta'))
+      return { replace: [{ id: ids[0]!, data: 'A2', ifHash: read.a }, { id: ids[1]!, data: 'B2', ifHash: read.b }] }
+    })
+    const a = await up(t, 'a.txt', 'A1')
+    const b = await up(t, 'b.txt', 'B1')
+    other = await up(t, 'c.txt', 'C1')
+    expect(other).not.toBe(b)
+    const job = await finished(t, await t.svc.runAction!('test.tools:rewrite', { ids: [a, b] }, ctx))
+    expect(job.status).toBe('failed')
+    expect(job.message).toBe('没有写回 a.txt：a.txt 的记录文件读不出来，先在完整性里选择保留哪一份\n没有写回 b.txt：b.txt 的记录文件换成了另一个资产的')
+    expect(t.read('a.txt')).toBe('A1')
+    expect(t.read('b.txt')).toBe('B1')
+  })
+
   it('ifHash: a matching hash commits; a malformed one is refused for that entry', async () => {
     let t!: TestLib
     t = await rig(ids => ({ replace: [{ id: ids[0]!, data: 'A2', ifHash: sha(t.read('a.txt')) }, { id: ids[1]!, data: 'B2', ifHash: 'md5:nope' }] }))

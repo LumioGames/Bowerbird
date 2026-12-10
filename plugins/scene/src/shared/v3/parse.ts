@@ -362,7 +362,6 @@ class Reader {
     }
     if (!Array.isArray(o.keys) || !o.keys.length) this.fail(`${label}.keys`, '应是非空数组')
     let prev: number | undefined
-    let shape: string | undefined
     const keys: KeyV3[] = (o.keys as unknown[]).map((k, i) => {
       const kw = `${label}.keys[${i}]`
       const ko = this.obj(k, kw)
@@ -378,11 +377,6 @@ class Reader {
         const r = this.keyValue(kinds, property, ko.value)
         if (r) this.fail(`${kw}.value`, r)
       }
-      if (kinds === 'lookdev' && ko.value !== null) {
-        const sh = shapeOf(ko.value as SetValue)
-        shape ??= sh
-        if (sh !== shape) this.fail(`${kw}.value`, `同一条轨道的值要同一种形状，应是 ${shape}`)
-      }
       const key: KeyV3 = { t, value: structuredClone(ko.value) }
       if (ko.interp !== undefined) {
         const ki = this.enumOf(ko.interp, `${kw}.interp`, INTERPS)
@@ -394,6 +388,18 @@ class Reader {
     // `null`: the timeline sets nothing from that key on (the look's own value applies) — a step has to lead into it
     // and away from it, so it never sits at either end of a blend
     const stepAt = (i: number): boolean => (keys[i]!.interp ?? interp ?? 'linear') === 'step'
+    // a LookDev path's values blend only between keys of one shape; a track that only steps blends nothing, so its
+    // keys may differ (version 2's shot sets: a number in one shot, an array in another) — each value is checked
+    // against the look when it is composed at its moment, as version 2 did
+    if (kinds === 'lookdev' && !keys.every((_, i) => i === keys.length - 1 || stepAt(i))) {
+      let shape: string | undefined
+      keys.forEach((k, i) => {
+        if (k.value === null) return
+        const sh = shapeOf(k.value as SetValue)
+        shape ??= sh
+        if (sh !== shape) this.fail(`${label}.keys[${i}].value`, `同一条轨道的值要同一种形状，应是 ${shape}（只有每一段都是 step 的轨道可以不同）`)
+      })
+    }
     keys.forEach((k, i) => {
       if (k.value !== null) return
       if (!stepAt(i)) this.fail(`${label}.keys[${i}].value`, `${property} 的关键帧值 null 只能用在 step 上（把轨道或这个关键帧的 interp 写成 "step"）`)

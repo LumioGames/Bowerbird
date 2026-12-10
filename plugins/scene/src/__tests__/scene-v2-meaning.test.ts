@@ -11,7 +11,7 @@ import { builtinJson } from '@bowerbird/three-kit/shared/lookdev/builtin'
 import { composeLookdev, momentLook } from '../shared/scene/compose'
 import { parseScene, type SceneDoc } from '../shared/scene/format'
 import { evaluateScene } from '../shared/scene/timeline'
-import { readScene } from '../shared/read'
+import { legacyPlaces, readScene } from '../shared/read'
 import { cameraAt, evaluateSceneV3, lookSet } from '../shared/v3/evaluate'
 import { indexObjects } from '../shared/v3/paths'
 import { applyEdit, edits, serializeV3 } from '../shared/v3/write'
@@ -106,6 +106,89 @@ describe('a version 2 file read in place: the look of every moment through any c
     expect(set(1)).toEqual({ 'background.blur': 0.9 })
     expect(set(3)).toEqual({})
     expect(set(8)).toEqual({})
+  })
+})
+
+/**
+ * Round-3 probe E (P2-1): a version 2 scene with no look of its own, whose shot s2 sets `lights.key.strength`, drawn
+ * on a preview look without `key`. The file is not wrong (the preview look is a library setting); version 2 refused
+ * only s2's moments. A light the file's own `lookdev.lights` does not patch stays a LookDev path of the timeline.
+ */
+describe('a shot set on a light the base drawn lacks: only that shot\'s moments are refused, as in version 2 (probe E)', () => {
+  const json: Json = {
+    bowerbird: 'scene', version: 2, items: [{ name: 'box', file: 'box.glb' }],
+    cameras: { a: { position: [0, 1, 5], target: [0, 0, 0], fov: 40 }, b: { position: [5, 1, 0], target: [0, 0, 0], fov: 40 } },
+    timeline: { duration: 10, fps: 30, tracks: [], shots: [
+      { name: 's1', camera: 'a', from: 0, to: 4 },
+      { name: 's2', camera: 'b', from: 4, to: 6, set: { 'lights.key.strength': 3 } },
+      { name: 's3', camera: 'a', from: 6, to: 10 }
+    ] }
+  }
+  const envOnly = { raw: { ...structuredClone(studio.raw), lights: (studio.raw.lights as Array<{ id: string }>).filter(l => l.id === 'env') }, name: 'builtin:studio' }
+  const outcomes = (base: { raw: Json; name: string }) => {
+    const old = parseScene(JSON.stringify(json))
+    const read = readScene(structuredClone(json), FILE)
+    const index = indexObjects(read.doc)
+    return [0, 2, 5, 8].map(t => {
+      let v2 = 'ok'
+      try {
+        composeLookdev(base.raw, { base: base.name, lights: [], set: {} }, { sceneCoordinates: old.coordinates, scenePath: FILE, baseName: base.name, extraSet: evaluateScene(old, t).set })
+      } catch (e) { v2 = (e as { code: string }).code }
+      let v3 = 'ok'
+      try {
+        momentLook(read.doc, index, t, cameraAt(read.doc, index, t), base, { scenePath: FILE, legacy: legacyPlaces(read) })
+      } catch (e) { v3 = `${(e as { code: string }).code} @ ${(e as { field: string }).field}` }
+      return `t=${t}: ${v2} | ${v3}`
+    })
+  }
+
+  it('on studio (it has key): every moment draws', () => {
+    expect(outcomes(studio)).toEqual(['t=0: ok | ok', 't=2: ok | ok', 't=5: ok | ok', 't=8: ok | ok'])
+  })
+
+  it('on a look without key: t = 0, 2 and 8 draw; t = 5 is refused, naming s2\'s own field', () => {
+    expect(outcomes(envOnly)).toEqual([
+      't=0: ok | ok', 't=2: ok | ok',
+      't=5: noPath | noPath @ timeline.shots[1].set["lights.key.strength"]',
+      't=8: ok | ok'
+    ])
+  })
+})
+
+/**
+ * Round-3 P3-3: shots that give one path values of different shapes (a number in one, an array in another). Version 2
+ * read the file and refused only the shot whose value the look does not take, at its moments; so does the file read
+ * in place (its step track takes keys of any shape), naming that shot's own field.
+ */
+describe('shots that give one path values of different shapes: the file reads; only the wrong shot is refused (P3-3)', () => {
+  const json: Json = {
+    bowerbird: 'scene', version: 2, lookdev: 'builtin:studio', items: [{ name: 'box', file: 'box.glb' }],
+    cameras: { a: { position: [0, 1, 5], target: [0, 0, 0], fov: 40 } },
+    timeline: { duration: 10, fps: 30, tracks: [], shots: [
+      { name: 's1', camera: 'a', from: 0, to: 4, set: { 'background.blur': 0.9 } },
+      { name: 's2', camera: 'a', from: 4, to: 6, set: { 'background.blur': [1, 2] } },
+      { name: 's3', camera: 'a', from: 6, to: 10 }
+    ] }
+  }
+
+  it('as version 2 at every moment: s1 and s3 draw, s2 is refused, naming timeline.shots[1].set["background.blur"]', () => {
+    const old = parseScene(JSON.stringify(json))
+    const read = readScene(structuredClone(json), FILE)
+    const index = indexObjects(read.doc)
+    const lines = [1, 5, 8].map(t => {
+      let v2: unknown
+      try { v2 = (composeLookdev(studio.raw, old.lookdev!, { sceneCoordinates: old.coordinates, scenePath: FILE, baseName: studio.name, extraSet: evaluateScene(old, t).set }).background as Json).blur }
+      catch (e) { v2 = (e as { code: string }).code }
+      let v3: unknown
+      try { v3 = (momentLook(read.doc, index, t, cameraAt(read.doc, index, t), studio, { scenePath: FILE, legacy: legacyPlaces(read) }).raw.background as Json).blur }
+      catch (e) { v3 = `${(e as { code: string }).code} @ ${(e as { field: string }).field}` }
+      return [t, v2, v3]
+    })
+    expect(lines).toEqual([
+      [1, 0.9, 0.9],
+      [5, 'valueType', 'valueType @ timeline.shots[1].set["background.blur"]'],
+      [8, 0.5, 0.5]
+    ])
   })
 })
 

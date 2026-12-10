@@ -17,7 +17,8 @@ import { en, zh } from '../i18n'
 import { MomentStore } from '../viewer/clock'
 import { componentViewsOf, type ComponentInspectorProps, type SceneComponentView } from '../components'
 import { pickObject } from '../viewer/engine'
-import { baseLightOf, lightFields, SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from '../viewer/SceneWorkspace'
+import { baseLightOf, lightFields, SceneHandles, SceneWorkspace, shownHandles, type HandlesApi, type TimelineDock } from '../viewer/SceneWorkspace'
+import { WsIcon } from '../workspace/icons'
 import { SceneFile } from '../viewer/writer'
 import { Timeline } from '../workspace'
 import { buildTimelineModel } from '../workspace/timeline-model'
@@ -65,13 +66,14 @@ function mount(rt: SceneRuntime, views?: ReadonlyMap<string, SceneComponentView>
   const handles = React.createRef<HandlesApi>()
   function Harness() {
     const [selected, setSelected] = React.useState<string | null>(null)
+    const [hovered, setHovered] = React.useState<string | null>(null)
     select.current = setSelected
     const moments = React.useMemo(() => new MomentStore(), [])
     return (
-      <SceneWorkspace rt={rt} revision={0} moments={moments} selected={selected} onSelect={setSelected} onEditTransform={null}
+      <SceneWorkspace rt={rt} revision={0} moments={moments} selected={selected} onSelect={setSelected} onHover={setHovered} onEditTransform={null}
         pending={new Map()} looksReady={false} timeline={DOCK} settings={DEFAULT_SCENE_SETTINGS} {...(views ? { views } : {})}>
         <div data-picture className="relative">
-          <SceneHandles ref={handles} rt={rt} revision={0} selected={selected} onSelect={setSelected} />
+          <SceneHandles ref={handles} rt={rt} revision={0} selected={selected} hovered={hovered} onSelect={setSelected} />
         </div>
       </SceneWorkspace>
     )
@@ -82,6 +84,10 @@ function mount(rt: SceneRuntime, views?: ReadonlyMap<string, SceneComponentView>
     ...r, q, handles,
     /** What the picture does with a click: the object its ray picked (the viewer's `onPick`). */
     pick: (path: string | null) => act(() => { select.current(path) }),
+    /** The pointer onto an outliner row (React's enter: a pointerover from outside), and off the outliner. */
+    hover: (path: string) => act(() => { q(`[data-scene-outliner] [role=treeitem][data-path="${path}"]`)!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, relatedTarget: document.body })) }),
+    unhover: () => act(() => { q('[data-scene-outliner] [role=tree] [role=treeitem]')!.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })) }),
+    shown: () => [...r.container.querySelectorAll<HTMLElement>('[data-scene-handle]')].map(e => `${e.dataset.path}:${e.dataset.kind}`),
     detailsName: () => q('[data-scene-details] [data-name]')?.textContent ?? null,
     outlinerSelected: () => [...r.container.querySelectorAll<HTMLElement>('[data-scene-outliner] [role=treeitem][aria-selected=true]')].map(e => e.dataset.path),
     timelineSelected: () => [...r.container.querySelectorAll<HTMLElement>('[data-scene-timeline] [data-object][aria-selected=true]')].map(e => e.dataset.object)
@@ -110,36 +116,72 @@ describe('one selection for the picture, the outliner and the timeline', () => {
     expect(m.timelineSelected()).toEqual([])
   })
 
-  it('the picture: a camera or a light by its handle, a model by the ray — the same selection everywhere', async () => {
+  it('the picture: the selected camera or light by its handle (a model by the ray) — the same selection everywhere', async () => {
     const rt = await runtimeOf(YARD)
     const m = mount(rt)
-    // every camera and light has a handle
-    expect([...m.container.querySelectorAll<HTMLElement>('[data-scene-handle]')].map(e => e.dataset.path)).toEqual(['cart/lamp', 'cams/wide', 'cams/close'])
+    // nothing selected, nothing hovered: no handle in the picture
+    expect(m.shown()).toEqual([])
+    fire.click(m.q('[data-scene-outliner] [role=treeitem][data-path="cams/wide"]')!)
+    expect(m.shown()).toEqual(['cams/wide:camera'])
+    expect(m.q('[data-scene-handle][data-path="cams/wide"]')!.getAttribute('aria-pressed')).toBe('true')
+    // a row hovered in the outliner: its handle too, while the pointer is on it
+    m.hover('cart/lamp')
+    expect(m.shown()).toEqual(['cart/lamp:light', 'cams/wide:camera'])
     fire.click(m.q('[data-scene-handle][data-path="cart/lamp"]')!)
     expect(m.detailsName()).toBe('lamp')
+    expect(m.outlinerSelected()).toEqual(['cart/lamp'])
     expect(m.q('[data-scene-handle][data-path="cart/lamp"]')!.getAttribute('aria-pressed')).toBe('true')
-    fire.click(m.q('[data-scene-handle][data-path="cams/wide"]')!)
-    expect(m.detailsName()).toBe('wide')
-    expect(m.outlinerSelected()).toEqual(['cams/wide'])
-    // a click on the cart's model: what the ray picks is what is selected
+    // a row of something else hovered: its handle goes; the selected one's stays
+    m.hover('cams/close')
+    expect(m.shown()).toEqual(['cart/lamp:light', 'cams/close:camera'])
+    m.unhover()
+    expect(m.shown()).toEqual(['cart/lamp:light'])
+    // a model hovered has no handle (it is clicked on itself)
+    m.hover('cart')
+    expect(m.shown()).toEqual(['cart/lamp:light'])
+    m.unhover()
+    // a click on the cart's model: what the ray picks is what is selected; the lamp's handle goes
     m.pick('cart')
     expect(m.detailsName()).toBe('cart')
     expect(m.outlinerSelected()).toEqual(['cart'])
     expect(m.timelineSelected()).toEqual(['cart'])
-    expect(m.q('[data-scene-handle][data-path="cams/wide"]')!.getAttribute('aria-pressed')).toBe('false')
+    expect(m.shown()).toEqual([])
     // nothing hit: nothing selected
     m.pick(null)
     expect(m.detailsName()).toBeNull()
     expect(m.outlinerSelected()).toEqual([])
   })
 
-  it('the handles are placed where the viewer says, hidden where it says nothing', async () => {
+  it('a handle is its kind\'s glyph, drawn on the panel colour (not a blank disc in dark mode)', async () => {
     const m = mount(await runtimeOf(YARD))
+    m.pick('cams/wide')
+    m.hover('cart/lamp')
+    const glyph = (p: string) => m.q(`[data-scene-handle][data-path="${p}"] svg`)!.innerHTML
+    const icon = (name: string) => { const r = render(<WsIcon name={name} />); const h = r.container.querySelector('svg')!.innerHTML; r.unmount(); return h }
+    expect(glyph('cams/wide')).toBe(icon('video'))
+    expect(glyph('cart/lamp')).toBe(icon('sun'))
+    expect(glyph('cams/wide')).not.toBe('')
+    const lamp = m.q('[data-scene-handle][data-path="cart/lamp"]')!
+    expect(lamp.className).toContain('bg-surface-raised')
+    expect(lamp.className).toContain('text-ink-1')
+    expect(lamp.className).not.toContain('bg-white')
+    expect(shownHandles(['a', 'b', 'c'], null, null)).toEqual([])
+    expect(shownHandles(['a', 'b', 'c'], 'c', 'a')).toEqual(['a', 'c'])
+  })
+
+  it('the handles are placed where the viewer says, hidden where it says nothing; one that appears is placed at once', async () => {
+    const m = mount(await runtimeOf(YARD))
+    m.pick('cart/lamp')
+    m.hover('cams/close')
     act(() => m.handles.current!.place(p => (p === 'cams/close' ? null : { x: 10, y: 20 })))
     const el = (p: string) => m.q(`[data-scene-handle][data-path="${p}"]`)!
     expect(el('cart/lamp').style.transform).toBe('translate(10px, 20px) translate(-50%, -50%)')
     expect(el('cart/lamp').style.visibility).toBe('')
     expect(el('cams/close').style.visibility).toBe('hidden')
+    // hovered after the last frame: placed with that frame's positions, not left hidden until the next
+    m.hover('cams/wide')
+    expect(el('cams/wide').style.transform).toBe('translate(10px, 20px) translate(-50%, -50%)')
+    expect(el('cams/wide').style.visibility).toBe('')
   })
 })
 

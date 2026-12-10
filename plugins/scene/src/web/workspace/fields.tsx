@@ -194,7 +194,8 @@ export function FieldRow({ id, label, mark, children, keyMark, note }: {
   return (
     <div data-field={id} data-driven={mark.driven || undefined} data-overridden={mark.overridden || undefined}
       className="grid min-h-[26px] grid-cols-[78px_minmax(0,1fr)_14px] items-center gap-x-1.5 px-3 py-[2px] text-xs">
-      <span className="truncate text-ink-2" title={mark.driven ? `${label} · ${tr('ws.driven')}` : label}>{label}</span>
+      {/* the label whole (it wraps rather than cut: 「分辨率 · 高」, 'Resolution · Height') */}
+      <span data-label className="break-words text-ink-2 leading-[14px]" title={mark.driven ? `${label} · ${tr('ws.driven')}` : label}>{label}</span>
       {children}
       {keyMark ?? <span />}
       {note && <span className="col-start-2 col-end-4 truncate text-[10.5px] text-ink-3">{note}</span>}

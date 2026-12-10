@@ -69,14 +69,13 @@ describe('volumeLook', () => {
     const read = readScene(v2, 'x.scene.json')
     const idx = indexObjects(read.doc)
     const v = volumeLook(read.doc, idx, null, legacyPlaces(read))
-    expect(v.lights.map(l => l.id)).toEqual(['sun', 'rim', 'key', 'fog'])
+    // the file's own light patches only: a light only a shot's set or a track names stays a LookDev path of the
+    // timeline (named by that track or shot at its moment, preview-look-web.test.ts), as in version 2
+    expect(v.lights.map(l => l.id)).toEqual(['sun', 'rim'])
     expect(v.where('lookdev.base')).toBe('lookdev.base')
     expect(v.where('lookdev.lights[1].position')).toBe('lookdev.lights[1].position')
     expect(v.where('lookdev.set["resolution.height"]')).toBe('lookdev.set["resolution.height"]')
     expect(v.where('lookdev')).toBe('lookdev')
-    // a light only a shot's set or a track names: that shot or that track
-    expect(v.where('lookdev.lights[2]')).toBe('timeline.tracks[0]')
-    expect(v.where('lookdev.lights[3]')).toBe('timeline.shots[0].set["lights.fog.color"]')
     // the same file as version 3 (no legacy places): objects and components
     expect(volumeLook(read.doc, idx, null).where('lookdev.lights[1].position')).toBe('画面/rim 上的 light.position')
   })

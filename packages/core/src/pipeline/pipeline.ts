@@ -1409,9 +1409,11 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
         if (!outs.includes(asset.id)) update(jobId, { outputs_json: JSON.stringify([...outs, asset.id]) })
       } catch (e) {
-        // changed after the action read it (ifHash): the kernel's sentence names the file and says what to do
-        if (e instanceof CoreError && e.code === 'conflict' && r.ifHash !== undefined) fail(e.message)
-        else fail(`没有写回 ${asset.path}：${errMessage(e)}`)
+        // changed after the action read it (the ifHash refusal: its conflict carries the hash found on disk): the
+        // kernel's sentence names the file, says it was not written and what to do. Any other refusal — a conflict
+        // too (an unreadable sidecar, one now another asset's) — is said like every refused entry, with its reason.
+        const stale = e instanceof CoreError && e.code === 'conflict' && r.ifHash !== undefined && !!e.details && Object.prototype.hasOwnProperty.call(e.details, 'hash')
+        fail(stale ? (e as Error).message : `没有写回 ${asset.path}：${errMessage(e)}`)
       }
     }
     emitJob(jobId)

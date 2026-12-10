@@ -17,7 +17,6 @@ import { useT } from '../i18n'
 import type { SceneSettings } from '../settings'
 import { Details, Outliner, Timeline, TRANSFORM, buildTimelineModel, type ClipInfo, type TransformPatch } from '../workspace'
 import { shortValue } from '../workspace/fields'
-import { objectIcon } from '../workspace/timeline-model'
 import { WsIcon } from '../workspace/icons'
 import { useMomentPart, type MomentStore } from './clock'
 
@@ -55,8 +54,11 @@ export interface TimelineDock {
   /** Looping one shot; null: no shots, no loop button. */
   loop: boolean | null
   onLoop(on: boolean): void
-  height: number
-  onResize(h: number): void
+  /** As dragged (remembered per browser); null: the default, from the rows (Timeline `height`). */
+  height: number | null
+  onResize(h: number | null): void
+  /** The scene's frame, width over height, when the picture shows it (the default height lets the picture keep it). */
+  aspect?: number | null
   folded: boolean
   onFold(folded: boolean): void
 }
@@ -69,6 +71,8 @@ export interface SceneWorkspaceProps {
   moments: MomentStore
   selected: string | null
   onSelect(path: string | null): void
+  /** The object whose outliner row the pointer is over (its handle shows in the picture); null when it leaves. */
+  onHover?(path: string | null): void
   /** A selected object's transform changed in the details; null: nothing can be changed here. */
   onEditTransform: ((path: string, patch: TransformPatch) => void) | null
   /** Transforms changed here and not written yet: shown over the file's. */
@@ -102,7 +106,7 @@ export function SceneWorkspace(props: SceneWorkspaceProps) {
 
 /** The right column:「大纲」over「细节」. */
 function SidePart(props: Part) {
-  const { rt, revision, selected, onSelect, looksReady } = props
+  const { rt, revision, selected, onSelect, onHover, looksReady } = props
   const doc = rt.doc, index = rt.index
   const animated = React.useMemo(() => {
     const out = new Set<string>()
@@ -116,7 +120,7 @@ function SidePart(props: Part) {
   return (
     <aside data-scene-side className="flex w-[300px] shrink-0 flex-col border-l border-line-hairline bg-surface-panel">
       <div className="flex h-[42%] min-h-[120px] flex-col overflow-hidden">
-        <Outliner doc={doc} index={index} selected={selected} onSelect={onSelect} decls={rt.components as ComponentDecl[]} animated={animated} {...(lookLights ? { lookLights } : {})} />
+        <Outliner doc={doc} index={index} selected={selected} onSelect={onSelect} {...(onHover ? { onHover } : {})} decls={rt.components as ComponentDecl[]} animated={animated} {...(lookLights ? { lookLights } : {})} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col border-t border-line-hairline">
         <DetailsPart {...props} />
@@ -149,7 +153,7 @@ function TimelinePart({ rt, revision, moments, selected, onSelect, settings, tim
   return (
     <Timeline model={model} time={time} playing={playing} onSeek={timeline.onSeek} onPlay={timeline.onPlay} onPause={timeline.onPause}
       onStep={timeline.onStep} selectedPath={selected} onSelect={onSelect} timeDisplay={settings.timeDisplay} wheel={settings.wheel}
-      height={timeline.height} onResize={timeline.onResize} folded={timeline.folded} onFold={timeline.onFold}
+      height={timeline.height} onResize={timeline.onResize} aspect={timeline.aspect ?? null} folded={timeline.folded} onFold={timeline.onFold}
       clockOnly={timeline.clockOnly} {...(timeline.loop !== null ? { loop: timeline.loop, onLoop: timeline.onLoop } : {})} />
   )
 }
@@ -219,31 +223,50 @@ export interface HandlesApi {
   place(at: (path: string) => { x: number; y: number } | null): void
 }
 
-/** The objects with a handle in the picture: every camera and light the file has (they have nothing else to click). */
+/** The objects that can have a handle in the picture: every camera and light the file has (they have nothing else to click). */
 export function handlePaths(rt: SceneRuntime): string[] {
   return rt.index.order.filter(p => { const c = rt.index.get(p)!.object.components; return !!(c?.camera || c?.light) })
 }
 
 /**
- * The cameras and lights of a scene as small icons over the picture: clicking one selects that object (a model is
- * clicked on itself). Placed every frame by the viewer (`place`), outside React.
+ * The handles shown now (scene-plugin.md「查看器」): only the selected object's and the one whose outliner row the
+ * pointer is over — none when nothing is selected or hovered — and only for a camera or a light.
  */
-export const SceneHandles = React.forwardRef<HandlesApi, { rt: SceneRuntime; revision: number; selected: string | null; onSelect(path: string): void }>(
-  function SceneHandles({ rt, revision, selected, onSelect }, ref) {
+export function shownHandles(all: readonly string[], selected: string | null, hovered: string | null): string[] {
+  return all.filter(p => p === selected || p === hovered)
+}
+
+/** A handle's glyph: what kind of object it is (a camera, else a light). */
+export function handleIcon(object: SceneObject): 'video' | 'sun' {
+  return object.components?.camera ? 'video' : 'sun'
+}
+
+/**
+ * The selected camera or light (and the one hovered in the outliner) as a small icon of its kind over the picture,
+ * where it is: clicking it selects it, its gizmo is on it. A model is clicked on itself. Placed every frame by the
+ * viewer (`place`), outside React.
+ */
+export const SceneHandles = React.forwardRef<HandlesApi, { rt: SceneRuntime; revision: number; selected: string | null; hovered?: string | null; onSelect(path: string): void }>(
+  function SceneHandles({ rt, revision, selected, hovered = null, onSelect }, ref) {
     const tr = useT()
     const els = React.useRef(new Map<string, HTMLButtonElement>())
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const paths = React.useMemo(() => handlePaths(rt), [rt, revision])
-    React.useImperativeHandle(ref, () => ({
-      place(at) {
-        for (const [p, el] of els.current) {
-          const xy = at(p)
-          if (!xy) { el.style.visibility = 'hidden'; continue }
-          el.style.visibility = ''
-          el.style.transform = `translate(${Math.round(xy.x)}px, ${Math.round(xy.y)}px) translate(-50%, -50%)`
-        }
+    const all = React.useMemo(() => handlePaths(rt), [rt, revision])
+    const paths = shownHandles(all, selected, hovered)
+    /** Where the last frame put the handles: a handle that just appeared (a row hovered) is placed at once, not next frame. */
+    const lastAt = React.useRef<((path: string) => { x: number; y: number } | null) | null>(null)
+    const place = React.useCallback((at: (path: string) => { x: number; y: number } | null) => {
+      lastAt.current = at
+      for (const [p, el] of els.current) {
+        const xy = at(p)
+        if (!xy) { el.style.visibility = 'hidden'; continue }
+        el.style.visibility = ''
+        el.style.transform = `translate(${Math.round(xy.x)}px, ${Math.round(xy.y)}px) translate(-50%, -50%)`
       }
-    }), [])
+    }, [])
+    React.useImperativeHandle(ref, () => ({ place }), [place])
+    const shownKey = paths.join('\n')
+    React.useLayoutEffect(() => { if (lastAt.current) place(lastAt.current) }, [shownKey, place])
     return (
       <div data-scene-handles className="pointer-events-none absolute inset-0 overflow-hidden">
         {paths.map(p => {
@@ -255,9 +278,10 @@ export const SceneHandles = React.forwardRef<HandlesApi, { rt: SceneRuntime; rev
               onPointerDown={e => e.stopPropagation()}
               onClick={e => { e.stopPropagation(); onSelect(p) }}
               style={{ visibility: 'hidden' }}
+              data-kind={handleIcon(o) === 'video' ? 'camera' : 'light'}
               className={cn('pointer-events-auto absolute top-0 left-0 grid size-6 place-items-center rounded-full border shadow-sm transition-colors',
-                selected === p ? 'border-accent-ring bg-accent-fill text-white' : 'border-black/20 bg-white/85 text-ink-1 hover:bg-white')}>
-              <WsIcon name={objectIcon(o, [])} size={13} />
+                selected === p ? 'border-accent-ring bg-accent-fill text-accent-on' : 'border-line-control bg-surface-raised text-ink-1 hover:bg-fill-hover')}>
+              <WsIcon name={handleIcon(o)} size={13} />
             </button>
           )
         })}

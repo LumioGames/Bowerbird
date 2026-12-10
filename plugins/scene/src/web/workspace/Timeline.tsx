@@ -20,6 +20,9 @@ import {
   wheelAction, zoomAt, zoomLevel, type TimeDisplay, type TimeView, type WheelMode
 } from './time-view'
 import { groupKeys, type TimelineGroup, type TimelineModel, type TimelineRow } from './timeline-model'
+import {
+  clipDetailCount, defaultTimelineHeight, headerWidth, PICTURE_MIN, PLAY_BAR_DROP, playBarShown, rowLabel, shotBlockParts, SHOT_GAP, SHOT_ICON, SHOT_PAD, textWidth
+} from './fit'
 
 export interface TimelineProps {
   model: TimelineModel
@@ -35,9 +38,15 @@ export interface TimelineProps {
   onSelect(path: string): void
   timeDisplay: TimeDisplay
   wheel: WheelMode
-  /** Height when unfolded, CSS px (the resize handle asks for a new one through `onResize`). */
-  height: number
-  onResize(height: number): void
+  /**
+   * Height when unfolded, CSS px, as dragged (the divider asks for a new one through `onResize`); null: the default —
+   * as tall as the rows need, up to half the viewer, more while the picture only gives up its black bars
+   * (`defaultTimelineHeight`). Double-clicking the divider asks for the default again (`onResize(null)`).
+   */
+  height: number | null
+  onResize(height: number | null): void
+  /** The scene's frame (`defaults.size`, width over height) when the picture shows it; null or absent: the picture fills. */
+  aspect?: number | null
   /** Folded: only the play bar. */
   folded: boolean
   onFold(folded: boolean): void
@@ -51,13 +60,19 @@ export interface TimelineProps {
   clockOnly?: boolean
 }
 
-const HDW = 240
+const BAR_H = 36
+const RULER_H = 24
 const SHOT_H = 28
 const GROUP_H = 24
 const ROW_H = 22
 const CLIP_H = 28
+const RANGE_H = 22
+/** The timeline's height besides its rows: play bar, ruler, camera cuts, range bar, and their hairlines. */
+const CHROME_H = BAR_H + RULER_H + SHOT_H + RANGE_H + 5
 export const TIMELINE_MIN_HEIGHT = 140
 const CLIP_COLOUR = '#8e6ad8'
+/** What joins the parts of a clip's detail (timeline-model.ts `clipText`). */
+const DETAIL_SEP = ' · '
 
 type FlatRow =
   | { kind: 'group'; group: TimelineGroup; y: number; h: number }
@@ -114,6 +129,13 @@ function readTheme(el: HTMLElement | null): Omit<LaneTheme, 'hatch'> & { key: st
   }
 }
 
+/** The font families text is measured in: the timeline's own, and the theme's monospace. */
+interface Fonts { sans: string; mono: string }
+function fontsOf(el: HTMLElement | null): Fonts {
+  const cs = el && typeof getComputedStyle === 'function' ? getComputedStyle(el) : null
+  return { sans: cs?.fontFamily || 'system-ui, sans-serif', mono: cs?.getPropertyValue('--font-mono').trim() || 'ui-monospace, monospace' }
+}
+
 function TransportButton({ icon, label, onClick, pressed, primary }: { icon: string; label: string; onClick(): void; pressed?: boolean; primary?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}
@@ -126,11 +148,12 @@ function TransportButton({ icon, label, onClick, pressed, primary }: { icon: str
 }
 
 export function Timeline(props: TimelineProps) {
-  const { model, time, playing, onSeek, onPlay, onPause, onStep, selectedPath, onSelect, timeDisplay, wheel, height, onResize, onFold, loop, onLoop, clockOnly } = props
+  const { model, time, playing, onSeek, onPlay, onPause, onStep, selectedPath, onSelect, timeDisplay, wheel, onResize, onFold, loop, onLoop, clockOnly } = props
   const folded = props.folded || !!clockOnly
   const tr = useT()
   const { duration, fps } = model
   const rootRef = React.useRef<HTMLDivElement>(null)
+  const barRef = React.useRef<HTMLDivElement>(null)
   const rulerRef = React.useRef<HTMLDivElement>(null)
   const rulerCanvas = React.useRef<HTMLCanvasElement>(null)
   const scrollRef = React.useRef<HTMLDivElement>(null)
@@ -172,7 +195,35 @@ export function Timeline(props: TimelineProps) {
     return () => ro.disconnect()
   }, [folded])
 
+  /* the play bar's width, and the column the timeline shares with the picture (for its default height) */
+  const [barW, setBarW] = React.useState(0)
+  /** The play bar's height: more than one line when it wraps (0: not measured). */
+  const [barH, setBarH] = React.useState(0)
+  const [column, setColumn] = React.useState({ w: 0, h: 0 })
+  const [fonts, setFonts] = React.useState<Fonts>(() => fontsOf(null))
+  React.useLayoutEffect(() => {
+    const bar = barRef.current, col = rootRef.current?.parentElement ?? null
+    setFonts(f => { const n = fontsOf(rootRef.current); return n.sans === f.sans && n.mono === f.mono ? f : n })
+    const read = () => {
+      if (bar) { setBarW(bar.clientWidth); setBarH(bar.offsetHeight) }
+      if (col) setColumn(c => (c.w === col.clientWidth && c.h === col.clientHeight ? c : { w: col.clientWidth, h: col.clientHeight }))
+    }
+    read()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(read)
+    if (bar) ro.observe(bar)
+    if (col) ro.observe(col)
+    return () => ro.disconnect()
+  }, [])
+
   const layout = React.useMemo(() => layoutRows(model.groups, groupsFolded), [model.groups, groupsFolded])
+  /* the height: as dragged, else the default from the rows (fit.ts `defaultTimelineHeight`) */
+  const content = CHROME_H + Math.max(0, barH - BAR_H) + (model.groups.length ? layout.total : 32) + 2
+  const autoHeight = defaultTimelineHeight(content, column.h, column.w, props.aspect ?? null, TIMELINE_MIN_HEIGHT)
+  const height = props.height ?? autoHeight
+  /* the track headers' column: narrower in a narrow timeline, so some of the lanes still show (fit.ts `headerWidth`) */
+  const hdw = headerWidth(column.w)
+  const sansW = (s: string, size: number, weight = 400) => textWidth(s, `${weight} ${size}px ${fonts.sans}`)
   const keysOfGroup = React.useMemo(() => new Map(model.groups.map(g => [g.path, groupKeys(g)])), [model.groups])
   const span = view.t1 - view.t0
   const start = model.range ? model.range[0] : 0
@@ -307,11 +358,13 @@ export function Timeline(props: TimelineProps) {
   const level = zoomLevel(view, duration, width, fps)
   const zoomBy = (factor: number) => setView(v => zoomAt(v, factor, 0.5, duration, width, fps))
 
-  /* resize */
+  /* resize: drag the divider (remembered by the caller), double-click it for the default again */
+  const maxHeight = column.h > 0 ? Math.max(TIMELINE_MIN_HEIGHT, column.h - PICTURE_MIN) : typeof window !== 'undefined' ? Math.max(TIMELINE_MIN_HEIGHT, window.innerHeight - 120) : 2000
+  const clampHeight = (h: number) => Math.round(Math.min(maxHeight, Math.max(TIMELINE_MIN_HEIGHT, h)))
   const resizeFrom = (e: React.PointerEvent) => {
+    if (e.button !== 0) return
     const y0 = e.clientY, h0 = height
-    const max = typeof window !== 'undefined' ? Math.max(TIMELINE_MIN_HEIGHT, window.innerHeight - 120) : 2000
-    follow(e, ev => onResize(Math.round(Math.min(max, Math.max(TIMELINE_MIN_HEIGHT, h0 + (y0 - ev.clientY))))))
+    follow(e, ev => onResize(clampHeight(h0 + (y0 - ev.clientY))))
   }
 
   /* range bar */
@@ -337,10 +390,33 @@ export function Timeline(props: TimelineProps) {
   /* the time as read out */
   const frame = frameOf(time, fps)
   const frames = frameOf(duration, fps)
-  const primary = timeDisplay === 'timecode' ? timecode(time, fps) : timeDisplay === 'frames' ? String(frame) : `${time.toFixed(2)} s`
-  const secondary = timeDisplay === 'timecode' ? `/ ${timecode(duration, fps)}` : timeDisplay === 'frames' ? `/ ${frames}` : tr('ws.frameOf', { f: frame, n: frames })
   const shotIndex = model.shots.findIndex((s, i) => time >= s.from && (time < s.to || (i === model.shots.length - 1 && time <= s.to)))
   const currentShot = shotIndex >= 0 ? model.shots[shotIndex]! : null
+
+  /*
+   * The play bar never cuts its text: the time, the frame number and the current shot's name stay whole; when the bar
+   * is too narrow, parts are left out in `PLAY_BAR_DROP`'s order (fit.ts) — the frame rate, the shot's camera, the
+   * zoom slider, the total frames, the zoom buttons — and at last the readout gets a line of its own. Measured after
+   * layout: one more part left out while the bar overflows; all back when its width or the texts' lengths change.
+   */
+  const [dropLevel, setDropLevel] = React.useState(0)
+  const bar = playBarShown(dropLevel)
+  const barWraps = dropLevel > PLAY_BAR_DROP.length
+  const primary = timeDisplay === 'timecode' ? timecode(time, fps) : timeDisplay === 'frames' ? String(frame) : `${time.toFixed(2)} s`
+  const secondary = timeDisplay === 'timecode' ? (bar.has('total') ? `/ ${timecode(duration, fps)}` : '')
+    : timeDisplay === 'frames' ? (bar.has('total') ? `/ ${frames}` : '')
+      : bar.has('total') ? tr('ws.frameOf', { f: frame, n: frames }) : tr('ws.frame', { f: frame })
+  const fitKey = [barW, folded, clockOnly, primary.length, String(frame).length, String(frames).length, fps, timeDisplay, currentShot?.name, currentShot?.camera, tr('ws.frame', { f: 0 })].join('|')
+  const fitSeen = React.useRef('')
+  React.useLayoutEffect(() => {
+    // something the bar's room or texts depend on changed: start again from everything shown (before paint)
+    if (fitSeen.current !== fitKey) {
+      fitSeen.current = fitKey
+      if (dropLevel !== 0) { setDropLevel(0); return }
+    }
+    const el = barRef.current
+    if (el && el.scrollWidth > el.clientWidth + 1 && dropLevel <= PLAY_BAR_DROP.length) setDropLevel(dropLevel + 1)
+  })
   const headIn = time >= view.t0 - 1e-9 && time <= view.t1 + 1e-9
   const headPct = pct(time, view)
 
@@ -368,43 +444,63 @@ export function Timeline(props: TimelineProps) {
       className="relative flex min-h-0 flex-col overflow-hidden border-t border-line-hairline bg-surface-panel text-ink-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-accent-ring focus-visible:ring-inset"
       style={folded ? undefined : { height }}>
       {!folded && (
+        // the divider between the picture and the timeline: drag it, or ↑ ↓; double-click it for the default height
         <div role="separator" aria-orientation="horizontal" aria-label={tr('ws.resize')} title={tr('ws.resize')} tabIndex={0}
-          aria-valuenow={height} aria-valuemin={TIMELINE_MIN_HEIGHT}
+          data-timeline-divider data-default={props.height === null || undefined}
+          aria-valuenow={height} aria-valuemin={TIMELINE_MIN_HEIGHT} aria-valuemax={maxHeight}
           onPointerDown={resizeFrom}
+          onDoubleClick={e => { e.preventDefault(); onResize(null) }}
           onKeyDown={e => {
-            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); onResize(Math.max(TIMELINE_MIN_HEIGHT, height + (e.key === 'ArrowUp' ? 20 : -20))) }
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); onResize(clampHeight(height + (e.key === 'ArrowUp' ? 20 : -20))) }
           }}
-          className="absolute inset-x-0 top-0 z-10 h-1.5 cursor-row-resize outline-none hover:bg-accent-fill/30 focus-visible:bg-accent-fill/40" />
+          className="group/div absolute inset-x-0 top-0 z-10 grid h-2 cursor-row-resize place-items-center outline-none hover:bg-accent-fill/25 focus-visible:bg-accent-fill/40">
+          <i aria-hidden className="pointer-events-none block h-[3px] w-9 rounded-full bg-ink-3/70 transition-colors group-hover/div:bg-accent-fill" />
+        </div>
       )}
 
       {/* play bar */}
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-line-hairline px-2.5">
+      <div ref={barRef} data-play-bar data-drop={dropLevel || undefined}
+        className={cn('flex shrink-0 items-center gap-0.5 overflow-hidden border-b border-line-hairline px-2.5', barWraps ? 'min-h-9 flex-wrap py-1' : 'h-9')}>
         <TransportButton icon="skip-back" label={tr('ws.toStart')} onClick={() => onSeek(start)} />
         <TransportButton icon="step-back" label={tr('ws.prevFrame')} onClick={() => onStep(-1)} />
         <TransportButton icon={playing ? 'pause' : 'play'} label={tr(playing ? 'ws.pause' : 'ws.play')} onClick={() => (playing ? onPause() : onPlay())} primary />
         <TransportButton icon="step-forward" label={tr('ws.nextFrame')} onClick={() => onStep(1)} />
         {!clockOnly && <TransportButton icon="skip-forward" label={tr('ws.toEnd')} onClick={() => onSeek(end)} />}
         {onLoop && <TransportButton icon="repeat" label={tr('ws.loop')} pressed={!!loop} onClick={() => onLoop(!loop)} />}
-        <span className="mx-1.5 h-[18px] w-px shrink-0 bg-line-hairline" />
-        <span data-readout className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-          <b className="font-mono text-[15px] font-semibold tabular-nums">{primary}</b>
-          {!clockOnly && <span className="truncate text-xs text-ink-2 tabular-nums">{secondary}<span className="text-ink-3"> · {fps} fps</span></span>}
-        </span>
-        {currentShot && (
-          <span data-current-shot={currentShot.name} className="ml-2 min-w-0 truncate rounded-full px-2 text-[10.5px] leading-4 text-white" style={{ background: currentShot.color }}>
-            {currentShot.name} · {currentShot.camera}
+        {!barWraps && <span className="mx-1.5 h-[18px] w-px shrink-0 bg-line-hairline" />}
+        <span className={cn('flex shrink-0 flex-wrap items-baseline gap-x-2 whitespace-nowrap', barWraps && 'order-last basis-full pl-1')}>
+          <span data-readout className="flex shrink-0 items-baseline gap-2">
+            <b className="font-mono text-[15px] font-semibold tabular-nums">{primary}</b>
+            {!clockOnly && (secondary || bar.has('fps')) && (
+              <span className="text-xs text-ink-2 tabular-nums">
+                {secondary && <span data-part="frame">{secondary}</span>}
+                {bar.has('fps') && <span data-part="fps" className="text-ink-3">{secondary ? ' · ' : ''}{fps} fps</span>}
+              </span>
+            )}
           </span>
-        )}
+          {currentShot && (
+            <span data-current-shot={currentShot.name} title={`${currentShot.name} · ${currentShot.camera}`}
+              className="shrink-0 self-center rounded-full px-2 text-[10.5px] leading-4 text-white" style={{ background: currentShot.color }}>
+              {currentShot.name}{bar.has('shotCamera') && <span data-part="shotCamera"> · {currentShot.camera}</span>}
+            </span>
+          )}
+        </span>
         <span className="min-w-2 flex-1" />
         {!folded && (
           <>
-            <TransportButton icon="zoom-out" label={tr('ws.zoomOut')} onClick={() => zoomBy(1 / 1.5)} />
-            <input type="range" min={0} max={1000} step={1} value={Math.round(level * 1000)} aria-label={tr('ws.zoom')} title={tr('ws.zoom')}
-              onChange={e => setView(v => viewAtLevel(Number(e.target.value) / 1000, v, duration, width, fps))}
-              className="h-3 w-24 min-w-0 cursor-pointer accent-[var(--accent-fill)]" />
-            <TransportButton icon="zoom-in" label={tr('ws.zoomIn')} onClick={() => zoomBy(1.5)} />
-            <TransportButton icon="scan" label={tr('ws.fit')} onClick={() => setView(fitView(duration))} />
-            <span className="mx-1 h-[18px] w-px shrink-0 bg-line-hairline" />
+            {bar.has('zoomButtons') && <span data-part="zoomButtons" className="contents"><TransportButton icon="zoom-out" label={tr('ws.zoomOut')} onClick={() => zoomBy(1 / 1.5)} /></span>}
+            {bar.has('zoomSlider') && (
+              <input data-part="zoomSlider" type="range" min={0} max={1000} step={1} value={Math.round(level * 1000)} aria-label={tr('ws.zoom')} title={tr('ws.zoom')}
+                onChange={e => setView(v => viewAtLevel(Number(e.target.value) / 1000, v, duration, width, fps))}
+                className="h-3 w-24 shrink-0 cursor-pointer accent-[var(--accent-fill)]" />
+            )}
+            {bar.has('zoomButtons') && (
+              <span className="contents">
+                <TransportButton icon="zoom-in" label={tr('ws.zoomIn')} onClick={() => zoomBy(1.5)} />
+                <TransportButton icon="scan" label={tr('ws.fit')} onClick={() => setView(fitView(duration))} />
+                <span className="mx-1 h-[18px] w-px shrink-0 bg-line-hairline" />
+              </span>
+            )}
           </>
         )}
         {!clockOnly && <TransportButton icon={folded ? 'panel-bottom-open' : 'panel-bottom-close'} label={tr(folded ? 'ws.unfold' : 'ws.fold')} onClick={() => onFold(!folded)} />}
@@ -414,11 +510,18 @@ export function Timeline(props: TimelineProps) {
         <>
           {/* ruler */}
           <div className="grid h-6 shrink-0 grid-cols-[var(--hdw)_minmax(0,1fr)] overflow-hidden border-b border-line-hairline bg-fill-rest/50 [scrollbar-gutter:stable]"
-            style={{ '--hdw': `${HDW}px` } as React.CSSProperties}>
-            <div className="flex min-w-0 items-center gap-2 border-r border-line-hairline px-2.5 text-[11px] text-ink-2">
-              <span>{tr('ws.tracks')}</span>
-              <span className="min-w-0 flex-1 truncate text-right text-[10.5px] text-ink-3">{tr(wheel === 'zoom' ? 'ws.hintZoom' : 'ws.hintScroll')}</span>
-            </div>
+            style={{ '--hdw': `${hdw}px` } as React.CSSProperties}>
+            {(() => {
+              // the wheel's hint only when it fits whole beside「轨道」; else in the tooltip
+              const hint = tr(wheel === 'zoom' ? 'ws.hintZoom' : 'ws.hintScroll')
+              const fits = sansW(tr('ws.tracks'), 11) + 8 + sansW(hint, 10.5) <= hdw - 21
+              return (
+                <div title={hint} className="flex min-w-0 items-center gap-2 border-r border-line-hairline px-2.5 text-[11px] text-ink-2">
+                  <span className="shrink-0">{tr('ws.tracks')}</span>
+                  {fits && <span data-hint className="min-w-0 flex-1 text-right text-[10.5px] whitespace-nowrap text-ink-3">{hint}</span>}
+                </div>
+              )
+            })()}
             <div ref={rulerRef} data-ruler aria-label={tr('ws.ruler')} title={tr('ws.ruler')}
               onPointerDown={scrub} className="relative min-w-0 cursor-ew-resize">
               <canvas ref={rulerCanvas} aria-hidden className="absolute inset-0 block" />
@@ -435,31 +538,40 @@ export function Timeline(props: TimelineProps) {
 
           {/* camera cuts */}
           <div className="grid shrink-0 grid-cols-[var(--hdw)_minmax(0,1fr)] overflow-hidden border-b border-line-hairline [scrollbar-gutter:stable]"
-            style={{ '--hdw': `${HDW}px`, height: SHOT_H } as React.CSSProperties}>
+            style={{ '--hdw': `${hdw}px`, height: SHOT_H } as React.CSSProperties}>
             <div className="flex min-w-0 items-center gap-1.5 border-r border-line-hairline px-2.5 text-xs font-semibold">
               <WsIcon name="film" size={13} className="shrink-0 text-ink-2" />
               <span className="truncate">{tr('ws.shotsRow')}</span>
               <span className="flex-1" />
-              <span className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.shotCount', { n: model.shots.length })}</span>
+              {sansW(tr('ws.shotsRow'), 12, 600) + 12 + sansW(tr('ws.shotCount', { n: model.shots.length }), 10) <= hdw - 52 && (
+                <span data-count className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.shotCount', { n: model.shots.length })}</span>
+              )}
             </div>
             <div className="relative min-w-0">
               {model.shots.map((s, i) => {
                 const a = Math.max(s.from, view.t0), b = Math.min(s.to, view.t1)
                 if (b <= a) return null
                 const current = i === shotIndex
+                const length = `${(s.to - s.from).toFixed(2)} s`
+                // narrow: the length goes first, then the camera, the name last — each whole (fit.ts); all of it in the tooltip
+                const px = ((pct(b, view) - pct(a, view)) / 100) * width - 2
+                const parts = width > 0
+                  ? shotBlockParts(px, { name: textWidth(s.name, `600 11px ${fonts.sans}`), camera: textWidth(`· ${s.camera}`, `400 11px ${fonts.sans}`), duration: textWidth(length, `400 11px ${fonts.mono}`) })
+                  : { name: true, camera: true, duration: true }
                 return (
                   <button key={`${i}:${s.name}`} type="button" data-shot={s.name} data-current={current || undefined}
-                    title={tr('ws.shotTitle', { name: s.name, camera: s.camera })}
+                    data-parts={[parts.name && 'name', parts.camera && 'camera', parts.duration && 'duration'].filter(Boolean).join(' ')}
+                    title={tr('ws.shotTitle', { name: s.name, camera: s.camera, length })}
                     onClick={() => onSelect(s.camera)}
                     onDoubleClick={() => setView(shotView(s, duration, width, fps))}
                     className={cn('absolute top-[3px] bottom-[3px] flex items-center gap-1.5 overflow-hidden rounded-[5px] px-2 text-left text-[11px] font-semibold whitespace-nowrap text-white',
                       current && 'shadow-[inset_0_0_0_2px_var(--ink-1)]')}
                     style={{ left: `calc(${pct(a, view)}% + 1px)`, width: `calc(${pct(b, view) - pct(a, view)}% - 2px)`, background: s.color }}>
-                    <WsIcon name="video" size={12} className="shrink-0" />
-                    <span className="shrink-0">{s.name}</span>
-                    <span className="min-w-0 truncate font-normal opacity-90">· {s.camera}</span>
-                    <span className="flex-1" />
-                    <span className="shrink-0 font-mono font-normal opacity-85">{(s.to - s.from).toFixed(2)} s</span>
+                    {(width <= 0 || px >= SHOT_PAD + SHOT_ICON) && <WsIcon name="video" size={12} className="shrink-0" />}
+                    {parts.name && <span className="shrink-0">{s.name}</span>}
+                    {parts.camera && <span className="shrink-0 font-normal opacity-90">· {s.camera}</span>}
+                    {parts.duration && <span className="flex-1" />}
+                    {parts.duration && <span className="shrink-0 font-mono font-normal opacity-85">{length}</span>}
                   </button>
                 )
               })}
@@ -474,17 +586,17 @@ export function Timeline(props: TimelineProps) {
             {!hasRows || model.groups.length === 0 ? (
               <p className="px-3 py-2 text-xs text-ink-3">{tr('ws.noTracks')}</p>
             ) : (
-              <div className="relative grid grid-cols-[var(--hdw)_minmax(0,1fr)]" style={{ '--hdw': `${HDW}px`, height: layout.total } as React.CSSProperties}>
+              <div className="relative grid grid-cols-[var(--hdw)_minmax(0,1fr)]" style={{ '--hdw': `${hdw}px`, height: layout.total } as React.CSSProperties}>
                 <div className="relative border-r border-line-hairline" role="rowgroup">
                   {layout.rows.map(r => r.kind === 'group'
                     ? <GroupHeader key={`g:${r.group.path}`} group={r.group} y={r.y} h={r.h} open={!groupsFolded.has(r.group.path)} selected={r.group.path === selectedPath}
-                        onSelect={onSelect} onToggle={toggleGroup} />
-                    : <RowHeader key={r.row.id} row={r.row} group={r.group} y={r.y} h={r.h} time={time} selected={r.group.path === selectedPath} onSelect={onSelect} />)}
+                        onSelect={onSelect} onToggle={toggleGroup} fonts={fonts} hdw={hdw} />
+                    : <RowHeader key={r.row.id} row={r.row} group={r.group} y={r.y} h={r.h} time={time} selected={r.group.path === selectedPath} onSelect={onSelect} fonts={fonts} hdw={hdw} />)}
                 </div>
                 <div className="relative min-w-0" data-lanes>
                   <canvas ref={laneCanvas} aria-hidden className="sticky top-0 block" />
                   {layout.rows.map(r => r.kind === 'row' && r.row.kind === 'clips' && r.row.clips
-                    ? r.row.clips.map((c, i) => <ClipBlock key={`${r.row.id}:${i}`} clip={c} y={r.y} h={r.h} view={view} width={width} track={r.row.id} />)
+                    ? r.row.clips.map((c, i) => <ClipBlock key={`${r.row.id}:${i}`} clip={c} y={r.y} h={r.h} view={view} width={width} track={r.row.id} fonts={fonts} />)
                     : null)}
                   {shades}
                   {headLine}
@@ -495,8 +607,8 @@ export function Timeline(props: TimelineProps) {
 
           {/* range bar */}
           <div className="grid h-[22px] shrink-0 grid-cols-[var(--hdw)_minmax(0,1fr)] items-center overflow-hidden border-t border-line-hairline [scrollbar-gutter:stable]"
-            style={{ '--hdw': `${HDW}px` } as React.CSSProperties}>
-            <span className="truncate px-2.5 text-[10.5px] text-ink-3">{tr('ws.rangeHint')}</span>
+            style={{ '--hdw': `${hdw}px` } as React.CSSProperties}>
+            <span title={tr('ws.rangeHint')} className="min-w-0 px-2.5 text-[10.5px] whitespace-nowrap text-ink-3">{sansW(tr('ws.rangeHint'), 10.5) <= hdw - 21 ? tr('ws.rangeHint') : ''}</span>
             <div ref={rangeRef} data-range-bar aria-label={tr('ws.rangeBar')} onPointerDown={jumpRange}
               className="relative mx-0.5 h-3 min-w-0 rounded-full bg-fill-rest">
               <div data-range-thumb onPointerDown={dragThumb}
@@ -513,10 +625,13 @@ export function Timeline(props: TimelineProps) {
   )
 }
 
-const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selected, onSelect, onToggle }: {
-  group: TimelineGroup; y: number; h: number; open: boolean; selected: boolean; onSelect(path: string): void; onToggle(path: string): void
+const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selected, onSelect, onToggle, fonts, hdw }: {
+  group: TimelineGroup; y: number; h: number; open: boolean; selected: boolean; onSelect(path: string): void; onToggle(path: string): void; fonts: Fonts; hdw: number
 }) {
   const tr = useT()
+  const count = tr('ws.rowCount', { n: group.rows.length })
+  // the count only beside the whole name (the header less its padding, chevron, icon and gaps)
+  const showCount = textWidth(group.label, `600 12px ${fonts.sans}`) + 12 + textWidth(count, `400 10px ${fonts.sans}`) <= hdw - 60
   return (
     <div data-object={group.path} aria-selected={selected} aria-expanded={open} role="row" onClick={() => onSelect(group.path)}
       className={cn('absolute inset-x-0 flex items-center gap-1 border-b border-line-hairline pr-2 pl-1.5 text-xs font-semibold',
@@ -528,32 +643,46 @@ const GroupHeader = React.memo(function GroupHeader({ group, y, h, open, selecte
         <WsIcon name={open ? 'chevron-down' : 'chevron-right'} size={10} />
       </button>
       <WsIcon name={group.icon} size={13} className="shrink-0 text-ink-2" style={group.color ? { color: group.color } : undefined} />
-      <span className="min-w-0 truncate">{group.label}</span>
+      <span className="min-w-0 truncate" title={group.label}>{group.label}</span>
       <span className="flex-1" />
-      <span className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{tr('ws.rowCount', { n: group.rows.length })}</span>
+      {showCount && <span data-count className="shrink-0 rounded-full bg-fill-rest px-1.5 text-[10px] leading-4 font-normal text-ink-2 tabular-nums">{count}</span>}
     </div>
   )
 })
 
-function RowHeader({ row, group, y, h, time, selected, onSelect }: {
-  row: TimelineRow; group: TimelineGroup; y: number; h: number; time: number; selected: boolean; onSelect(path: string): void
+function RowHeader({ row, group, y, h, time, selected, onSelect, fonts, hdw }: {
+  row: TimelineRow; group: TimelineGroup; y: number; h: number; time: number; selected: boolean; onSelect(path: string): void; fonts: Fonts; hdw: number
 }) {
   const value = row.valueAt?.(time) ?? ''
+  // the label (what Details calls it) stays whole — in a narrow header without its component; the value goes when
+  // both do not fit; all of it is in the tooltip. Room: the header less its indent, padding, border and gaps.
+  const room = hdw - 30 - 8 - 1 - 2 * 6 - (row.kind === 'clips' ? 12 + 6 : 0)
+  const labelFont = `400 12px ${fonts.sans}`
+  const label = rowLabel(row.label, room, s => textWidth(s, labelFont))
+  const showValue = !!value && textWidth(label, labelFont) + 6 + textWidth(value, `400 10px ${fonts.mono}`) <= room
   return (
-    <div data-track={row.id} role="row" onClick={() => onSelect(group.path)}
+    <div data-track={row.id} role="row" onClick={() => onSelect(group.path)} title={value ? `${row.label}  ${value}` : row.label}
       className={cn('absolute inset-x-0 flex items-center gap-1.5 border-b border-line-hairline pr-2 pl-[30px] text-xs', selected ? 'bg-accent-soft/60' : 'hover:bg-fill-hover')}
       style={{ top: y, height: h }}>
       {row.kind === 'clips' && <WsIcon name="person-standing" size={12} className="shrink-0" style={{ color: CLIP_COLOUR }} />}
-      <span className="min-w-0 truncate">{row.label}</span>
+      <span data-label className="min-w-0 truncate">{label}</span>
       <span className="flex-1" />
-      {value && <span data-value className="min-w-0 shrink truncate font-mono text-[10px] text-ink-2 tabular-nums">{value}</span>}
+      {showValue && <span data-value className="shrink-0 font-mono text-[10px] text-ink-2 tabular-nums">{value}</span>}
     </div>
   )
 }
 
-function ClipBlock({ clip, y, h, view, width, track }: { clip: { name: string; from: number; to: number; cycle?: number; phase?: number; detail: string }; y: number; h: number; view: TimeView; width: number; track: string }) {
+function ClipBlock({ clip, y, h, view, width, track, fonts }: {
+  clip: { name: string; from: number; to: number; cycle?: number; phase?: number; detail: string }; y: number; h: number; view: TimeView; width: number; track: string; fonts: Fonts
+}) {
   const a = Math.max(clip.from, view.t0), b = Math.min(clip.to, view.t1)
   if (b <= a) return null
+  // the name, then as many parts of the detail as fit, each whole (fit.ts); all of it in the tooltip
+  const details = clip.detail ? clip.detail.split(DETAIL_SEP) : []
+  const px = width > 0 ? ((b - a) / (view.t1 - view.t0)) * width - 2 : Infinity
+  const nameW = textWidth(clip.name, `600 11px ${fonts.sans}`)
+  const nameFits = px >= SHOT_PAD + SHOT_ICON + SHOT_GAP + nameW
+  const shown = nameFits ? clipDetailCount(px, nameW, details.map(d => textWidth(d, `400 11px ${fonts.sans}`)), textWidth(DETAIL_SEP, `400 11px ${fonts.sans}`)) : 0
   const seams: number[] = []
   const pps = width > 0 ? width / (view.t1 - view.t0) : 0
   if (clip.cycle && clip.cycle > 0 && (pps === 0 || clip.cycle * pps >= 3)) {
@@ -570,9 +699,9 @@ function ClipBlock({ clip, y, h, view, width, track }: { clip: { name: string; f
       className="absolute z-[2] flex items-center gap-1.5 overflow-hidden rounded-[5px] px-2 text-[11px] font-semibold whitespace-nowrap text-white"
       style={{ top: y + 3, height: h - 6, left: `calc(${pct(a, view)}% + 1px)`, width: `calc(${pct(b, view) - pct(a, view)}% - 2px)`, background: CLIP_COLOUR }}>
       {seams.map(t => <i key={t} data-seam aria-hidden className="absolute top-0 bottom-0 border-l border-dashed border-white/75" style={{ left: `${((t - a) / (b - a)) * 100}%` }} />)}
-      <WsIcon name="person-standing" size={12} className="relative shrink-0" />
-      <span className="relative shrink-0">{clip.name}</span>
-      <span className="relative min-w-0 truncate font-normal opacity-90">{clip.detail}</span>
+      {px >= SHOT_PAD + SHOT_ICON && <WsIcon name="person-standing" size={12} className="relative shrink-0" />}
+      {nameFits && <span className="relative shrink-0">{clip.name}</span>}
+      {shown > 0 && <span data-clip-detail className="relative shrink-0 font-normal opacity-90">{details.slice(0, shown).join(DETAIL_SEP)}</span>}
     </div>
   )
 }

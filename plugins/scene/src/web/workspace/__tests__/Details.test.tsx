@@ -103,7 +103,7 @@ describe('Details', () => {
   })
 
   it('a look: its base file, the values the scene changed with a blue line and the base value, the rest folded by group', () => {
-    const s = setup('画面', { lookBase: { 'resolution.height': 552, 'resolution.width': 972, 'light.exposure': 1 } })
+    const s = setup('画面', { lookBase: { 'resolution.height': 552, 'resolution.width': 972, 'lights.sun.strength': 1 } })
     expect(s.sections()).toEqual(['transform', 'volume'])
     expect(s.field('volume.lookdev')!.textContent).toContain('sample-hd2.lookdev.json')
     const h = s.field('volume.resolution.height')!
@@ -114,11 +114,11 @@ describe('Details', () => {
     expect(w.dataset.overridden).toBeUndefined()
     expect(w.textContent).toContain('972')
     // the group with no change starts folded
-    const light = s.container.querySelector('[data-look-group="light"]')!
+    const light = s.container.querySelector('[data-look-group="lights"]')!
     expect(light.getAttribute('aria-expanded')).toBe('false')
-    expect(s.field('volume.light.exposure')).toBeNull()
+    expect(s.field('volume.lights.sun.strength')).toBeNull()
     fire.click(light.querySelector('button')!)
-    expect(s.field('volume.light.exposure')).not.toBeNull()
+    expect(s.field('volume.lights.sun.strength')).not.toBeNull()
     expect(s.section('volume')!.textContent).toContain('改过 1 处')
   })
 
@@ -173,10 +173,10 @@ describe('Details', () => {
   })
 
   it('switching to another look object starts its groups afresh', () => {
-    const s = setup('画面', { lookBase: { 'light.exposure': 1, 'resolution.height': 552 } })
-    fire.click(s.container.querySelector('[data-look-group="light"] button')!)
-    expect(s.field('volume.light.exposure')).not.toBeNull()
-    s.rerender(<Details {...s.props} path="镜头/follow" object={objectAt('镜头/follow')} lookBase={{ 'light.exposure': 1, 'resolution.height': 368 }} />)
-    expect(s.field('volume.light.exposure')).toBeNull()
+    const s = setup('画面', { lookBase: { 'lights.sun.strength': 1, 'resolution.height': 552 } })
+    fire.click(s.container.querySelector('[data-look-group="lights"] button')!)
+    expect(s.field('volume.lights.sun.strength')).not.toBeNull()
+    s.rerender(<Details {...s.props} path="镜头/follow" object={objectAt('镜头/follow')} lookBase={{ 'lights.sun.strength': 1, 'resolution.height': 368 }} />)
+    expect(s.field('volume.lights.sun.strength')).toBeNull()
   })
 })

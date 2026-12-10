@@ -62,7 +62,7 @@ import { TIMELINE_MIN_HEIGHT } from '../workspace'
 import { SceneViewerEngine, type HeldTransform } from './engine'
 import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
-import { gizmoTop, PILL_TEXT_MIN, PROBLEM_MIN, topNotesBox } from './overlay-layout'
+import { gizmoTop, notesNeed, pillNeed, topNotesBox } from './overlay-layout'
 import { SceneFile } from './writer'
 import { LookDefaults } from './LookDefaults'
 import { componentViewsOf } from '../components'
@@ -247,7 +247,13 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const [frameOn, setFrameOn] = React.useState(() => shell.storage.get<boolean>(STORE_FRAME) ?? true)
   const [defaultsBusy, setDefaultsBusy] = React.useState(false)
   const settings = useSceneSettings(shell)
-  const [tlHeight, setTlHeight] = React.useState(() => Math.max(TIMELINE_MIN_HEIGHT, shell.storage.get<number>(STORE_TL_HEIGHT) ?? 240))
+  /** The timeline's height as dragged (per browser); null: its default, from its rows (Timeline `height`). */
+  const [tlHeight, setTlHeight] = React.useState<number | null>(() => {
+    const h = shell.storage.get<number | null>(STORE_TL_HEIGHT)
+    return typeof h === 'number' && Number.isFinite(h) ? Math.max(TIMELINE_MIN_HEIGHT, h) : null
+  })
+  /** The object whose outliner row the pointer is over: its handle shows in the picture too. */
+  const [hovered, setHovered] = React.useState<string | null>(null)
   const [tlFoldedPref, setTlFoldedPref] = React.useState<boolean | null>(() => shell.storage.get<boolean>(STORE_TL_FOLDED) ?? null)
   const tlFolded = tlFoldedPref ?? settings.timelinePanel === 'folded'
 
@@ -259,18 +265,33 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const stageBoxRef = React.useRef<HTMLDivElement>(null)
   const clockBarRef = React.useRef<ClockBarHandle>(null)
   const camInputRef = React.useRef<HTMLInputElement>(null)
-  /** How wide the temporary-switch pill's buttons are (the pill never cuts them: overlay-layout.ts). */
-  const [tempActionsW, setTempActionsW] = React.useState(0)
-  const tempActionsObs = React.useRef<ResizeObserver | null>(null)
-  const tempActionsRef = React.useCallback((el: HTMLSpanElement | null) => {
-    tempActionsObs.current?.disconnect()
-    tempActionsObs.current = null
+  /**
+   * How wide the temporary-switch pill's text is on one line and how wide each of its buttons is (overlay-layout.ts:
+   * the pill never cuts them). Measured on the pill's elements; a width not measurable now (the buttons while the pill
+   * is an icon) keeps the last one.
+   */
+  const [tempW, setTempW] = React.useState<{ text: number; buttons: number[] }>({ text: 0, buttons: [] })
+  const tempObs = React.useRef<{ disconnect(): void } | null>(null)
+  const tempPillRef = React.useCallback((el: HTMLDivElement | null) => {
+    tempObs.current?.disconnect()
+    tempObs.current = null
     if (!el) return
-    const measure = () => setTempActionsW(el.offsetWidth)
+    const measure = () => setTempW(prev => {
+      const textEl = el.querySelector<HTMLElement>('[data-measure]')
+      const text = textEl?.offsetWidth || prev.text
+      const found = [...el.querySelectorAll<HTMLElement>('[data-temp-action]')].map(b => b.offsetWidth)
+      const buttons = found.length && found.every(w => w > 0) ? found : prev.buttons
+      return text === prev.text && buttons.length === prev.buttons.length && buttons.every((b, i) => b === prev.buttons[i]) ? prev : { text, buttons }
+    })
     measure()
     if (typeof ResizeObserver === 'undefined') return
-    tempActionsObs.current = new ResizeObserver(measure)
-    tempActionsObs.current.observe(el)
+    const ro = new ResizeObserver(measure)
+    const watch = () => { ro.disconnect(); ro.observe(el); for (const c of el.querySelectorAll('[data-measure], [data-temp-action]')) ro.observe(c) }
+    watch()
+    // the buttons come and go with the pill's mode: watch the ones there now
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { watch(); measure() })
+    mo?.observe(el, { childList: true, subtree: true })
+    tempObs.current = { disconnect() { mo?.disconnect(); ro.disconnect() } }
   }, [])
   const handlesRef = React.useRef<HandlesApi>(null)
   const engineRef = React.useRef<SceneViewerEngine | null>(null)
@@ -309,7 +330,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     return () => ac.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shell, asset.id, asset.path, asset.format, lookVersion])
-  React.useEffect(() => { setLookInfo(null); setLookProblem(null); setSelected(null) }, [asset.id])
+  React.useEffect(() => { setLookInfo(null); setLookProblem(null); setSelected(null); setHovered(null) }, [asset.id])
   const lookDecided = lookInfo !== null || (envTouched.current && !lookProblem)
   const lookDecidedRef = React.useRef(lookDecided)
   lookDecidedRef.current = lookDecided
@@ -1053,14 +1074,15 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     onLoop: loopShot,
     height: tlHeight,
     onResize: h => { setTlHeight(h); shell.storage.set(STORE_TL_HEIGHT, h) },
+    aspect: framed && sceneSize ? sceneSize[0] / sceneSize[1] : null,
     folded: tlFolded,
     onFold: f => { setTlFoldedPref(f); shell.storage.set(STORE_TL_FOLDED, f) }
   } : null
 
   /* the notes at the top of the picture: beside the gizmo when they fit there, else under it (overlay-layout.ts) */
   const missingNote = missing.length > 0
-  const notesNeed = Math.max(tempText ? tempActionsW + PILL_TEXT_MIN : 0, sceneProblem || missingNote || vcolNote ? PROBLEM_MIN : 0)
-  const notes = topNotesBox(size.W, pw, split, notesNeed)
+  const notes = topNotesBox(size.W, pw, split, notesNeed(tempText ? pillNeed(tempW.text, tempW.buttons) : null, !!(sceneProblem || missingNote || vcolNote)))
+  const pillMode = notes.mode
 
   /* nothing is drawn rather than a picture the file does not describe (scenes.md「报错」) */
   const failure = load.phase === 'error' ? load.error : load.phase === 'ready' ? (sceneLookFailed && st.look === momentId ? sceneLookFailed : lookProblem && !envTouched.current ? lookProblem : null) : null
@@ -1077,7 +1099,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           onDoubleClick={() => engineRef.current?.frameAll()} onContextMenu={e => e.preventDefault()} />
         <div ref={dimsRef} className={cn('pointer-events-none absolute inset-0', (load.phase !== 'ready' || failure !== null) && 'hidden')} />
         {rt && !compact && load.phase === 'ready' && failure === null && st.mode === 'single' && (
-          <SceneHandles ref={handlesRef} rt={rt} revision={revision} selected={selected} onSelect={select} />
+          <SceneHandles ref={handlesRef} rt={rt} revision={revision} selected={selected} hovered={hovered} onSelect={select} />
         )}
         <LookChoices.Provider value={lookChoices}>
           {loaded && !compact && st.mode === 'wipe' && (
@@ -1100,13 +1122,31 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         <div data-scene-notes className="pointer-events-none absolute flex flex-col items-center gap-1.5"
           style={{ top: notes.top, left: notes.left, right: notes.right }}>
           {tempText && (
-            <div data-scene-temp className={cn('pointer-events-auto flex min-h-7 max-w-full items-center gap-1 py-0.5 pr-1 pl-3 text-xs', floatPill,
-              notes.wrap && 'flex-wrap justify-center rounded-2xl px-2 py-1')}>
-              <span className={cn('min-w-0 truncate', notes.wrap && 'basis-full text-center')} title={tempText}>{tempText}</span>
-              <span ref={tempActionsRef} className="flex shrink-0 items-center gap-1">
-                <Button size="xs" variant="ghost" className="shrink-0 rounded-full" onClick={resetScene}>{tr('sv.reset')}</Button>
-                <Button size="xs" variant="secondary" className="shrink-0 rounded-full" disabled={defaultsBusy} onClick={() => void saveSceneDefaults()}>{tr('sv.saveDefault')}</Button>
-              </span>
+            // one line when text and buttons fit; else the text wraps (never cut) with the buttons under it; else an icon
+            <div ref={tempPillRef} data-scene-temp data-mode={pillMode}
+              className={cn('pointer-events-auto relative flex min-h-7 max-w-full items-center gap-1 text-xs', floatPill,
+                pillMode === 'line' && 'py-0.5 pr-1 pl-3',
+                pillMode === 'wrap' && 'flex-wrap justify-center rounded-2xl px-2 py-1',
+                pillMode === 'icon' && 'px-2 py-0.5')}>
+              {/* the text's width on one line, for the layout (not seen, not read out) */}
+              <span data-measure aria-hidden className="pointer-events-none invisible absolute top-0 left-0 whitespace-nowrap">{tempText}</span>
+              {pillMode === 'icon' ? (
+                <>
+                  <span role="note" tabIndex={0} aria-label={tempText} title={tempText} className="grid size-6 shrink-0 place-items-center rounded-full text-ink-2 outline-none focus-visible:ring-2 focus-visible:ring-accent-ring">
+                    <Icon name="eye" size={14} />
+                  </span>
+                  <IconButton icon="rotate-ccw" label={tr('sv.reset')} size={24} onClick={resetScene} />
+                  <IconButton icon="save" label={tr('sv.saveDefault')} size={24} disabled={defaultsBusy} onClick={() => void saveSceneDefaults()} />
+                </>
+              ) : (
+                <>
+                  <span className={cn(pillMode === 'line' ? 'min-w-0 truncate' : 'basis-full text-center text-pretty')} title={tempText}>{tempText}</span>
+                  <span className={cn('flex items-center justify-center gap-1', pillMode === 'line' ? 'shrink-0' : 'max-w-full flex-wrap')}>
+                    <Button size="xs" variant="ghost" data-temp-action className="shrink-0 rounded-full" onClick={resetScene}>{tr('sv.reset')}</Button>
+                    <Button size="xs" variant="secondary" data-temp-action className="shrink-0 rounded-full" disabled={defaultsBusy} onClick={() => void saveSceneDefaults()}>{tr('sv.saveDefault')}</Button>
+                  </span>
+                </>
+              )}
             </div>
           )}
           {sceneProblem && (
@@ -1221,7 +1261,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
         </div>
       )}
-      <SceneWorkspace rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select}
+      <SceneWorkspace rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select} onHover={setHovered}
         onEditTransform={rt && !compact ? (p, patch) => editTransform(p, patch) : null} pending={pending} looksReady={looksReady}
         timeline={dock} settings={settings} views={views}>
         {picture}

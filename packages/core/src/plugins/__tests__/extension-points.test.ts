@@ -34,7 +34,7 @@ describe('plugin-defined extension points and declared settings reads', () => {
   const lookdev = () => writePlugin(builtin, 'look', {
     id: 'x.look',
     manifest: {
-      contributes: { settings: { type: 'object', properties: { env: { type: 'string', scope: 'library', default: 'studio' }, mode: { type: 'string', scope: 'library' }, key: { type: 'string', default: 'm' } } } }
+      contributes: { settings: { type: 'object', properties: { env: { type: 'string', scope: 'library', default: 'studio' }, mode: { type: 'string', scope: 'library' }, key: { type: 'string', default: 'm' }, rows: { type: 'array', scope: 'library' } } } }
     },
     server: capture('x.look')
   })
@@ -100,5 +100,23 @@ describe('plugin-defined extension points and declared settings reads', () => {
     // Defaults when nothing is stored.
     await h.forLibrary(fakeLibrary(base, libraryJson(), 'lib2'))
     expect(ctxOf('x.scene').settingsOf('x.look')).toEqual({ env: 'studio' })
+  })
+
+  it('settingsOf is frozen all the way down: a nested row cannot be changed, here or in what the library holds', async () => {
+    definer()
+    lookdev()
+    await h.discover()
+    const json = libraryJson({}, { settings: { defaultStage: 'production', agentSearchScope: 'all', trashDays: 7, plugins: { 'x.look': { rows: [{ name: 'a', tags: ['x'] }] } } } })
+    await h.forLibrary(fakeLibrary(base, json))
+    const got = ctxOf('x.scene').settingsOf('x.look') as { rows: Array<{ name: string; tags: string[] }> }
+    expect(Object.isFrozen(got.rows)).toBe(true)
+    expect(Object.isFrozen(got.rows[0])).toBe(true)
+    expect(Object.isFrozen(got.rows[0]!.tags)).toBe(true)
+    expect(() => { got.rows[0]!.name = 'b' }).toThrow(TypeError)
+    expect(() => { got.rows.push({ name: 'c', tags: [] }) }).toThrow(TypeError)
+    expect(() => { got.rows[0]!.tags[0] = 'y' }).toThrow(TypeError)
+    // the next read, and the owner's own, are unchanged and not frozen for the owner
+    expect(ctxOf('x.scene').settingsOf('x.look')).toEqual({ env: 'studio', rows: [{ name: 'a', tags: ['x'] }] })
+    expect(Object.isFrozen(ctxOf('x.look').settings.get('rows'))).toBe(false)
   })
 })

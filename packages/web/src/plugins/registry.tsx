@@ -158,9 +158,22 @@ export function pluginStorage(pluginId: string): ShellApi['storage'] {
   }
 }
 
+/** A copy frozen all the way down: no row of a list or field of an object in it can be changed, and `v` stays as it was. */
+function frozenCopy<T>(v: T): T {
+  const freeze = (x: unknown): unknown => {
+    if (typeof x === 'object' && x !== null) {
+      for (const k of Object.keys(x)) freeze((x as Record<string, unknown>)[k])
+      Object.freeze(x)
+    }
+    return x
+  }
+  return freeze(structuredClone(v)) as T
+}
+
 /**
  * Library-scope values of a plugin's settings as `shell.settingsOf` returns them: stored values over the schema's
- * defaults, only keys the schema declares with `scope: 'library'`, frozen.
+ * defaults, only keys the schema declares with `scope: 'library'`, frozen all the way down (a copy: the values given
+ * stay as they are).
  */
 export function effectiveLibrarySettings(values: Record<string, unknown>, schema: Record<string, unknown> | null): Readonly<Record<string, unknown>> {
   const props = ((schema?.properties ?? {}) as Record<string, { scope?: string; default?: unknown }>)
@@ -170,7 +183,7 @@ export function effectiveLibrarySettings(values: Record<string, unknown>, schema
     const v = values[key] !== undefined ? values[key] : p.default
     if (v !== undefined) out[key] = v
   }
-  return Object.freeze(out)
+  return frozenCopy(out)
 }
 
 /** The shell as one plugin sees it: its own storage namespace, and `settingsOf` limited to what its manifest `reads.settings` lists. */

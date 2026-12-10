@@ -83,7 +83,8 @@ export interface PluginContext {
    */
   contributions(point: string): Contribution[]
   /**
-   * Read-only, frozen library-scope settings of another plugin with its manifest defaults filled in. Throws unless
+   * Read-only library-scope settings of another plugin with its manifest defaults filled in: a copy frozen all the way
+   * down (nested arrays and objects too). Throws unless
    * the plugin id is listed in this plugin's manifest `reads.settings`. Machine-scope settings are not readable.
    */
   settingsOf(pluginId: string): Readonly<Record<string, unknown>>

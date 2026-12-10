@@ -281,9 +281,9 @@ export interface LookMismatch { field: string; error: SceneLookError | SceneErro
  * The scene's light and value changes that do not fit `baseRaw` (each tried alone; values with the lights that fit),
  * with the field of the scene file each is in. Empty: the whole composes.
  */
-export function lookMismatches(baseRaw: Obj, look: SceneLookdev, coordinates: Coordinates, baseName: string): LookMismatch[] {
+export function lookMismatches(baseRaw: Obj, look: SceneLookdev, coordinates: Coordinates, baseName: string, scenePath: string): LookMismatch[] {
   const compose = (lights: SceneLookdev['lights'], set: SceneLookdev['set']) =>
-    composeLookdev(baseRaw, { base: look.base, lights, set }, { sceneCoordinates: coordinates, baseName })
+    composeLookdev(baseRaw, { base: look.base, lights, set }, { sceneCoordinates: coordinates, baseName, scenePath })
   const failure = (e: unknown): SceneLookError | SceneError => {
     if (e instanceof SceneLookError || e instanceof SceneError) return e
     throw e

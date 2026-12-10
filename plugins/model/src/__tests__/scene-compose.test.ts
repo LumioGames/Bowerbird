@@ -20,7 +20,7 @@ const base = (): Record<string, unknown> => ({
   background: { type: 'color', color: '#112233' }
 })
 const look = (p: Partial<SceneLookdev> = {}): SceneLookdev => ({ base: 'b', lights: [], set: {}, ...p })
-const opts = { sceneCoordinates: 'gltf' as const, baseName: 'b.lookdev.json' }
+const opts = { sceneCoordinates: 'gltf' as const, baseName: 'b.lookdev.json', scenePath: 'scenes/dock.scene.json' }
 const lightsOf = (d: Record<string, unknown>) => d.lights as Array<Record<string, unknown>>
 const fail = (fn: () => unknown): SceneLookError => {
   try { fn() } catch (e) { expect(e).toBeInstanceOf(SceneLookError); return e as SceneLookError }
@@ -164,6 +164,20 @@ describe('composeLookdev', () => {
     expect(l).toEqual(lc)
     lightsOf(a1)[0]!.strength = 99
     expect(lightsOf(b)[0]!.strength).toBe(1)
+  })
+})
+
+describe('files the scene itself writes', () => {
+  it('are read relative to the scene file, like items[].file: written as paths from the library root', () => {
+    const added = composeLookdev(base(), look({ lights: [{ id: 'sky', type: 'environment', hdr: '../hdr/sky.hdr' }] }), opts)
+    expect(lightsOf(added).find(l => l.id === 'sky')!.hdr).toBe('/hdr/sky.hdr')
+    const patched = composeLookdev(base(), look({ lights: [{ id: 'env', hdr: 'night.hdr' }] }), opts)
+    expect(lightsOf(patched).find(l => l.id === 'env')!.hdr).toBe('/scenes/night.hdr')
+    // from the root and built-in names stay as written; the base's own files are not touched
+    expect(lightsOf(composeLookdev(base(), look({ lights: [{ id: 'env', hdr: '/hdr/a.hdr' }] }), opts))[0]!.hdr).toBe('/hdr/a.hdr')
+    expect(lightsOf(composeLookdev(base(), look({ lights: [{ id: 'env', hdr: 'builtin:night' }] }), opts))[0]!.hdr).toBe('builtin:night')
+    const b = base(); lightsOf(b)[0]!.hdr = 'sky.hdr'
+    expect(lightsOf(composeLookdev(b, look({ lights: [{ id: 'env', strength: 2 }] }), opts))[0]!.hdr).toBe('sky.hdr')
   })
 })
 

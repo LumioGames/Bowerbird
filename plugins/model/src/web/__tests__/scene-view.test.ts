@@ -307,7 +307,7 @@ const BASE = {
 describe('the scene\'s changes on another base', () => {
   it('none when everything fits', () => {
     checkLookdev(BASE)
-    expect(lookMismatches(BASE, route.lookdev!, 'gltf', 'b.lookdev.json')).toEqual([])
+    expect(lookMismatches(BASE, route.lookdev!, 'gltf', 'b.lookdev.json', 'stage/route.scene.json')).toEqual([])
   })
   it('lists every light and value that does not fit, with its field', () => {
     const look = {
@@ -315,7 +315,7 @@ describe('the scene\'s changes on another base', () => {
       lights: [{ id: 'sun', direction: [0, -1, 0.2] }, { id: 'lamp', power: 30 }, { id: 'rim', direction: [1, 0, 0] }],
       set: { 'post.steps.grade.saturation': 1.2, 'post.steps.edge.params.k': 2, 'lights.sun.strength': 3 }
     } as unknown as NonNullable<typeof route.lookdev>
-    const out = lookMismatches(BASE, look, 'gltf', 'b.lookdev.json')
+    const out = lookMismatches(BASE, look, 'gltf', 'b.lookdev.json', 'stage/route.scene.json')
     expect(out.map(m => m.field)).toEqual(['lookdev.lights[1]', 'lookdev.lights[2]', 'lookdev.set["post.steps.edge.params.k"]'])
     expect(out.map(m => m.error.code)).toEqual(['noLight', 'noLight', 'noPath'])
   })

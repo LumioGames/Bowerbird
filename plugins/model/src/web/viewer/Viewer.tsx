@@ -807,7 +807,7 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     try {
       if (want.look && doc.lookdev && (doc.lookdev.lights.length > 0 || Object.keys(doc.lookdev.set).length > 0)) {
         const base = await lookdevStore.get(shell, want.look, tr)
-        const misses = lookMismatches(base.raw, doc.lookdev, doc.coordinates, baseRefFor(asset.path, want.look)!)
+        const misses = lookMismatches(base.raw, doc.lookdev, doc.coordinates, baseRefFor(asset.path, want.look)!, asset.path)
         if (misses.length) {
           shell.toast({ title: tr('sv.mismatch', { base: base.title }), description: misses.map(m => new SceneLookDocError(asset.path, m.error, tr).message).join('\n'), kind: 'error' })
           return

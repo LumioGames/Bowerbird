@@ -97,6 +97,12 @@ describe('relations', () => {
     expect(sceneReferences(SCENE, plugin, null).filter(r => r.role.startsWith('画面设定'))).toEqual([])
   })
 
+  it('a file the scene itself writes (an added light\'s hdr) is relative to the scene, not to the base', () => {
+    const d = doc2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sky', type: 'environment', hdr: 'sky2.hdr' }, { id: 'env', hdr: '../hdr/night.hdr' }], set: {} } })
+    const files = sceneReferences(SCENE, d, lookdev()).filter(r => r.role === '画面设定用到的文件').map(r => r.path)
+    expect(files).toEqual(['hdr/night.hdr', 'scenes/sky2.hdr', 'look/ramp.cube'])
+  })
+
   it('a missing base is still a relation (the kernel reports it unresolved) and nothing is composed', () => {
     const p = sceneProbeResult(SCENE, doc2(), null)
     expect(p.relations!.map(r => r.path)).toContain('look/day.lookdev.json')
@@ -217,6 +223,11 @@ describe('render inputs follow the asset\'s own preview look', () => {
       { path: 'look/day.lookdev.json' }, { path: 'hdr/sky.hdr' }, { path: 'look/ramp.cube' },
       { value: 'thumbnails:studio' }
     ])
+  })
+
+  it('a file the scene adds is in the key at its path relative to the scene', async () => {
+    const out = await handler({}).renderInputs!(sceneAsset('hdr.scene.json', v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'env', hdr: 'dusk.hdr' }], set: {} } })))
+    expect(out.slice(4)).toEqual([{ path: 'look/day.lookdev.json' }, { path: 'scenes/dusk.hdr' }, { path: 'look/ramp.cube' }, { value: 'thumbnails:studio' }])
   })
 
   it('a lib: base is read from the library root: its file and the files its look uses are in the key', async () => {

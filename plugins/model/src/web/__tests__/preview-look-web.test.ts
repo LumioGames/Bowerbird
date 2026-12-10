@@ -119,6 +119,17 @@ describe('scene:<path> presets', () => {
     expect(await r.fileUrl('sky.hdr')).toBe(`mem://${lib.shell.library.id}/${lib.idOf(HDR.path)}`)
   })
 
+  it('a file the scene writes (an added light\'s hdr) is read next to the scene, not next to the base', async () => {
+    const NIGHT: LibFile = { path: 'scenes/night.hdr', text: 'also not an hdr' }
+    const lib = library([BASE_FILE, HDR, NIGHT, BOY, sceneFile({ base: '../look/share.lookdev.json', lights: [{ id: 'moon', type: 'environment', hdr: 'night.hdr' }] })])
+    const r = await resolveLookdev(lib.shell, `scene:${SCENE_PATH}`)
+    const moon = r.doc.lights.find(l => l.id === 'moon') as { hdr: string }
+    expect(moon.hdr).toBe('/scenes/night.hdr')
+    expect(await r.fileUrl(moon.hdr)).toBe(`mem://${lib.shell.library.id}/${lib.idOf(NIGHT.path)}`)
+    // watched: a change to it reloads the look
+    expect(r.watched.has(lib.idOf(NIGHT.path))).toBe(true)
+  })
+
   it('takes a /-rooted base and a built-in one', async () => {
     const rooted = library([BASE_FILE, HDR, BOY, sceneFile('/look/share.lookdev.json')])
     expect((await resolveLookdev(rooted.shell, `scene:${SCENE_PATH}`)).raw).toEqual(BASE)

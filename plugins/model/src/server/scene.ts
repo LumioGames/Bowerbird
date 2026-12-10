@@ -67,7 +67,7 @@ function composedLook(scenePath: string, doc: SceneDoc, baseRaw: Record<string, 
     if (isBuiltinId(id)) raw = builtinJson(id, id)
   }
   if (!raw) return null
-  const composed = composeLookdev(raw, look, { sceneCoordinates: doc.coordinates, baseName: basePath ?? look.base })
+  const composed = composeLookdev(raw, look, { sceneCoordinates: doc.coordinates, baseName: basePath ?? look.base, scenePath })
   return { doc: checkLookdev(composed), at: basePath ?? scenePath }
 }
 

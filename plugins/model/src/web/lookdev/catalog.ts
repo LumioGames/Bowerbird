@@ -280,7 +280,7 @@ export function composeSceneLook(scenePath: string, base: Resolved, doc: SceneDo
   let raw: Record<string, unknown>
   try {
     raw = composeLookdev(base.raw, doc.lookdev, {
-      sceneCoordinates: doc.coordinates, baseName: base.path ?? base.id, extraSet: values.extraSet, fieldOf: values.fieldOf
+      sceneCoordinates: doc.coordinates, baseName: base.path ?? base.id, scenePath, extraSet: values.extraSet, fieldOf: values.fieldOf
     })
   } catch (e) {
     if (e instanceof SceneLookError || e instanceof SceneError) throw new SceneLookDocError(scenePath, e, tr)

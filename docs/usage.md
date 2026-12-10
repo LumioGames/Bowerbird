@@ -355,7 +355,7 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 
 | 字段 | 写什么 |
 |------|--------|
-| `lookdev` | 画面设定：引用一份 LookDev 当底子，只写这个场景改了什么。`base` 是 `builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/` 从资产库根算）或 `插件标识:名字`；`lights` 按 `id` 改底子里的光（只改写出来的字段，`"enabled": false` 关掉；不能改 `type`），`id` 对不上的是新加的一盏，要写全；`set` 按路径改底子里的一个值。只写底子时可以直接写字符串：`"lookdev": "looks/dusk.lookdev.json"`。 |
+| `lookdev` | 画面设定：引用一份 LookDev 当底子，只写这个场景改了什么。`base` 是 `builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/`、`lib:` 从资产库根算）或 `插件标识:名字`；`lights` 按 `id` 改底子里的光（只改写出来的字段，`"enabled": false` 关掉；不能改 `type`），`id` 对不上的是新加的一盏，要写全；场景自己写的文件（例如新加的环境光的 `hdr`）和成员的 `file` 一样相对场景文件读，底子里原有的文件仍相对底子；`set` 按路径改底子里的一个值。只写底子时可以直接写字符串：`"lookdev": "looks/dusk.lookdev.json"`。 |
 | `defaults` | 打开时、不给参数出图时用什么：`camera`（命名镜头，不写是自由镜头）、`time`（秒，默认 0）、`range`（`[从, 到]` 秒，查看器循环播放的范围，要有时间轴）、`size`（`[宽, 高]` 像素，1 到 8192 的整数）。 |
 | `timeline` | 时间轴：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`（轨道）、`shots`（分镜）。 |
 | 成员的 `tags` | 只在这个场景里给成员加的标签，用来匹配 LookDev 的着色规则，不写进成员的 `.bmeta`。 |

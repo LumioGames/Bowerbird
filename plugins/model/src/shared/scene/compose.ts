@@ -4,7 +4,7 @@
  * scene file that is wrong (or the one `opts.fieldOf` names for values that come from the timeline) and a code;
  * the web / server code turns them into sentences.
  */
-import { LIGHT_FIELDS, LookdevError, checkLookdev, isColor, type Coordinates, type LightType } from '../lookdev/format.js'
+import { LIGHT_FIELDS, LookdevError, checkLookdev, isColor, resolvePath, type Coordinates, type LightType } from '../lookdev/format.js'
 import { fromThreeDir, fromThreePos, toThreeDir, toThreePos } from '../lookdev/space.js'
 import { parseSetPath, type SceneLookdev, type SetPathSegment, type SetValue } from './format.js'
 
@@ -19,6 +19,11 @@ export class SceneLookError extends Error {
 
 export interface ComposeOptions {
   sceneCoordinates: Coordinates
+  /**
+   * The scene file's library path. A file the scene writes itself (a light's `hdr`) is read relative to it, like
+   * `items[].file`: it goes into the result as a path from the library root (`/…`), so the base's readers find it.
+   */
+  scenePath: string
   /** Overrides beyond look.set (a SceneState.set), applied after look.set. */
   extraSet?: Record<string, SetValue>
   /** Where a path in extraSet comes from, for errors; default `lookdev.set["<path>"]`. */
@@ -79,7 +84,7 @@ export function composeLookdev(baseRaw: Record<string, unknown>, look: SceneLook
       if (enabled === false) { lights.splice(at, 1); return }
       for (const [k, v] of Object.entries(rest)) {
         if (k === 'id' || k === 'type') continue
-        target[k] = lightValue(k, clone(v), sc, baseCoords)
+        target[k] = lightValue(k, clone(v), sc, baseCoords, opts.scenePath)
       }
       patchOf.set(target, i)
       return
@@ -87,7 +92,7 @@ export function composeLookdev(baseRaw: Record<string, unknown>, look: SceneLook
     if (rest.type === undefined) throw new SceneLookError(field, 'noLight', { id, base })
     if (enabled === false) return
     const added: Obj = {}
-    for (const [k, v] of Object.entries(rest)) added[k] = lightValue(k, clone(v), sc, baseCoords)
+    for (const [k, v] of Object.entries(rest)) added[k] = lightValue(k, clone(v), sc, baseCoords, opts.scenePath)
     lights.push(added)
     patchOf.set(added, i)
   })
@@ -164,10 +169,18 @@ export function composeLookdev(baseRaw: Record<string, unknown>, look: SceneLook
   return doc
 }
 
-function lightValue(key: string, v: unknown, sc: Coordinates, to: Coordinates): unknown {
+/** A light field as the scene wrote it, in the base's terms: directions and positions converted, files from the root. */
+function lightValue(key: string, v: unknown, sc: Coordinates, to: Coordinates, scenePath: string): unknown {
   if ((key === 'direction' || key === 'position') && isVec3(v)) return convert(key, v, sc, to)
   if (key === 'shadow' && isObj(v) && isVec3(v.center)) return { ...v, center: convert('position', v.center, sc, to) }
+  if (key === 'hdr' && typeof v === 'string') return fromRoot(scenePath, v)
   return v
+}
+
+/** A file the scene names, as a path from the library root (`/…`); built-in names and `/` paths as written. */
+function fromRoot(scenePath: string, file: string): string {
+  if (file.startsWith('builtin:') || file.startsWith('/')) return file
+  return '/' + resolvePath(scenePath, file)
 }
 
 /** The place in the scene file that wrote the failing LookDev field, or the whole look. */

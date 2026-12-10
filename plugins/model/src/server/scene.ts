@@ -84,7 +84,9 @@ export function sceneLookFiles(scenePath: string, doc: SceneDoc, baseRaw: Record
 function lookProblem(scenePath: string, e: unknown): Error | null {
   if (e instanceof SceneLookError) {
     const d = e.detail
-    const why = e.code === 'noBase' ? `底子 ${d.base} 不是有效的画面设定（${d.reason}）`
+    // the web says the same (scene.err.look.badBase / noBase)
+    const why = e.code === 'badBase' ? `底子 ${d.base} 不是有效的画面设定（${d.reason}）`
+      : e.code === 'noBase' ? `资产库里没有 ${d.base}`
       : e.code === 'noLight' ? `底子 ${d.base} 里没有灯 ${d.id}，要加新灯就写出它的 type`
       : e.code === 'lightType' ? `灯 ${d.id} 在底子里是 ${d.base} 类型，场景里写成了 ${d.scene}`
       : e.code === 'noPath' ? `底子 ${d.base} 里没有 ${d.path}（${d.reason}）`

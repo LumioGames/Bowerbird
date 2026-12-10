@@ -169,9 +169,10 @@ describe('composeLookdev', () => {
     expect(e4.field).toBe('lookdev.lights[0].bogus')
   })
 
-  it('reports a base that is not a LookDev', () => {
+  it('reports a base that is there but not a LookDev as badBase (noBase is a base that is not there)', () => {
     const e = fail(() => composeLookdev({ bowerbird: 'nope' }, look(), opts))
-    expect(e).toMatchObject({ code: 'noBase', field: 'lookdev.base' })
+    expect(e).toMatchObject({ code: 'badBase', field: 'lookdev.base', detail: { base: 'b.lookdev.json' } })
+    expect(String(e.detail.reason)).toMatch(/bowerbird/)
   })
 
   it('does not change its inputs and is repeatable', () => {

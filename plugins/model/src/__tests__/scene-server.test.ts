@@ -116,6 +116,11 @@ describe('problems found at probe time', () => {
     expect(() => sceneProbeResult(SCENE, d, lookdev())).toThrow(/scenes\/dock\.scene\.json.*lookdev\.lights\[0\].*nope/)
   })
 
+  it('a base that is not a valid LookDev says so, in the words the web uses (scene.err.look.badBase)', () => {
+    const d = doc2({ lookdev: { base: '../look/day.lookdev.json', lights: [], set: {} } })
+    expect(() => sceneProbeResult(SCENE, d, { bowerbird: 'nope' })).toThrow(/^scenes\/dock\.scene\.json：lookdev\.base 底子 look\/day\.lookdev\.json 不是有效的画面设定（.+）$/)
+  })
+
   it('a base that exists but cannot be read is its own problem, not "missing"', async () => {
     const f = path.join(dir, 'broken.lookdev.json')
     fs.writeFileSync(f, 'not json {')

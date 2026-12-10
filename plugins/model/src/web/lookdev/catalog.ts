@@ -13,6 +13,7 @@ import { sceneBaseLookId } from '../../shared/scene/base'
 import { parseScene, SceneError, type SceneDoc, type SceneLookdev, type SetValue } from '../../shared/scene/format'
 export { settingToId } from '../../shared/lookdev/builtin'
 import { t, type Key, type T } from '../i18n'
+import { describeLookdevError } from './errors'
 
 /** `scene`: a scene's own look (`scene:<path>`); saving it makes a new LookDev file, never writes the scene. */
 export type Origin = 'builtin' | 'library' | 'plugin' | 'scene'
@@ -250,17 +251,23 @@ export function sceneBaseId(scenePath: string, base: string): string { return sc
 
 const isAbort = (e: unknown, signal?: AbortSignal) => !!signal?.aborted || (e as Error | null)?.name === 'AbortError'
 
-/** The base a scene's look starts from, read afresh. Whatever keeps it from being used is `noBase` on `lookdev.base`. */
+/**
+ * The base a scene's look starts from, read afresh. A base file that is not there is `noBase` on `lookdev.base`;
+ * one that is there but cannot be used (not a LookDev, a file it needs, a scene named as a base) is `badBase`, with
+ * the reason in the page's words — the server says the same sentence.
+ */
 export async function resolveSceneBase(shell: Shell, scenePath: string, look: SceneLookdev, signal?: AbortSignal, tr: T = t): Promise<Resolved> {
   const id = sceneBaseId(scenePath, look.base)
-  const noBase = (reason: string) => new SceneLookDocError(scenePath, new SceneLookError('lookdev.base', 'noBase', { base: id.startsWith('lib:') ? id.slice(4) : id, reason }), tr)
+  const base = id.startsWith('lib:') ? id.slice(4) : id
+  const problem = (code: 'noBase' | 'badBase', reason: string) => new SceneLookDocError(scenePath, new SceneLookError('lookdev.base', code, { base, reason }), tr)
   // a scene's look is no base (a scene naming itself would never end)
-  if (id.startsWith('scene:')) throw noBase('a scene is not a LookDev')
+  if (id.startsWith('scene:')) throw problem('badBase', tr('scene.err.look.sceneBase'))
   try {
     return await resolveLookdev(shell, id, signal, tr)
   } catch (e) {
     if (isAbort(e, signal)) throw e
-    throw noBase((e as Error)?.message ?? String(e))
+    if (e instanceof LookdevFileError && e.reason === 'missing' && e.file === base) throw problem('noBase', '')
+    throw problem('badBase', describeLookdevError(e, tr))
   }
 }
 

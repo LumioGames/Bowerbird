@@ -507,7 +507,7 @@ describe('a sentence for every new error code', () => {
       'scene.err.v2Field', 'scene.err.duplicateName', 'scene.err.unknownItem', 'scene.err.unknownCamera', 'scene.err.order', 'scene.err.overlap',
       'scene.err.duplicateTrack', 'scene.err.clipAndActions', 'scene.err.setPath', 'scene.err.interp', 'scene.err.needsTimeline', 'ld.err.duplicateStepId',
       'scene.err.member.ambiguousClip', 'scene.err.member.noClipFile', 'scene.err.member.noRootMotion', 'scene.err.member.twoRoots',
-      'scene.err.look.noBase', 'scene.err.look.noLight', 'scene.err.look.lightType', 'scene.err.look.noPath', 'scene.err.look.valueType', 'scene.err.look.invalid',
+      'scene.err.look.noBase', 'scene.err.look.badBase', 'scene.err.look.noLight', 'scene.err.look.lightType', 'scene.err.look.noPath', 'scene.err.look.valueType', 'scene.err.look.invalid',
       'render.badRange', 'render.rangeOut', 'render.noShot', 'render.noShots', 'render.seqConflict', 'render.tooManyFrames', 'render.noTimeline',
       'look.err.folderTwice', 'render.sum.look', 'render.sum.lookParam', 'render.sum.frames', 'render.sum.still', 'render.warn.idleClips'
     ]

@@ -164,15 +164,17 @@ describe('scene:<path> presets', () => {
     expect(d.message).toBe('scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json')
   })
 
-  it('an unreadable base is noBase too, and so is a scene named as the base', async () => {
+  it('a base that is there but is no valid LookDev is badBase, with the reason, as the server says it; so is a scene named as the base', async () => {
     const lib = library([{ path: 'look/share.lookdev.json', text: '{ nope' }, BOY, sceneFile('../look/share.lookdev.json')])
     const e = await rejection(resolveLookdev(lib.shell, `scene:${SCENE_PATH}`)) as SceneLookDocError
     expect(e).toBeInstanceOf(SceneLookDocError)
-    expect((e.problem as SceneLookError).code).toBe('noBase')
+    expect((e.problem as SceneLookError).code).toBe('badBase')
+    expect(e.message).toMatch(/^scenes\/dock\.scene\.json 的 lookdev\.base：底子 look\/share\.lookdev\.json 不是有效的画面设定（look\/share\.lookdev\.json 的 整个文件：不是合法的 JSON（.+）$/)
+    expect(new SceneLookDocError(e.source, e.problem, en).message).toMatch(/^scenes\/dock\.scene\.json, lookdev\.base: The base look\/share\.lookdev\.json is not a valid LookDev \(.+\)$/)
     const itself = library([BOY, sceneFile(`scene:${SCENE_PATH}`)])
     const e2 = await rejection(resolveLookdev(itself.shell, `scene:${SCENE_PATH}`)) as SceneLookDocError
     expect(e2).toBeInstanceOf(SceneLookDocError)
-    expect((e2.problem as SceneLookError).code).toBe('noBase')
+    expect((e2.problem as SceneLookError).code).toBe('badBase')
   })
 
   it('says a composition error with the scene file and the field I2 names', async () => {

@@ -8,7 +8,8 @@ import { LIGHT_FIELDS, LookdevError, checkLookdev, isColor, resolvePath, type Co
 import { fromThreeDir, fromThreePos, toThreeDir, toThreePos } from '../lookdev/space.js'
 import { parseSetPath, type SceneLookdev, type SetPathSegment, type SetValue } from './format.js'
 
-export type SceneLookErrorCode = 'noBase' | 'noLight' | 'lightType' | 'noPath' | 'valueType' | 'invalid'
+/** `noBase`: the base is not there; `badBase`: it is there but is no valid LookDev (`reason` says why). */
+export type SceneLookErrorCode = 'noBase' | 'badBase' | 'noLight' | 'lightType' | 'noPath' | 'valueType' | 'invalid'
 
 export class SceneLookError extends Error {
   constructor(readonly field: string, readonly code: SceneLookErrorCode, readonly detail: Record<string, string | number> = {}) {
@@ -63,7 +64,7 @@ export function composeLookdev(baseRaw: Record<string, unknown>, look: SceneLook
   const base = opts.baseName
   try { checkLookdev(doc) } catch (e) {
     if (!(e instanceof LookdevError)) throw e
-    throw new SceneLookError('lookdev.base', 'noBase', { base, reason: `${e.field || '(document)'}: ${e.code}` })
+    throw new SceneLookError('lookdev.base', 'badBase', { base, reason: `${e.field || '(document)'}: ${e.code}` })
   }
   const baseCoords = (doc.coordinates ?? 'blender') as Coordinates
   const sc = opts.sceneCoordinates

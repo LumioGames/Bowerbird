@@ -595,7 +595,7 @@ export const CAPABILITIES: Capability[] = [
   {
     name: 'render', title: '出图',
     summary: '用这台电脑上的无界面浏览器，按查看器的同一套代码给一个资产出一张 PNG 或连续多帧 PNG（只读，不登记、不改缩略图）。整段在一个页面里画，每画好一帧就写盘；多帧时另写一份 <名字>.frames.json，记着每帧的文件、时刻、分镜和镜头。'
-      + 'params 交给格式插件，模型/场景插件认 lookdev、camera（已保存镜头，不可与 view/projection 同用）、view（front | three-quarter | side | back | top）、projection、clip、time（秒，驱动动画和着色器时间）、channel、background、'
+      + 'params 交给格式插件，模型/场景插件认 lookdev、camera（已保存镜头：场景写镜头物体的路径，如 镜头/wide，只有一个物体叫这个名字时可只写名字；单模型写镜头名；不可与 view/projection 同用）、view（front | three-quarter | side | back | top）、projection、clip、time（秒，驱动动画和着色器时间）、channel、background、'
       + 'frames（1..10000 连续出帧）、fps、range（场景时间轴的一段）、shot（分镜名）。MCP 不给 out 时直接交回图片，最多 24 帧；更多帧要给 out',
     args: [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },

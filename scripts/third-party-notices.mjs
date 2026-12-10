@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const NOTICES_FILE = path.join(REPO, 'THIRD_PARTY_NOTICES.md')
 
-const PLUGIN_NAMES = { image: '图片', video: '视频', audio: '音频', model: '3D 模型', doc: '文档' }
+const PLUGIN_NAMES = { image: '图片', video: '视频', audio: '音频', model: '3D 模型', scene: '3D 场景', doc: '文档' }
 
 /** The bundles that ship, where they ship, and how to list their modules. */
 function bundles() {

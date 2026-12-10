@@ -122,7 +122,7 @@ function Overlay({ M, P, modelFirst, mode, split, model, sheet, keys, view, setV
   React.useEffect(() => {
     const el = paneRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(); setSize({ W: r.width, H: r.height }) })
+    const ro = new ResizeObserver(([e]) => { const r = e!.contentRect; setSize({ W: r.width, H: r.height }) }) // layout size, not transformed
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -327,7 +327,7 @@ function SideBySide({ M, P, modelFirst, model, sheet, keys, view, setView, lk }:
   React.useEffect(() => {
     const obs = [[mpane, setMsize], [ipane, setIsize]] as const
     const ros = obs.map(([ref, set]) => {
-      const ro = new ResizeObserver(() => { const r = ref.current!.getBoundingClientRect(); set({ W: r.width, H: r.height }) })
+      const ro = new ResizeObserver(([e]) => { const r = e!.contentRect; set({ W: r.width, H: r.height }) }) // layout size, not transformed
       if (ref.current) ro.observe(ref.current)
       return ro
     })

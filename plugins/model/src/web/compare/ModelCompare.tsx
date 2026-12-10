@@ -30,7 +30,7 @@ export function ModelCompare({ left, right, mode, split, toolbar }: CompareProps
   React.useEffect(() => {
     const el = boxRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(); setSize({ W: r.width, H: r.height }) })
+    const ro = new ResizeObserver(([e]) => { const r = e!.contentRect; setSize({ W: r.width, H: r.height }) }) // layout size, not transformed
     ro.observe(el)
     return () => ro.disconnect()
   }, [])

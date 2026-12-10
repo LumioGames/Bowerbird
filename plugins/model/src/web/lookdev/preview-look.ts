@@ -47,9 +47,10 @@ export function forgetLookSettings(): void { cache.clear() }
 /**
  * The asset's preview look. A scene's file is read to see whether it has a look of its own (version 2 with
  * `lookdev`); a scene file that does not check throws `SceneLookDocError`. A folder listed twice in
- * `lookdevByFolder` throws `PreviewLookError` (the UI says `look.err.folderTwice`).
+ * `lookdevByFolder` throws `PreviewLookError` (the UI says `look.err.folderTwice`). `values`: the library's settings,
+ * read already by the caller (a thumbnail, which must not take unreadable settings for none).
  */
-export async function previewLook(shell: Shell, asset: Pick<AssetDetail, 'path' | 'format'>, signal?: AbortSignal): Promise<AssetLook> {
+export async function previewLook(shell: Shell, asset: Pick<AssetDetail, 'path' | 'format'>, signal?: AbortSignal, values?: Record<string, unknown>): Promise<AssetLook> {
   if (asset.format === FORMAT_SCENE) {
     const { text } = await readLibraryText(shell, asset.path, signal)
     let own = false
@@ -62,5 +63,6 @@ export async function previewLook(shell: Shell, asset: Pick<AssetDetail, 'path' 
     }
     if (own) return { id: `scene:${asset.path}`, source: 'scene' }
   }
-  return previewLookFor(asset.path, await lookSettings(shell))
+  const settings = values ? { lookdev: libraryLook(values), lookdevByFolder: folderLooks(values) } : await lookSettings(shell)
+  return previewLookFor(asset.path, settings)
 }

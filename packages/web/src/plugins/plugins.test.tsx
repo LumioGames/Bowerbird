@@ -2,7 +2,7 @@ import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { AssetDetail, PluginInfo, RenderTask } from '@bowerbird/schema'
-import type { FormatView, WebPlugin } from '@bowerbird/plugin-sdk/web'
+import type { FormatView, ShellApi, WebPlugin } from '@bowerbird/plugin-sdk/web'
 import { createFileSource, mergeRegistry, PluginRegistryProvider, PluginSlot, usePluginRegistry, type LoadedWebPlugin } from './registry'
 import { runOneRender, partsOf, renderFailure } from './render-worker'
 import { routePath } from './shell-api'
@@ -150,6 +150,20 @@ describe('browser render worker (ADR-025)', () => {
     await runOneRender(d)
     expect(submit).toHaveBeenCalledOnce()
     expect(submit).toHaveBeenCalledWith('j1', { thumb, turnaround: sum }, {})
+  })
+
+  it('the page\'s shell goes to the plugin with each render, so it reads this library\'s settings', async () => {
+    const shell = { library: { id: 'x' } } as unknown as ShellApi
+    const thumb = new Blob(['t']), sum = new Blob(['s'])
+    const renderThumbnail = vi.fn(async () => ({ thumb })), renderSummary = vi.fn(async () => sum)
+    const a = deps(view({ renderThumbnail, renderSummary }))
+    await runOneRender({ ...a.d, shell: () => shell })
+    expect(renderThumbnail).toHaveBeenCalledWith(detail(), expect.anything(), { shell })
+    expect(renderSummary).toHaveBeenCalledWith(detail(), expect.anything(), { shell })
+    // no shell yet: the plugin is told so (it fails the task as retryable rather than guess)
+    const b = deps(view({ renderThumbnail }))
+    await runOneRender({ ...b.d, shell: () => null })
+    expect(renderThumbnail).toHaveBeenLastCalledWith(detail(), expect.anything(), { shell: null })
   })
 
   it('summary images go back as the turnaround part', async () => {

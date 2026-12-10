@@ -16,7 +16,7 @@
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
-import type { FileSource, RenderedSet, ShellApi } from '@bowerbird/plugin-sdk/web'
+import type { FileSource, RenderedSet, ShellApi, ThumbnailOptions } from '@bowerbird/plugin-sdk/web'
 import { getHub, canvasToBlob, type RenderHub } from './three/hub'
 import { framed, type Framed } from './three/bounds'
 import { isAnimationAsset, loadShown } from './anim/partners'
@@ -30,7 +30,7 @@ import { lookdevStore } from './lookdev/store'
 import { currentShell } from './lookdev/shell'
 import { forgetLookSettings, previewLook } from './lookdev/preview-look'
 import { momentLook, type SceneLook } from './lookdev/scene-look'
-import type { Resolved, Shell } from './lookdev/catalog'
+import type { Resolved } from './lookdev/catalog'
 import { checkLookdev, type ResolutionConfig } from '../shared/lookdev/format'
 import { forThumbnail } from '../shared/lookdev/builtin'
 import { PreviewLookError, thumbnailsSetting, type ThumbnailMode } from '../shared/preview-look'
@@ -39,7 +39,7 @@ import type { SceneState } from '../shared/scene/state'
 import { PLUGIN_ID } from './settings'
 import { HOME } from './three/orbit'
 import { VIEW_DIR, VIEW_ORDER, viewExtent } from './lib/turnaround'
-import { BlankRenderError, NoWebGLError, toRenderFailure } from './failure'
+import { BlankRenderError, LookSettingsError, NoWebGLError, toRenderFailure } from './failure'
 import { t } from './i18n'
 
 /** `shot`: what stills frame — the rest pose's box, or for an animation the box of the frame it was posed in. */
@@ -89,13 +89,6 @@ export function isBlank(canvas: HTMLCanvasElement): boolean {
   return true
 }
 
-/** Without a shell (no page component mounted yet) only built-in presets can be read. */
-const NO_SHELL = {
-  library: { id: '' },
-  api: { search: () => Promise.reject(new Error('no shell')), assets: { fileUrl: () => '' } },
-  lookdevContributions: () => []
-} as unknown as Shell
-
 /** The long edge of a thumbnail, and the most a low-resolution one may grow to. */
 const THUMB_EDGE = 512
 
@@ -114,21 +107,27 @@ export interface ThumbnailChoice {
 /**
  * The look a thumbnail uses, from the settings as they are now: the server keyed the job by them (render-inputs.ts),
  * so a look remembered from before would be stored under the new key. `studio` asks for no preview look, except a
- * scene's own; a broken `lookdevByFolder` does not matter then either (the server's key ignores it too).
+ * scene's own; a broken `lookdevByFolder` does not matter then either (the server's key ignores it too). Settings
+ * that cannot be read — no shell, or the request failed — are a `LookSettingsError` (tried again), never the studio.
  */
-export async function thumbnailChoice(asset: LookAsset, signal?: AbortSignal): Promise<ThumbnailChoice> {
-  const shell = currentShell()
-  if (!shell) return { id: 'builtin:studio', own: false, mode: 'studio' }
+export async function thumbnailChoice(asset: LookAsset, signal?: AbortSignal, shell: ShellApi | null = currentShell()): Promise<ThumbnailChoice> {
+  if (!shell) throw new LookSettingsError('noShell')
   lookdevStore.attach(shell)
   forgetLookSettings()
-  const lib = await shell.api.plugins.librarySettings(shell.library.id, PLUGIN_ID).catch(() => null)
-  const mode = thumbnailsSetting(lib?.values)
+  let values: Record<string, unknown>
+  try {
+    values = (await shell.api.plugins.librarySettings(shell.library.id, PLUGIN_ID))?.values ?? {}
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw e
+    throw new LookSettingsError('read', (e as Error)?.message ?? String(e))
+  }
+  const mode = thumbnailsSetting(values)
   const studio: ThumbnailChoice = { id: 'builtin:studio', own: false, mode }
   const scene = isSceneAsset({ format: asset.format ?? '' })
   if (mode === 'studio' && !scene) return studio
   let look
   try {
-    look = await previewLook(shell, { path: asset.path ?? asset.name, format: asset.format ?? '' }, signal)
+    look = await previewLook(shell, { path: asset.path ?? asset.name, format: asset.format ?? '' }, signal, values)
   } catch (e) {
     if (mode === 'studio' && e instanceof PreviewLookError) return studio
     throw e
@@ -150,22 +149,21 @@ function trimmed(r: Resolved): Resolved {
  * Build the chosen look on the prepared stage (replacing the one it had). A `thumb` in `studio` or `preview` drops the
  * background and the screen-wide steps (`forThumbnail`); `full`, a scene's own look and the summary keep the whole preset.
  */
-async function buildLook(p: Prepared, asset: LookAsset, choice: ThumbnailChoice, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
-  const shell = currentShell()
-  const base = await lookdevStore.get(shell ?? NO_SHELL, choice.id)
+async function buildLook(p: Prepared, asset: LookAsset, choice: ThumbnailChoice, kind: 'thumb' | 'summary', shell: ShellApi, signal?: AbortSignal): Promise<LookdevScene> {
+  const base = await lookdevStore.get(shell, choice.id)
   const resolved = trims(choice, kind) ? trimmed(base) : base
-  const look = await LookdevScene.create(requireHub(), p.stage, resolved, { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }, shell?.lookdevContributions?.() ?? [], signal)
+  const look = await LookdevScene.create(requireHub(), p.stage, resolved, { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] }, shell.lookdevContributions?.() ?? [], signal)
   p.look?.dispose()
   p.look = look
   return look
 }
 
 /**
- * The LookDev a thumbnail uses (ADR-114, see `thumbnailChoice`), built on `p` — for the grid's hover turntable as for
- * the render worker. A scene's own look is its look as written (no moment of its timeline).
+ * The LookDev a thumbnail uses (ADR-114, see `thumbnailChoice`), built on `p` — for the grid's hover turntable, with
+ * the cell's shell. A scene's own look is its look as written (no moment of its timeline).
  */
-export async function thumbnailLook(p: Prepared, asset: LookAsset, kind: 'thumb' | 'summary', signal?: AbortSignal): Promise<LookdevScene> {
-  return buildLook(p, asset, await thumbnailChoice(asset, signal), kind, signal)
+export async function thumbnailLook(p: Prepared, asset: LookAsset, kind: 'thumb' | 'summary', shell: ShellApi, signal?: AbortSignal): Promise<LookdevScene> {
+  return buildLook(p, asset, await thumbnailChoice(asset, signal, shell), kind, shell, signal)
 }
 
 /* ───────────── sizes ───────────── */
@@ -208,25 +206,17 @@ function requireHub(): RenderHub {
 }
 
 /**
- * How long the render worker's first jobs wait for the page to remember a shell. The worker calls without one, and
- * the jobs it takes as the page loads may come before the grid's model cells mount: drawn then, a thumbnail would
- * miss the library's settings (the built-in studio, stored under the key of the look the settings name) and a scene
- * could not load its members. One window for the page, not one per job: a page that shows no model never has one.
+ * Render-worker entry points: drawn with the shell the worker passes (`ThumbnailOptions.shell`; one a component of
+ * the page remembered when an older shell passes none), so the library's settings and a scene's members are read
+ * through it. Without either the task fails as retryable (`LookSettingsError`) rather than draw a guess. Failures
+ * follow the shell's convention: a sentence and `retryable` (see failure.ts).
  */
-const SHELL_WAIT_MS = 3000
-let shellDeadline = 0
-
-async function shellSoon(): Promise<void> {
-  if (currentShell() || !getHub()) return
-  if (!shellDeadline) shellDeadline = Date.now() + SHELL_WAIT_MS
-  while (!currentShell() && Date.now() < shellDeadline) await new Promise(r => setTimeout(r, 50))
-}
-
-/** Render-worker entry points fail with the shell's convention: a sentence and `retryable` (see failure.ts). */
-async function forWorker<R>(work: () => Promise<R>): Promise<R> {
+async function forWorker<R>(options: ThumbnailOptions | undefined, work: (shell: ShellApi) => Promise<R>): Promise<R> {
   try {
-    await shellSoon()
-    return await work()
+    requireHub()
+    const shell = options?.shell ?? currentShell()
+    if (!shell) throw new LookSettingsError('noShell')
+    return await work(shell)
   } catch (e) {
     if ((e as Error)?.name === 'AbortError') throw e
     throw toRenderFailure(e, t)
@@ -299,9 +289,9 @@ interface Shot {
  * Pose `p` for a still and build its look. A scene goes to `defaults.time` (every member's transform and pose, the
  * shadow fixed over the whole timeline as the viewer fixes it); its own look is taken at that moment.
  */
-async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, kind: 'thumb' | 'summary'): Promise<Shot> {
+async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, kind: 'thumb' | 'summary', shell: ShellApi): Promise<Shot> {
   if (!p.scene) {
-    await buildLook(p, asset, choice, kind)
+    await buildLook(p, asset, choice, kind, shell)
     return { state: null, time: 0, sceneLook: null }
   }
   const loaded = p.scene, doc = loaded.doc
@@ -311,15 +301,14 @@ async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, k
   p.shot = framed(p.stage.bounds())
   p.stage.focus = p.shot
   const region = computeShadowRegion(loaded, itemPositionSamples(doc), doc.coordinates)
-  const shell = currentShell()
   // the look per moment the viewer and `bb render` draw (momentLook): the scene's own, or — unless thumbnails are the
   // built-in studio — the preview look with the timeline's values of this moment on it
   const lookId = choice.own || choice.mode === 'studio' ? null : choice.id
-  const sceneLook = shell ? await momentLook({
+  const sceneLook = await momentLook({
     hub: requireHub(), stage: p.stage, shell, scenePath: asset.path ?? asset.name, doc, lookId,
     asset: { name: asset.name, path: asset.path ?? asset.name, tags: asset.tags ?? [] },
     ...(trims(choice, kind) ? { finish: trimmed } : {})
-  }) : null
+  })
   if (sceneLook) {
     try {
       sceneLook.setShadowRegion(region)
@@ -328,7 +317,7 @@ async function shoot(p: Prepared, asset: AssetDetail, choice: ThumbnailChoice, k
     } catch (e) { sceneLook.dispose(); p.look = null; throw e }
     return { state, time, sceneLook }
   }
-  const look = await buildLook(p, asset, choice, kind)
+  const look = await buildLook(p, asset, choice, kind, shell)
   look.setShadowRegion(region)
   return { state, time, sceneLook: null }
 }
@@ -364,17 +353,17 @@ function thumbnailView(p: Prepared, shot: Shot, choice: ThumbnailChoice): { came
 }
 
 /** `renderThumbnail`: thumb + aspect, and the complete technical information read in the browser. */
-export function renderThumbnail(asset: AssetDetail, source: FileSource): Promise<RenderedSet> {
-  return forWorker(() => thumbnailOf(asset, source))
+export function renderThumbnail(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<RenderedSet> {
+  return forWorker(options, shell => thumbnailOf(asset, source, shell))
 }
 
-async function thumbnailOf(asset: AssetDetail, source: FileSource): Promise<RenderedSet> {
-  const p = await prepare(source, asset)
+async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellApi): Promise<RenderedSet> {
+  const p = await prepare(source, asset, undefined, shell)
   let shot: Shot | null = null
   try {
     const hub = requireHub()
-    const choice = await thumbnailChoice(asset)
-    shot = await shoot(p, asset, choice, 'thumb')
+    const choice = await thumbnailChoice(asset, undefined, shell)
+    shot = await shoot(p, asset, choice, 'thumb', shell)
     // drawn with a background (the viewer's picture): the ground's shadow too, as the viewer shows it
     p.stage.setDisplay({ ground: choice.own || choice.mode === 'full' })
     const { camera, width: w, height: h } = thumbnailView(p, shot, choice)
@@ -394,16 +383,16 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource): Promise<Rend
 }
 
 /** `renderSummary`: front, side, back, top in a 2 × 2 sheet at one scale (1024 × 1024 WebP). */
-export function renderSummary(asset: AssetDetail, source: FileSource): Promise<Blob> {
-  return forWorker(() => summaryOf(asset, source))
+export function renderSummary(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<Blob> {
+  return forWorker(options, shell => summaryOf(asset, source, shell))
 }
 
-async function summaryOf(asset: AssetDetail, source: FileSource): Promise<Blob> {
-  const p = await prepare(source, asset)
+async function summaryOf(asset: AssetDetail, source: FileSource, shell: ShellApi): Promise<Blob> {
+  const p = await prepare(source, asset, undefined, shell)
   let shot: Shot | null = null
   try {
     const hub = requireHub()
-    shot = await shoot(p, asset, await thumbnailChoice(asset), 'summary')
+    shot = await shoot(p, asset, await thumbnailChoice(asset, undefined, shell), 'summary', shell)
     const cell = 512
     const out = document.createElement('canvas')
     out.width = out.height = cell * 2

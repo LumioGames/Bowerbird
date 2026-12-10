@@ -493,10 +493,13 @@ export interface FormatView {
   compareModes?(left: AssetDetail, right: AssetDetail): CompareModeSupport[] | null
   /** 自定义网格单元，用于悬停效果；未提供时显示缩略图 */
   GridCell?: Component<{ asset: AssetSummary; size: number; hover: { active: boolean; x: number }; thumbnail: string | null }>
-  /** 渲染工作者调用，返回缩略图各变体、宽高比与在浏览器里读到的技术信息 */
-  renderThumbnail?(asset: AssetDetail, source: FileSource): Promise<RenderedSet>
-  /** 渲染工作者调用，返回 Agent 摘要图 */
-  renderSummary?(asset: AssetDetail, source: FileSource): Promise<Blob>
+  /**
+   * 渲染工作者调用，返回缩略图各变体、宽高比与在浏览器里读到的技术信息。options.shell 是页面的外壳接口（读资产库设置、
+   * 别的资产的文件），渲染工作者每次都给；第三个参数是后加的，插件可以不收
+   */
+  renderThumbnail?(asset: AssetDetail, source: FileSource, options?: { shell?: ShellApi | null }): Promise<RenderedSet>
+  /** 渲染工作者调用，返回 Agent 摘要图；options 同上 */
+  renderSummary?(asset: AssetDetail, source: FileSource, options?: { shell?: ShellApi | null }): Promise<Blob>
   /**
    * `bb render` 的出图页调用（ADR-077）：按 width × height（像素比 1）出一张 PNG，params 是这个格式自己的参数，
    * shell 是外壳的接口（这里不在 React 组件里，用不了 useShell）。读不出、编译不过时抛出说清哪个文件、哪个字段或哪一行的错，不回退

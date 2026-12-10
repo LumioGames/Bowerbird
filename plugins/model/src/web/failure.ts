@@ -28,6 +28,19 @@ export class BlankRenderError extends Error {
   constructor() { super('nothing was drawn'); this.name = 'BlankRenderError' }
 }
 
+/**
+ * A thumbnail or summary could not learn which look to draw with (ADR-114): the render worker gave no shell and the
+ * page has none, or the library's settings could not be read. Never drawn in the built-in studio instead — the server
+ * keyed the task by those settings — so it is tried again.
+ */
+export class LookSettingsError extends Error {
+  readonly retryable = true
+  constructor(readonly reason: 'noShell' | 'read', readonly detail = '') {
+    super(reason === 'noShell' ? 'no shell to read the library settings with' : `library settings unreadable: ${detail}`)
+    this.name = 'LookSettingsError'
+  }
+}
+
 /** `raw`: the detail is the loader's own message (shown in monospace), not one of ours. */
 export interface FailureText { title: string; detail: string | null; raw?: boolean }
 
@@ -64,6 +77,7 @@ export function describeFailure(e: unknown, tr: T): FailureText {
   // the sentence again in `tr`'s language (the error keeps the one it was made with as its message)
   if (e instanceof SceneLookDocError) return { title: tr('scene.err.title'), detail: new SceneLookDocError(e.source, e.problem, tr).message }
   if (e instanceof PreviewLookError) return { title: tr('lookFailed'), detail: tr(`look.err.${e.code}`, e.detail) }
+  if (e instanceof LookSettingsError) return { title: tr('lookFailed'), detail: e.reason === 'noShell' ? tr('look.err.noShell') : tr('look.err.settings', { reason: e.detail }) }
   if (isLookFailure(e)) return { title: tr('lookFailed'), detail: describeLookdevError(e, tr) }
   if (e instanceof ModelLoadError) {
     switch (e.reason) {
@@ -93,6 +107,7 @@ function retryableFailure(e: unknown): boolean {
   // the render worker calls without a shell: a scene taken before the page's model components remembered one
   // (lookdev/shell.ts) loads once they have
   if (e instanceof SceneMemberError && e.code === 'noShell') return true
+  // settings not read (LookSettingsError) and anything unknown: try again
   if (e instanceof SceneMemberError || e instanceof ModelLoadError) return e.retryable
   return true
 }
@@ -100,7 +115,8 @@ function retryableFailure(e: unknown): boolean {
 /** One of ours, with a title and a detail (anything else is said by its own message). */
 function isStructured(e: unknown): boolean {
   return e instanceof ModelLoadError || e instanceof NoWebGLError || e instanceof BlankRenderError || e instanceof SceneDocError ||
-    e instanceof SceneMemberError || e instanceof SceneError || e instanceof SceneLookDocError || e instanceof PreviewLookError || isLookFailure(e)
+    e instanceof SceneMemberError || e instanceof SceneError || e instanceof SceneLookDocError || e instanceof PreviewLookError ||
+    e instanceof LookSettingsError || isLookFailure(e)
 }
 
 export function toRenderFailure(e: unknown, tr: T): RenderFailure {

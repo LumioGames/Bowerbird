@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { AssetDetail, RenderTask } from '@bowerbird/schema'
-import type { FileSource, FormatView, RenderedSet } from '@bowerbird/plugin-sdk/web'
+import type { FileSource, FormatView, RenderedSet, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { onLibraryEvent } from '../lib/events'
 import { setRendering, visibleWaiting } from '../lib/live'
@@ -10,8 +10,8 @@ import { createFileSource, type PluginRegistry } from './registry'
 /**
  * The browser render worker (pipeline-and-cache.md「浏览器渲染工作者」, ADR-025): the server never renders; while
  * someone has a page open, their browser takes the thumbnails / summaries that need rendering, the ones on screen
- * first, calls the format plugin's renderThumbnail / renderSummary (the viewer's own code), and hands the result
- * back. It only works when the page is idle and limits how many it does per minute. No switch.
+ * first, calls the format plugin's renderThumbnail / renderSummary (the viewer's own code) with the page's shell, and
+ * hands the result back. It only works when the page is idle and limits how many it does per minute. No switch.
  */
 type Parts = Partial<Record<'thumb' | 'poster' | 'scrub' | 'turnaround' | 'preview', Blob>>
 type Fields = { tech?: Record<string, number | string | boolean>; aspect?: number; error?: string; retryable?: boolean }
@@ -21,6 +21,8 @@ export interface RenderWorkerDeps {
   submit: (job: string, parts: Parts, fields: Fields) => Promise<void>
   viewFor: (format: string) => FormatView | null
   fileSource: (asset: AssetDetail) => FileSource
+  /** The page's shell for this library, handed to the plugin with each render (null: none yet). */
+  shell?: () => ShellApi | null
   visible: () => string[]
   /** Resolves when the page is idle (no recent input, requestIdleCallback). */
   idle: () => Promise<void>
@@ -65,17 +67,18 @@ export async function runOneRender(d: RenderWorkerDeps): Promise<boolean> {
   d.onRendering?.(task.assetId, true)
   try {
     const source = d.fileSource(task.asset)
+    const options = { shell: d.shell?.() ?? null }
     // A thumbnail task brings the summary image along when the plugin has one: both parts go back in one submit.
     const parts: Parts = {}
     const fields: Fields = {}
     if (task.kind === 'thumbnail') {
-      const set = await view.renderThumbnail!(task.asset, source)
+      const set = await view.renderThumbnail!(task.asset, source, options)
       Object.assign(parts, partsOf(set))
       if (set.aspect != null) fields.aspect = set.aspect
       if (set.tech) fields.tech = set.tech
     }
     if (view.renderSummary && !parts.turnaround) {
-      try { parts.turnaround = await view.renderSummary(task.asset, source) } catch (e) { if (task.kind === 'summary') throw e }
+      try { parts.turnaround = await view.renderSummary(task.asset, source, options) } catch (e) { if (task.kind === 'summary') throw e }
     }
     await d.submit(task.job, parts, fields)
   } catch (e) {
@@ -118,10 +121,12 @@ export function createRenderWorker(d: RenderWorkerDeps) {
   }
 }
 
-/** Mounted once by ShellLayout for the open library. */
-export function useRenderWorker(lib: string, registry: PluginRegistry): void {
+/** Mounted once by ShellLayout for the open library, with the page's shell (read when each task starts). */
+export function useRenderWorker(lib: string, registry: PluginRegistry, shell: ShellApi): void {
   const regRef = React.useRef(registry)
   regRef.current = registry
+  const shellRef = React.useRef(shell)
+  shellRef.current = shell
   React.useEffect(() => {
     if (!registry.ready) return
     let lastInput = 0
@@ -143,6 +148,7 @@ export function useRenderWorker(lib: string, registry: PluginRegistry): void {
       submit: (job, parts, fields) => api.render.submit(lib, job, parts, fields),
       viewFor: format => regRef.current.formatView(format)?.view ?? null,
       fileSource: asset => createFileSource(lib, asset),
+      shell: () => shellRef.current,
       visible: visibleWaiting,
       idle,
       sleep,

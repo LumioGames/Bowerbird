@@ -21,6 +21,9 @@ import { parseScene, SceneError, type SceneDoc } from '../../shared/scene/format
 import { evaluateScene } from '../../shared/scene/timeline'
 import type { SceneState } from '../../shared/scene/state'
 import { PreviewLookError } from '../../shared/preview-look'
+import { thumbnailChoice } from '../thumbnail'
+import { LookSettingsError, toRenderFailure } from '../failure'
+import { en, zh } from '../i18n'
 
 /* ───────────── a library in memory ───────────── */
 
@@ -473,5 +476,34 @@ describe('momentLook (P1-2: a scene without its own look whose timeline changes 
       expect(src(f), f).toMatch(/\bmomentLook\(/)
       expect(src(f), f).not.toMatch(/SceneLook\.create\(/)
     }
+  })
+})
+
+/* ───────────── the look a thumbnail is drawn with: the worker's shell, never a guess ───────────── */
+
+describe('thumbnailChoice (P2-3: the render worker hands the shell; without settings the task is tried again)', () => {
+  const boy = { name: 'boy.glb', path: BOY.path, format: 'model' }
+
+  it('reads the settings of the shell it is given', async () => {
+    const lib = library([BOY], { thumbnails: 'full', lookdev: 'builtin:sunset' })
+    expect(await thumbnailChoice(boy, undefined, lib.shell as unknown as ShellApi)).toEqual({ id: 'builtin:sunset', own: false, mode: 'full' })
+    expect(await thumbnailChoice(boy, undefined, library([BOY]).shell as unknown as ShellApi)).toEqual({ id: 'builtin:studio', own: false, mode: 'studio' })
+  })
+
+  it('no shell, or settings that cannot be read: a retryable failure, not the built-in studio', async () => {
+    const none = await rejection(thumbnailChoice(boy, undefined, null))
+    expect(none).toBeInstanceOf(LookSettingsError)
+    expect(toRenderFailure(none, zh)).toMatchObject({ retryable: true, message: expect.stringContaining('资产库设置') })
+    expect(toRenderFailure(none, en).message).toMatch(/library settings/)
+    const offline = await rejection(thumbnailChoice(boy, undefined, library([BOY], 'fails').shell as unknown as ShellApi))
+    expect(offline).toBeInstanceOf(LookSettingsError)
+    expect(toRenderFailure(offline, zh)).toMatchObject({ retryable: true, message: expect.stringContaining('offline') })
+  })
+
+  it('the worker\'s entry points take the shell as their third argument; no page-wide wait for one', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'thumbnail.ts'), 'utf8')
+    expect(src).toMatch(/export function renderThumbnail\(asset: AssetDetail, source: FileSource, options\?: ThumbnailOptions\)/)
+    expect(src).toMatch(/export function renderSummary\(asset: AssetDetail, source: FileSource, options\?: ThumbnailOptions\)/)
+    expect(src).not.toMatch(/SHELL_WAIT_MS|shellSoon/)
   })
 })

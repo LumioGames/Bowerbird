@@ -109,10 +109,19 @@ export interface RenderSummary {
   warnings: string[]
 }
 
+/** What the render worker hands `renderThumbnail` / `renderSummary` besides the file (added later: a plugin may ignore it). */
+export interface ThumbnailOptions {
+  /** The page's shell for the library the task is from; null: the page has none to give (the plugin fails the task as retryable). */
+  shell?: ShellApi | null
+}
+
 /** The viewer's state in the page address (query string). */
 export interface ViewParams {
   get(key: string): string | null
-  /** Replace the given keys (null removes one) in the page address, without a new history entry. Throws on a key the shell owns (`tab`). */
+  /**
+   * Replace the given keys (null removes one) in the page address, without a new history entry. Throws on a key the
+   * shell owns: `tab`, `relTo`, `relType`, `relSlot`.
+   */
   set(values: Record<string, string | null>): void
 }
 
@@ -199,7 +208,12 @@ export interface FormatView {
    */
   compareModes?(left: AssetDetail, right: AssetDetail): CompareModeSupport[] | null
   GridCell?: ComponentType<GridCellProps>
-  renderThumbnail?(asset: AssetDetail, source: FileSource): Promise<RenderedSet>
+  /**
+   * The thumbnail the page's render worker takes (ADR-025). `options.shell` is the page's shell for this library (its
+   * settings, `lookdevContributions()`, `fileSource` for other assets): the worker always passes it, so a plugin need
+   * not wait for a component to mount. Throw an error with `message` and `retryable` to fail the task.
+   */
+  renderThumbnail?(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<RenderedSet>
   /**
    * One picture on request (`bb render`, ADR-077): the same code as the viewer, run in a headless browser.
    * `params` are this format's own (the model plugin: lookdev, view, projection, camera, clip, time, channel, background).
@@ -216,7 +230,8 @@ export interface FormatView {
    * drawn until the promise of `sink.frame` settles. Resolves with the summary the command prints.
    */
   renderStream?(asset: AssetDetail, source: FileSource, options: RenderOptions, sink: RenderSink): Promise<RenderSummary>
-  renderSummary?(asset: AssetDetail, source: FileSource): Promise<Blob>
+  /** The summary picture the render worker takes, with the same `options` as `renderThumbnail`. */
+  renderSummary?(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<Blob>
   /** Tech keys to show in the compare table, in order, with display labels. */
   techLabels?: Record<string, string>
   /**

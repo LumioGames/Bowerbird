@@ -385,7 +385,10 @@ export async function loadScene(
       }
       try {
         const ownNotes = clipNotes(detail.fields)
-        /** Where the clip `use` names is: the named `clipFile`, else the model's own clips, else exactly one paired file. */
+        /**
+         * Where the clip `use` names is: the named `clipFile`, else the model's own clips, else exactly one paired file
+         * (version 1: the first paired file that has it).
+         */
         const find = async (use: ClipUse): Promise<{ clip: THREE.AnimationClip; file: string; implicit: boolean }> => {
           if (use.clipFile !== undefined) {
             const path = resolvePath(scenePath, use.clipFile)
@@ -421,6 +424,9 @@ export async function loadScene(
             }
             const hit = findClipInList(file.model.animations, use.clip, clipNotes(file.detail.fields))
             if (hit) hits.push({ clip: hit, file })
+            // version 1 means what it always did: the first paired file that has the clip, silently — such a file
+            // cannot write clipFile, so it cannot be asked to choose (version 2: every paired file is looked in)
+            if (hit && doc.version === 1) break
           }
           if (!hits.length) throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'noClip', use.clip)
           if (hits.length > 1) {

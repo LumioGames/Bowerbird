@@ -53,6 +53,8 @@ afterAll(() => { vi.unstubAllGlobals() })
 interface LibFile { path: string; bytes: Uint8Array; format?: 'model' | 'animation'; tags?: string[]; /** The model this animation file is paired with (a `uses` relation, ADR-088). */ uses?: string }
 
 let libraries = 0
+/** Library paths whose bytes were asked for, in order (every library made by `library`). */
+const reads: string[] = []
 function library(files: LibFile[]): ShellApi {
   const id = (f: LibFile) => `a${files.indexOf(f)}`
   const byId = (i: string) => files[Number(i.slice(1))]!
@@ -76,7 +78,7 @@ function library(files: LibFile[]): ShellApi {
       search: async (_lib: string, q: { filter: { folder: string } }) => ({ items: files.filter(f => folder(f.path) === q.filter.folder).map(summary) }),
       assets: { get: async (_lib: string, i: string) => detail(byId(i)) }
     },
-    fileSource: (d: AssetDetail) => source(byId(d.id).bytes)
+    fileSource: (d: AssetDetail) => { reads.push(byId(d.id).path); return source(byId(d.id).bytes) }
   } as unknown as ShellApi
 }
 
@@ -165,16 +167,34 @@ describe('loading the clips a scene uses', () => {
     expect(also.code).toBe('noClipFile')
   })
 
-  it('a clip in two paired files is ambiguous unless clipFile names one; the model\'s own clip wins over paired files', async () => {
+  it('version 2: a clip in two paired files is ambiguous unless clipFile names one; the model\'s own clip wins over paired files', async () => {
     const e = await refused(v2([member()], [seg('jump', 0, 2)]), [MODEL, MOVES, JUMP])
     expect(e.code).toBe('ambiguousClip')
     expect(e.detail).toBe('jump: anims/puppet@jump.glb, anims/puppet@moves.glb')
-    const v1 = await refused({ bowerbird: 'scene', version: 1, items: [member({ clip: 'jump' })] }, [MODEL, MOVES, JUMP])
-    expect(v1.code).toBe('ambiguousClip')
+    const v2clip = await refused(v2([member({ clip: 'jump' })]), [MODEL, MOVES, JUMP])
+    expect(v2clip.code).toBe('ambiguousClip')
     const named = await open(v2([member()], [seg('jump', 0, 2, { clipFile: '../anims/puppet@jump.glb' })]), [MODEL, MOVES, JUMP])
     expect(named.clipSources).toEqual([{ item: 0, clip: 'jump', file: 'anims/puppet@jump.glb', implicit: false }])
     const own = await open(v2([member({ clip: 'walk_off' })]), [MODEL, WALK])
     expect(own.clipSources).toEqual([{ item: 0, clip: 'walk_off', file: 'models/puppet.glb', implicit: false }])
+  })
+
+  it('version 1 means what it always did: the model\'s own clip, else the first paired file that has it, silently', async () => {
+    // a version 1 file cannot write clipFile, so it cannot be asked to choose
+    reads.length = 0
+    const loaded = await open({ bowerbird: 'scene', version: 1, items: [member({ clip: 'jump' })] }, [MODEL, MOVES, JUMP])
+    expect(loaded.clipSources).toEqual([{ item: 0, clip: 'jump', file: 'anims/puppet@jump.glb', implicit: true }])
+    // the search stops at the first match: the second paired file is never read
+    expect(reads).toEqual(['models/puppet.glb', 'anims/puppet@jump.glb'])
+    const stage = new ModelStage(loaded.model, analyze(loaded.model), loaded.items)
+    stage.poseScene(0.5)
+    expect(hips(loaded).position.y).toBeCloseTo(1.1, 4) // 0.5 + 0.6 · sin(π/2)
+    stage.dispose()
+    // the model's own clip still wins, and nothing paired is read for it
+    reads.length = 0
+    const own = await open({ bowerbird: 'scene', version: 1, items: [member({ clip: 'walk_off' })] }, [MODEL, WALK, JUMP])
+    expect(own.clipSources).toEqual([{ item: 0, clip: 'walk_off', file: 'models/puppet.glb', implicit: false }])
+    expect(reads).toEqual(['models/puppet.glb'])
   })
 
   it('a clip found nowhere is noClip, as before (also in a named clipFile)', async () => {

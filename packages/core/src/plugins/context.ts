@@ -123,6 +123,21 @@ export interface ContextInput {
   librarySettingsOf: (pluginId: string) => Record<string, unknown>
 }
 
+/**
+ * A copy of settings values frozen all the way down: a reader can change no row of a list or field of an object, and
+ * the values the library holds (shared with the copy otherwise) stay as they are.
+ */
+export function frozenCopy<T>(value: T): T {
+  const freeze = (v: unknown): unknown => {
+    if (typeof v === 'object' && v !== null) {
+      for (const k of Object.keys(v)) freeze((v as Record<string, unknown>)[k])
+      Object.freeze(v)
+    }
+    return v
+  }
+  return freeze(structuredClone(value)) as T
+}
+
 export function createPluginContext(i: ContextInput): PluginContext {
   const dataDir = path.join(i.library.paths.dataDir, 'plugins', i.pluginId)
   const tmpDir = path.join(i.library.paths.tmpDir, i.pluginId)
@@ -145,7 +160,7 @@ export function createPluginContext(i: ContextInput): PluginContext {
       if (!(i.manifest.reads?.settings ?? []).includes(pluginId)) {
         throw new Error(`插件 ${i.pluginId} 没有在清单的 reads.settings 里声明要读取 ${pluginId} 的设置`)
       }
-      return Object.freeze(i.librarySettingsOf(pluginId))
+      return frozenCopy(i.librarySettingsOf(pluginId))
     },
     log,
     dataDir,

@@ -136,9 +136,12 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 - **定义**：在清单的 `extensionPoints` 里写 `{ id, description? }`；完整的扩展点名是 `<插件标识>:<id>`，例如 `bowerbird.scene:components`。
 - **贡献**：别的插件（也包括定义者自己）在 `contributes` 里用这个完整名做键，值是对象数组。内核不看对象里写了什么，格式由定义者自己规定和校验。键里的插件标识部分必须是合法的插件标识、扩展点部分必须符合 `extensionPoints[].id` 的写法，不符合的键照旧被忽略。
 - **没有依赖**：定义者没启用，或没声明这个扩展点时，别人的贡献不生效，只在调试日志里记一条，不报错，也不影响贡献者自己的启用。所以这不是插件依赖，没有启用顺序，也没有「被依赖的不能停用」。
-- **谁来读**：定义者在服务端用 `ctx.contributions(point)`，在网页用 `shell.contributions(point)`（清单里的贡献）与 `shell.webContributions(point)`（网页模块里的贡献）；两边都按插件标识排序，返回 `{ plugin, items }[]`，含定义者自己的。
-- **声明读别的插件的设置**：另一件通用能力。插件在清单的 `reads.settings` 里列出要读的插件，才能用 `ctx.settingsOf(插件标识)` 或 `shell.settingsOf(库, 插件标识)` 读到那个插件的资产库范围设置（没写的用它清单里的默认值）。读到的是只读的冻结对象；本机范围的设置（凭据一类）读不到；没声明就抛错。
+- **谁来读**：定义者在服务端用 `ctx.contributions(point)`，在网页用 `shell.contributions(point)`（清单里的贡献）与 `shell.webContributions(point)`（网页模块里的贡献）；两边都按插件标识排序，返回 `{ plugin, items }[]`，含定义者自己的。服务端的每一项还带 `root`：贡献者的插件包文件夹（绝对路径，只读），贡献里写的相对文件路径从这里读，定义者要检查路径落在这个文件夹里面。
+- **声明读别的插件的设置**：另一件通用能力。插件在清单的 `reads.settings` 里列出要读的插件，才能用 `ctx.settingsOf(插件标识)` 或 `shell.settingsOf(库, 插件标识)` 读到那个插件的资产库范围设置（没写的用它清单里的默认值）。读到的是一份冻结的副本，里面的数组和对象也一并冻结，改不了；本机范围的设置（凭据一类）读不到；没声明就抛错。
 - **插件页**：每个插件一行多显示它定义的扩展点、它往别人扩展点里加了什么（「→ bowerbird.scene:components · 2 项」）和「读取：某插件 的设置」。
+- **例：场景的组件 `bowerbird.scene:components`**（格式由场景插件规定，详见 [`scene-plugin.md`](scene-plugin.md)「组件扩展点」）：
+  - 清单里每项是一个组件声明 `{ id, displayName, icon, fields, animatable, requires? }`。`fields` 写 JSON Schema 对象，或贡献者插件文件夹里 schema 文件的相对路径；`animatable` 写能打关键帧的字段名数组、`{ 字段: 类型 }` 或 `"lookdev-path"`。场景文件里写成 `<贡献者标识>:<id>`。服务端照这些声明检查场景文件；网页也读同样的声明，用来检查、命名、画图标，不过网页读不到文件，`fields` 是路径时这个组件的值在网页上不检查，交给服务端检查。
+  - 网页模块里（可选）每项是 `{ type, Inspector?, gizmo? }`，类型 `SceneComponentView` 由场景插件网页端导出（`plugins/scene/src/web/components.ts`）。`type` 写 `<插件标识>:<类型>`，只写类型时算贡献者自己的。`Inspector` 是 React 组件，细节面板用它代替按声明生成的字段，拿到 `{ type, path, values, driven(field), keyAt(field) }`，`values` 是当前时刻的值；这一期只读，它出错时那一栏换成一句提示，别的栏照常。`gizmo(fields)` 按当前时刻的值返回辅助图形：`point`、`line`、`box`、`sphere`、`arrow`、`text`。坐标是带这个组件的物体自己的局部坐标，用场景的坐标系，可以带 `color`（`#RRGGBB`）。场景查看器用自己的 three.js 把它们画在画面上层，选中的物体换高亮色；缩略图和出图不画这些图形。内置的五种组件这两样都不用。
 
 ### 服务端接口
 
@@ -163,7 +166,7 @@ export interface PluginContext {
   readonly cache: CacheWriter            // 写入本插件产生的缓存文件
   readonly settings: SettingsReader      // 读取本插件的设置
   /** 各插件对「本插件定义的扩展点」的贡献，按插件标识排序，含自己的；点名不是自己在 extensionPoints 里声明的就抛错 */
-  contributions(point: string): Array<{ plugin: string; items: unknown[] }>
+  contributions(point: string): Array<{ plugin: string; items: unknown[]; root: string }>   // root：贡献者的插件文件夹，只读
   /** 只读另一个插件的资产库范围设置，没写的用它清单里的默认值，返回冻结对象；没在 reads.settings 里声明就抛错 */
   settingsOf(pluginId: string): Readonly<Record<string, unknown>>
   readonly log: Logger
@@ -363,6 +366,11 @@ export interface ActionContext {
 
 export interface ActionResult {
   assets?: RegisterRequest[]         // 动作产出的新资产，由内核逐个登记
+  replace?: Array<{                  // 所选资产的新内容，由内核逐个按「替换内容」写回
+    id: Guid                         // 必须是这次选中的资产
+    data: Uint8Array | string        // 字符串按 UTF-8 写
+    note?: string                    // 版本记录的说明，不给用动作名
+  }>
   message?: string                   // 完成时给使用者的一句话
 }
 ```
@@ -370,6 +378,7 @@ export interface ActionResult {
 - 动作的标识对外写成 `<插件标识>:<动作标识>`。
 - `GET /actions?ids=…` 按 `appliesTo` 列出适用于所选资产的动作，`POST /actions/{id}/runs` 执行。
 - 每次执行是队列里一个 `kind` 为 `action` 的任务，产出共用一个批次号（ADR-052、ADR-070）。
+- 动作要改所选资产的内容时不自己写文件，把新内容放进 `replace`：内核逐个走「替换内容」——拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录、发 `asset.content` 事件、重跑处理流程，GUID 与 `.bmeta` 不变。`id` 不在这次选中的资产里的那一项不写并报错，其余照常写；每一项写没写、为什么没写，追加在任务的消息里，有一项没写成任务就记为失败（可重试）。
 - 动作经命令 `bb action` 与 MCP 工具 `bb_action` 出现，不必为插件单独补命令（ADR-071）。
 
 **入库来源**

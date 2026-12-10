@@ -404,7 +404,7 @@ export interface ShellApi {
   /** Like `contributions`, for the contributions in the enabled plugins' web modules (`defineWebPlugin({ contributes })`). */
   webContributions(point: string): Contribution[]
   /**
-   * Read-only, frozen library-scope settings of another plugin, manifest defaults filled in (same fetch as
+   * Read-only library-scope settings of another plugin, manifest defaults filled in, frozen all the way down (same fetch as
    * `api.plugins.librarySettings`). Rejects unless the calling plugin lists `pluginId` in its manifest `reads.settings`.
    */
   settingsOf(lib: string, pluginId: string): Promise<Readonly<Record<string, unknown>>>

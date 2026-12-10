@@ -17,6 +17,7 @@ import { parseScene } from '../../shared/scene/format'
 import { evaluateScene } from '../../shared/scene/timeline'
 import { poseMember } from '../three/scene-pose'
 import { SceneStage } from '../three/stage'
+import { prepareScene } from '../thumbnail'
 import { analyze } from '@bowerbird/three-kit/web/three/analyze'
 import { loadModel } from '@bowerbird/three-kit/web/three/load'
 import { matches } from '@bowerbird/three-kit/shared/lookdev/space'
@@ -509,6 +510,57 @@ describe('version 1 scenes', () => {
     expect(rt.members.every(m => m.clips.size === 0)).toBe(true)
     expect(rt.clipSources).toEqual([])
     rt.dispose()
+  })
+})
+
+/* ───────────── the compare views ───────────── */
+
+describe('a scene in the compare views (as 2020bf3 showed it)', () => {
+  const moving = {
+    bowerbird: 'scene', version: 2, coordinates: 'gltf',
+    defaults: { time: 4 },
+    items: [
+      { name: 'boy', file: '../models/puppet.glb', position: [0, 0, 0] },
+      { name: 'waver', file: '../models/puppet.glb', clip: 'wave', position: [2, 0, 0], rotation: [0, 45, 0], scale: [1, 1.5, 1] }
+    ],
+    timeline: {
+      duration: 8,
+      tracks: [
+        { item: 'boy', property: 'position', keys: [{ t: 0, value: [1, 0, 0] }, { t: 8, value: [5, 0, 4] }] },
+        { item: 'waver', property: 'visible', keys: [{ t: 0, value: false }] },
+        { item: 'boy', actions: [seg('walk_off', 0, 8)] }
+      ]
+    }
+  }
+  const world = (o: THREE.Object3D) => { o.updateWorldMatrix(true, false); return o.matrixWorld.elements.map(v => Math.round(v * 1e6) / 1e6 + 0) }
+
+  it('every member at its file transform, no timeline evaluated, a version 2 clip at 0, the rest pose otherwise', async () => {
+    const asset = { ...SCENE, id: 's', tags: [], fields: {}, flags: [], relations: { outgoing: [], incoming: [] } } as unknown as AssetDetail
+    const p = await prepareScene(source(JSON.stringify(moving)), asset, library([MODEL, BOW, MOVES, WALK]))
+    const rt = p.scene!
+    const [boy, waver] = rt.members.map(m => m.wrapper)
+    // the file's transforms, as `applyItemTransform` puts them at load
+    for (const [w, item] of [[boy!, moving.items[0]!], [waver!, moving.items[1]!]] as const) {
+      const want = new THREE.Group()
+      applyItemTransform(want, { position: item.position as Vec3, rotation: ((item as { rotation?: Vec3 }).rotation ?? [0, 0, 0]), scale: ((item as { scale?: Vec3 }).scale ?? [1, 1, 1]) }, 'gltf')
+      expect(world(w)).toEqual(world(want))
+    }
+    // the visibility key at 0 is not applied
+    expect(waver!.visible).toBe(true)
+    // the boy's clip track is not played: the rest pose; the waver's own clip at 0
+    const rest = await loadModel(source(PUPPET), 'puppet.glb')
+    expectSamePose(locals(boy!), locals(rest.root))
+    const ref = await loadModel(source(PUPPET), 'puppet.glb')
+    const action = new THREE.AnimationMixer(ref.root).clipAction(ref.animations.find(c => c.name === 'wave')!)
+    action.reset(); action.play(); action.paused = true; action.setEffectiveWeight(1); action.time = 0
+    action.getMixer().update(0)
+    expectSamePose(locals(waver!), locals(ref.root))
+    // what the scene's opening moment would have shown instead (the viewer, the thumbnail)
+    const at = world(boy!)
+    rt.setTime(4)
+    expect(world(boy!)).not.toEqual(at)
+    expect(waver!.visible).toBe(false)
+    p.stage.dispose()
   })
 })
 

@@ -77,6 +77,19 @@ describe('plugin registry: loading and slots', () => {
       await expect(base.settingsOf('lib', 'x.look')).rejects.toThrow(/reads\.settings/)
       expect(effectiveLibrarySettings({}, null)).toEqual({})
     })
+
+    it('settingsOf is frozen all the way down: a nested row cannot be changed, and the values given stay as they were', () => {
+      const values = { rows: [{ name: 'a', tags: ['x'] }] }
+      const got = effectiveLibrarySettings(values, { properties: { rows: { scope: 'library' } } }) as { rows: Array<{ name: string; tags: string[] }> }
+      expect(Object.isFrozen(got.rows)).toBe(true)
+      expect(Object.isFrozen(got.rows[0])).toBe(true)
+      expect(Object.isFrozen(got.rows[0]!.tags)).toBe(true)
+      expect(() => { got.rows[0]!.name = 'b' }).toThrow(TypeError)
+      expect(() => { got.rows.push({ name: 'c', tags: [] }) }).toThrow(TypeError)
+      expect(() => { got.rows[0]!.tags[0] = 'y' }).toThrow(TypeError)
+      expect(Object.isFrozen(values.rows)).toBe(false)
+      expect(values).toEqual({ rows: [{ name: 'a', tags: ['x'] }] })
+    })
   })
 
   it('loads only enabled plugins with a web part; one that fails to load does not stop the others', async () => {

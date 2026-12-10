@@ -3420,7 +3420,8 @@ export class LibraryServiceImpl implements LibraryService {
     setProcessing: (id, s) => this.setProcessing(id, s),
     pipelineIssue: (id, s, e) => this.pipelineIssue(id, s, e),
     register: (req, ctx) => this.registerFromPlugin(req, ctx),
-    replaceAsset: (id, req, ctx) => this.replaceAssetFromPlugin(id, req, ctx)
+    replaceAsset: (id, req, ctx) => this.replaceAssetFromPlugin(id, req, ctx),
+    replaceContent: (id, file, note, ctx) => this.replaceContent(id, file, note, ctx)
   }
 
   /* ───────────── full-scan hooks ───────────── */

@@ -35,12 +35,12 @@ import { ensureStyles } from '@bowerbird/three-kit/web/viewer/styles'
 import { describeFailure, NoWebGLError } from '@bowerbird/three-kit/web/failure'
 import { floatPill, IconButton, Seg } from '@bowerbird/three-kit/web/viewer/ui'
 import { Icon } from '@bowerbird/three-kit/web/icons'
-import { loadSettings, modelSettings, PLUGIN_ID } from '@bowerbird/three-kit/web/settings'
+import { loadSettings, modelSettings } from '@bowerbird/three-kit/web/settings'
 import { LookdevSection } from '@bowerbird/three-kit/web/viewer/LookdevSection'
 import { StageLooks } from '@bowerbird/three-kit/web/lookdev/looks'
 import { lookdevStore, baseOf, MODIFIED } from '@bowerbird/three-kit/web/lookdev/store'
 import { assetAt, readLibraryText, type CatalogEntry, type Resolved } from '@bowerbird/three-kit/web/lookdev/catalog'
-import { forgetLookSettings, previewLook, type AssetLook } from '@bowerbird/three-kit/web/lookdev/preview-look'
+import { previewLook, type AssetLook } from '@bowerbird/three-kit/web/lookdev/preview-look'
 import { describeLookdevError } from '@bowerbird/three-kit/web/lookdev/errors'
 import { withHdr } from '@bowerbird/three-kit/web/lookdev/tune'
 import { rememberShell } from '@bowerbird/three-kit/web/lookdev/shell'
@@ -63,9 +63,11 @@ import { SceneViewerEngine, type HeldTransform } from './engine'
 import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
 import { SceneFile } from './writer'
+import { LookDefaults } from './LookDefaults'
+import { componentViewsOf } from '../components'
 import {
-  baseRefFor, defaultsChange, editFile, fmtTime, frameRect, idToSetting, internalSize, isTemp, readTempView, startTime, tempViewParams,
-  withClipFile, withClipFileV3, withFolderLook, withLibraryLook, withoutCameraV3, type CameraChoice, type DefaultsWanted, type TempView
+  baseRefFor, defaultsChange, editFile, fmtTime, frameRect, internalSize, isTemp, newCameraParent, readTempView, startTime, tempViewParams,
+  withClipFile, withClipFileV3, withoutCameraV3, type CameraChoice, type DefaultsWanted, type TempView
 } from './scene-view'
 
 type LoadState =
@@ -133,7 +135,6 @@ const SAVE_DELAY = 600
 interface ViewChoice { camera: CameraChoice | null; time: number | null; shot: string | null }
 const NO_CHOICE: ViewChoice = { camera: null, time: null, shot: null }
 
-const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 
 /**
  * The preset id the scene's look per moment stands for: its own (`scene:<path>`), the preview look it changes over
@@ -185,6 +186,10 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const trRef = React.useRef(tr)
   trRef.current = tr
   const compact = mode === 'quicklook' || mode === 'compare'
+  // other plugins' web parts for their components (an inspector, a gizmo), read once per viewer
+  const views = React.useMemo(() => componentViewsOf(shell), [shell])
+  const viewsRef = React.useRef(views)
+  viewsRef.current = views
   // the page address (the detail page only: quick look, compare and the render page write none)
   const vp = mode === 'detail' ? shell.viewParams ?? null : null
   const vpRef = React.useRef(vp)
@@ -304,6 +309,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     if (!hub || !canvas) { setLoad({ phase: 'error', error: new NoWebGLError() }); return }
     const engine: SceneViewerEngine = new SceneViewerEngine(hub, canvas, stRef.current, {
       compact,
+      componentViews: viewsRef.current,
       pixelRatio: () => pixelRatio(modelSettings().maxPixelRatio),
       onFrame: f => {
         const s = stRef.current
@@ -363,10 +369,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     const ringTimer = setTimeout(() => setLoad(l => (l.phase === 'loading' ? { ...l, ring: true } : l)), 150)
     ;(async () => {
       const src = await readSceneJson(asset, source, ac.signal)
-      // a scene without its own look: a version 2 shot `set` goes back to the preview look's values after the shot
-      const info = lookInfoRef.current ?? await previewLook(shell, asset, ac.signal).catch(() => null)
-      const lookBase = info && info.source !== 'scene' ? info.id : null
-      const runtime = await createSceneRuntime(src, { shell, signal: ac.signal, ...(lookBase ? { lookBase } : {}) })
+      const runtime = await createSceneRuntime(src, { shell, signal: ac.signal })
       let analysis: ModelAnalysis, stage: SceneStage
       try {
         if (ac.signal.aborted) throw new DOMException('aborted', 'AbortError')
@@ -677,6 +680,13 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
         shell.toast({ title: tr('cam.deletedToast', { name }), kind: 'success' })
         return
       }
+      // the view is in the scene; the camera object's position is in its parent's space (`target` is in the scene)
+      const parent = path !== null ? r.index.get(path)?.parent ?? null : newCameraParent(r)
+      const position = r.inParent(r.time, parent, def.position)
+      if (position === null) {
+        shell.toast({ title: tr('sv.camParentDriven', { name, parent: r.movedBy(parent) ?? '' }), kind: 'warning' })
+        return
+      }
       if (path !== null) {
         // the camera there now: where it is and how it looks (not where a track moves it)
         if (['position'].some(p => r.driven(path, 'transform', p)) || ['target', 'fov', 'height'].some(p => r.driven(path, 'camera', p))) {
@@ -684,18 +694,16 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           return
         }
         const c = cameraComponent(def)
-        const fields: CameraPatch = { position: def.position, projection: def.projection, target: def.target, ...(c.fov !== undefined ? { fov: c.fov } : { height: c.height! }) }
+        const fields: CameraPatch = { position, projection: def.projection, target: def.target, ...(c.fov !== undefined ? { fov: c.fov } : { height: c.height! }) }
         const w = await file.edit([edits.setCamera(path, fields)], tr('cam.saveNote'))
         await reread(l, w.json)
         pickSceneCamera(name)
       } else {
         // a new one: version 1 and 2 hold it in `cameras`, version 3 as an object beside the other cameras
         if (file.version === 3) {
-          const parents = new Set(Object.values(r.cameras()).map(p => r.index.get(p)?.parent ?? null))
-          const parent = parents.size === 1 ? [...parents][0]! : null
-          const object: SceneObject = { name, position: def.position, components: { camera: cameraComponent(def) } }
+          const object: SceneObject = { name, position, components: { camera: cameraComponent(def) } }
           await file.edit([edits.addObject(parent, object)], tr('cam.saveNote'))
-        } else await file.replace(j => withSceneCamera(j as Obj, name, def), tr('cam.saveNote'))
+        } else await file.replace(j => withSceneCamera(j as Obj, name, { ...def, position }), tr('cam.saveNote'))
         // the camera on screen, named now, is that camera
         setChoice(c => ({ ...c, camera: { kind: 'named', name } }))
         vpRef.current?.set({ camera: name })
@@ -820,26 +828,6 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       setReload(n => n + 1)
     } catch (e) {
       shell.toast({ title: tr('sv.saveFailed'), description: problemText(e, tr), kind: 'error' })
-    } finally { setDefaultsBusy(false) }
-  }
-
-  /** 「设为默认」for a folder (its `lookdevByFolder` row) or the whole library (`lookdev`): the library's settings. */
-  const setLookDefault = async (where: 'folder' | 'library') => {
-    const setting = idToSetting(st.look)
-    if (!setting) { shell.toast({ title: tr('src.notHere'), kind: 'warning' }); return }
-    const lib = shell.library.id
-    const folder = folderOf(asset.path)
-    setDefaultsBusy(true)
-    try {
-      const cur = (await shell.api.plugins.librarySettings(lib, PLUGIN_ID)).values ?? {}
-      const values = where === 'folder' ? withFolderLook(cur, folder, setting) : withLibraryLook(cur, setting)
-      await shell.api.plugins.putLibrarySettings(lib, PLUGIN_ID, values)
-      forgetLookSettings()
-      setLookVersion(v => v + 1)
-      const name = titleOf(st.look)
-      shell.toast({ title: where === 'folder' ? tr('src.savedFolder', { folder: folder || '/', name }) : tr('src.savedLibrary', { name }), kind: 'success' })
-    } catch (e) {
-      shell.toast({ title: tr('src.saveFailed'), description: (e as Error).message, kind: 'error' })
     } finally { setDefaultsBusy(false) }
   }
 
@@ -991,18 +979,17 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const freeCamera = choice.camera?.kind === 'free'
   const cameraLabel = shownCamera ?? (freeCamera ? tr('sv.freeCam') : tr('cam.menu'))
 
-  /* which look, from where; 「设为默认」 */
+  /*
+   * which look, from where; it can become this scene's default here. The folder and library defaults are the model
+   * plugin's settings (`lookdevByFolder`, `lookdev`): the scene viewer does not write them, it links to that page.
+   */
   const shownSource: ShownSource | null = lookInfo ? (st.look === lookInfo.id ? lookInfo.source : 'temp') : null
-  const setting = idToSetting(st.look)
   const lookSource = shownSource && (
-    <LookSource id={st.look} title={titleOf(st.look)} source={shownSource} folder={shownSource === 'folder' ? lookInfo?.folder : undefined}
-      bar={compact}
-      menu={compact ? null : {
-        scene: { enabled: baseRefFor(asset.path, st.look) !== null && !defaultsBusy, onSelect: () => void saveSceneDefaults('look') },
-        folder: { folder: folderOf(asset.path), enabled: !!setting, onSelect: () => void setLookDefault('folder') },
-        library: { enabled: !!setting, onSelect: () => void setLookDefault('library') },
-        busy: defaultsBusy
-      }} />
+    <>
+      <LookSource id={st.look} title={titleOf(st.look)} source={shownSource} folder={shownSource === 'folder' ? lookInfo?.folder : undefined}
+        bar={compact} menu={null} />
+      {!compact && <LookDefaults shell={shell} canSave={baseRefFor(asset.path, st.look) !== null} busy={defaultsBusy} onSaveScene={() => void saveSceneDefaults('look')} />}
+    </>
   )
 
   /* 「临时：…（场景默认：…）」 */
@@ -1209,7 +1196,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       )}
       <SceneWorkspace rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select}
         onEditTransform={rt && !compact ? (p, patch) => editTransform(p, patch) : null} pending={pending} looksReady={looksReady}
-        timeline={dock} settings={settings}>
+        timeline={dock} settings={settings} views={views}>
         {picture}
       </SceneWorkspace>
       {!compact && loaded && <ShotDialog open={shotOpen} onOpenChange={setShotOpen} asset={asset} shoot={shoot} params={shotParams} />}

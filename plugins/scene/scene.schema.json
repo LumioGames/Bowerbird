@@ -334,7 +334,9 @@
           "type": "number",
           "minimum": 0
         },
-        "value": {},
+        "value": {
+          "description": "The value at t. On a volume or light property it may be null (step keys only): from this key on the timeline sets nothing and the look's own value applies."
+        },
         "interp": {
           "enum": [
             "step",

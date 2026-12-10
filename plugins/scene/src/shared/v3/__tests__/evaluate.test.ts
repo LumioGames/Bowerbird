@@ -118,6 +118,42 @@ describe('evaluateSceneV3: the look of a moment', () => {
     expect(lookChangesV3(doc, ix)).toEqual({ lights: ['sun'], set: ['resolution.height'], shots: { 跟拍: ['resolution.height'] }, tracks: ['lights.sun.direction'], count: 4 })
   })
 
+  it('a null step key sets nothing from there on: the look\'s own value applies (D1)', () => {
+    const doc = v3([
+      { name: '画面', components: { volume: { lookdev: 'a.lookdev.json', set: { 'background.blur': 0.5 } } }, children: [{ name: 'sun', components: { light: {} } }] }
+    ], { duration: 10, tracks: [
+      { object: '画面', component: 'volume', property: 'background.blur', interp: 'step', keys: [{ t: 0, value: null }, { t: 2, value: 0.9 }, { t: 5, value: null }] },
+      { object: '画面/sun', component: 'light', property: 'strength', interp: 'step', keys: [{ t: 3, value: 4 }, { t: 6, value: null }] }
+    ] })
+    const ix = indexObjects(doc)
+    const at = (t: number) => evaluateSceneV3(doc, ix, t).set
+    // before its first key a track holds that key's value (a leading null key, as the converter writes, says nothing)
+    expect(at(1)).toEqual({ 'lights.sun.strength': 4 })
+    expect(at(2)).toEqual({ 'background.blur': 0.9, 'lights.sun.strength': 4 })
+    expect(at(4)).toEqual({ 'background.blur': 0.9, 'lights.sun.strength': 4 })
+    expect(at(5)).toEqual({ 'lights.sun.strength': 4 })
+    expect(at(8)).toEqual({})
+    // the base set is what the look keeps where the key says nothing (momentLook: extraSet over volume.set)
+    const look = (t: number) => (momentLook(doc, ix, t, null, { raw: { bowerbird: 'lookdev', version: 1, name: 'a', lights: [{ id: 'sun', type: 'sun', direction: [0, -1, 0] }], background: { type: 'environment', blur: 0.1 } }, name: 'a.lookdev.json' }, { scenePath: 'x.scene.json' }).raw.background as Json).blur
+    expect([look(1), look(3), look(7)]).toEqual([0.5, 0.9, 0.5])
+  })
+
+  it('smooth keys around a null blend only among the values next to them', () => {
+    const doc = v3([{ name: '画面', components: { volume: {} } }], { duration: 10, tracks: [
+      { object: '画面', component: 'volume', property: 'resolution.height', keys: [
+        { t: 0, value: 100, interp: 'smooth' }, { t: 2, value: 200, interp: 'step' }, { t: 3, value: null, interp: 'step' }, { t: 5, value: 400, interp: 'smooth' }, { t: 7, value: 500 }
+      ] }
+    ] })
+    const ix = indexObjects(doc)
+    const h = (t: number) => evaluateSceneV3(doc, ix, t).set['resolution.height']
+    expect(h(0)).toBe(100)
+    expect(h(2.5)).toBe(200)
+    expect(h(4)).toBeUndefined()
+    expect(h(5)).toBe(400)
+    expect(h(6)).toBeCloseTo(450)
+    expect(h(9)).toBe(500)
+  })
+
   it('applies a camera volume\'s keys only through that camera', () => {
     const doc = v3([
       { name: 'look', components: { volume: { lookdev: 'a.lookdev.json' } } },

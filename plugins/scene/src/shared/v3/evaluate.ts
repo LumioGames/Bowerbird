@@ -57,7 +57,8 @@ function tangents(ts: number[], ys: number[]): number[] {
 /**
  * Value of a key track at `t` (scenes.md「关键帧轨道」): `step` holds, `linear` per component, `smooth` monotone cubic;
  * a key's `interp` rules the span after it; booleans always step; colours per sRGB channel. Before the first key the
- * first value, after the last the last. `keys` must be non-empty and ordered by time.
+ * first value, after the last the last. `keys` must be non-empty and ordered by time. A `null` value (volume and light
+ * properties) is held like any step value: the caller reads it as "nothing set".
  */
 export function sampleKeys<V = Value>(keys: ReadonlyArray<KeyV3<V>>, trackInterp: Interp, t: number): V {
   const first = keys[0]!
@@ -76,8 +77,16 @@ export function sampleKeys<V = Value>(keys: ReadonlyArray<KeyV3<V>>, trackInterp
   const dt = b.t - a.t
   const u = (t - a.t) / dt
   if (mode === 'linear') return fromComps(a.value, ca.map((x, k) => x + (cb[k]! - x) * u)) as V
-  const ts = keys.map(k => k.t)
-  const all = keys.map(k => toComps(k.value))
+  // the tangents come from the run of keys with values around this span (a `null` key ends a run; parse keeps it
+  // off both ends of a blend), which is every key of a track without `null`
+  let lo = i
+  let hi = i + 1
+  while (lo > 0 && keys[lo - 1]!.value !== null) lo--
+  while (hi < keys.length - 1 && keys[hi + 1]!.value !== null) hi++
+  const run = keys.slice(lo, hi + 1)
+  const ts = run.map(k => k.t)
+  const all = run.map(k => toComps(k.value))
+  const j = i - lo
   const u2 = u * u
   const u3 = u2 * u
   const h00 = 2 * u3 - 3 * u2 + 1
@@ -86,7 +95,7 @@ export function sampleKeys<V = Value>(keys: ReadonlyArray<KeyV3<V>>, trackInterp
   const h11 = u3 - u2
   return fromComps(a.value, ca.map((x, k) => {
     const m = tangents(ts, all.map(c => c[k]!))
-    return h00 * x + h10 * dt * m[i]! + h01 * cb[k]! + h11 * dt * m[i + 1]!
+    return h00 * x + h10 * dt * m[j]! + h01 * cb[k]! + h11 * dt * m[j + 1]!
   })) as V
 }
 
@@ -102,7 +111,7 @@ export interface MomentV3 {
   time: number
   /** Every object (tree order), its file values with its transform key tracks applied. */
   transforms: Record<string, TransformV3>
-  /** Values of component key tracks at `time`: object path → component → property → value. */
+  /** Values of component key tracks at `time`: object path → component → property → value (a track at a `null` key is left out). */
   keyed: Record<string, Record<string, Record<string, unknown>>>
   /** The shot playing (`[from, to)`), or null. */
   shot: ShotV3 | null
@@ -110,7 +119,7 @@ export interface MomentV3 {
   camera: string | null
   /** Every object with an `animator`: its pose (null: the rest pose). */
   poses: Record<string, ClipPose | null>
-  /** Every LookDev value the timeline sets at `time` (volume and light tracks; a moving light's position), with where it applies. */
+  /** Every LookDev value the timeline sets at `time` (volume and light tracks; a moving light's position), with where it applies; a track at a `null` key sets none. */
   look: LookKey[]
   /** The values of `look` that apply seen through `camera` (`lookSet`). */
   set: Record<string, SetValue>
@@ -257,8 +266,47 @@ export function pointInScene(index: SceneIndex, transforms: Record<string, Trans
   return p.map(n => Math.round(n * 1e9) / 1e9 + 0) as Vec3
 }
 
+/** v turned back by Euler XYZ degrees: the inverse of `rotate` (Rz⁻¹ · Ry⁻¹ · Rx⁻¹ · v). */
+function unrotate(v: Vec3, r: Vec3): Vec3 {
+  let [x, y, z] = v
+  const [cx, sx] = [Math.cos(rad(-r[0])), Math.sin(rad(-r[0]))]
+  ;[y, z] = [y * cx - z * sx, y * sx + z * cx]
+  const [cy, sy] = [Math.cos(rad(-r[1])), Math.sin(rad(-r[1]))]
+  ;[x, z] = [x * cy + z * sy, -x * sy + z * cy]
+  const [cz, sz] = [Math.cos(rad(-r[2])), Math.sin(rad(-r[2]))]
+  ;[x, y] = [x * cz - y * sz, x * sz + y * cz]
+  return [x, y, z]
+}
+
+/**
+ * A point in scene space, in the space of `parent` (null: the scene) with the ancestors' transforms of this moment —
+ * the inverse of `pointInScene` (what a captured camera position is written as on an object under `parent`). Under
+ * ancestors that place nothing the point is returned as written.
+ */
+export function pointInParent(index: SceneIndex, transforms: Record<string, TransformV3>, moving: Set<string>, parent: string | null, v: Vec3): Vec3 {
+  let plain = true
+  for (let at = parent; at !== null; at = index.get(at)!.parent) if (!isIdentity(index.get(at)!.object, moving, at)) { plain = false; break }
+  if (plain) return [...v]
+  const chain: string[] = []
+  for (let at = parent; at !== null; at = index.get(at)!.parent) chain.unshift(at)
+  let p = v
+  for (const at of chain) {
+    const tr = transforms[at]!
+    p = [p[0] - tr.position[0], p[1] - tr.position[1], p[2] - tr.position[2]]
+    p = unrotate(p, tr.rotation)
+    p = [p[0] / tr.scale[0], p[1] / tr.scale[1], p[2] / tr.scale[2]]
+  }
+  return p.map(n => Math.round(n * 1e6) / 1e6 + 0) as Vec3
+}
+
+/** The nearest of `parent` and its ancestors whose transform a track moves (null: none does). */
+export function movingAncestor(index: SceneIndex, moving: Set<string>, parent: string | null): string | null {
+  for (let at = parent; at !== null; at = index.get(at)!.parent) if (moving.has(at)) return at
+  return null
+}
+
 /** Paths of objects whose transform is keyed (position, rotation or scale). */
-function movingObjects(bound: BoundTracks): Set<string> {
+export function movingObjects(bound: BoundTracks): Set<string> {
   const out = new Set<string>()
   for (const { path, track } of bound.keys) if (!track.component && track.property !== 'visible') out.add(path)
   return out
@@ -303,6 +351,7 @@ export function evaluateSceneV3(doc: SceneDocV3, index: SceneIndex, t: number, b
       continue
     }
     const v = sampleKeys(track.keys, interpOf(track), t)
+    if (v === null) continue // a `null` key: the timeline sets nothing here, the object's own value applies
     const forObject = (keyed[path] ??= {})
     ;(forObject[track.component] ??= {})[track.property] = v
   }
@@ -330,7 +379,10 @@ export function evaluateSceneV3(doc: SceneDocV3, index: SceneIndex, t: number, b
       lightPositionKeyed.add(path)
       if (!positioned(path, true)) continue
       look.push({ object: path, path: p, value: pointInScene(index, transforms, moving, e.parent, transforms[path]!.position), scope: scopeOf(path) })
-    } else look.push({ object: path, path: p, value: keyed[path]![track.component!]![track.property] as SetValue, scope: scopeOf(path) })
+    } else {
+      const v = keyed[path]?.[track.component!]?.[track.property]
+      if (v !== undefined) look.push({ object: path, path: p, value: v as SetValue, scope: scopeOf(path) })
+    }
   }
   // a light under a moving object moves with it
   for (const path of index.order) {

@@ -6,6 +6,8 @@
  * the camera drawing it (`RuntimeLook.at`); the camera is the shot's (or `defaults.camera`) until one is picked by hand
  * or the view is moved; the shadow covers one region fixed for the whole timeline. Objects are picked in the picture
  * (a member's model; cameras and lights through their handles, which the viewer draws) and moved with a gizmo.
+ * Other plugins' components with a `gizmo(fields)` have their helper shapes drawn on top, with the transform gizmo
+ * (viewer/gizmos.ts).
  */
 import * as THREE from 'three'
 import { TransformControls, type TransformControlsMode } from 'three/addons/controls/TransformControls.js'
@@ -22,6 +24,8 @@ import type { RuntimeLook, ShadowRegion } from '../runtime/look'
 import type { SceneStage } from '../three/stage'
 import type { SceneMoment } from './clock'
 import { cameraFor, type CameraChoice } from './scene-view'
+import { ComponentGizmos } from './gizmos'
+import type { SceneComponentView } from '../components'
 
 export type { SceneMoment } from './clock'
 
@@ -39,6 +43,8 @@ export interface SceneEngineOptions extends EngineOptions {
   onSceneChange?(m: SceneMoment): void
   /** A moment of the scene could not be shown (a clip, a look value): playing stops, the last picture stays. */
   onSceneError?(e: unknown): void
+  /** Other plugins' web parts per component type: their `gizmo` shapes are drawn for the objects carrying them. */
+  componentViews?: ReadonlyMap<string, SceneComponentView>
 }
 
 interface SceneRun {
@@ -84,6 +90,9 @@ export function pickObject(ray: THREE.Raycaster, members: ReadonlyArray<{ wrappe
 export class SceneViewerEngine extends ViewerEngine {
   private sc: SceneRun | null = null
   private transform: TransformControls | null = null
+  /** What is drawn over the picture with the helpers: the transform gizmo and the components' gizmos. */
+  private overlay: THREE.Group | null = null
+  private gizmos: ComponentGizmos | null = null
   private selected: string | null = null
   private transformMode: TransformControlsMode = 'translate'
   private gizmoDragging = false
@@ -134,8 +143,34 @@ export class SceneViewerEngine extends ViewerEngine {
     })
     tc.addEventListener('objectChange', () => this.gizmoMoved(false))
     this.transform = tc
-    stage.setTransformHelper(tc.getHelper(), false)
+    this.gizmos?.clear()
+    this.overlay = new THREE.Group()
+    this.overlay.name = 'scene-overlay'
+    this.overlay.add(tc.getHelper())
+    const views = this.sopts.componentViews
+    this.gizmos = views?.size ? new ComponentGizmos(views) : null
+    if (this.gizmos) {
+      this.overlay.add(this.gizmos.root)
+      this.gizmos.update(this.sc.rt, this.time)
+    }
+    this.showOverlay()
   }
+
+  /** The overlay is drawn while the transform gizmo is on an object or a component has a gizmo to show. */
+  private showOverlay(): void {
+    if (!this.stage || !this.overlay) return
+    this.stage.setTransformHelper(this.overlay, !!this.transform?.object || (this.gizmos?.count ?? 0) > 0)
+  }
+
+  /** The components' gizmos follow the moment (and what was moved by hand). */
+  private placeGizmos(): void {
+    if (!this.gizmos || !this.sc) return
+    this.gizmos.update(this.sc.rt, this.time)
+    this.showOverlay()
+  }
+
+  /** How many component gizmos are drawn now (for tests). */
+  get gizmoCount(): number { return this.gizmos?.count ?? 0 }
 
   /** The gizmo moved the selected object: it stays there (`kept`) and the viewer hears of it. */
   private gizmoMoved(done: boolean): void {
@@ -148,6 +183,7 @@ export class SceneViewerEngine extends ViewerEngine {
     this.kept.set(path, { ...this.kept.get(path), ...now })
     this.poseDirty = true
     this.dirty = true
+    this.placeGizmos()
     this.sopts.onObjectMoved?.(path, now, done)
   }
 
@@ -219,14 +255,11 @@ export class SceneViewerEngine extends ViewerEngine {
   select(path: string | null, gizmo: boolean): void {
     this.selected = path
     const node = path && gizmo ? this.sc?.rt.objectOf(path) : undefined
+    this.gizmos?.select(path)
     if (!this.transform || !this.stage) return
-    if (node) {
-      this.transform.attach(node)
-      this.stage.setTransformHelper(this.transform.getHelper(), true)
-    } else {
-      this.transform.detach()
-      this.stage.setTransformHelper(this.transform.getHelper(), false)
-    }
+    if (node) this.transform.attach(node)
+    else this.transform.detach()
+    this.showOverlay()
     this.dirty = true
   }
 
@@ -407,6 +440,7 @@ export class SceneViewerEngine extends ViewerEngine {
       shot = rt.shotAt(this.time)?.name ?? null
     } catch (e) { this.sceneFailed(e); return }
     for (const [p, t] of this.kept) { const n = rt.objectOf(p); if (n) applyItemTransform(n, t, coords) }
+    this.placeGizmos()
     this.poseDirty = true
     this.dirty = true
     const cam = cameraFor(rt.cameraAt(this.time), sc.choice, name => rt.cameraNamed(name))
@@ -526,5 +560,8 @@ export class SceneViewerEngine extends ViewerEngine {
     this.transform?.detach()
     this.transform?.dispose()
     this.transform = null
+    this.gizmos?.clear()
+    this.gizmos = null
+    this.overlay = null
   }
 }

@@ -123,7 +123,7 @@ describe('other plugins\' declarations', () => {
     expect(declFromEntry('a.b', { ...entry, fields: 7 }, src)).toMatch(/fields/)
     expect(declFromEntry('a.b', { ...entry, animatable: ['nope'] }, src)).toMatch(/animatable/)
     expect(declFromEntry('a.b', { ...entry, requires: 'model' }, src)).toMatch(/requires/)
-    expect(declFromEntry('a.b', { ...entry, fields: './missing.schema.json' }, { ...src, dirOf: () => root })).toMatch(/读不出字段的 schema/)
+    expect(declFromEntry('a.b', { ...entry, fields: './missing.schema.json' }, src, root)).toMatch(/读不出字段的 schema/)
   })
 
   it('a schema file path of another plugin that cannot be located: the type is known, the fields are not checked, a warning is written', () => {
@@ -134,16 +134,32 @@ describe('other plugins\' declarations', () => {
     expect(warnings[0]).toMatch(/community\.audio:emitter.*fields 是文件路径/)
   })
 
-  it('a schema file path is read from the folder the plugin is in, when it is known', () => {
-    const d = declFromEntry('community.audio', { ...entry, fields: './components/camera.schema.json', animatable: ['fov'] }, { ...src, dirOf: id => (id === 'community.audio' ? root : null) }) as ComponentDecl
+  it('a schema file path is read from the contributing plugin\'s folder (Contribution.root)', () => {
+    const d = declFromEntry('community.audio', { ...entry, fields: './components/camera.schema.json', animatable: ['fov'] }, src, root) as ComponentDecl
     expect(d.fields).toEqual(BUILTIN_COMPONENTS.find(c => c.type === 'camera')!.fields)
+    // through the contributions as the kernel gives them
+    const [decl] = declsFromContributions([{ plugin: 'community.audio', root, items: [{ ...entry, fields: 'components/camera.schema.json', animatable: ['fov'] }] }], src)
+    expect(decl!.fields).toEqual(d.fields)
+  })
+
+  it('a schema file path that leads out of the plugin\'s folder: that declaration is not used, the warning says why', () => {
+    warnings.length = 0
+    const out = declsFromContributions([{ plugin: 'community.audio', root: path.join(root, 'components'), items: [
+      { ...entry, fields: '../scene.schema.json' },
+      { ...entry, id: 'abs', fields: path.join(root, 'components/camera.schema.json') },
+      { ...entry, id: 'fine', fields: 'camera.schema.json', animatable: ['fov'] }
+    ] }], src)
+    expect(out.map(d => d.type)).toEqual(['community.audio:fine'])
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toBe('插件 community.audio 的组件声明第 1 项不能用：fields 的路径 ../scene.schema.json 不在插件 community.audio 自己的文件夹里（只能写插件文件夹里的相对路径）')
+    expect(warnings[1]).toContain('第 2 项不能用：fields 的路径')
   })
 
   it('declsFromContributions skips the scene plugin\'s own entries (the built-ins are the source), and skips bad entries with a warning', () => {
     warnings.length = 0
     const out = declsFromContributions([
-      { plugin: 'bowerbird.scene', items: entries() },
-      { plugin: 'community.audio', items: [entry, { id: 'Bad' }, 5] }
+      { plugin: 'bowerbird.scene', root, items: entries() },
+      { plugin: 'community.audio', root: '/nowhere', items: [entry, { id: 'Bad' }, 5] }
     ], src)
     expect(out.map(d => d.type)).toEqual(['community.audio:emitter'])
     expect(warnings).toHaveLength(2)
@@ -154,7 +170,7 @@ describe('other plugins\' declarations', () => {
     const json = { bowerbird: 'scene', version: 3, objects: [{ name: 'a', components: { model: { file: 'a.glb' }, 'community.audio:emitter': { volume: 3 } } }] }
     const before = readScene(json, 's.scene.json')
     expect(before.notices).toEqual(['组件 community.audio:emitter 来自没启用的插件 community.audio'])
-    const decls = declsFromContributions([{ plugin: 'community.audio', items: [entry] }], src)
+    const decls = declsFromContributions([{ plugin: 'community.audio', root: '/nowhere', items: [entry] }], src)
     expect(() => readScene(json, 's.scene.json', { components: decls })).toThrow(/s\.scene\.json.*a 上的 community\.audio:emitter.*volume.*不能大于 1/)
   })
 

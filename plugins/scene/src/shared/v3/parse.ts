@@ -330,8 +330,8 @@ class Reader {
       const k = (TRANSFORM_PROPS as Record<string, ValueKind[]>)[property]
       if (!k) this.fail(`${label}.property`, `变换里不能给 ${property} 打关键帧（能打的：${Object.keys(TRANSFORM_PROPS).join('、')}）`)
       kinds = k!
-    } else if (!decl) {
-      kinds = 'any' // another plugin's component that is not enabled: kept, not checked
+    } else if (!decl || decl.loose) {
+      kinds = 'any' // another plugin's component that is not enabled, or whose schema is not readable here: kept, not checked
     } else if (decl.animatable === 'lookdev-path') {
       const segs = parseSetPath(property)
       if (typeof segs === 'string') this.fail(`${label}.property`, segs)
@@ -353,6 +353,8 @@ class Reader {
       }
     }
     const stepOnly = comp === undefined && property === 'visible'
+    /** A key may say `null` (from here on the timeline sets nothing): only on a volume's or a light's property. */
+    const nullable = comp === 'volume' || comp === 'light'
     let interp: Interp | undefined
     if (o.interp !== undefined) {
       interp = this.enumOf(o.interp, `${label}.interp`, INTERPS)
@@ -370,9 +372,13 @@ class Reader {
       const t = this.num(ko.t, `${kw}.t`, 0, duration)
       if (prev !== undefined && t <= prev) this.fail(`${kw}.t`, `要大于前一个关键帧的时间 ${prev}`)
       prev = t
-      const r = this.keyValue(kinds, property, ko.value)
-      if (r) this.fail(`${kw}.value`, r)
-      if (kinds === 'lookdev') {
+      if (ko.value === null) {
+        if (!nullable) this.fail(`${kw}.value`, `${comp ?? '变换'} 的 ${property} 不能写 null（null 只用在 volume 和 light 的属性上）`)
+      } else {
+        const r = this.keyValue(kinds, property, ko.value)
+        if (r) this.fail(`${kw}.value`, r)
+      }
+      if (kinds === 'lookdev' && ko.value !== null) {
         const sh = shapeOf(ko.value as SetValue)
         shape ??= sh
         if (sh !== shape) this.fail(`${kw}.value`, `同一条轨道的值要同一种形状，应是 ${shape}`)
@@ -384,6 +390,14 @@ class Reader {
         key.interp = ki
       }
       return key
+    })
+    // `null`: the timeline sets nothing from that key on (the look's own value applies) — a step has to lead into it
+    // and away from it, so it never sits at either end of a blend
+    const stepAt = (i: number): boolean => (keys[i]!.interp ?? interp ?? 'linear') === 'step'
+    keys.forEach((k, i) => {
+      if (k.value !== null) return
+      if (!stepAt(i)) this.fail(`${label}.keys[${i}].value`, `${property} 的关键帧值 null 只能用在 step 上（把轨道或这个关键帧的 interp 写成 "step"）`)
+      if (i > 0 && !stepAt(i - 1)) this.fail(`${label}.keys[${i - 1}].interp`, `${property} 的下一个关键帧是 null，这一段要是 step`)
     })
     const track: KeyTrackV3 = { object: o.object as string, ...(comp !== undefined ? { component: comp } : {}), property, ...(interp ? { interp } : {}), keys }
     return { track, key: `${target.path}\u0000${comp ?? ''}\u0000${propKey}` }

@@ -12,6 +12,8 @@ import { buildTimelineModel, groupKeys, SHOT_COLOURS, trackId } from '../timelin
 
 const WALK = 2.3333
 
+const byPath = (m: { groups: Array<{ path: string }> }, path: string): any => m.groups.find(g => g.path === path)!
+
 function share() {
   const { doc } = convertToV3(shareLikeV2(), 2)
   return { doc, index: indexObjects(doc) }
@@ -38,9 +40,11 @@ describe('buildTimelineModel: the reduced share scene', () => {
 
   it('a group per object with tracks, in tree order; the boy has 3 rows, follow 2', () => {
     expect(model.groups.map(g => [g.path, g.rows.length])).toEqual([
-      ['boy', 3], ['镜头/wide', 2], ['镜头/follow', 2], ['镜头/dock', 1]
+      ['画面', 1], ['boy', 3], ['镜头/wide', 2], ['镜头/follow', 2], ['镜头/dock', 1]
     ])
-    const boy = model.groups[0]!
+    // 跟拍's set: step keys on the look, at the shot's start and (null) at its end
+    expect(byPath(model, '画面').rows.map((r: any) => [r.id, r.keys])).toEqual([['画面/volume.resolution.height', [0, 4.5, 12]]])
+    const boy = byPath(model, 'boy')
     expect(boy.rows.map(r => [r.id, r.label, r.kind])).toEqual([
       ['boy/.position', '变换 · 位置', 'keys'],
       ['boy/.rotation', '变换 · 旋转', 'keys'],
@@ -48,7 +52,7 @@ describe('buildTimelineModel: the reduced share scene', () => {
     ])
     expect(boy.icon).toBe('person-standing')
     expect(boy.color).toBeUndefined()
-    const follow = model.groups[2]!
+    const follow = byPath(model, '镜头/follow')
     expect(follow.rows.map(r => [r.id, r.label, r.component, r.property])).toEqual([
       ['镜头/follow/.position', '变换 · 位置', undefined, 'position'],
       ['镜头/follow/camera.target', '镜头 · 看向', 'camera', 'target']
@@ -60,22 +64,22 @@ describe('buildTimelineModel: the reduced share scene', () => {
   })
 
   it('walk: a named block that loops 7.9 times at 12 poses a second, not in place, a line per loop', () => {
-    const clips = model.groups[0]!.rows[2]!.clips!
+    const clips = byPath(model, 'boy').rows[2]!.clips!
     expect(clips).toHaveLength(1)
     expect(clips[0]).toEqual({ name: 'walk', from: 0, to: 18.53333, cycle: WALK, detail: '循环 7.9 圈 · 每秒 12 个姿势 · 原地走 关' })
   })
 
   it('a row writes the value at a moment through `valueAt`', () => {
-    const pos = model.groups[0]!.rows[0]!
+    const pos = byPath(model, 'boy').rows[0]!
     expect(pos.valueAt!(10)).toBe('position@10')
-    const walk = model.groups[0]!.rows[2]!
+    const walk = byPath(model, 'boy').rows[2]!
     expect(walk.valueAt!(3)).toBe('clip@3')
     expect(calls).toEqual(['boy||position|10', 'boy|animator|clip|3'])
   })
 
   it('a group\'s own row has every key of its rows once', () => {
-    expect(groupKeys(model.groups[2]!)).toEqual([0, 4.5])
-    expect(groupKeys(model.groups[0]!)).toEqual([0, 10])
+    expect(groupKeys(byPath(model, '镜头/follow'))).toEqual([0, 4.5])
+    expect(groupKeys(byPath(model, 'boy'))).toEqual([0, 10])
   })
 
   it('ids follow `<path>/<component>.<property>`', () => {
@@ -96,7 +100,7 @@ describe('buildTimelineModel without helpers, other languages, other shapes', ()
   it('with the clip known but no valueAt, the action row says where in its clip it is', () => {
     const { doc, index } = share()
     const model = buildTimelineModel(doc, index, BUILTIN_COMPONENTS, { t: zh, clipDetail: () => ({ duration: 2, posesPerSecond: 30, inPlace: true }) })
-    const walk = model.groups[0]!.rows[2]!
+    const walk = byPath(model, 'boy').rows[2]!
     expect(walk.valueAt!(5.5)).toBe('walk 1.50 s')
     // the segment's own `sample` (12) wins over the clip's rate; inPlace from the clip
     expect(walk.clips![0]!.detail).toBe('循环 9.3 圈 · 每秒 12 个姿势 · 原地走 开')
@@ -110,7 +114,7 @@ describe('buildTimelineModel without helpers, other languages, other shapes', ()
     ]
     const { doc } = convertToV3(json, 2)
     const model = buildTimelineModel(doc, indexObjects(doc), BUILTIN_COMPONENTS, { t: zh, clipDetail: () => ({ duration: 4 }) })
-    const [walk, wave] = model.groups[0]!.rows[2]!.clips!
+    const [walk, wave] = byPath(model, 'boy').rows[2]!.clips!
     expect(walk).toEqual({ name: 'walk', from: 0, to: 6, cycle: 2, phase: 0.5, detail: '循环 3.0 圈 · 速度 ×2 · 原地走 关' })
     expect(wave).toEqual({ name: 'wave', from: 6, to: 9, detail: '放一遍 · 原地走 关' })
   })
@@ -118,8 +122,8 @@ describe('buildTimelineModel without helpers, other languages, other shapes', ()
   it('in English', () => {
     const { doc, index } = share()
     const model = buildTimelineModel(doc, index, BUILTIN_COMPONENTS, { t: en, clipDetail: () => ({ duration: WALK }) })
-    expect(model.groups[2]!.rows.map(r => r.label)).toEqual(['Transform · Position', 'Camera · Look at'])
-    expect(model.groups[0]!.rows[2]!.clips![0]!.detail).toBe('loops 7.9 times · 12 poses per second · in place off')
+    expect(byPath(model, '镜头/follow').rows.map(r => r.label)).toEqual(['Transform · Position', 'Camera · Look at'])
+    expect(byPath(model, 'boy').rows[2]!.clips![0]!.detail).toBe('loops 7.9 times · 12 poses per second · in place off')
   })
 
   it('the design doc\'s version 3 sample: a light track and a camera track, the range', () => {

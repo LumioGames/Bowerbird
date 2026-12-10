@@ -4,9 +4,11 @@
  * One pass makes the object tree, the origins (which v3 object came from which v2 entry, for writing back to the old
  * version) and the Chinese lines that `describeUpgrade` shows.
  */
+import { BUILTIN_COMPONENTS } from './components.js'
+import { parseSetPath, pathKey } from './setpath.js'
 import { isClipTrack } from './types.js'
 import type {
-  ClipSegmentV3, DefaultsV3, KeyV3, SceneComponents, SceneDocV3, SceneObject, SetValue, TrackV3, Vec3
+  ClipSegmentV3, DefaultsV3, KeyTrackV3, KeyV3, SceneComponents, SceneDocV3, SceneObject, SetValue, TrackV3, Vec3
 } from './types.js'
 
 export type LegacySceneJson = Record<string, unknown>
@@ -18,15 +20,6 @@ export type Origin =
   | { kind: 'light'; id: string }
   | { kind: 'group' }
 
-export interface ConvertOptions {
-  /**
-   * The value a LookDev path has in the base file. Needed only to turn a shot's `set` into step keys on the global
-   * volume (the value to go back to after the shot); `lookdev` is null when the scene has no look (the default preview
-   * settings). A path it cannot answer is listed in `unresolved`.
-   */
-  baseValue?: (lookdev: string | null, path: string) => SetValue | undefined
-}
-
 export interface ConvertResult {
   doc: SceneDocV3
   /** Keyed by object path in `doc`. */
@@ -35,8 +28,29 @@ export interface ConvertResult {
 export interface ConvertDetail extends ConvertResult {
   /** Chinese lines, one per thing that moved. */
   notes: string[]
-  /** Shot `set` paths that could not become step keys because the base value is unknown (the shot's change is then not carried over). */
-  unresolved: string[]
+  /**
+   * What the conversion could not carry over with its meaning (Chinese, one per thing). Empty for every file the
+   * version 1 / 2 checker accepts; `applyEdit` refuses to write version 3 while it is not.
+   */
+  lost: string[]
+}
+
+/** The properties a light component keys (`lights.<id>.<field>` of a version 2 file goes onto the light object for these). */
+const LIGHT_KEYED = BUILTIN_COMPONENTS.find(d => d.type === 'light')!.animatable as Record<string, unknown>
+
+/**
+ * Where a LookDev path the timeline writes goes in version 3: `lights.<id>.<field>` for a field a light component
+ * can key → the light object `<id>` under the global volume; any other path → the global volume itself.
+ */
+function lookTarget(path: string): { light: string; field: string } | null {
+  const m = /^lights\.([A-Za-z0-9_-]+)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)
+  return m && Object.prototype.hasOwnProperty.call(LIGHT_KEYED, m[2]!) ? { light: m[1]!, field: m[2]! } : null
+}
+
+/** One spelling of a LookDev path (version 2 tells two lookdev tracks apart the same way). */
+function canonPath(path: string): string {
+  const segs = parseSetPath(path)
+  return typeof segs === 'string' ? path : pathKey(segs)
 }
 
 type Obj = Record<string, unknown>
@@ -56,20 +70,13 @@ function free(base: string, taken: Set<string>): string {
   for (let n = 2; ; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`
 }
 
-function stable(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
-  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable((v as Obj)[k])}`).join(',')}}`
-  return JSON.stringify(v)
-}
-
-export function convertToV3(legacy: LegacySceneJson, version: 1 | 2, opts: ConvertOptions = {}): ConvertResult {
-  const { doc, origins } = convertDetailed(legacy, version, opts)
+export function convertToV3(legacy: LegacySceneJson, version: 1 | 2): ConvertResult {
+  const { doc, origins } = convertDetailed(legacy, version)
   return { doc, origins }
 }
 
-export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: ConvertOptions = {}): ConvertDetail {
+export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2): ConvertDetail {
   const notes: string[] = [`version ${version} → 3`]
-  const unresolved: string[] = []
   const origins = new Map<string, Origin>()
   const rawItems = (Array.isArray(legacy.items) ? legacy.items : []) as Obj[]
   const rawCameras = asObj(legacy.cameras)
@@ -133,6 +140,14 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: C
     }
     return child
   }
+  /** A key track on a LookDev path: on the light object for a light field it keys, else on the global volume. */
+  const lookTrack = (path: string, rest: Pick<KeyTrackV3, 'interp' | 'keys'>): KeyTrackV3 => {
+    const at = lookTarget(path)
+    const head = at ? { object: `${volumeName}/${at.light}`, component: 'light', property: at.field } : { object: volumeName, component: 'volume', property: path }
+    if (at) lightChild(at.light)
+    else ensureVolume()
+    return { ...head, ...(rest.interp !== undefined ? { interp: rest.interp } : {}), keys: rest.keys }
+  }
   if (ld) {
     const v = ensureVolume()
     v.components!.volume = { lookdev: ld.base, ...(Object.keys(ld.set).length ? { set: structuredClone(ld.set) } : {}) }
@@ -167,16 +182,6 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: C
   })
   for (const { it, i } of renamedItems) notes.push(`成员名字「${String(it.name)}」不能直接当物体名（含 "/" 或同层重名），升级后叫「${itemNames[i]}」`)
 
-  /* a camera's shots with one and the same `set` → a volume on the camera; the rest → step keys on the global volume */
-  const shotsOf = (cam: string): Obj[] => rawShots.filter(s => s.camera === cam)
-  const cameraSet = new Map<string, Record<string, SetValue>>()
-  for (const cam of cameraKeys) {
-    const shots = shotsOf(cam)
-    if (!shots.length) continue
-    const sets = shots.map(s => asObj(s.set))
-    if (sets.every(s => Object.keys(s).length > 0) && new Set(sets.map(stable)).size === 1) cameraSet.set(cam, sets[0] as Record<string, SetValue>)
-  }
-
   /* cameras */
   if (cameraKeys.length) {
     const children: SceneObject[] = cameraKeys.map(k => {
@@ -192,8 +197,6 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: C
         ...(target !== undefined ? { target: target as Vec3 } : {})
       }
       const comps: SceneComponents = { camera }
-      const set = cameraSet.get(k)
-      if (set) comps.volume = { set: structuredClone(set) }
       const name = camNames.get(k)!
       origins.set(`${groupName}/${name}`, { kind: 'camera', name: k })
       notes.push(`cameras「${k}」→ 物体「${groupName}/${name}」：position 成为物体位置，其余是 camera 组件`)
@@ -206,6 +209,8 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: C
 
   /* timeline */
   let timelineOut: SceneDocV3['timeline']
+  let carried = { tracks: 0, shotPaths: 0 }
+  let shotPaths = 0
   if (timeline) {
     const tracks: TrackV3[] = []
     for (const t of rawTracks) {
@@ -222,58 +227,54 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: C
         notes.push(`轨道 camera「${String(t.camera)}」.${String(t.property)} → 物体 ${object} 的 ${position ? '' : 'camera.'}${String(t.property)}`)
       } else if (t.lookdev !== undefined) {
         const path = String(t.lookdev)
-        const m = /^lights\.([A-Za-z0-9_-]+)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)
-        const interp = t.interp !== undefined ? { interp: t.interp as KeyV3['interp'] } : {}
-        if (m) {
-          lightChild(m[1]!)
-          tracks.push({ object: `${volumeName}/${m[1]}`, component: 'light', property: m[2]!, ...interp, keys: structuredClone(t.keys) as KeyV3[] })
-          notes.push(`轨道 lookdev「${path}」→ 物体「${volumeName}/${m[1]}」的 light.${m[2]}`)
-        } else {
-          ensureVolume()
-          tracks.push({ object: volumeName, component: 'volume', property: path, ...interp, keys: structuredClone(t.keys) as KeyV3[] })
-          notes.push(`轨道 lookdev「${path}」→ 物体「${volumeName}」的 volume 属性「${path}」`)
-        }
+        tracks.push(lookTrack(path, { ...(t.interp !== undefined ? { interp: t.interp as KeyV3['interp'] } : {}), keys: structuredClone(t.keys) as KeyV3[] }))
+        const at = lookTarget(path)
+        notes.push(at ? `轨道 lookdev「${path}」→ 物体「${volumeName}/${at.light}」的 light.${at.field}` : `轨道 lookdev「${path}」→ 物体「${volumeName}」的 volume 属性「${path}」`)
       }
     }
     const shots = rawShots.map(s => ({ name: s.name as string, camera: cameraPath(String(s.camera)), from: s.from as number, to: s.to as number }))
 
-    // shots whose `set` did not move onto the camera → step keys on the global volume
+    // a shot's `set` → step keys (version 2: the values apply while the shot plays, whichever camera draws): the
+    // value at the shot's start, `null` at its end (the timeline sets nothing; the look's own value applies again).
+    // Shots back to back share the time: the later shot's value wins there. A lookdev track on the same path wins over
+    // every shot `set` at every moment in version 2 (evaluateScene: track values go in after the shot's), so such a
+    // shot `set` changed nothing and is not carried over.
+    const lookTracks = new Set(rawTracks.filter(t => t.lookdev !== undefined).map(t => canonPath(String(t.lookdev))))
     const viaKeys = new Map<string, Array<{ from: number; to: number; value: SetValue; shot: string }>>()
     for (const s of rawShots) {
-      const set = asObj(s.set) as Record<string, SetValue>
-      if (!Object.keys(set).length) continue
-      if (cameraSet.has(String(s.camera))) {
-        notes.push(`分镜「${String(s.name)}」的 set → ${cameraPath(String(s.camera))} 上的 volume`)
-        continue
-      }
-      for (const [p, value] of Object.entries(set)) {
+      for (const [p, value] of Object.entries(asObj(s.set) as Record<string, SetValue>)) {
         const list = viaKeys.get(p) ?? []
         list.push({ from: s.from as number, to: s.to as number, value, shot: String(s.name) })
         viaKeys.set(p, list)
       }
     }
+    const shotTracks: TrackV3[] = []
     for (const [p, list] of viaKeys) {
-      list.sort((a, b) => a.from - b.from)
-      const base = ld?.set[p] ?? opts.baseValue?.(ld?.base ?? null, p)
-      const clash = tracks.some(t => !isClipTrack(t) && t.object === volumeName && t.component === 'volume' && t.property === p)
-      if (base === undefined || clash) {
-        unresolved.push(p)
-        notes.push(`分镜「${list.map(l => l.shot).join('、')}」的 set「${p}」${clash ? '和已有的画面轨道冲突' : '不知道底子里的值，变回去的那一帧写不出来'}，这一项没有带过去`)
+      shotPaths++
+      const names = list.map(l => l.shot).join('、')
+      if (lookTracks.has(canonPath(p))) {
+        shotPaths--
+        notes.push(`分镜「${names}」的 set「${p}」被同一项的 lookdev 轨道盖住（version 2 里也不起作用），不带过去`)
         continue
       }
+      list.sort((a, b) => a.from - b.from)
       const keys: KeyV3[] = []
-      const put = (t: number, value: SetValue): void => {
+      const put = (t: number, value: SetValue | null): void => {
         const last = keys[keys.length - 1]
         if (last && last.t === t) last.value = value
         else keys.push({ t, value })
       }
-      if (list[0]!.from > 0) put(0, base)
-      for (const e of list) { put(e.from, e.value); put(e.to, base) }
-      ensureVolume()
-      tracks.push({ object: volumeName, component: 'volume', property: p, interp: 'step', keys })
-      notes.push(`分镜「${list.map(l => l.shot).join('、')}」的 set「${p}」→ 物体「${volumeName}」上的 step 关键帧（分镜开始时变、结束时变回）`)
+      if (list[0]!.from > 0) put(0, null)
+      for (const e of list) { put(e.from, e.value); put(e.to, null) }
+      shotTracks.push(lookTrack(p, { interp: 'step', keys }))
+      const at = lookTarget(p)
+      notes.push(`分镜「${names}」的 set「${p}」→ 物体「${at ? `${volumeName}/${at.light}` : volumeName}」上的 step 关键帧（分镜开始时设，结束时写 null：交回画面自己的值）`)
     }
-    if (cameraSet.size) notes.push('按分镜出的图逐帧相同；唯一的差别：查看器里转到自由镜头看那一段时，挂在镜头上的改动不再生效')
+    // before the lookdev tracks: where two spellings name one value, version 2 put the track's in after the shot's
+    const firstLook = tracks.findIndex(t => !isClipTrack(t) && (t.object === volumeName || t.object.startsWith(`${volumeName}/`)))
+    tracks.splice(firstLook < 0 ? tracks.length : firstLook, 0, ...shotTracks)
+    carried = { tracks: rawTracks.length + shotTracks.length, shotPaths: shotTracks.length }
+    if (viaKeys.size) notes.push('分镜的画面改动在分镜播放时生效，不管用哪个镜头出图，和 version 2 一样')
     timelineOut = { duration: timeline.duration as number, fps: (timeline.fps ?? 30) as number, tracks, shots }
   }
 
@@ -298,5 +299,18 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2, opts: C
     objects: all,
     ...(timelineOut ? { timeline: timelineOut } : {})
   }
-  return { doc, origins, notes, unresolved }
+  /* a check on the above: everything of the old file has its place (nothing is listed for a file the checker accepts) */
+  const flat: SceneObject[] = []
+  const walk = (list: SceneObject[]): void => { for (const o of list) { flat.push(o); if (o.children) walk(o.children) } }
+  walk(all)
+  const lost: string[] = []
+  const models = flat.filter(o => o.components?.model).length
+  if (models !== rawItems.length) lost.push(`items 有 ${rawItems.length} 个，升级后带 model 的物体只有 ${models} 个`)
+  const cams = flat.filter(o => o.components?.camera).length
+  if (cams !== cameraKeys.length) lost.push(`cameras 有 ${cameraKeys.length} 个，升级后带 camera 的物体只有 ${cams} 个`)
+  const lightIds = new Set((volume as SceneObject | null)?.children?.map(c => c.name) ?? [])
+  for (const l of ld?.lights ?? []) if (!lightIds.has(String((l as Obj).id))) lost.push(`lookdev.lights「${String((l as Obj).id)}」`)
+  if (timeline && (timelineOut?.tracks.length ?? 0) !== carried.tracks) lost.push(`timeline.tracks 有 ${rawTracks.length} 条，升级后对不上`)
+  if (carried.shotPaths !== shotPaths) lost.push(`分镜的 set 有 ${shotPaths} 项要带过去，只带过去 ${carried.shotPaths} 项`)
+  return { doc, origins, notes, lost }
 }

@@ -263,6 +263,8 @@ export interface PipelineDeps {
   register(req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
   /** Replace an existing asset's content with updated provenance/relations, keeping GUID (ADR-106). */
   replaceAsset?(id: Guid, req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
+  /** 「替换内容」for an action's `replace` entries: the service's `replaceContent` (write lock, version record, event, pipeline). */
+  replaceContent?(id: Guid, file: { name: string; data: Uint8Array }, note: string | undefined, ctx: CallContext): Promise<AssetDetail>
 }
 
 /**

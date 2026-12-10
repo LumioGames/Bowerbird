@@ -278,6 +278,42 @@ describe('parseSceneV3: timeline', () => {
   })
 })
 
+describe('parseSceneV3: a null key (the timeline sets nothing from there on)', () => {
+  const withTrack = (track: any) => { const s = clone(sampleV3()); s.timeline.tracks.push(track); return s }
+  const blur = (keys: any[], interp?: string) => ({ object: '画面', component: 'volume', property: 'background.blur', ...(interp ? { interp } : {}), keys })
+
+  it('is read on a step track of a volume or a light property, and kept as written', () => {
+    const { doc } = parseOk(withTrack(blur([{ t: 0, value: null }, { t: 2, value: 0.9 }, { t: 4, value: null }], 'step')))
+    expect((doc.timeline!.tracks.at(-1) as any).keys).toEqual([{ t: 0, value: null }, { t: 2, value: 0.9 }, { t: 4, value: null }])
+    expect(() => parseOk(withTrack({ object: '画面/sun', component: 'light', property: 'strength', interp: 'step', keys: [{ t: 1, value: 3 }, { t: 2, value: null }] }))).not.toThrow()
+    // step written per key is the same
+    expect(() => parseOk(withTrack(blur([{ t: 1, value: 0.2, interp: 'linear' }, { t: 2, value: 0.4, interp: 'step' }, { t: 3, value: null, interp: 'step' }])))).not.toThrow()
+  })
+
+  it('on a linear or smooth track: an error naming the file, the object, the component and the property', () => {
+    const m = messageOf(() => parseOk(withTrack(blur([{ t: 0, value: 0.1 }, { t: 2, value: null }]))))
+    expect(m).toContain('test.scene.json 的 轨道 画面 · volume.keys[1].value')
+    expect(m).toContain('background.blur')
+    expect(m).toContain('step')
+    expect(messageOf(() => parseOk(withTrack(blur([{ t: 0, value: null }, { t: 2, value: 0.5 }], 'smooth'))))).toContain('轨道 画面 · volume.keys[0].value')
+  })
+
+  it('a key whose own interp is not step, or a blend leading into a null: an error', () => {
+    expect(messageOf(() => parseOk(withTrack(blur([{ t: 0, value: 0.1 }, { t: 2, value: null, interp: 'linear' }], 'step'))))).toContain('轨道 画面 · volume.keys[1].value')
+    const m = messageOf(() => parseOk(withTrack(blur([{ t: 0, value: 0.1, interp: 'linear' }, { t: 2, value: null }], 'step'))))
+    expect(m).toContain('轨道 画面 · volume.keys[0].interp')
+    expect(m).toContain('下一个关键帧是 null')
+  })
+
+  it('transform, camera, animator and other components refuse null', () => {
+    expect(messageOf(() => parseOk(withTrack({ object: 'boy', property: 'visible', keys: [{ t: 0, value: null }] })))).toContain('变换 的 visible 不能写 null')
+    expect(messageOf(() => parseOk(withTrack({ object: '镜头/wide', component: 'camera', property: 'height', interp: 'step', keys: [{ t: 0, value: null }] })))).toContain('camera 的 height 不能写 null')
+    const s = withTrack({ object: 'boy', component: 'acme:wind', property: 'speed', interp: 'step', keys: [{ t: 0, value: null }] })
+    s.objects[1].components['acme:wind'] = { speed: 1 }
+    expect(messageOf(() => parseOk(s))).toContain('acme:wind 的 speed 不能写 null')
+  })
+})
+
 describe('parseSceneV3: defaults (as version 2)', () => {
   it('camera names a camera object; time inside the range; range needs a timeline; size integers', () => {
     const ok = clone(sampleV3())

@@ -17,14 +17,15 @@ import { resolveLookdev, type Resolved } from '@bowerbird/three-kit/web/lookdev/
 import { readScene, type ReadScene, type ReadSceneOptions } from '../../shared/read'
 import type { Origin } from '../../shared/v3/convert'
 import type { ComponentDecl } from '../../shared/v3/components'
+import { componentDeclsOf } from '../components'
 import {
   bindTracks, cameraAt, changesLook, evaluateSceneV3, fileTransform, hasOwnLook, keyAtTime, lookChangesV3, modelPositionSamples,
-  openingTime, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
+  movingAncestor, movingObjects, openingTime, pointInParent, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
 } from '../../shared/v3/evaluate'
 import { globalVolume } from '../../shared/v3/look'
 import { indexObjects, type SceneIndex } from '../../shared/v3/paths'
 import type { SceneDocV3, ShotV3, Vec3 } from '../../shared/v3/types'
-import { baseSetValue, momentLook as composeMoment, momentLookKey, volumeLookdevField, type MomentLookResult } from '../../shared/scene/compose'
+import { momentLook as composeMoment, momentLookKey, volumeLookdevField, type MomentLookResult } from '../../shared/scene/compose'
 import { SceneError, type SceneItem } from '../../shared/scene/format'
 import { composedSceneLook, resolveSceneBase, sceneBaseId } from '../lookdev/catalog'
 import {
@@ -47,6 +48,8 @@ export interface SceneRuntime {
   readonly doc: SceneDocV3
   readonly index: SceneIndex
   readonly sourceVersion: 1 | 2 | 3
+  /** Other plugins' component declarations the file is read with (the outliner, details and timeline name them). */
+  readonly components: readonly ComponentDecl[]
   /** The scene's root: the top-level objects' nodes are its children. */
   readonly root: THREE.Object3D
   objectOf(path: string): THREE.Object3D | undefined
@@ -62,6 +65,14 @@ export interface SceneRuntime {
   driven(path: string, component: string, property: string): boolean
   /** That property has a key at `t`. */
   keyAt(t: number, path: string, component: string, property: string): boolean
+  /**
+   * A point in the scene at `t`, in the space of `parent` (null: the scene): what an object under `parent` writes as
+   * its position to be there. Null when a track moves `parent` or one of its ancestors (`movedBy` names it): the
+   * point would be right at one moment only.
+   */
+  inParent(t: number, parent: string | null, point: Vec3): Vec3 | null
+  /** The nearest of `parent` and its ancestors whose transform a track moves (null: none). */
+  movedBy(parent: string | null): string | null
   /**
    * The look at `t` (null: no timeline values) seen through `cameraPath` (null: no camera): the global look, then that
    * camera's volume, then the keys; on the preview look when the scene has no look of its own. Needs `loadLooks`.
@@ -137,16 +148,10 @@ export interface RuntimeDeps {
   /** The shell members, bases and paired files are read through (null: none — a scene with members fails `noShell`). */
   shell: ShellApi | null
   signal?: AbortSignal
-  /** Component types of enabled plugins beyond the built-in five. */
+  /** Component types of enabled plugins beyond the built-in five; default: what the shell's plugins contribute (`componentDeclsOf`). */
   components?: ComponentDecl[]
   /** Read the bases of the scene's own look at once (`loadLooks(previewLook ?? null)`); default: not until asked. */
   previewLook?: string | null
-  /**
-   * The look a scene without one of its own is drawn on (its preview look's id), when known before the scene is
-   * read: a version 2 shot `set` goes back to that look's values after the shot. Read once here, nothing else; an
-   * unreadable one leaves the set out (said where the look composes). `previewLook` does this too.
-   */
-  lookBase?: string | null
   /** Language of the error sentences (default: the page's). */
   tr?: T
 }
@@ -176,12 +181,11 @@ function usesOf(doc: SceneDocV3, index: SceneIndex, path: string, bound: BoundTr
  * Read the scene (any version) and load its member models. `source.file` is the scene's library path: member files
  * are relative to it. Throws `SceneFormatError` for a file that does not check, `SceneMemberError` naming a member.
  */
-export async function createSceneRuntime(source: { json: unknown; file: string }, deps: RuntimeDeps): Promise<SceneRuntime> {
+export async function createSceneRuntime(source: { json: unknown; file: string }, given: RuntimeDeps): Promise<SceneRuntime> {
+  const deps: RuntimeDeps = { ...given, components: given.components ?? componentDeclsOf(given.shell) }
   const tr = deps.tr ?? t
   const file = source.file
-  let read = readLegacyAware(source.json, file, { components: deps.components })
-  // a version 2 shot `set` that could not move onto its camera goes back to the base's value after the shot
-  if (read.unresolved.length && deps.shell) read = await withBaseValues(source.json, file, read, deps, tr)
+  const read = readLegacyAware(source.json, file, { components: deps.components })
   const doc = read.doc
   const index = indexObjects(doc)
   const bound = bindTracks(doc, index)
@@ -252,28 +256,6 @@ function readLegacyAware(json: unknown, file: string, opts: ReadSceneOptions): R
   }
 }
 
-/** Read the file again with the base's values for the shot `set`s that need them. */
-async function withBaseValues(json: unknown, file: string, first: ReadScene, deps: RuntimeDeps, tr: T): Promise<ReadScene> {
-  const coords = first.doc.coordinates
-  const bases = new Map<string | null, Record<string, unknown> | null>()
-  for (const lookdev of new Set([globalVolume(indexObjects(first.doc))?.object.components?.volume?.lookdev ?? null])) {
-    try {
-      if (lookdev !== null) bases.set(lookdev, (await resolveSceneBase(deps.shell!, file, { base: lookdev }, deps.signal, tr)).raw)
-      else if (deps.previewLook ?? deps.lookBase) bases.set(null, (await resolveLookdev(deps.shell!, (deps.previewLook ?? deps.lookBase)!, deps.signal, tr)).raw)
-    } catch (e) {
-      if (deps.signal?.aborted || (e as Error)?.name === 'AbortError') throw e
-      // an unreadable base is said where the look is composed; the shot's change is then not carried over
-    }
-  }
-  return readLegacyAware(json, file, {
-    components: deps.components,
-    baseValue: (lookdev, path) => {
-      const raw = bases.get(lookdev)
-      return raw ? baseSetValue(raw, path, coords) : undefined
-    }
-  })
-}
-
 class Runtime implements SceneRuntime {
   doc: SceneDocV3
   sourceVersion: 1 | 2 | 3
@@ -318,11 +300,12 @@ class Runtime implements SceneRuntime {
 
   get time(): number { return this.current }
 
+  get components(): readonly ComponentDecl[] { return this.deps.components ?? [] }
+
   nameOf(path: string): string { return nameIn(this.origins, path) }
 
   async reread(json: unknown): Promise<boolean> {
-    let read = readLegacyAware(json, this.file, { components: this.deps.components })
-    if (read.unresolved.length && this.deps.shell) read = await withBaseValues(json, this.file, read, this.deps, this.tr)
+    const read = readLegacyAware(json, this.file, { components: this.deps.components })
     const index = indexObjects(read.doc)
     const bound = bindTracks(read.doc, index)
     if (structureOf(read.doc, index, bound) !== structureOf(this.doc, this.index, this.bound)) return false
@@ -396,9 +379,15 @@ class Runtime implements SceneRuntime {
 
   /** The point `local` (in the space of `path`'s parent) in the scene, with the ancestors of moment `m`. */
   private inScene(m: MomentV3, path: string, local: Vec3): Vec3 {
-    const moving = new Set<string>()
-    for (const { path: p, track } of this.bound.keys) if (!track.component && track.property !== 'visible') moving.add(p)
-    return pointInScene(this.index, m.transforms, moving, this.index.get(path)!.parent, local)
+    return pointInScene(this.index, m.transforms, movingObjects(this.bound), this.index.get(path)!.parent, local)
+  }
+
+  movedBy(parent: string | null): string | null { return movingAncestor(this.index, movingObjects(this.bound), parent) }
+
+  inParent(t: number, parent: string | null, point: Vec3): Vec3 | null {
+    const moving = movingObjects(this.bound)
+    if (movingAncestor(this.index, moving, parent) !== null) return null
+    return pointInParent(this.index, this.moment(t).transforms, moving, parent, point)
   }
 
   cameraDef(t: number, path: string): CameraDef {

@@ -18,7 +18,7 @@ import {
   type JobsResponse, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type ProvenanceInput,
   type RenderTask, type StageStats, type ThumbVariant
 } from '@bowerbird/schema'
-import type { Action, AssetFile, AssetInfo, CandidateFile, CreateRequest, JobContext, ProbeResult, RegisterRequest } from '@bowerbird/plugin-sdk'
+import type { Action, ActionReplacement, AssetFile, AssetInfo, CandidateFile, CreateRequest, JobContext, ProbeResult, RegisterRequest } from '@bowerbird/plugin-sdk'
 import {
   CoreError, type CallContext, type CreatorEntry, type LoadedFormat, type Pipeline, type PipelineOptions, type StoredThumb
 } from '../contracts.js'
@@ -1360,9 +1360,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { actor, log: actionLog, signal: ctl.signal })))
       .then(async result => {
         for (const output of result?.assets ?? []) await register(output)
+        const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], selection, actor, ctl.signal)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
-        update(jobId, { status: 'done', progress: 1, ...(result?.message ? { message: result.message } : {}) })
+        const message = [result?.message, ...replaced.lines].filter(Boolean).join('\n')
+        if (replaced.failed.length) {
+          update(jobId, { status: 'failed', progress: 1, error: replaced.failed.join('\n'), retryable: 1, ...(message ? { message } : {}) })
+          return
+        }
+        update(jobId, { status: 'done', progress: 1, ...(message ? { message } : {}) })
       })
       .catch((e: unknown) => {
         const row = getJob(jobId)
@@ -1371,6 +1377,39 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       })
       .finally(() => { creates.delete(jobId); emitJob(jobId) })
     creates.set(jobId, { ctl, done })
+  }
+
+  /**
+   * An action's `replace` entries (ActionResult.replace): each a「替换内容」of an asset in the selection through the
+   * service, by the action's actor, one after the other; an entry that fails (or names an asset outside the
+   * selection) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
+   */
+  async function commitReplacements(jobId: string, title: string, entries: readonly ActionReplacement[], selection: AssetSummary[],
+    actor: string, signal: AbortSignal): Promise<{ lines: string[]; failed: string[] }> {
+    const lines: string[] = []
+    const failed: string[] = []
+    if (!entries.length) return { lines, failed }
+    const inSelection = new Map(selection.map(a => [a.id, a]))
+    const fail = (line: string) => { lines.push(line); failed.push(line) }
+    for (const r of entries) {
+      const asset = inSelection.get(r?.id as Guid)
+      if (!asset) { fail(`没有写回 ${String(r?.id)}：不是这次选中的资产，动作只能替换所选资产的内容`); continue }
+      if (signal.aborted) { fail(`没有写回 ${asset.path}：任务已取消`); continue }
+      if (typeof r.data !== 'string' && !(r.data instanceof Uint8Array)) { fail(`没有写回 ${asset.path}：data 要是字符串或 Uint8Array`); continue }
+      if (!deps.replaceContent) { fail(`没有写回 ${asset.path}：当前内核版本不支持替换内容`); continue }
+      try {
+        const data = typeof r.data === 'string' ? new TextEncoder().encode(r.data) : r.data
+        await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true })
+        lines.push(`已写回 ${asset.path}`)
+        const row = getJob(jobId)
+        const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
+        if (!outs.includes(asset.id)) update(jobId, { outputs_json: JSON.stringify([...outs, asset.id]) })
+      } catch (e) {
+        fail(`没有写回 ${asset.path}：${errMessage(e)}`)
+      }
+    }
+    emitJob(jobId)
+    return { lines, failed }
   }
 
   function retryAction(r: JobRow): void {

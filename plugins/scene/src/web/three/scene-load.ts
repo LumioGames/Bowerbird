@@ -145,7 +145,8 @@ export function readItemTransform(wrapper: THREE.Object3D, coordinates: Coordina
   return { position, rotation, scale }
 }
 
-async function readSceneText(source: FileSource, signal?: AbortSignal): Promise<string> {
+/** The text of a scene file: its URL, else the shell's fetch. */
+export async function readSceneText(source: FileSource, signal?: AbortSignal): Promise<string> {
   if (signal?.aborted) throw abortError()
   let buf: ArrayBuffer
   try {
@@ -235,7 +236,7 @@ export function memberRootMotion(scene: string, it: LoadedSceneItem, clip: THREE
 }
 
 /** One use of a clip on a member, as written: its `clip`, or one segment of its action track. */
-interface ClipUse { clip: string; clipFile: string | undefined; inPlace: boolean }
+export interface ClipUse { clip: string; clipFile: string | undefined; inPlace: boolean }
 
 function usesOf(doc: SceneDoc, item: SceneItem): ClipUse[] {
   const out: ClipUse[] = []
@@ -249,6 +250,265 @@ function usesOf(doc: SceneDoc, item: SceneItem): ClipUse[] {
 
 /** The clips of an animation (or model) file, read once for the whole scene. */
 interface ClipFile { detail: AssetDetail; model: LoadedModel }
+
+/**
+ * Loads the member models of one scene, one after another, sharing what they share: asset details and file bytes
+ * read once, animation files read once and kept only when a clip of theirs is used. A version 2 `SceneItem` describes
+ * a member (`loadScene`); the version 3 runtime makes one for every object with a `model` component, named by the
+ * object's path. Each member's wrapper group holds its model, placed by `item`; its rest box is measured before.
+ */
+export class MemberLoader {
+  /** Which file every clip the scene uses came from; `implicit`: from a paired file no `clipFile` names. */
+  readonly clipSources: LoadedScene['clipSources'] = []
+  readonly items: LoadedSceneItem[] = []
+  private readonly detailCache = new Map<string, AssetDetail>()
+  private readonly bufferCache = new Map<string, ArrayBuffer>()
+  // animation files read for this scene (by asset id), shared by its members; disposed with the scene unless unused
+  private readonly clipFiles = new Map<string, Promise<ClipFile>>()
+  private readonly opened = new Set<LoadedModel>()
+  private readonly usedFiles = new Set<LoadedModel>()
+
+  /**
+   * `label`: the scene as errors name it; `scenePath`: the scene file's library path, members' files are relative to
+   * it; `firstPaired`: a clip not in the model is the first paired file's that has it, silently (version 1).
+   */
+  constructor(
+    readonly label: string,
+    readonly scenePath: string,
+    readonly shell: ShellApi | null,
+    readonly coordinates: Coordinates,
+    readonly opts: { signal?: AbortSignal; firstPaired?: boolean } = {}
+  ) {}
+
+  private readClips(id: string): Promise<ClipFile> {
+    let p = this.clipFiles.get(id)
+    if (!p) {
+      p = loadClipsOf(this.shell!, id, this.opts.signal).then(r => { this.opened.add(r.model); return r })
+      p.catch(() => {})
+      this.clipFiles.set(id, p)
+    }
+    return p
+  }
+
+  /** Throw `noShell` naming `item` when there is no shell to load members through. */
+  needShell(item: SceneItem): void {
+    if (!this.shell) throw new SceneMemberError(this.label, item.name, item.file, resolvePath(this.scenePath, item.file), 'noShell')
+  }
+
+  /** Load one member (`index`: its place among the members) and every clip `uses` names; it is kept in `items`. */
+  async load(index: number, item: SceneItem, uses: ClipUse[]): Promise<LoadedSceneItem> {
+    const { label: sceneLabel, scenePath, shell } = this
+    const signal = this.opts.signal
+    if (signal?.aborted) throw abortError()
+    const targetPath = resolvePath(scenePath, item.file)
+    if (!targetPath) {
+      throw new SceneMemberError(sceneLabel, item.name, item.file, item.file, 'missing')
+    }
+    if (isScenePath(targetPath)) {
+      throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'nestedScene')
+    }
+
+    let detail = this.detailCache.get(targetPath)
+    if (!detail) {
+      const found = await assetAt(shell!, targetPath, signal, true)
+      if (!found) throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'missing')
+      detail = await shell!.api.assets.get(shell!.library.id, found.id)
+      if (detail.flags?.includes('missing')) {
+        throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'missing')
+      }
+      this.detailCache.set(targetPath, detail)
+    }
+
+    if (detail.format === FORMAT_SCENE) {
+      throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'nestedScene')
+    }
+    if (detail.format !== FORMAT_MODEL) {
+      throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'notModel', detail.format)
+    }
+
+    const memberSource = shell!.fileSource(detail)
+    let buf = this.bufferCache.get(targetPath)
+    if (!buf) {
+      try {
+        const res = await fetch(memberSource.url, { signal })
+        if (!res.ok) throw new ModelLoadError('load', `HTTP ${res.status}`)
+        buf = await res.arrayBuffer()
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') throw e
+        if (e instanceof ModelLoadError) {
+          throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'load', e.message, e.retryable)
+        }
+        try { buf = await memberSource.fetch(signal) } catch (e2) {
+          throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'load', (e2 as Error).message, true)
+        }
+      }
+      this.bufferCache.set(targetPath, buf)
+    }
+
+    let loaded: LoadedModel
+    try {
+      loaded = await loadModel(memberSource, detail.name, { signal, buffer: buf.slice(0), armature: true })
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e
+      const retryable = e instanceof ModelLoadError ? e.retryable : false
+      throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'load', (e as Error)?.message ?? String(e), retryable)
+    }
+
+    const wrapper = new THREE.Group()
+    wrapper.name = item.name
+    wrapper.userData.bbSceneItem = index
+    wrapper.add(loaded.root)
+    // the rest pose's box, measured while the wrapper is still at the origin: its own space
+    const restBox = posedBounds(wrapper)
+    applyItemTransform(wrapper, item, this.coordinates)
+
+    // the library's tags, then the scene's own (ADR-113): the shading rules match either
+    const tags = [...(detail.tags ?? [])]
+    for (const t of item.tags) if (!tags.some(x => x.toLowerCase() === t.toLowerCase())) tags.push(t)
+    const memberAssetInfo = { name: detail.name, path: detail.path, tags }
+    loaded.root.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.isMesh) {
+        m.userData.bbAsset = memberAssetInfo
+        m.userData.bbSceneItem = index
+      }
+    })
+
+    const it: LoadedSceneItem = {
+      index, item, asset: detail, wrapper, model: loaded, mixer: null, action: null, clipDuration: 0,
+      clips: new Map(), rootMotion: new Map(), restBox, extraDisposers: []
+    }
+    const memberDetail = detail
+    try {
+      const ownNotes = clipNotes(memberDetail.fields)
+      /**
+       * Where the clip `use` names is: the named `clipFile`, else the model's own clips, else exactly one paired file
+       * (version 1: the first paired file that has it).
+       */
+      const find = async (use: ClipUse): Promise<{ clip: THREE.AnimationClip; file: string; implicit: boolean }> => {
+        if (use.clipFile !== undefined) {
+          const path = resolvePath(scenePath, use.clipFile)
+          if (path && path === targetPath) {
+            const own = findClipInList(loaded.animations, use.clip, ownNotes)
+            if (!own) throw new SceneMemberError(sceneLabel, item.name, use.clipFile, path, 'noClip', use.clip)
+            return { clip: own, file: path, implicit: false }
+          }
+          const found = path ? await assetAt(shell!, path, signal, true) : null
+          if (!found) {
+            throw new SceneMemberError(sceneLabel, item.name, item.file, path || use.clipFile, 'noClipFile', path && path !== use.clipFile ? `${use.clipFile} (${path})` : use.clipFile)
+          }
+          let file: ClipFile
+          try { file = await this.readClips(found.id) } catch (e) {
+            if ((e as Error).name === 'AbortError') throw e
+            const retryable = e instanceof ModelLoadError ? e.retryable : false
+            throw new SceneMemberError(sceneLabel, item.name, use.clipFile, path, 'load', (e as Error)?.message ?? String(e), retryable)
+          }
+          const hit = findClipInList(file.model.animations, use.clip, clipNotes(file.detail.fields))
+          if (!hit) throw new SceneMemberError(sceneLabel, item.name, use.clipFile, path, 'noClip', use.clip)
+          this.usedFiles.add(file.model)
+          return { clip: hit, file: file.detail.path || path, implicit: false }
+        }
+        const own = findClipInList(loaded.animations, use.clip, ownNotes)
+        if (own) return { clip: own, file: targetPath, implicit: false }
+        const hits: Array<{ clip: THREE.AnimationClip; file: ClipFile }> = []
+        for (const p of animationsOf(memberDetail)) {
+          if (signal?.aborted) throw abortError()
+          let file: ClipFile
+          try { file = await this.readClips(p.id) } catch (e) {
+            if ((e as Error).name === 'AbortError') throw e
+            continue // an unreadable paired file has no clips to offer
+          }
+          const hit = findClipInList(file.model.animations, use.clip, clipNotes(file.detail.fields))
+          if (hit) hits.push({ clip: hit, file })
+          // version 1 means what it always did: the first paired file that has the clip, silently — such a file
+          // cannot write clipFile, so it cannot be asked to choose (version 2: every paired file is looked in)
+          if (hit && this.opts.firstPaired) break
+        }
+        if (!hits.length) throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'noClip', use.clip)
+        if (hits.length > 1) {
+          throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'ambiguousClip', `${use.clip}: ${hits.map(h => h.file.detail.path).join(', ')}`)
+        }
+        this.usedFiles.add(hits[0]!.file.model)
+        return { clip: hits[0]!.clip, file: hits[0]!.file.detail.path, implicit: true }
+      }
+
+      for (const use of uses) {
+        const key = clipKey(use.clip, use.clipFile)
+        let mc = it.clips.get(key)
+        if (!mc) {
+          const { clip, file, implicit } = await find(use)
+          it.mixer ??= new THREE.AnimationMixer(loaded.root)
+          mc = { clip, action: it.mixer.clipAction(clip), file, implicit }
+          it.clips.set(key, mc)
+          this.clipSources.push({ item: index, clip: use.clip, file, implicit })
+        }
+        if (use.inPlace) memberRootMotion(sceneLabel, it, mc.clip, use.clip)
+      }
+    } catch (e) {
+      it.mixer?.stopAllAction()
+      loaded.dispose()
+      throw e
+    }
+
+    // the version 1 field: its clip shows at time 0 until the scene is posed (as before)
+    if (item.clip !== undefined) {
+      const own = it.clips.get(clipKey(item.clip, item.clipFile))!
+      const action = own.action
+      action.reset()
+      action.play()
+      action.paused = true
+      action.setEffectiveWeight(1)
+      action.time = 0
+      it.mixer!.update(0)
+      it.action = action
+      it.clipDuration = own.clip.duration
+    }
+
+    this.items.push(it)
+    return it
+  }
+
+  /** Free every member loaded so far and every animation file read (a load that failed). */
+  dispose(): void {
+    for (const it of this.items) {
+      it.mixer?.stopAllAction()
+      it.model.dispose()
+      for (const fn of it.extraDisposers) fn()
+    }
+    for (const m of this.opened) m.dispose()
+    this.opened.clear()
+  }
+
+  /**
+   * After the last member: paired files that offered no clip this scene uses are not kept; the members as one model
+   * under `root` (textures, missing files and the old-material flag of all of them; disposing it frees them all).
+   */
+  finish(root: THREE.Object3D): LoadedModel {
+    for (const m of this.opened) if (!this.usedFiles.has(m)) { m.dispose(); this.opened.delete(m) }
+    const missingSet = new Set<string>()
+    const textures: TextureEntry[] = []
+    const textureSlot = new Map<THREE.Texture, string>()
+    let fromPhong = false
+    for (const it of this.items) {
+      for (const m of it.model.missing) missingSet.add(`${it.item.name}: ${m}`)
+      for (const t of it.model.textures) textures.push({ ...t, index: textures.length })
+      for (const [k, v] of it.model.textureSlot) textureSlot.set(k, v)
+      if (it.model.fromPhong) fromPhong = true
+    }
+    return {
+      kind: 'gltf',
+      root,
+      animations: [],
+      missing: [...missingSet],
+      textures,
+      fromPhong,
+      textureSlot,
+      frameRate: null,
+      skeletonOnly: false,
+      dispose: () => this.dispose()
+    }
+  }
+}
 
 /**
  * Load a `*.scene.json` asset and all its member models.
@@ -277,250 +537,30 @@ export async function loadScene(
     throw e
   }
 
-  if (doc.items.length > 0 && !shell) {
-    const first = doc.items[0]!
-    throw new SceneMemberError(sceneLabel, first.name, first.file, resolvePath(scenePath, first.file), 'noShell')
-  }
+  const members = new MemberLoader(sceneLabel, scenePath, shell, doc.coordinates, { signal: opts.signal, firstPaired: doc.version === 1 })
+  if (doc.items.length > 0) members.needShell(doc.items[0]!)
 
   const sceneRoot = new THREE.Group()
   sceneRoot.name = doc.name || asset.name
-  const items: LoadedSceneItem[] = []
-  const detailCache = new Map<string, AssetDetail>()
-  const bufferCache = new Map<string, ArrayBuffer>()
-  // animation files read for this scene (by asset id), shared by its members; disposed with the scene unless unused
-  const clipFiles = new Map<string, Promise<ClipFile>>()
-  const opened = new Set<LoadedModel>()
-  const usedFiles = new Set<LoadedModel>()
-  const readClips = (id: string): Promise<ClipFile> => {
-    let p = clipFiles.get(id)
-    if (!p) {
-      p = loadClipsOf(shell!, id, opts.signal).then(r => { opened.add(r.model); return r })
-      p.catch(() => {})
-      clipFiles.set(id, p)
-    }
-    return p
-  }
-  const clipSources: LoadedScene['clipSources'] = []
-
-  const cleanup = () => {
-    for (const it of items) {
-      it.mixer?.stopAllAction()
-      it.model.dispose()
-      for (const fn of it.extraDisposers) fn()
-    }
-    for (const m of opened) m.dispose()
-    opened.clear()
-  }
-
   try {
     for (let i = 0; i < doc.items.length; i++) {
-      if (opts.signal?.aborted) throw abortError()
       const item = doc.items[i]!
-      const targetPath = resolvePath(scenePath, item.file)
-      if (!targetPath) {
-        throw new SceneMemberError(sceneLabel, item.name, item.file, item.file, 'missing')
-      }
-      if (isScenePath(targetPath)) {
-        throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'nestedScene')
-      }
-
-      let detail = detailCache.get(targetPath)
-      if (!detail) {
-        const found = await assetAt(shell!, targetPath, opts.signal, true)
-        if (!found) throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'missing')
-        detail = await shell!.api.assets.get(shell!.library.id, found.id)
-        if (detail.flags?.includes('missing')) {
-          throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'missing')
-        }
-        detailCache.set(targetPath, detail)
-      }
-
-      if (detail.format === FORMAT_SCENE) {
-        throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'nestedScene')
-      }
-      if (detail.format !== FORMAT_MODEL) {
-        throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'notModel', detail.format)
-      }
-
-      const memberSource = shell!.fileSource(detail)
-      let buf = bufferCache.get(targetPath)
-      if (!buf) {
-        try {
-          const res = await fetch(memberSource.url, { signal: opts.signal })
-          if (!res.ok) throw new ModelLoadError('load', `HTTP ${res.status}`)
-          buf = await res.arrayBuffer()
-        } catch (e) {
-          if ((e as Error).name === 'AbortError') throw e
-          if (e instanceof ModelLoadError) {
-            throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'load', e.message, e.retryable)
-          }
-          try { buf = await memberSource.fetch(opts.signal) } catch (e2) {
-            throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'load', (e2 as Error).message, true)
-          }
-        }
-        bufferCache.set(targetPath, buf)
-      }
-
-      let loaded: LoadedModel
-      try {
-        loaded = await loadModel(memberSource, detail.name, { signal: opts.signal, buffer: buf.slice(0), armature: true })
-      } catch (e) {
-        if ((e as Error).name === 'AbortError') throw e
-        const retryable = e instanceof ModelLoadError ? e.retryable : false
-        throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'load', (e as Error)?.message ?? String(e), retryable)
-      }
-
-      const wrapper = new THREE.Group()
-      wrapper.name = item.name
-      wrapper.userData.bbSceneItem = i
-      wrapper.add(loaded.root)
-      // the rest pose's box, measured while the wrapper is still at the origin: its own space
-      const restBox = posedBounds(wrapper)
-      applyItemTransform(wrapper, item, doc.coordinates)
-
-      // the library's tags, then the scene's own (ADR-113): the shading rules match either
-      const tags = [...(detail.tags ?? [])]
-      for (const t of item.tags) if (!tags.some(x => x.toLowerCase() === t.toLowerCase())) tags.push(t)
-      const memberAssetInfo = { name: detail.name, path: detail.path, tags }
-      loaded.root.traverse(o => {
-        const m = o as THREE.Mesh
-        if (m.isMesh) {
-          m.userData.bbAsset = memberAssetInfo
-          m.userData.bbSceneItem = i
-        }
-      })
-
-      const it: LoadedSceneItem = {
-        index: i, item, asset: detail, wrapper, model: loaded, mixer: null, action: null, clipDuration: 0,
-        clips: new Map(), rootMotion: new Map(), restBox, extraDisposers: []
-      }
-      try {
-        const ownNotes = clipNotes(detail.fields)
-        /**
-         * Where the clip `use` names is: the named `clipFile`, else the model's own clips, else exactly one paired file
-         * (version 1: the first paired file that has it).
-         */
-        const find = async (use: ClipUse): Promise<{ clip: THREE.AnimationClip; file: string; implicit: boolean }> => {
-          if (use.clipFile !== undefined) {
-            const path = resolvePath(scenePath, use.clipFile)
-            if (path && path === targetPath) {
-              const own = findClipInList(loaded.animations, use.clip, ownNotes)
-              if (!own) throw new SceneMemberError(sceneLabel, item.name, use.clipFile, path, 'noClip', use.clip)
-              return { clip: own, file: path, implicit: false }
-            }
-            const found = path ? await assetAt(shell!, path, opts.signal, true) : null
-            if (!found) {
-              throw new SceneMemberError(sceneLabel, item.name, item.file, path || use.clipFile, 'noClipFile', path && path !== use.clipFile ? `${use.clipFile} (${path})` : use.clipFile)
-            }
-            let file: ClipFile
-            try { file = await readClips(found.id) } catch (e) {
-              if ((e as Error).name === 'AbortError') throw e
-              const retryable = e instanceof ModelLoadError ? e.retryable : false
-              throw new SceneMemberError(sceneLabel, item.name, use.clipFile, path, 'load', (e as Error)?.message ?? String(e), retryable)
-            }
-            const hit = findClipInList(file.model.animations, use.clip, clipNotes(file.detail.fields))
-            if (!hit) throw new SceneMemberError(sceneLabel, item.name, use.clipFile, path, 'noClip', use.clip)
-            usedFiles.add(file.model)
-            return { clip: hit, file: file.detail.path || path, implicit: false }
-          }
-          const own = findClipInList(loaded.animations, use.clip, ownNotes)
-          if (own) return { clip: own, file: targetPath, implicit: false }
-          const hits: Array<{ clip: THREE.AnimationClip; file: ClipFile }> = []
-          for (const p of animationsOf(detail!)) {
-            if (opts.signal?.aborted) throw abortError()
-            let file: ClipFile
-            try { file = await readClips(p.id) } catch (e) {
-              if ((e as Error).name === 'AbortError') throw e
-              continue // an unreadable paired file has no clips to offer
-            }
-            const hit = findClipInList(file.model.animations, use.clip, clipNotes(file.detail.fields))
-            if (hit) hits.push({ clip: hit, file })
-            // version 1 means what it always did: the first paired file that has the clip, silently — such a file
-            // cannot write clipFile, so it cannot be asked to choose (version 2: every paired file is looked in)
-            if (hit && doc.version === 1) break
-          }
-          if (!hits.length) throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'noClip', use.clip)
-          if (hits.length > 1) {
-            throw new SceneMemberError(sceneLabel, item.name, item.file, targetPath, 'ambiguousClip', `${use.clip}: ${hits.map(h => h.file.detail.path).join(', ')}`)
-          }
-          usedFiles.add(hits[0]!.file.model)
-          return { clip: hits[0]!.clip, file: hits[0]!.file.detail.path, implicit: true }
-        }
-
-        for (const use of usesOf(doc, item)) {
-          const key = clipKey(use.clip, use.clipFile)
-          let mc = it.clips.get(key)
-          if (!mc) {
-            const { clip, file, implicit } = await find(use)
-            it.mixer ??= new THREE.AnimationMixer(loaded.root)
-            mc = { clip, action: it.mixer.clipAction(clip), file, implicit }
-            it.clips.set(key, mc)
-            clipSources.push({ item: i, clip: use.clip, file, implicit })
-          }
-          if (use.inPlace) memberRootMotion(sceneLabel, it, mc.clip, use.clip)
-        }
-      } catch (e) {
-        it.mixer?.stopAllAction()
-        loaded.dispose()
-        throw e
-      }
-
-      // the version 1 field: its clip shows at time 0 until the scene is posed (as before)
-      if (item.clip !== undefined) {
-        const own = it.clips.get(clipKey(item.clip, item.clipFile))!
-        const action = own.action
-        action.reset()
-        action.play()
-        action.paused = true
-        action.setEffectiveWeight(1)
-        action.time = 0
-        it.mixer!.update(0)
-        it.action = action
-        it.clipDuration = own.clip.duration
-      }
-
-      sceneRoot.add(wrapper)
-      items.push(it)
+      const it = await members.load(i, item, usesOf(doc, item))
+      sceneRoot.add(it.wrapper)
     }
   } catch (e) {
-    cleanup()
+    members.dispose()
     throw e
   }
 
-  // paired files that offered no clip this scene uses are not kept
-  for (const m of opened) if (!usedFiles.has(m)) { m.dispose(); opened.delete(m) }
-
-  const missingSet = new Set<string>()
-  const textures: TextureEntry[] = []
-  const textureSlot = new Map<THREE.Texture, string>()
-  let fromPhong = false
-  for (const it of items) {
-    for (const m of it.model.missing) missingSet.add(`${it.item.name}: ${m}`)
-    for (const t of it.model.textures) textures.push({ ...t, index: textures.length })
-    for (const [k, v] of it.model.textureSlot) textureSlot.set(k, v)
-    if (it.model.fromPhong) fromPhong = true
-  }
-
-  const combined: LoadedModel = {
-    kind: 'gltf',
-    root: sceneRoot,
-    animations: [],
-    missing: [...missingSet],
-    textures,
-    fromPhong,
-    textureSlot,
-    frameRate: null,
-    skeletonOnly: false,
-    dispose: cleanup
-  }
-
+  const items = members.items
   return {
     label: sceneLabel,
     doc,
     raw: rawObj,
-    model: combined,
+    model: members.finish(sceneRoot),
     items,
     hasAnimatedItems: items.some(it => it.clips.size > 0),
-    clipSources
+    clipSources: members.clipSources
   }
 }

@@ -65,6 +65,22 @@ interface SceneRun {
   last: SceneMoment | null
 }
 
+/**
+ * The object a ray hits first among the member models (`userData.scenePath` of the node it is under); a model hidden
+ * at this moment, or under a hidden parent, is not picked. null: none.
+ */
+export function pickObject(ray: THREE.Raycaster, members: ReadonlyArray<{ wrapper: THREE.Object3D }>): string | null {
+  const shown = (o: THREE.Object3D | null): boolean => { for (let at = o; at; at = at.parent) if (!at.visible) return false; return true }
+  for (const h of ray.intersectObjects(members.map(it => it.wrapper).filter(w => shown(w)), true)) {
+    if (!shown(h.object)) continue
+    for (let at: THREE.Object3D | null = h.object; at; at = at.parent) {
+      const p = at.userData?.scenePath
+      if (typeof p === 'string') return p
+    }
+  }
+  return null
+}
+
 export class SceneViewerEngine extends ViewerEngine {
   private sc: SceneRun | null = null
   private transform: TransformControls | null = null
@@ -491,16 +507,7 @@ export class SceneViewerEngine extends ViewerEngine {
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
     const cam = this.place(this.W, this.H, this.pw)
     this.raycaster.setFromCamera(ndc, cam)
-    const shown = (o: THREE.Object3D | null): boolean => { for (let at = o; at; at = at.parent) if (!at.visible) return false; return true }
-    const roots = sc.rt.members.map(it => it.wrapper).filter(w => shown(w))
-    for (const h of this.raycaster.intersectObjects(roots, true)) {
-      if (!shown(h.object)) continue
-      for (let at: THREE.Object3D | null = h.object; at; at = at.parent) {
-        const p = at.userData?.scenePath
-        if (typeof p === 'string') return p
-      }
-    }
-    return null
+    return pickObject(this.raycaster, sc.rt.members)
   }
 
   /** Where the object at `path` is in a `W × H` picture seen by `cam` (CSS pixels), or null when it is not in front. */

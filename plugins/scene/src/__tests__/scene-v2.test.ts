@@ -1,7 +1,7 @@
 /**
  * Scene files version 2 (ADR-113, scenes.md): the scene's look (a LookDev base plus what the scene changes), the
  * default view, the timeline (key tracks, action tracks, shots), item tags and clipFile — strict checking that names
- * the field, version 1 unchanged, schema parity with `scene.schema.json`, and a sentence for every new error code.
+ * the field, version 1 unchanged, schema parity with `scene.v2.schema.json`, and a sentence for every new error code.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -433,8 +433,8 @@ describe('shots', () => {
   })
 })
 
-describe('scene.schema.json describes both versions like the checker', () => {
-  const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '../../scene.schema.json'), 'utf8'))
+describe('scene.v2.schema.json describes both versions like the checker', () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '../../scene.v2.schema.json'), 'utf8'))
   const allowed = (v: unknown) => String(fails(v).detail.allowed)
   type Node = { $ref?: string; properties?: Record<string, unknown>; propertyNames?: { enum: string[] } }
   const deref = (o: Node): Node => (o.$ref ? schema.$defs[o.$ref.replace('#/$defs/', '')] : o)

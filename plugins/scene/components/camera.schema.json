@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projection": {
+      "enum": [
+        "persp",
+        "ortho"
+      ]
+    },
+    "fov": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 179
+    },
+    "height": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "near": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "far": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "target": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    }
+  }
+}

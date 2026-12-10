@@ -2,15 +2,19 @@
  * Where LookDev presets come from (ADR-075 §1, §8) and how their files are read: the plugin's built-ins (HDRs
  * shipped next to the web module), `*.lookdev.json` files in the library, and presets brought by web plugins.
  * Every preset has an id — `builtin:<name>`, `lib:<library path>`, `<plugin id>:<name>` — and reads its files
- * (shaders, textures, HDRs, LUTs) by the paths written in it.
+ * (shaders, textures, HDRs, LUTs) by the paths written in it. A scene's own look (ADR-113, scenes.md「画面设定」) is
+ * `scene:<scene path>`: its base with the scene's changes on top, reading files as the base does.
  */
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
-import { checkLookdev, isLookdevPath, LookdevError, resolvePath, type LookdevDoc } from '../../shared/lookdev/format'
+import { checkLookdev, isLookdevPath, LookdevError, referencedFiles, resolvePath, type LookdevDoc } from '../../shared/lookdev/format'
 import { BUILTIN_IDS, builtinJson, isBuiltinId, type BuiltinId } from '../../shared/lookdev/builtin'
+import { composeLookdev, SceneLookError } from '../../shared/scene/compose'
+import { parseScene, SceneError, type SceneDoc, type SceneLookdev, type SetValue } from '../../shared/scene/format'
 export { settingToId } from '../../shared/lookdev/builtin'
-import { t, type T } from '../i18n'
+import { t, type Key, type T } from '../i18n'
 
-export type Origin = 'builtin' | 'library' | 'plugin'
+/** `scene`: a scene's own look (`scene:<path>`); saving it makes a new LookDev file, never writes the scene. */
+export type Origin = 'builtin' | 'library' | 'plugin' | 'scene'
 
 export interface CatalogEntry {
   id: string
@@ -47,6 +51,27 @@ export class LookdevFileError extends Error {
 /** A document that failed its check, with where it came from. */
 export class LookdevDocError extends Error {
   constructor(readonly source: string, readonly problem: LookdevError) { super(`${source}: ${problem.message}`); this.name = 'LookdevDocError' }
+}
+
+/**
+ * A scene whose look cannot be used: the scene file and its error — the scene does not check (`SceneError`) or its
+ * look does not compose on the base (`SceneLookError`, a missing or unreadable base is `noBase`). The message is
+ * the sentence (`scene.err.doc`: file, field, reason), so code that shows `message` says it right.
+ */
+export class SceneLookDocError extends Error {
+  readonly retryable = false
+  constructor(readonly source: string, readonly problem: SceneLookError | SceneError, tr: T = t) {
+    super(sceneLookSentence(source, problem, tr))
+    this.name = 'SceneLookDocError'
+  }
+}
+
+function sceneLookSentence(file: string, e: SceneLookError | SceneError, tr: T): string {
+  const d: Record<string, string> = Object.fromEntries(Object.entries(e.detail).map(([k, v]) => [k, String(v)]))
+  // I2 calls the base's light type `base`; the sentence says {type}
+  if (e instanceof SceneLookError && e.code === 'lightType') d.type ??= d.base ?? ''
+  const reason = e instanceof SceneLookError ? tr(`scene.err.look.${e.code}` as Key, d) : tr(`scene.err.${e.code}` as Key, d)
+  return tr('scene.err.doc', { file, field: e.field || tr('ld.err.root'), reason })
 }
 
 export type Shell = Pick<ShellApi, 'api' | 'library' | 'lookdevContributions'>
@@ -101,6 +126,14 @@ async function fetchBlob(url: string, what: string, signal?: AbortSignal): Promi
   return r.blob()
 }
 
+/** The text of a library file as it is on disk now (its folder listed afresh), with its asset id. */
+export async function readLibraryText(shell: Shell, path: string, signal?: AbortSignal): Promise<{ id: string; text: string }> {
+  const a = await assetAt(shell, path, signal, true)
+  if (!a) throw new LookdevFileError(path, 'missing')
+  const text = await (await fetchBlob(shell.api.assets.fileUrl(shell.library.id, a.id), path, signal)).text()
+  return { id: a.id, text }
+}
+
 /* ───────────── listing ───────────── */
 
 /** The `*.lookdev.json` files in the library. */
@@ -139,6 +172,7 @@ function check(raw: unknown, source: string): LookdevDoc {
 
 /** Load one preset by id: its JSON, checked, and a reader for its files. */
 export async function resolveLookdev(shell: Shell, id: string, signal?: AbortSignal, tr: T = t): Promise<Resolved> {
+  if (id.startsWith('scene:')) return resolveSceneLook(shell, id.slice(6), signal, tr)
   const watched = new Set<string>()
   const epoch = ++epochs
   if (id.startsWith('builtin:')) {
@@ -156,10 +190,8 @@ export async function resolveLookdev(shell: Shell, id: string, signal?: AbortSig
   }
   if (id.startsWith('lib:')) {
     const path = id.slice(4)
-    const a = await assetAt(shell, path, signal, true)
-    if (!a) throw new LookdevFileError(path, 'missing')
-    watched.add(a.id)
-    const text = await (await fetchBlob(shell.api.assets.fileUrl(shell.library.id, a.id), path, signal)).text()
+    const { id: fileId, text } = await readLibraryText(shell, path, signal)
+    watched.add(fileId)
     let raw: Record<string, unknown>
     try { raw = JSON.parse(text) } catch (e) { throw new LookdevDocError(path, new LookdevError('', 'json', { reason: (e as Error).message })) }
     const doc = check(raw, path)
@@ -204,4 +236,84 @@ export async function resolveLookdev(shell: Shell, id: string, signal?: AbortSig
 /** A preset made from another one with an edited document (「已修改」): same files, new JSON. */
 export function withDoc(base: Resolved, raw: Record<string, unknown>, suffix: string): Resolved {
   return { ...base, id: base.id + '~', title: base.title + suffix, raw, doc: check(raw, base.id) }
+}
+
+/* ───────────── a scene's own look ───────────── */
+
+/**
+ * The preset id of a scene's `lookdev.base`: `builtin:…` and `<plugin id>:<name>` as written, a library path
+ * (relative to the scene, or `/`-rooted; `lib:<path>` is from the root too) as `lib:<library path>`.
+ */
+export function sceneBaseId(scenePath: string, base: string): string {
+  const b = base.trim()
+  if (b.startsWith('builtin:')) return b
+  if (b.startsWith('lib:')) return 'lib:' + resolvePath('', '/' + b.slice(4))
+  if (isLookdevPath(b) || !b.includes(':')) return 'lib:' + resolvePath(scenePath, b)
+  return b
+}
+
+const isAbort = (e: unknown, signal?: AbortSignal) => !!signal?.aborted || (e as Error | null)?.name === 'AbortError'
+
+/** The base a scene's look starts from, read afresh. Whatever keeps it from being used is `noBase` on `lookdev.base`. */
+export async function resolveSceneBase(shell: Shell, scenePath: string, look: SceneLookdev, signal?: AbortSignal, tr: T = t): Promise<Resolved> {
+  const id = sceneBaseId(scenePath, look.base)
+  const noBase = (reason: string) => new SceneLookDocError(scenePath, new SceneLookError('lookdev.base', 'noBase', { base: id.startsWith('lib:') ? id.slice(4) : id, reason }), tr)
+  // a scene's look is no base (a scene naming itself would never end)
+  if (id.startsWith('scene:')) throw noBase('a scene is not a LookDev')
+  try {
+    return await resolveLookdev(shell, id, signal, tr)
+  } catch (e) {
+    if (isAbort(e, signal)) throw e
+    throw noBase((e as Error)?.message ?? String(e))
+  }
+}
+
+export interface SceneValues {
+  /** A moment's overrides (`SceneState.set`), on top of the scene's own `lookdev.set`. */
+  extraSet?: Record<string, SetValue>
+  /** The place in the scene file an `extraSet` path comes from, for errors. */
+  fieldOf?(path: string): string
+}
+
+/**
+ * The scene's look on a base read by `resolveSceneBase`: the scene's `lights` and `set` (and a moment's values) on
+ * top, as the preset `scene:<scene path>`. Reads files as the base does and shares its `watched` and `epoch`.
+ */
+export function composeSceneLook(scenePath: string, base: Resolved, doc: SceneDoc, values: SceneValues = {}, tr: T = t): Resolved {
+  if (!doc.lookdev) throw new Error(`${scenePath} has no lookdev of its own`)
+  let raw: Record<string, unknown>
+  try {
+    raw = composeLookdev(base.raw, doc.lookdev, {
+      sceneCoordinates: doc.coordinates, baseName: base.path ?? base.id, extraSet: values.extraSet, fieldOf: values.fieldOf
+    })
+  } catch (e) {
+    if (e instanceof SceneLookError || e instanceof SceneError) throw new SceneLookDocError(scenePath, e, tr)
+    throw e
+  }
+  const { plugin: _plugin, ...rest } = base
+  return { ...rest, id: `scene:${scenePath}`, origin: 'scene', path: scenePath, raw, doc: check(raw, scenePath) }
+}
+
+/** The library path a file named in the base's document is read from, or null (a plugin's own file). */
+function baseFilePath(base: Resolved, rel: string): string | null {
+  if (rel.startsWith('builtin:')) return null
+  if (base.origin === 'library' && base.path) return resolvePath(base.path, rel)
+  if (base.origin === 'builtin' || rel.startsWith('/')) return resolvePath('', rel)
+  return null
+}
+
+/** `scene:<path>`: the scene file, its base by `lookdev.base`, and the composed document. */
+async function resolveSceneLook(shell: Shell, scenePath: string, signal?: AbortSignal, tr: T = t): Promise<Resolved> {
+  const file = await readLibraryText(shell, scenePath, signal)
+  let doc: SceneDoc
+  try { doc = parseScene(file.text) } catch (e) { if (e instanceof SceneError) throw new SceneLookDocError(scenePath, e, tr); throw e }
+  if (doc.version !== 2 || !doc.lookdev) throw new Error(`${scenePath} has no lookdev of its own: its look is the preview look (previewLook)`)
+  const base = await resolveSceneBase(shell, scenePath, doc.lookdev, signal, tr)
+  const r = composeSceneLook(scenePath, base, doc, {}, tr)
+  // `watched` is the base's (read afresh above, so this scene's alone): the scene, the base, and every library file
+  // the composed document names; files read later through the base's readers land in it too
+  r.watched.add(file.id)
+  const found = await Promise.all(referencedFiles(r.doc).map(rel => baseFilePath(base, rel)).filter((p): p is string => !!p).map(p => assetAt(shell, p, signal)))
+  for (const f of found) if (f) r.watched.add(f.id)
+  return r
 }

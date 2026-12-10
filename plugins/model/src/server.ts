@@ -24,7 +24,7 @@ function modelHandler(ctx: Parameters<typeof renderInputs>[0]): FormatHandler {
     match: matchModel,
     async probe(asset) { return probeResult(await readModel(asset)) },
     async summarize(asset) { return { text: summaryText(await readModel(asset), asset.name) } },
-    renderInputs: () => renderInputs(ctx)
+    renderInputs: asset => renderInputs(ctx, asset.path)
   }
 }
 
@@ -48,7 +48,7 @@ function animationHandler(ctx: Parameters<typeof renderInputs>[0]): FormatHandle
       }
       return { text: animationSummaryText(await readModel(asset), asset.name, model) }
     },
-    renderInputs: () => renderInputs(ctx)
+    renderInputs: asset => renderInputs(ctx, asset.path)
   }
 }
 

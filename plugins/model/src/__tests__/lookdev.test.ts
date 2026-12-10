@@ -248,7 +248,7 @@ describe('thumbnails (ADR-075 §11)', () => {
     expect(() => checkLookdev(t)).not.toThrow()
   })
 
-  it('depend on the default LookDev and its files only when the setting is on', async () => {
+  it('depend on the preview look and its files only when thumbnails are not the studio', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-lookdev-'))
     fs.writeFileSync(path.join(dir, 'day.lookdev.json'), JSON.stringify({ ...clearwater, shading: { ...clearwater.shading, default: { ...clearwater.shading.default, params: { ...clearwater.shading.default.params, cwRamp: { texture: '../tex/ramp.png' } } } } }))
     const files: Record<string, string> = { 'look/day.lookdev.json': path.join(dir, 'day.lookdev.json') }
@@ -257,10 +257,11 @@ describe('thumbnails (ADR-075 §11)', () => {
       getByPath: async (p: string) => (files[p] ? { id: p } : null),
       filePath: async (id: string) => files[id] ?? null
     } as never
-    expect(await renderInputs({ settings: settings({}), library })).toEqual([])
-    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true }), library })).toEqual([{ value: 'thumbnailLookdev:builtin:studio' }])
-    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library })).toEqual([
-      { value: 'thumbnailLookdev:lib:look/day.lookdev.json' },
+    expect(await renderInputs({ settings: settings({}), library }, 'm/a.glb')).toEqual([])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:builtin:studio' }])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library }, 'm/a.glb')).toEqual([
+      { value: 'thumbnails:preview' },
+      { value: 'look:lib:look/day.lookdev.json' },
       { path: 'look/day.lookdev.json' },
       { path: 'look/cw-look.glsl' },
       { path: 'tex/ramp.png' },

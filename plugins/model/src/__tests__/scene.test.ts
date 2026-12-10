@@ -130,7 +130,7 @@ describe('server scene handler', () => {
 
   it('produces source relations, tech, badge, summary, and renderInputs', async () => {
     const doc = parseScene(JSON.stringify(sample))
-    const probe = sceneProbeResult('scenes/lake.scene.json', doc)
+    const probe = sceneProbeResult('scenes/lake.scene.json', doc, null)
     expect(probe.badge).toBe(sceneBadge(3))
     expect(probe.tech).toMatchObject({ items: 3, models: 2, cameras: 2, coordinates: 'gltf', title: '湖边小屋试摆' })
     expect(probe.relations).toEqual([

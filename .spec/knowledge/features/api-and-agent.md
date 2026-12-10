@@ -84,7 +84,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `forbidden` | 403 | 主机头或来源头不被允许，或访问控制插件拒绝；状态可以由插件改为别的值（例如 401） |
 | `range_not_satisfiable` | 416 | 范围请求超出文件 |
 | `unavailable` | 503 | 这台电脑上缺了要用的东西：`bb render` 找不到浏览器，或服务没有托管构建好的外壳（ADR-077） |
-| `render_failed` | 422 | `bb render` 时格式插件的 `render` 抛错或没给出图片；说明是插件自己的那一句（哪个文件、哪个字段或哪一行） |
+| `render_failed` | 422 | `bb render` 时格式插件的出图函数抛错、没给出图片、交回的帧与出图计划不符，或出图页超时；插件抛错时说明是插件自己的那一句（哪个文件、哪个字段或哪一行） |
 | `internal` | 500 | 未预期的错误 |
 
 ### 端点
@@ -421,7 +421,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `tag` | `refs`、`add`、`remove` | 加上或去掉标签 | 有 |
 | `retarget` | `from`、`to`、`types`、`apply` | 把指向一个资产的关系全部换成指向另一个资产；不带 `apply` 只预览 | 有 |
 | `export` | `refs`、`to`、`withDeps`、`flat` | 文件在哪：同一台电脑上给本地路径，否则给下载地址；给了 `to` 时导出到目录 | 有 |
-| `render` | `ref`、`size`（`宽x高` 或一个数，默认 1024×1024）、`out`（只有命令行）、`param`（只有命令行，`名=值`）、`params` | 用这台电脑上的无界面浏览器按查看器的同一套代码出一张 PNG（ADR-077）；只读，不登记、不改缩略图 | 有 |
+| `render` | `ref`、`size`（`宽x高` 或一个数；不给时按 1024×1024，插件可改用资产自己的默认尺寸）、`out`（这台电脑上的文件或文件夹路径）、`param`（只有命令行，`名=值`）、`params` | 用这台电脑上的无界面浏览器按查看器的同一套代码出一张 PNG 或连续多帧（ADR-077）：整段在一个页面里画，画好一帧写一帧，多帧另写 `<名字>.frames.json`；只读，不登记、不改缩略图 | 有 |
 | `health` | `type`、`level`、`ref` | 收工前自查：列出完整性问题，后面附上阶段和所在文件夹默认值不同的资产（提示，ADR-092） | 有 |
 | `resolve` | `ids` 或 `type`、`action`、`params` | 对问题执行一种处理：逐条，或对一类问题全部 | 无 |
 | `changes` | `by`（默认当前的执行者）、`since`、`folder` | 某个执行者最后修改过信息的资产，以及要提交的文件：资产文件与它的元数据文件（ADR-072） | 有 |
@@ -446,9 +446,14 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
   - 照上一节连到资产库，打开那个服务托管的外壳的出图页 `/render`；命令自己起的服务也托管外壳。没有构建好的外壳时报 `unavailable` 并说明。
   - 找浏览器的顺序：`BOWERBIRD_BROWSER` 给的路径（给了却不存在就报错，不再往下找）；装着的 Chrome、Edge、Chromium（macOS、Linux、Windows 的常见安装位置）；Playwright 下载过的 Chromium（`PLAYWRIGHT_BROWSERS_PATH` 或它的默认缓存目录）。都没有时报 `unavailable: 这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定`。
   - 无界面方式打开，像素比 1，sRGB；显卡给不出 WebGL 时才换成软件渲染（SwiftShader）。同样的参数在同一台电脑上得到同样的图。
-  - `params` 原样交给格式插件；模型插件认的见 [`builtin-plugins.md`](builtin-plugins.md)。
-  - 命令行写到 `out`，没给时写到当前目录的 `<资产名>-<view>.png`（没有 `view` 参数时是 `<资产名>-render.png`），打印写到的路径；MCP 用图片内容类型交回。
-  - 格式插件没有出图函数时报 `unsupported`；出图函数抛错时报 `render_failed`，说明是插件自己的那一句，退出码 1，不出图。
+  - `params` 原样交给格式插件，参数对不对由插件查；模型插件认的见 [`builtin-plugins.md`](builtin-plugins.md)。`frames`、`range`、`shot` 任一有值就是出一段连续帧。能力本身只查 `frames` 是 1..10000 的整数。
+  - 出图页地址带上 `sized=0|1`（给没给 `size`），交给插件的 `sizeGiven`；没给时浏览器窗口仍按 1024×1024 开，帧的实际尺寸以插件的出图计划为准。
+  - 一整段只开一个浏览器、一个页面。插件有 `renderStream` 就用它，没有时单张用 `render`、连续帧用 `renderSequence`，由出图页代发计划和逐帧。出图页经 `__bowerbirdFrame` 依次交回出图计划（帧数、宽高、fps）、每一帧（序号、PNG、时刻、分镜、镜头）和插件的摘要；每一帧等命令写完盘才画下一帧。出图计划超过 10000 帧时报「一次最多 10000 帧，这次要 N 帧」，一帧都不画。
+  - 等待时间 T 是 `BOWERBIRD_RENDER_TIMEOUT`（默认 120 秒）：页面打开到出图计划最多等 T，之后每两帧之间各等 T，写盘的时间不算。超时报「出图页没有交回第 N 帧：超时（T 秒）」，出图计划之前超时仍报「出图页没有交回图片：超时（T 秒）」。
+  - 单张写到 `out`，没给时写到当前目录的 `<资产名>-<camera|view|render>.png`。连续帧每到一帧就写 `<名字>-<序号>.png`，序号位数取 3 与总帧数位数中大的；写完再写 `<名字>.frames.json`：`asset`、`width`、`height`、`fps`、每帧的 `file`（相对这份 JSON）、`index`、`time`、`shot`、`camera`，以及插件的 `summary`。`out` 是已有的文件夹或以 `/` 结尾时，在里面用默认名字。
+  - 文字输出先列插件摘要的各行，再列提醒（前缀「提醒：」），最后是写到哪里：单张是文件路径，连续帧是一行目录、帧数与 frames.json 的路径，不逐个列文件。`--json` 给 `id`、`name`、`width`、`height`、`frames`、`fps`、`bytes`、`params`、`summary`，单张再加 `path`，连续帧再加 `paths` 与 `framesJson`。
+  - MCP：不给 `out` 时用图片内容类型交回，最多 24 帧，多了报「超过 24 帧要给 out（输出目录）」（知道帧数时就报，一帧都不画）；给了 `out` 就写盘，交回路径与摘要，不交回图片。
+  - 格式插件没有出图函数时报 `unsupported`；出图函数抛错时报 `render_failed`，说明是插件自己的那一句，退出码 1，不再画下去；已经写出的帧留在原处，不写 frames.json。
   - 命令自己打开资产库时管线不运行：还没被服务识别过格式的新文件出不了图（报 `unsupported`），先开一次服务。
 - `changes`：按最后修改者与修改时间查。`by` 只写 `agent` 时匹配所有 Agent；`since` 是 ISO 时间或 `when:` 的取值。没有元数据文件的资产不在其中。
 - 失败时的文字为 `错误：<错误码>: <说明>`；MCP 同时标为出错。
@@ -526,7 +531,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `BOWERBIRD_HOME` | 本机数据目录 | `~/.bowerbird` |
 | `BOWERBIRD_LOG_LEVEL` | 日志最低级别 | `info` |
 | `BOWERBIRD_BROWSER` | `bb render` 用的浏览器可执行文件的路径（ADR-077） | 不设：按 `render` 的顺序找装着的 Chrome、Edge、Chromium，再找 Playwright 下载过的 Chromium |
-| `BOWERBIRD_RENDER_TIMEOUT` | `bb render` 一张图最多等多少秒 | `120` |
+| `BOWERBIRD_RENDER_TIMEOUT` | `bb render` 页面打开到出图计划、之后每两帧之间各最多等多少秒 | `120` |
 
 ### 标签治理
 

@@ -197,10 +197,10 @@ export function tableColumns(p: Prop): TableColumn[] | null {
   return plain ? fields.map(([key, s]) => ({ key, title: String(s.title ?? key) })) : null
 }
 
-/** The generation plugins' gateway list (`profiles`: protocol, Base URL, key, models), edited by ProfilesEditor. */
+/** The generation plugins' gateway list (their `profiles` setting: protocol, Base URL, key, models), edited by ProfilesEditor. */
 function isGatewayList(p: Prop): boolean {
   const f = p.items?.properties ?? {}
-  return p.type === 'array' && 'protocol' in f && 'baseUrl' in f && 'models' in f
+  return p.type === 'array' && (p.key === 'profiles' || ('protocol' in f && 'baseUrl' in f))
 }
 
 type TableRow = Record<string, unknown>

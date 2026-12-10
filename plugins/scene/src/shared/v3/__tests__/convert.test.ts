@@ -103,14 +103,23 @@ describe('convertToV3: the mapping table', () => {
     expect(() => parseOk(doc)).not.toThrow()
   })
 
-  it('a lights.<id> track for a light the scene never patched creates an empty patch child', () => {
+  it('a lights.<id> track for a light the scene never patched stays a LookDev path on the volume (the base drawn may lack it)', () => {
     const { doc, origins } = convertToV3(miniV2({
       lookdev: 'b.lookdev.json',
       timeline: { duration: 2, tracks: [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: 1 }, { t: 1, value: 2 }] }], shots: [] }
     }), 2)
-    expect(find(doc, '画面/sun')).toEqual({ name: 'sun', components: { light: {} } })
-    expect(origins.get('画面/sun')).toEqual({ kind: 'light', id: 'sun' })
+    expect(find(doc, '画面/sun')).toBeUndefined()
+    expect(origins.has('画面/sun')).toBe(false)
+    expect(doc.timeline!.tracks).toEqual([{ object: '画面', component: 'volume', property: 'lights.sun.strength', keys: [{ t: 0, value: 1 }, { t: 1, value: 2 }] }])
     expect(() => parseOk(doc)).not.toThrow()
+  })
+
+  it('a lights.<id> track for a light the scene patches keys that light object', () => {
+    const { doc } = convertToV3(miniV2({
+      lookdev: { base: 'b.lookdev.json', lights: [{ id: 'sun', strength: 2 }] },
+      timeline: { duration: 2, tracks: [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: 1 }, { t: 1, value: 2 }] }], shots: [] }
+    }), 2)
+    expect(doc.timeline!.tracks).toEqual([{ object: '画面/sun', component: 'light', property: 'strength', keys: [{ t: 0, value: 1 }, { t: 1, value: 2 }] }])
   })
 
   it('shots lose set; their camera becomes a path; defaults.camera becomes a path', () => {
@@ -209,10 +218,10 @@ describe('convertToV3: a shot\'s set becomes step keys that end in null (version
     expect(() => parseOk(r.doc)).not.toThrow()
   })
 
-  it('a light field a light keys goes onto the light object; any other light path stays on the volume', () => {
+  it('a light field a light keys goes onto the light object of a light the file patches; any other light path stays on the volume', () => {
     const v2 = withShots([
       { name: 'b', camera: 'wide', from: 1, to: 3, set: { 'lights.sun.strength': 4, 'lights.sun.enabled': false } }
-    ])
+    ], { lookdev: { base: 'b.lookdev.json', lights: [{ id: 'sun' }] } })
     const { doc } = convertToV3(v2, 2)
     expect(find(doc, '画面/sun')).toEqual({ name: 'sun', components: { light: {} } })
     expect(doc.timeline?.tracks).toEqual([
@@ -220,6 +229,16 @@ describe('convertToV3: a shot\'s set becomes step keys that end in null (version
       { object: '画面', component: 'volume', property: 'lights.sun.enabled', interp: 'step', keys: [{ t: 0, value: null }, { t: 1, value: false }, { t: 3, value: null }] }
     ])
     expect(() => parseOk(doc)).not.toThrow()
+  })
+
+  it('a shot set on a light the file does not patch stays a LookDev path on the volume: only that shot needs the light (version 2)', () => {
+    const v2 = withShots([{ name: 'b', camera: 'wide', from: 1, to: 3, set: { 'lights.key.strength': 4 } }])
+    const { doc, notes } = convertDetailed(v2, 2)
+    expect(find(doc, '画面/key')).toBeUndefined()
+    expect(doc.timeline?.tracks).toEqual([
+      { object: '画面', component: 'volume', property: 'lights.key.strength', interp: 'step', keys: [{ t: 0, value: null }, { t: 1, value: 4 }, { t: 3, value: null }] }
+    ])
+    expect(notes.join('\n')).toContain('分镜「b」的 set「lights.key.strength」→ 物体「画面」上的 step 关键帧')
   })
 
   it('a lookdev track on the same path wins at every moment in version 2: that shot set is not carried over (and said so)', () => {
@@ -269,7 +288,7 @@ describe('convertToV3: a shot\'s set becomes step keys that end in null (version
   })
 
   it('a value of another kind than the light field takes stays a LookDev path on the volume (the file still reads; its moment is refused, as in version 2)', () => {
-    const v2 = withShots([{ name: 'a', camera: 'wide', from: 0, to: 2, set: { 'lights.sun.color': 5 } }])
+    const v2 = withShots([{ name: 'a', camera: 'wide', from: 0, to: 2, set: { 'lights.sun.color': 5 } }], { lookdev: { base: 'b.lookdev.json', lights: [{ id: 'sun' }, { id: 'key' }] } })
     v2.timeline.tracks = [{ lookdev: 'lights.sun.strength', keys: [{ t: 0, value: true }] }, { lookdev: 'lights.key.strength', keys: [{ t: 0, value: 2 }] }]
     const { doc } = convertToV3(v2, 2)
     expect(doc.timeline?.tracks.map(t => [t.object, (t as any).component, (t as any).property])).toEqual([

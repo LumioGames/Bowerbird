@@ -172,13 +172,17 @@ export function convertDetailed(legacy: LegacySceneJson, version: 1 | 2): Conver
     return child
   }
   /**
-   * A key track on a LookDev path: on the light object for a light field it keys (when every value is of that field's
-   * kind; a value of another kind is a LookDev value the composition refuses at its moment, as in version 2), else on
-   * the global volume.
+   * A key track on a LookDev path: on the light object for a light field it keys — when the file's own
+   * `lookdev.lights` patches that light and every value is of that field's kind — else on the global volume, as the
+   * LookDev path version 2 composed. A light the file does not patch may be missing from the base drawn (a library's
+   * preview look, for a scene without a look of its own): as a light object it would be refused at every moment; as a
+   * path only while it is set (a shot's moments), as in version 2. A value of another kind is likewise a LookDev value
+   * the composition refuses at its moment.
    */
+  const ownLights = new Set((ld?.lights ?? []).map(l => String((l as Obj).id)))
   const lookTarget2 = (path: string, keys: readonly KeyV3[]): ReturnType<typeof lookTarget> => {
     const at = lookTarget(path)
-    return at && keys.every(k => fitsKind(LIGHT_KEYED[at.field], k.value)) ? at : null
+    return at && ownLights.has(at.light) && keys.every(k => fitsKind(LIGHT_KEYED[at.field], k.value)) ? at : null
   }
   const lookTrack = (path: string, rest: Pick<KeyTrackV3, 'interp' | 'keys'>): KeyTrackV3 => {
     const at = lookTarget2(path, rest.keys)

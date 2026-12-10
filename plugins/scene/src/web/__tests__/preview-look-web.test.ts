@@ -454,11 +454,14 @@ describe('version 1 / 2 files: the look\'s errors name the file\'s own fields (a
     // i is the index in the file's lookdev.lights; a field the composed look refuses is that patch's field
     const second = await failing((await lookAt({ base: '../look/share.lookdev.json', lights: [{ id: 'sun', strength: 3 }, { id: 'env', strength: -1 }] })).create())
     expect(second.problem.field).toBe('lookdev.lights[1].strength')
-    // a light only a key track names (no lookdev.lights entry) is that track
-    const keyed = await failing((await lookAt({ base: '../look/share.lookdev.json' }, {
+    // a light only a key track names (no lookdev.lights entry) is that track, at the moments it holds a value (as
+    // 2020bf3: the LookDev path is refused where the base has no such light)
+    const keyed = await lookAt({ base: '../look/share.lookdev.json' }, {
       timeline: { duration: 4, tracks: [{ lookdev: 'lights.key.strength', keys: [{ t: 0, value: 1 }] }], shots: [] }
-    })).create())
-    expect(keyed.problem.field).toBe('timeline.tracks[0]')
+    })
+    const k = await failing((await keyed.create()).at(1, null))
+    expect(k.problem.field).toBe('timeline.tracks[0]')
+    expect((k.problem as SceneLookError).code).toBe('noPath')
   })
 
   it('a value of lookdev.set is lookdev.set["p"]', async () => {
@@ -506,11 +509,14 @@ describe('version 1 / 2 files: the look\'s errors name the file\'s own fields (a
     expect(mid.message).toBe('scenes/dock.scene.json 的 timeline.shots[1].set["lights.sun.color"]：要和底子里的一样是 #RRGGBB')
     await look.at(4.5, rt.cameraAt(4.5)) // nothing set in this shot: fine
     expect((await failing(look.at(5.5, rt.cameraAt(5.5)))).problem.field).toBe('timeline.shots[3].set["post.steps[01].ev"]')
-    // a light the base does not have, named only by a shot's set
+    // a light the base does not have, named only by a shot's set: the look is made; that shot's moments are refused,
+    // naming it (2020bf3 preview-look-web.test.ts 385-390), and the moments outside it draw
     const zzz = await lookAt('../look/share.lookdev.json', {
-      ...CAMS, timeline: { duration: 4, tracks: [], shots: [{ name: 'open', camera: 'wide', from: 0, to: 4, set: { 'lights.zzz.strength': 1 } }] }
+      ...CAMS, timeline: { duration: 6, tracks: [], shots: [{ name: 'open', camera: 'wide', from: 0, to: 4, set: { 'lights.zzz.strength': 1 } }, { name: 'after', camera: 'wide', from: 4, to: 6 }] }
     })
-    expect((await failing(zzz.create())).problem.field).toBe('timeline.shots[0].set["lights.zzz.strength"]')
+    const zl = await zzz.create()
+    expect((await failing(zl.at(1, zzz.rt.cameraAt(1)))).problem.field).toBe('timeline.shots[0].set["lights.zzz.strength"]')
+    await zl.at(5, zzz.rt.cameraAt(5))
   })
 
   it('a version 1 file with a version 2 field says lookdev, as before', async () => {

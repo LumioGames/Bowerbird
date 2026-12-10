@@ -221,6 +221,17 @@ describe('problems found at probe time', () => {
     await expect(probe(d)).rejects.toThrow(/scenes\/dock\.scene\.json.*boy 上的 model/)
   })
 
+  it('a version 2 shot set or track on a light the base does not have passes the probe, as in 2020bf3 (it composes the file\'s own look only)', async () => {
+    // day has only `sun`; the file patches sun; a shot sets `key` and a track keys `rim`: refused at their moments in the viewer, not here
+    const d = v2()
+    ;(d.timeline as { shots: Array<Record<string, unknown>> }).shots[1]!.set = { 'lights.key.strength': 3 }
+    ;(d.timeline as { tracks: unknown[] }).tracks.push({ lookdev: 'lights.rim.strength', keys: [{ t: 0, value: 1 }] })
+    expect(paths(await probe(d))).toContain('look/day.lookdev.json')
+    // a light the file patches but the base lacks is still the file's own lookdev.lights[i]
+    const own = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'key', strength: 2 }], set: {} } })
+    await expect(probe(own)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 lookdev\.lights\[0\]：底子 look\/day\.lookdev\.json 里没有灯 key/)
+  })
+
   it('a version 2 file the version 2 checker rejects keeps its error, with the file in front', async () => {
     await expect(probe({ ...v2(), items: [{ name: 'boy' }] })).rejects.toThrow(/^scenes\/dock\.scene\.json：items\[0\]/)
   })

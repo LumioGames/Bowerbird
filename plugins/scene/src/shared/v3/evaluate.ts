@@ -264,6 +264,25 @@ function movingObjects(bound: BoundTracks): Set<string> {
   return out
 }
 
+/** Every light object whose own visibility or an ancestor's a key track drives → the nearest such object (itself first). */
+function hiddenByTrack(index: SceneIndex, bound: BoundTracks): Map<string, string> {
+  const keyed = new Set<string>()
+  for (const { path, track } of bound.keys) if (!track.component && track.property === 'visible') keyed.add(path)
+  const out = new Map<string, string>()
+  if (keyed.size === 0) return out
+  for (const path of index.order) {
+    if (!index.get(path)!.object.components?.light) continue
+    for (let at: string | null = path; at !== null; at = index.get(at)!.parent) if (keyed.has(at)) { out.set(path, at); break }
+  }
+  return out
+}
+
+/** `visible` holds for the object and every ancestor. */
+function chainVisible(index: SceneIndex, path: string, visible: (at: string) => boolean): boolean {
+  for (let at: string | null = path; at !== null; at = index.get(at)!.parent) if (!visible(at)) return false
+  return true
+}
+
 function hasMovingAncestor(index: SceneIndex, moving: Set<string>, path: string): boolean {
   for (let at = index.get(path)!.parent; at !== null; at = index.get(at)!.parent) if (moving.has(at)) return true
   return false
@@ -319,6 +338,14 @@ export function evaluateSceneV3(doc: SceneDocV3, index: SceneIndex, t: number, b
     if (!e.object.components?.light || lightPositionKeyed.has(path) || !hasMovingAncestor(index, moving, path)) continue
     if (!positioned(path, e.object.position !== undefined)) continue
     look.push({ object: path, path: `lights.${e.name}.position`, value: pointInScene(index, transforms, moving, e.parent, transforms[path]!.position), scope: scopeOf(path) })
+  }
+
+  // a light the timeline hides (its own visible track, or an ancestor's) is off at that moment; a light the file
+  // already turns off stays off (`volumeLook` leaves it out of the look, so no value can turn it back on)
+  for (const path of hiddenByTrack(index, bound).keys()) {
+    if (!chainVisible(index, path, at => index.get(at)!.object.visible !== false)) continue
+    if (chainVisible(index, path, at => transforms[at]!.visible)) continue
+    look.push({ object: path, path: `lights.${index.get(path)!.name}.enabled`, value: false, scope: scopeOf(path) })
   }
 
   const poses: Record<string, ClipPose | null> = {}
@@ -408,6 +435,7 @@ export function lookTrackFields(doc: SceneDocV3, index: SceneIndex, bound: Bound
     const p = `lights.${e.name}.position`
     if (e.object.components?.light && out[p] === undefined) out[p] = `${path} 上的 light（随父物体移动的位置）`
   }
+  for (const [path, from] of hiddenByTrack(index, bound)) out[`lights.${index.get(path)!.name}.enabled`] ??= `轨道 ${from}.visible`
   return out
 }
 
@@ -492,6 +520,7 @@ export function lookChangesV3(doc: SceneDocV3, index: SceneIndex): LookChangesV3
     const p = trackSetPath(index, track)
     if (p !== null) tracks.push(p)
   }
+  for (const path of hiddenByTrack(index, bindTracks(doc, index)).keys()) tracks.push(`lights.${index.get(path)!.name}.enabled`)
   const count = lights.length + set.length + Object.values(shots).reduce((n, k) => n + k.length, 0) + tracks.length
   return { lights, set, shots, tracks, count }
 }
@@ -508,7 +537,7 @@ export function changesLook(doc: SceneDocV3, index: SceneIndex): boolean {
     if (c?.camera && c.volume) return true
     if (c?.light && lightChanges(index, p)) return true
   }
-  return (doc.timeline?.tracks ?? []).some(t => !isClipTrack(t) && trackSetPath(index, t) !== null)
+  return (doc.timeline?.tracks ?? []).some(t => !isClipTrack(t) && trackSetPath(index, t) !== null) || hiddenByTrack(index, bindTracks(doc, index)).size > 0
 }
 
 /** The paths of every object with a `camera` component, in tree order. */

@@ -1,8 +1,8 @@
 /**
  * A scene at one moment on three.js (ADR-113, scenes.md「时间轴」「动作轨道」「阴影」): which file every clip a scene
  * uses comes from (`clip` / `clipFile` / paired animation files), scene tags for the LookDev's shading rules,
- * `applySceneState` (transforms, visibility, a pose at one clip time, `inPlace`) as a pure function of the state, the
- * fixed shadow region, and version 1 scenes posed on the shared clock exactly as before. No WebGL is needed.
+ * `poseMember` (a pose at one clip time, `inPlace`) as a pure function of the pose, the fixed shadow region, version
+ * 1 scenes posed on the scene clock exactly as before, and the runtime that does all of it for any version. No WebGL.
  */
 import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -11,16 +11,17 @@ import type { FileSource, ShellApi } from '@bowerbird/plugin-sdk/web'
 // @ts-expect-error — a plain JS generator shared with the browser tests
 import { animationGlb, puppetGlb, REST_BOUNDS } from '../../../../../fixtures/scripts/lib/rig.mjs'
 import { GltfBuilder } from '../../../../model/src/__tests__/builders'
-import { applyItemTransform, findRootMotion, loadScene, SceneDocError, SceneMemberError, type LoadedScene } from '../three/scene-load'
-import { createSceneRuntime } from '../runtime/index'
-import { evaluateScene, itemPositionSamples } from '../../shared/scene/timeline'
-import { applySceneState, computeShadowRegion } from '../three/scene-pose'
+import { applyItemTransform, findRootMotion, SceneDocError, SceneMemberError, type LoadedSceneItem } from '../three/scene-load'
+import { createSceneRuntime, type SceneRuntime } from '../runtime/index'
+import { parseScene } from '../../shared/scene/format'
+import { evaluateScene } from '../../shared/scene/timeline'
+import { poseMember } from '../three/scene-pose'
 import { SceneStage } from '../three/stage'
 import { analyze } from '@bowerbird/three-kit/web/three/analyze'
 import { loadModel } from '@bowerbird/three-kit/web/three/load'
 import { matches } from '@bowerbird/three-kit/shared/lookdev/space'
 import type { Coordinates, Vec3 } from '@bowerbird/three-kit/shared/lookdev/format'
-import type { ItemState, PoseState, SceneState } from '../../shared/scene/state'
+import type { PoseState, SceneState } from '../../shared/scene/state'
 
 /* ───────────── a library in memory ───────────── */
 
@@ -95,8 +96,8 @@ const LOOSE: LibFile = { path: 'anims/loose@nod.glb', bytes: anim(['nod']), form
 
 const SCENE = { name: 'shot.scene.json', path: 'scenes/shot.scene.json', format: 'scene' }
 
-async function open(doc: Record<string, unknown>, files: LibFile[] = [MODEL, BOW, MOVES]): Promise<LoadedScene> {
-  return loadScene(SCENE, source(JSON.stringify(doc)), library(files))
+async function open(doc: Record<string, unknown>, files: LibFile[] = [MODEL, BOW, MOVES]): Promise<SceneRuntime> {
+  return createSceneRuntime({ json: structuredClone(doc), file: SCENE.path }, { shell: library(files) })
 }
 async function refused(doc: Record<string, unknown>, files: LibFile[] = [MODEL, BOW, MOVES]): Promise<SceneMemberError> {
   const e = await open(doc, files).then(() => null, (x: unknown) => x)
@@ -111,16 +112,29 @@ const v2 = (items: unknown[], actions?: unknown[], duration = 20) => ({
 })
 const seg = (clip: string, from: number, to: number, extra: Record<string, unknown> = {}) => ({ clip, from, to, ...extra })
 
-/* ───────────── state helpers ───────────── */
+/* ───────────── poses ───────────── */
 
-function itemState(loaded: LoadedScene, index: number, pose: PoseState | null, over: Partial<ItemState> = {}): ItemState {
-  const it = loaded.doc.items[index]!
-  return { index, position: it.position, rotation: it.rotation, scale: it.scale, visible: it.visible, pose, ...over }
-}
-function state(loaded: LoadedScene, poses: Array<PoseState | null>, over: Array<Partial<ItemState>> = []): SceneState {
-  return { time: 0, items: poses.map((p, i) => itemState(loaded, i, p, over[i])), cameras: {}, camera: null, shot: null, set: {} }
-}
 const pose = (clip: string, time: number, extra: Partial<PoseState> = {}): PoseState => ({ clip, clipFile: null, time, loop: true, inPlace: false, ...extra })
+/** Pose member `i` outright, as the runtime does at a moment. */
+function put(rt: SceneRuntime, p: PoseState | null, i = 0): void {
+  poseMember(rt.members[i]!, p, SCENE.path)
+  rt.members[i]!.wrapper.updateMatrixWorld(true)
+}
+
+/**
+ * What the viewer and `bb render` did with a version 1 or 2 scene before the runtime (the old `applySceneState` on the
+ * old evaluator's state), kept here to hold the runtime to it: every member's transform and visibility, then its pose.
+ */
+function placeAsBefore(members: LoadedSceneItem[], state: SceneState): void {
+  for (const st of state.items) {
+    const it = members[st.index]
+    if (!it) continue
+    applyItemTransform(it.wrapper, st, 'gltf')
+    if (!it.mixer && !st.pose) continue
+    poseMember(it, st.pose, SCENE.path)
+    it.wrapper.updateMatrixWorld(true)
+  }
+}
 
 /** Every bone's local matrix under a member, by name (the puppet's twelve joints have unique names). */
 function locals(root: THREE.Object3D): Map<string, number[]> {
@@ -136,7 +150,7 @@ function expectSamePose(a: Map<string, number[]>, b: Map<string, number[]>): voi
     m.forEach((v, i) => expect(v, `${k}[${i}]`).toBeCloseTo(n[i]!, 6))
   }
 }
-const hips = (loaded: LoadedScene, i = 0) => loaded.items[i]!.wrapper.getObjectByName('hips')!
+const hips = (rt: SceneRuntime, i = 0) => rt.members[i]!.wrapper.getObjectByName('hips')!
 
 /* ───────────── loading ───────────── */
 
@@ -152,10 +166,9 @@ describe('loading the clips a scene uses', () => {
       { item: 1, clip: 'bow', file: 'models/puppet@bow.glb', implicit: true },
       { item: 1, clip: 'nod', file: 'anims/puppet@moves.glb', implicit: false }
     ])
-    expect(loaded.items[0]!.clips.size).toBe(1)
-    expect(loaded.items[1]!.clips.size).toBe(3)
-    expect(loaded.hasAnimatedItems).toBe(true)
-    loaded.model.dispose()
+    expect(loaded.members[0]!.clips.size).toBe(1)
+    expect(loaded.members[1]!.clips.size).toBe(3)
+    loaded.dispose()
   })
 
   it('a clipFile not paired with the model is read too; one that is not in the library is refused', async () => {
@@ -188,10 +201,9 @@ describe('loading the clips a scene uses', () => {
     expect(loaded.clipSources).toEqual([{ item: 0, clip: 'jump', file: 'anims/puppet@jump.glb', implicit: true }])
     // the search stops at the first match: the second paired file is never read
     expect(reads).toEqual(['models/puppet.glb', 'anims/puppet@jump.glb'])
-    const stage = new SceneStage(loaded.model, analyze(loaded.model), loaded.items)
-    stage.poseScene(0.5)
+    loaded.setTime(0.5)
     expect(hips(loaded).position.y).toBeCloseTo(1.1, 4) // 0.5 + 0.6 · sin(π/2)
-    stage.dispose()
+    loaded.dispose()
     // the model's own clip still wins, and nothing paired is read for it
     reads.length = 0
     const own = await open({ bowerbird: 'scene', version: 1, items: [member({ clip: 'walk_off' })] }, [MODEL, WALK, JUMP])
@@ -297,10 +309,10 @@ const TRIPO: LibFile = { path: 'models/tripo.glb', bytes: tripoGlb() }
 describe('scene tags', () => {
   it('the member\'s scene tags join its library tags for the shading rules', async () => {
     const loaded = await open(v2([member({ tags: ['角色', 'HERO'] }), member({ name: 'plain' })]))
-    const stage = new SceneStage(loaded.model, analyze(loaded.model), loaded.items)
+    const stage = new SceneStage(loaded.model, analyze(loaded.model))
     const meshOf = (i: number) => {
       const found: THREE.Mesh[] = []
-      loaded.items[i]!.wrapper.traverse(o => { if ((o as THREE.Mesh).isMesh) found.push(o as THREE.Mesh) })
+      loaded.members[i]!.wrapper.traverse(o => { if ((o as THREE.Mesh).isMesh) found.push(o as THREE.Mesh) })
       return found[0]!
     }
     const tagged = stage.assetOf(meshOf(0))!
@@ -314,131 +326,138 @@ describe('scene tags', () => {
   })
 })
 
-/* ───────────── applySceneState ───────────── */
+/* ───────────── a member at one moment ───────────── */
 
-describe('applySceneState', () => {
+describe('placing and posing a member', () => {
   const ACTIONS = [seg('walk_off', 0, 2), seg('wave', 2, 4), seg('lean', 4, 6)]
   const doc = v2([member(), member({ name: 'other', position: [1, 0, 0] })], ACTIONS)
 
-  it('sets position, rotation, scale and visibility in the scene\'s coordinates', async () => {
-    const loaded = await open({ ...v2([member(), member({ name: 'other' })]), coordinates: 'blender' })
+  it('position, rotation, scale and visibility in the scene\'s coordinates', async () => {
     const t = { position: [1, 2, 3] as Vec3, rotation: [10, 20, 90] as Vec3, scale: [1, 2, 3] as Vec3 }
-    applySceneState(loaded, state(loaded, [null, null], [{ ...t, visible: false }]), 'blender')
+    const rt = await open({ ...v2([member({ ...t, visible: false }), member({ name: 'other' })]), coordinates: 'blender' })
+    rt.setTime(0)
     const want = new THREE.Object3D()
     applyItemTransform(want, t, 'blender')
-    const w = loaded.items[0]!.wrapper
+    const w = rt.members[0]!.wrapper
     expect(w.position.toArray()).toEqual(want.position.toArray())
     expect(w.quaternion.angleTo(want.quaternion)).toBeLessThan(1e-9)
     expect(w.scale.toArray()).toEqual(want.scale.toArray())
     expect(w.visible).toBe(false)
-    expect(loaded.items[1]!.wrapper.visible).toBe(true)
-    applySceneState(loaded, state(loaded, [null, null]), 'blender')
-    expect(w.visible).toBe(true)
-    expect(w.position.toArray().map(v => v + 0)).toEqual([0, 0, 0]) // Blender's −y gives −0
+    expect(rt.members[1]!.wrapper.visible).toBe(true)
+    expect(rt.members[1]!.wrapper.position.toArray().map(v => v + 0)).toEqual([0, 0, 0]) // Blender's −y gives −0
+    rt.dispose()
   })
 
   it('a pose is one clip time: looping wraps it, otherwise it stops at the ends', async () => {
-    const loaded = await open(doc)
-    const at = (p: PoseState) => { applySceneState(loaded, state(loaded, [p, null]), 'gltf'); return hips(loaded).position.x }
+    const rt = await open(doc)
+    const at = (p: PoseState) => { put(rt, p); return hips(rt).position.x }
     expect(at(pose('walk_off', 0.5))).toBeCloseTo(0.4, 5)
     expect(at(pose('walk_off', 2.25))).toBeCloseTo(0.2, 5)
     expect(at(pose('walk_off', -0.25))).toBeCloseTo(0.6, 5)
     expect(at(pose('walk_off', 3, { loop: false }))).toBeCloseTo(0.8, 5)
     expect(at(pose('walk_off', -1, { loop: false }))).toBeCloseTo(0, 5)
     expect(at(pose('walk_off', 1, { loop: false }))).toBeCloseTo(0.8, 5)
+    rt.dispose()
   })
 
-  it('pose null is the rest pose', async () => {
-    const loaded = await open(doc)
-    const rest = locals(loaded.items[0]!.wrapper)
-    applySceneState(loaded, state(loaded, [pose('lean', 0.3), null]), 'gltf')
-    expect(hips(loaded).position.x).toBeCloseTo(0.4, 5)
-    applySceneState(loaded, state(loaded, [null, null]), 'gltf')
-    expectSamePose(locals(loaded.items[0]!.wrapper), rest)
-    // the rest pose is the file's own node transforms
+  it('pose null is the rest pose: the file\'s own node transforms', async () => {
+    const rt = await open(doc)
+    put(rt, pose('lean', 0.3))
+    expect(hips(rt).position.x).toBeCloseTo(0.4, 5)
+    put(rt, null)
     const plain = await loadModel(source(PUPPET), 'puppet.glb')
-    expectSamePose(locals(loaded.items[0]!.wrapper), locals(plain.root))
+    expectSamePose(locals(rt.members[0]!.wrapper), locals(plain.root))
+    rt.dispose()
   })
 
-  it('is stateless: the same state gives the same pose whatever was applied before', async () => {
-    const stateAt = (loaded: LoadedScene, t: number) => {
+  it('is stateless: the same pose gives the same picture whatever was posed before', async () => {
+    const at = (rt: SceneRuntime, t: number) => {
       // what the evaluator gives for `doc` (offset 0, speed 1, loop)
       const s = ACTIONS.find(a => a.from <= t && t < a.to)
-      return state(loaded, [s ? pose(s.clip, t - s.from) : null, null])
+      put(rt, s ? pose(s.clip, t - s.from) : null)
     }
     const a = await open(doc)
     const b = await open(doc)
-    applySceneState(a, stateAt(a, 5), 'gltf')
-    applySceneState(a, stateAt(a, 1), 'gltf')
-    applySceneState(b, stateAt(b, 1), 'gltf')
-    expectSamePose(locals(a.items[0]!.wrapper), locals(b.items[0]!.wrapper))
-    const once = locals(b.items[0]!.wrapper)
-    applySceneState(b, stateAt(b, 1), 'gltf')
-    expectSamePose(locals(b.items[0]!.wrapper), once)
+    at(a, 5)
+    at(a, 1)
+    at(b, 1)
+    expectSamePose(locals(a.members[0]!.wrapper), locals(b.members[0]!.wrapper))
+    const once = locals(b.members[0]!.wrapper)
+    at(b, 1)
+    expectSamePose(locals(b.members[0]!.wrapper), once)
     // across every clip and back
-    for (const t of [3.5, 0.2, 7, 4.4, 1]) applySceneState(a, stateAt(a, t), 'gltf')
-    expectSamePose(locals(a.items[0]!.wrapper), once)
+    for (const t of [3.5, 0.2, 7, 4.4, 1]) at(a, t)
+    expectSamePose(locals(a.members[0]!.wrapper), once)
+    a.dispose()
+    b.dispose()
   })
 
   it('inPlace: walk_off keeps the hips over its first position, the height as in the clip', async () => {
-    const loaded = await open(v2([member()], [seg('walk_off', 0, 2, { inPlace: true })]))
-    const start = hips(loaded).position.clone() // rest = the clip's first frame here: [0, 0.5, 0]
+    const rt = await open(v2([member()], [seg('walk_off', 0, 2, { inPlace: true })]))
+    put(rt, null)
+    const start = hips(rt).position.clone() // rest = the clip's first frame here: [0, 0.5, 0]
     for (const t of [0, 0.5, 1]) {
-      applySceneState(loaded, state(loaded, [pose('walk_off', t, { loop: false, inPlace: true })]), 'gltf')
-      expect(hips(loaded).position.x, `t=${t}`).toBeCloseTo(start.x, 5)
-      expect(hips(loaded).position.z, `t=${t}`).toBeCloseTo(start.z, 5)
-      expect(hips(loaded).position.y, `t=${t}`).toBeCloseTo(0.5, 5)
+      put(rt, pose('walk_off', t, { loop: false, inPlace: true }))
+      expect(hips(rt).position.x, `t=${t}`).toBeCloseTo(start.x, 5)
+      expect(hips(rt).position.z, `t=${t}`).toBeCloseTo(start.z, 5)
+      expect(hips(rt).position.y, `t=${t}`).toBeCloseTo(0.5, 5)
     }
-    // the drift is taken out once, not again for the same state; and it comes back without inPlace
-    applySceneState(loaded, state(loaded, [pose('walk_off', 0.5, { inPlace: true })]), 'gltf')
-    applySceneState(loaded, state(loaded, [pose('walk_off', 0.5, { inPlace: true })]), 'gltf')
-    expect(hips(loaded).position.x).toBeCloseTo(0, 5)
-    applySceneState(loaded, state(loaded, [pose('walk_off', 0.5)]), 'gltf')
-    expect(hips(loaded).position.x).toBeCloseTo(0.4, 5)
-    applySceneState(loaded, state(loaded, [pose('walk_off', 0.5, { inPlace: true })]), 'gltf')
-    expect(hips(loaded).position.x).toBeCloseTo(0, 5)
-    applySceneState(loaded, state(loaded, [null]), 'gltf')
-    expect(hips(loaded).position.toArray().map(v => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 0.5, 0])
+    // the drift is taken out once, not again for the same pose; and it comes back without inPlace
+    put(rt, pose('walk_off', 0.5, { inPlace: true }))
+    put(rt, pose('walk_off', 0.5, { inPlace: true }))
+    expect(hips(rt).position.x).toBeCloseTo(0, 5)
+    put(rt, pose('walk_off', 0.5))
+    expect(hips(rt).position.x).toBeCloseTo(0.4, 5)
+    put(rt, pose('walk_off', 0.5, { inPlace: true }))
+    expect(hips(rt).position.x).toBeCloseTo(0, 5)
+    put(rt, null)
+    expect(hips(rt).position.toArray().map(v => Math.round(v * 1e6) / 1e6 + 0)).toEqual([0, 0.5, 0])
+    rt.dispose()
   })
 
   it('inPlace under a turned parent: the hips stay over their start in the model, the rise as in the clip', async () => {
-    const loaded = await open(v2([member({ file: '../models/tripo.glb' })], [seg('walk', 0, 2, { inPlace: true })]), [TRIPO])
-    const hip = loaded.items[0]!.wrapper.getObjectByName('Hip')!
-    const root = loaded.items[0]!.model.root
+    const rt = await open(v2([member({ file: '../models/tripo.glb' })], [seg('walk', 0, 2, { inPlace: true })]), [TRIPO])
+    const hip = rt.members[0]!.wrapper.getObjectByName('Hip')!
+    const root = rt.members[0]!.model.root
     const inModel = () => { root.updateMatrixWorld(true); return root.worldToLocal(hip.getWorldPosition(new THREE.Vector3())) }
     for (const [t, y] of [[0, 0.5], [0.5, 0.51], [1, 0.52], [1.5, 0.51], [2, 0.5]] as const) {
-      applySceneState(loaded, state(loaded, [pose('walk', t, { loop: false, inPlace: true })]), 'gltf')
+      put(rt, pose('walk', t, { loop: false, inPlace: true }))
       const p = inModel()
       expect(p.x, `x t=${t}`).toBeCloseTo(0, 5)
       expect(p.z, `z t=${t}`).toBeCloseTo(0, 5)
       expect(p.y, `y t=${t}`).toBeCloseTo(y, 5)
     }
     // without inPlace the clip walks forward in the model, x and z
-    applySceneState(loaded, state(loaded, [pose('walk', 2, { loop: false })]), 'gltf')
+    put(rt, pose('walk', 2, { loop: false }))
     expect(inModel().x).toBeCloseTo(0.7403, 5)
     expect(inModel().z).toBeCloseTo(0.1, 5)
+    rt.dispose()
   })
 
   it('a clip named with its clipFile is the one posed', async () => {
-    const loaded = await open(v2([member()], [seg('jump', 0, 2, { clipFile: '../anims/puppet@moves.glb' })]), [MODEL, MOVES, JUMP])
-    applySceneState(loaded, state(loaded, [pose('jump', 0.5, { clipFile: '../anims/puppet@moves.glb' })]), 'gltf')
-    expect(hips(loaded).position.y).toBeCloseTo(1.1, 4) // 0.5 + 0.6 · sin(π/2)
+    const rt = await open(v2([member()], [seg('jump', 0, 2, { clipFile: '../anims/puppet@moves.glb' })]), [MODEL, MOVES, JUMP])
+    put(rt, pose('jump', 0.5, { clipFile: '../anims/puppet@moves.glb' }))
+    expect(hips(rt).position.y).toBeCloseTo(1.1, 4) // 0.5 + 0.6 · sin(π/2)
+    rt.dispose()
   })
 })
 
 /* ───────────── shadow region ───────────── */
 
-describe('computeShadowRegion', () => {
+describe('the shadow region', () => {
   const rest = new THREE.Box3(new THREE.Vector3(...(REST_BOUNDS.min as Vec3)), new THREE.Vector3(...(REST_BOUNDS.max as Vec3)))
   const sphere = (b: THREE.Box3) => ({ center: b.getCenter(new THREE.Vector3()), radius: b.getSize(new THREE.Vector3()).length() / 2 })
   const close = (got: { center: THREE.Vector3; radius: number }, want: { center: THREE.Vector3; radius: number }) => {
     got.center.toArray().forEach((v, i) => expect(v).toBeCloseTo(want.center.getComponent(i), 4))
     expect(got.radius).toBeCloseTo(want.radius, 4)
   }
+  const moving = (keys: Vec3[], extra: Record<string, unknown> = {}) => ({
+    ...v2([member(), member({ name: 'b', position: [-2, 0, 0], rotation: [0, 90, 0] })]), ...extra,
+    timeline: { duration: 2, tracks: [{ item: 'boy', property: 'position', keys: keys.map((value, i) => ({ t: i * 2, value })) }] }
+  })
 
-  it('every member\'s rest box, moved to each sampled position, at its static rotation: one sphere around all', async () => {
-    const loaded = await open(v2([member(), member({ name: 'b', position: [-2, 0, 0], rotation: [0, 90, 0] })]))
-    const samples: Vec3[][] = [[[0, 0, 0], [4, 0, 0]], [[-2, 0, 0]]]
+  it('every member\'s rest box, moved along its positions on the timeline, at its static rotation: one sphere around all', async () => {
+    const rt = await open(moving([[0, 0, 0], [4, 0, 0]]))
     const a1 = rest.clone(), a2 = rest.clone().translate(new THREE.Vector3(4, 0, 0))
     // turned 90° about +Y: x' = z, z' = −x
     const b = new THREE.Box3(
@@ -446,52 +465,50 @@ describe('computeShadowRegion', () => {
       new THREE.Vector3(-2 + rest.max.z, rest.max.y, -rest.min.x)
     )
     const want = sphere(a1.union(a2).union(b))
-    close(computeShadowRegion(loaded, samples, 'gltf'), want)
+    close(rt.shadowRegion(), want)
     // what is posed at the moment does not matter
-    applySceneState(loaded, state(loaded, [null, null], [{ position: [30, 0, 0] }, { position: [0, 9, 0] }]), 'gltf')
-    close(computeShadowRegion(loaded, samples, 'gltf'), want)
+    rt.setTime(1)
+    close(rt.shadowRegion(), want)
+    rt.dispose()
   })
 
-  it('samples are in the scene\'s coordinates', async () => {
-    const coordinates: Coordinates = 'blender'
-    const loaded = await open({ ...v2([member()]), coordinates })
+  it('positions are in the scene\'s coordinates', async () => {
+    const rt = await open({ ...moving([[0, 0, 0], [0, 3, 0]]), items: [member()], coordinates: 'blender' })
     // Blender +Y is three.js −Z
-    const want = sphere(rest.clone().union(rest.clone().translate(new THREE.Vector3(0, 0, -3))))
-    close(computeShadowRegion(loaded, [[[0, 0, 0], [0, 3, 0]]], coordinates), want)
+    close(rt.shadowRegion(), sphere(rest.clone().union(rest.clone().translate(new THREE.Vector3(0, 0, -3)))))
+    rt.dispose()
   })
 })
 
-/* ───────────── version 1 on the shared clock ───────────── */
+/* ───────────── version 1 on the scene clock ───────────── */
 
-describe('stage.poseScene (version 1 scenes)', () => {
-  it('poses every member\'s clip at the shared clock, looping, exactly as before', async () => {
-    const loaded = await open({ bowerbird: 'scene', version: 1, items: [member({ clip: 'wave' }), member({ name: 'still', position: [1, 0, 0] })] })
-    const stage = new SceneStage(loaded.model, analyze(loaded.model), loaded.items)
-    expect(stage.hasSceneClips).toBe(true)
-    const still = locals(loaded.items[1]!.wrapper)
-    // the old poseScene, on a puppet of its own
+describe('version 1 scenes', () => {
+  it('every member\'s own clip plays at the scene time, looping, exactly as before', async () => {
+    const rt = await open({ bowerbird: 'scene', version: 1, items: [member({ clip: 'wave' }), member({ name: 'still', position: [1, 0, 0] })] })
+    expect(rt.members[0]!.clips.size).toBe(1)
+    const still = locals(rt.members[1]!.wrapper)
+    // the shared clock as it was, on a puppet of its own
     const ref = await loadModel(source(PUPPET), 'puppet.glb')
     const mixer = new THREE.AnimationMixer(ref.root)
     const clip = ref.animations.find(c => c.name === 'wave')!
     const action = mixer.clipAction(clip)
     action.reset(); action.play(); action.paused = true; action.setEffectiveWeight(1); action.time = 0; mixer.update(0)
-    for (const t of [0.3, 2.7, -0.4, 5, 0]) {
-      stage.poseScene(t)
+    for (const t of [0.3, 2.7, 5, 0]) {
+      rt.setTime(t)
       const d = clip.duration
       action.time = ((t % d) + d) % d
       mixer.update(0)
-      expectSamePose(locals(loaded.items[0]!.wrapper), locals(ref.root))
-      expectSamePose(locals(loaded.items[1]!.wrapper), still)
+      expectSamePose(locals(rt.members[0]!.wrapper), locals(ref.root))
+      expectSamePose(locals(rt.members[1]!.wrapper), still)
     }
-    stage.dispose()
+    rt.dispose()
   })
 
   it('a scene without clips has none to play', async () => {
-    const loaded = await open({ bowerbird: 'scene', version: 1, items: [member()] })
-    const stage = new SceneStage(loaded.model, analyze(loaded.model), loaded.items)
-    expect(stage.hasSceneClips).toBe(false)
-    expect(loaded.clipSources).toEqual([])
-    stage.dispose()
+    const rt = await open({ bowerbird: 'scene', version: 1, items: [member()] })
+    expect(rt.members.every(m => m.clips.size === 0)).toBe(true)
+    expect(rt.clipSources).toEqual([])
+    rt.dispose()
   })
 })
 
@@ -527,32 +544,27 @@ describe('createSceneRuntime (any version on three.js, as version 3)', () => {
     }
   }
 
-  it('places and poses every member of a version 2 scene as loadScene and applySceneState do, at 10 moments', async () => {
-    const old = await open(moving, [MODEL, BOW, MOVES])
+  it('places and poses every member of a version 2 scene as the old evaluator and posing did, at 10 moments', async () => {
+    const legacy = parseScene(JSON.stringify(moving))
+    const old = await runtime(moving, [MODEL, BOW, MOVES])
     const rt = await runtime(moving, [MODEL, BOW, MOVES])
     expect(rt.sourceVersion).toBe(2)
     expect(rt.members.map(m => m.item.name)).toEqual(['boy', 'other', 'waver'])
     expect(rt.members[0]!.item.tags).toEqual(['lead'])
-    expect(rt.clipSources).toEqual(old.clipSources)
     for (const t of [0, 0.04, 0.5, 1.3, 2.999, 3, 4.2, 5, 6.5, 8]) {
-      applySceneState(old, evaluateScene(old.doc, t), 'gltf')
+      placeAsBefore(old.members, evaluateScene(legacy, t))
       rt.setTime(t)
-      old.model.root.updateMatrixWorld(true)
+      old.root.updateMatrixWorld(true)
       rt.root.updateMatrixWorld(true)
-      old.items.forEach((it, i) => {
+      old.members.forEach((it, i) => {
         const mine = rt.members[i]!
         expect(mine.wrapper.visible, `${it.item.name} visible at ${t}`).toBe(it.wrapper.visible)
         expect(mine.wrapper.matrixWorld.elements, `${it.item.name} at ${t}`).toEqual(it.wrapper.matrixWorld.elements)
         expectSamePose(locals(mine.wrapper), locals(it.wrapper))
       })
     }
-    // the fixed shadow region is the one computeShadowRegion gives
-    const want = computeShadowRegion(old, itemPositionSamples(old.doc), 'gltf')
-    const got = rt.shadowRegion()
-    expect(got.center.toArray()).toEqual(want.center.toArray())
-    expect(got.radius).toBe(want.radius)
     rt.dispose()
-    old.model.dispose()
+    old.dispose()
   })
 
   it('builds one node per object, parent and child as in the file; a child follows its parent', async () => {

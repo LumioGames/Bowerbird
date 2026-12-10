@@ -2,7 +2,7 @@
  * A runtime's look drawn at each moment (scene-plugin.md「画面 volume」, scenes.md「画面设定」): built once from the
  * scene's own look, then given the look of each moment through the camera the picture comes from (`SceneRuntime.look`).
  * Values change in place (`LookdevScene.applyValues`); only another structure — another base, another shape of
- * document — builds a new LookDev scene. The version 3 counterpart of lookdev/scene-look.ts, which the viewer still uses.
+ * document — builds a new LookDev scene. The viewer, thumbnails, the grid's hover and `bb render` all draw with it.
  */
 import type { RenderHub } from '@bowerbird/three-kit/web/three/hub'
 import type { Resolved, Shell } from '@bowerbird/three-kit/web/lookdev/catalog'

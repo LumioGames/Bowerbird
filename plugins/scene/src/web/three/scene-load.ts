@@ -13,16 +13,12 @@ import type { FileSource, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { resolvePath, type Coordinates, type Vec3 } from '@bowerbird/three-kit/shared/lookdev/format'
 import { fromThreePos, fromThreeRotMatrix, fromThreeScale, toThreePos, toThreeRotMatrix, toThreeScale } from '@bowerbird/three-kit/shared/lookdev/space'
 import { FORMAT_MODEL } from '@bowerbird/three-kit/shared/anim'
-import { FORMAT_SCENE, isScenePath, parseScene, SceneError, type SceneDoc, type SceneItem } from '../../shared/scene/format'
+import { FORMAT_SCENE, isScenePath, type SceneError, type SceneItem } from '../../shared/scene/format'
 import { assetAt } from '@bowerbird/three-kit/web/lookdev/catalog'
 import { animationsOf, loadClipsOf } from '@bowerbird/three-kit/web/anim/partners'
 import { clipNotes } from '@bowerbird/three-kit/web/anim/clips'
 import { posedBounds } from '@bowerbird/three-kit/web/three/bounds'
-import { loadModel, ModelLoadError, type LoadedModel, type LoadOptions, type TextureEntry } from '@bowerbird/three-kit/web/three/load'
-
-export function isSceneAsset(asset: Pick<AssetDetail, 'format'>): boolean {
-  return asset.format === FORMAT_SCENE
-}
+import { loadModel, ModelLoadError, type LoadedModel, type TextureEntry } from '@bowerbird/three-kit/web/three/load'
 
 /** A `*.scene.json` that failed schema/field validation. */
 export class SceneDocError extends Error {
@@ -50,6 +46,8 @@ export class SceneMemberError extends Error {
     super(`${scene}: member "${member}" (${file} -> ${path}): ${code}${detail ? ` (${detail})` : ''}`)
     this.name = 'SceneMemberError'
   }
+  /** The member is an object of a version 3 file (`member` is its path): said as「物体」, not「成员」. */
+  object = false
 }
 
 /** One clip the scene uses on a member, bound to the member's mixer. */
@@ -92,17 +90,8 @@ export interface LoadedSceneItem {
   extraDisposers: Array<() => void>
 }
 
-export interface LoadedScene {
-  /** The scene's library path (or name), as errors name it. */
-  label: string
-  doc: SceneDoc
-  raw: Record<string, unknown>
-  model: LoadedModel
-  items: LoadedSceneItem[]
-  hasAnimatedItems: boolean
-  /** Which file every clip the scene uses came from; `implicit`: from a paired file no `clipFile` names. */
-  clipSources: Array<{ item: number; clip: string; file: string; implicit: boolean }>
-}
+/** Which file a clip a scene uses came from; `implicit`: from a paired file no `clipFile` names. */
+export interface ClipSource { item: number; clip: string; file: string; implicit: boolean }
 
 /** How a member's clip is looked up: the clip and `clipFile` as written (`PoseState.clip`, `PoseState.clipFile`). */
 export function clipKey(clip: string, clipFile: string | null | undefined): string {
@@ -238,28 +227,17 @@ export function memberRootMotion(scene: string, it: LoadedSceneItem, clip: THREE
 /** One use of a clip on a member, as written: its `clip`, or one segment of its action track. */
 export interface ClipUse { clip: string; clipFile: string | undefined; inPlace: boolean }
 
-function usesOf(doc: SceneDoc, item: SceneItem): ClipUse[] {
-  const out: ClipUse[] = []
-  if (item.clip !== undefined) out.push({ clip: item.clip, clipFile: item.clipFile, inPlace: false })
-  for (const t of doc.timeline?.tracks ?? []) {
-    if (t.kind !== 'actions' || t.item !== item.name) continue
-    for (const a of t.actions) out.push({ clip: a.clip, clipFile: a.clipFile, inPlace: a.inPlace })
-  }
-  return out
-}
-
 /** The clips of an animation (or model) file, read once for the whole scene. */
 interface ClipFile { detail: AssetDetail; model: LoadedModel }
 
 /**
  * Loads the member models of one scene, one after another, sharing what they share: asset details and file bytes
  * read once, animation files read once and kept only when a clip of theirs is used. A version 2 `SceneItem` describes
- * a member (`loadScene`); the version 3 runtime makes one for every object with a `model` component, named by the
- * object's path. Each member's wrapper group holds its model, placed by `item`; its rest box is measured before.
+ * a member; the version 3 runtime makes one for every object with a `model` component, named by the object's path. Each member's wrapper group holds its model, placed by `item`; its rest box is measured before.
  */
 export class MemberLoader {
   /** Which file every clip the scene uses came from; `implicit`: from a paired file no `clipFile` names. */
-  readonly clipSources: LoadedScene['clipSources'] = []
+  readonly clipSources: ClipSource[] = []
   readonly items: LoadedSceneItem[] = []
   private readonly detailCache = new Map<string, AssetDetail>()
   private readonly bufferCache = new Map<string, ArrayBuffer>()
@@ -270,15 +248,21 @@ export class MemberLoader {
 
   /**
    * `label`: the scene as errors name it; `scenePath`: the scene file's library path, members' files are relative to
-   * it; `firstPaired`: a clip not in the model is the first paired file's that has it, silently (version 1).
+   * it; `firstPaired`: a clip not in the model is the first paired file's that has it, silently (version 1);
+   * `objects`: the members are objects of a version 3 file, and its errors say so (`SceneMemberError.object`).
    */
   constructor(
     readonly label: string,
     readonly scenePath: string,
     readonly shell: ShellApi | null,
     readonly coordinates: Coordinates,
-    readonly opts: { signal?: AbortSignal; firstPaired?: boolean } = {}
+    readonly opts: { signal?: AbortSignal; firstPaired?: boolean; objects?: boolean } = {}
   ) {}
+
+  private said<E>(e: E): E {
+    if (this.opts.objects && e instanceof SceneMemberError) e.object = true
+    return e
+  }
 
   private readClips(id: string): Promise<ClipFile> {
     let p = this.clipFiles.get(id)
@@ -292,11 +276,15 @@ export class MemberLoader {
 
   /** Throw `noShell` naming `item` when there is no shell to load members through. */
   needShell(item: SceneItem): void {
-    if (!this.shell) throw new SceneMemberError(this.label, item.name, item.file, resolvePath(this.scenePath, item.file), 'noShell')
+    if (!this.shell) throw this.said(new SceneMemberError(this.label, item.name, item.file, resolvePath(this.scenePath, item.file), 'noShell'))
   }
 
   /** Load one member (`index`: its place among the members) and every clip `uses` names; it is kept in `items`. */
   async load(index: number, item: SceneItem, uses: ClipUse[]): Promise<LoadedSceneItem> {
+    try { return await this.loadOne(index, item, uses) } catch (e) { throw this.said(e) }
+  }
+
+  private async loadOne(index: number, item: SceneItem, uses: ClipUse[]): Promise<LoadedSceneItem> {
     const { label: sceneLabel, scenePath, shell } = this
     const signal = this.opts.signal
     if (signal?.aborted) throw abortError()
@@ -507,60 +495,5 @@ export class MemberLoader {
       skeletonOnly: false,
       dispose: () => this.dispose()
     }
-  }
-}
-
-/**
- * Load a `*.scene.json` asset and all its member models.
- * Throws `SceneDocError` for invalid JSON/schema or `SceneMemberError` naming the exact offending member.
- */
-export async function loadScene(
-  asset: Pick<AssetDetail, 'name' | 'path' | 'format'>,
-  source: FileSource,
-  shell: ShellApi | null,
-  opts: LoadOptions = {}
-): Promise<LoadedScene> {
-  const sceneLabel = asset.path || asset.name
-  const scenePath = asset.path || asset.name
-  const text = await readSceneText(source, opts.signal)
-  let rawObj: Record<string, unknown>
-  let doc: SceneDoc
-  try {
-    rawObj = JSON.parse(text) as Record<string, unknown>
-  } catch (e) {
-    throw new SceneDocError(sceneLabel, new SceneError('', 'json', { reason: (e as Error).message }))
-  }
-  try {
-    doc = parseScene(text)
-  } catch (e) {
-    if (e instanceof SceneError) throw new SceneDocError(sceneLabel, e)
-    throw e
-  }
-
-  const members = new MemberLoader(sceneLabel, scenePath, shell, doc.coordinates, { signal: opts.signal, firstPaired: doc.version === 1 })
-  if (doc.items.length > 0) members.needShell(doc.items[0]!)
-
-  const sceneRoot = new THREE.Group()
-  sceneRoot.name = doc.name || asset.name
-  try {
-    for (let i = 0; i < doc.items.length; i++) {
-      const item = doc.items[i]!
-      const it = await members.load(i, item, usesOf(doc, item))
-      sceneRoot.add(it.wrapper)
-    }
-  } catch (e) {
-    members.dispose()
-    throw e
-  }
-
-  const items = members.items
-  return {
-    label: sceneLabel,
-    doc,
-    raw: rawObj,
-    model: members.finish(sceneRoot),
-    items,
-    hasAnimatedItems: items.some(it => it.clips.size > 0),
-    clipSources: members.clipSources
   }
 }

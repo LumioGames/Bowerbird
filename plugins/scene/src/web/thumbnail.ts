@@ -42,7 +42,7 @@ async function prepareScene(source: FileSource, detail: AssetDetail, shell: Shel
   let info: ReturnType<typeof analyze>
   try {
     info = analyze(rt.model)
-    stage = new SceneStage(rt.model, info, rt.members)
+    stage = new SceneStage(rt.model, info)
   } catch (e) { rt.model.dispose(); throw e }
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
   rt.setTime(openingTime(rt.doc))

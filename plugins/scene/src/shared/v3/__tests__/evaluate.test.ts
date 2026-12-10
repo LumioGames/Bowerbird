@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   advance, bindTracks, cameraAt, changesLook, evaluateSceneV3, hasOwnLook, keyAtTime, lookChangesV3, lookSet, loopRange,
-  modelPositionSamples, pointInScene, sceneMoves, trackFor, valuesOf
+  lookTrackFields, modelPositionSamples, pointInScene, sceneMoves, trackFor, valuesOf
 } from '../evaluate.js'
+import { momentLook } from '../../scene/compose.js'
 import { indexObjects } from '../paths.js'
 import { readScene } from '../../read.js'
 import { parseScene } from '../../scene/format.js'
@@ -157,6 +158,48 @@ describe('evaluateSceneV3: the look of a moment', () => {
       { object: 'look', property: 'position', keys: [{ t: 0, value: [0, 0, 0] }, { t: 2, value: [0, 2, 0] }] }
     ] })
     expect(evaluateSceneV3(doc, indexObjects(doc), 1).set).toEqual({ 'lights.lamp.position': [2, 1, 0] })
+  })
+
+  it('turns a light off while the timeline hides it or an ancestor; a light the file turns off stays off', () => {
+    const doc = v3([
+      { name: 'look', components: { volume: { lookdev: 'a.lookdev.json' } }, children: [{ name: 'sun', components: { light: {} } }] },
+      { name: 'lamp', components: { light: { type: 'point' } } },
+      { name: 'cart', children: [{ name: 'torch', components: { light: { type: 'spot' } } }] },
+      { name: 'off', visible: false, components: { light: { type: 'point' } } },
+      { name: 'close', components: { camera: { target: [0, 0, 0] }, volume: { lookdev: 'b.lookdev.json' } }, position: [0, 0, 5] }
+    ], { duration: 4, tracks: [
+      { object: 'sun', property: 'visible', keys: [{ t: 0, value: true }, { t: 1, value: false }, { t: 2, value: true }] },
+      { object: 'lamp', property: 'visible', keys: [{ t: 0, value: false }, { t: 3, value: true }] },
+      { object: 'cart', property: 'visible', keys: [{ t: 0, value: true }, { t: 2, value: false }] },
+      { object: 'off', property: 'visible', keys: [{ t: 0, value: true }] }
+    ] })
+    const ix = indexObjects(doc)
+    expect(evaluateSceneV3(doc, ix, 0.5).set).toEqual({ 'lights.lamp.enabled': false })
+    expect(evaluateSceneV3(doc, ix, 1.5).set).toEqual({ 'lights.sun.enabled': false, 'lights.lamp.enabled': false })
+    expect(evaluateSceneV3(doc, ix, 2.5).set).toEqual({ 'lights.lamp.enabled': false, 'lights.torch.enabled': false })
+    expect(evaluateSceneV3(doc, ix, 3.5).set).toEqual({ 'lights.torch.enabled': false })
+    // a patch of the global base is left out under a camera with its own look; added lights stay
+    expect(lookSet(ix, evaluateSceneV3(doc, ix, 1.5).look, 'close')).toEqual({ 'lights.lamp.enabled': false })
+    expect(changesLook(doc, ix)).toBe(true)
+    expect(lookChangesV3(doc, ix).tracks).toEqual(['lights.sun.enabled', 'lights.lamp.enabled', 'lights.torch.enabled', 'lights.off.enabled'])
+    expect(lookTrackFields(doc, ix)['lights.torch.enabled']).toBe('轨道 cart.visible')
+  })
+
+  it('a keyed visibility turns the light off in the composed look of that moment', () => {
+    const doc = v3([
+      { name: 'look', components: { volume: { lookdev: 'a.lookdev.json' } }, children: [{ name: 'sun', components: { light: {} } }] },
+      { name: 'lamp', position: [0, 2, 0], components: { light: { type: 'point', power: 50 } } }
+    ], { duration: 4, tracks: [
+      { object: 'sun', property: 'visible', keys: [{ t: 0, value: true }, { t: 2, value: false }] },
+      { object: 'lamp', property: 'visible', keys: [{ t: 0, value: false }, { t: 1, value: true }] }
+    ] })
+    const ix = indexObjects(doc)
+    const base = { raw: { bowerbird: 'lookdev', version: 1, name: 'base', coordinates: 'gltf', lights: [{ id: 'sun', type: 'sun', direction: [0, -1, 0], strength: 3 }] }, name: 'a.lookdev.json' }
+    const lit = (t: number) => (momentLook(doc, ix, t, null, base, { scenePath: 's.scene.json' }).raw.lights as Array<{ id: string; enabled?: boolean }>)
+      .filter(l => l.enabled !== false).map(l => l.id)
+    expect(lit(0.5)).toEqual(['sun'])
+    expect(lit(1.5)).toEqual(['sun', 'lamp'])
+    expect(lit(2.5)).toEqual(['lamp'])
   })
 
   it('does not change the document and is repeatable', () => {

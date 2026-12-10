@@ -1,16 +1,11 @@
 /**
- * A scene at one moment, on its three.js objects (ADR-113, scenes.md「时间轴」「动作轨道」「阴影」): every member's
- * position, rotation, scale and visibility, and its pose — one clip at one clip time, or the rest pose — from a
- * `SceneState`. Everything is set outright: the same state gives the same picture whatever was shown before, so the
- * viewer can jump anywhere on the timeline and `bb render` draws a frame alone exactly as it draws it in a sequence.
- * Also the one region the shadow covers for a whole timeline.
+ * A member's pose at one moment (ADR-113, scenes.md「时间轴」「动作轨道」): one clip at one clip time, or the rest
+ * pose. Set outright: the same pose gives the same picture whatever was shown before, so the viewer can jump anywhere
+ * on the timeline and `bb render` draws a frame alone exactly as it draws it in a sequence (the runtime calls it).
  */
-import * as THREE from 'three'
-import type { Coordinates, Vec3 } from '@bowerbird/three-kit/shared/lookdev/format'
-import { toThreePos } from '@bowerbird/three-kit/shared/lookdev/space'
-import type { PoseState, SceneState } from '../../shared/scene/state'
-import { framed } from '@bowerbird/three-kit/web/three/bounds'
-import { applyItemTransform, clipKey, memberRootMotion, SceneMemberError, type LoadedScene, type LoadedSceneItem } from './scene-load'
+import type * as THREE from 'three'
+import type { PoseState } from '../../shared/scene/state'
+import { clipKey, memberRootMotion, SceneMemberError, type LoadedSceneItem } from './scene-load'
 
 /** Seconds into a clip of `duration` for an unwrapped `time`: around and around when `loop`, else held at the ends. */
 export function clipTime(time: number, duration: number, loop: boolean): number {
@@ -60,44 +55,4 @@ export function poseMember(it: LoadedSceneItem, pose: PoseState | null, scene = 
     rm.node.position.z -= by[2]
     shifted.set(it, { node: rm.node, by })
   }
-}
-
-/**
- * Put the scene as `state` says: every member's transform and visibility (in `coordinates`), then its pose. Members
- * not in `state` are left as they are.
- */
-export function applySceneState(loaded: LoadedScene, state: SceneState, coordinates: Coordinates): void {
-  for (const st of state.items) {
-    const it = loaded.items[st.index]?.index === st.index ? loaded.items[st.index] : loaded.items.find(x => x.index === st.index)
-    if (!it) continue
-    applyItemTransform(it.wrapper, st, coordinates)
-    if (!it.mixer && !st.pose) continue
-    poseMember(it, st.pose, loaded.label)
-    it.wrapper.updateMatrixWorld(true)
-  }
-}
-
-/**
- * The region the shadow covers for the whole timeline (scenes.md「阴影」): every member's rest box at its static
- * rotation and scale, moved so its position sits at each of its sampled positions (`samples[i]` for `doc.items[i]`,
- * scene coordinates; none: where it stands), all joined; the sphere around that box.
- */
-export function computeShadowRegion(loaded: LoadedScene, samples: Vec3[][], coordinates: Coordinates): { center: THREE.Vector3; radius: number } {
-  const all = new THREE.Box3()
-  const placed = new THREE.Object3D()
-  const moved = new THREE.Box3()
-  const by = new THREE.Vector3()
-  for (const it of loaded.items) {
-    if (it.restBox.isEmpty()) continue
-    applyItemTransform(placed, it.item, coordinates)
-    const box = it.restBox.clone().applyMatrix4(placed.matrixWorld)
-    const at = toThreePos(it.item.position, coordinates)
-    const list = samples[it.index]?.length ? samples[it.index]! : [it.item.position]
-    for (const s of list) {
-      const p = toThreePos(s, coordinates)
-      all.union(moved.copy(box).translate(by.set(p[0] - at[0], p[1] - at[1], p[2] - at[2])))
-    }
-  }
-  const f = framed(all)
-  return { center: f.center, radius: f.radius }
 }

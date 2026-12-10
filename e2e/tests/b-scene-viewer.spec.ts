@@ -14,7 +14,9 @@ import { writeStage } from '../../fixtures/scripts/generate-stage.mjs'
  *   - temporary changes (camera, time) in the page address, the same picture after a refresh,「回到场景默认」;
  *   - a version 1 scene; 「存为场景默认」writing only what changed;
  *   - a look whose base is not there: the error names the file and field, nothing is drawn;
- *   - the internal resolution of the look, changed by a shot.
+ *   - the internal resolution of the look, changed by a shot;
+ *   - the W2 layout: the timeline docked under the picture (a shot double-clicked zooms to it, the playhead dragged
+ *     moves the time), the outliner and the details sharing one selection.
  */
 let bb: Bowerbird
 
@@ -28,9 +30,15 @@ test.afterAll(async () => { await bb?.stop() })
 const pane = (page: Page) => page.locator('.w2-dpane')
 const canvas = (page: Page) => pane(page).locator('canvas').first()
 const cameraButton = (page: Page) => pane(page).locator('[data-active-camera]')
-const timebar = (page: Page) => pane(page).locator('[data-scene-timebar]')
+const timeline = (page: Page) => pane(page).locator('[data-scene-timeline]')
 const stageBox = (page: Page) => pane(page).locator('[data-internal-height]')
-const sceneTime = async (page: Page) => Number(await timebar(page).getAttribute('data-scene-time'))
+const sceneTime = async (page: Page) => Number(await timeline(page).getAttribute('data-scene-time'))
+/** Stop at frame `n` (the stage scenes run at 12 fps): Home stops at the start, each → is one frame. */
+async function seekFrame(page: Page, n: number) {
+  await timeline(page).focus()
+  await page.keyboard.press('Home')
+  for (let i = 0; i < n; i++) await page.keyboard.press('ArrowRight')
+}
 
 async function openPanel(page: Page) {
   const b = pane(page).getByRole('button', { name: '查看选项' })
@@ -74,7 +82,7 @@ test('打开即所见：场景自带的设定、defaults.camera、时间在走�
   await cell(page, 'route.scene.json').dblclick()
   await expect(page.locator('.w2-dh b')).toHaveText('route.scene.json')
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', 'wide')
-  await expect(timebar(page)).toBeVisible()
+  await expect(timeline(page)).toBeVisible()
   await expectPlaying(page)
   await openPanel(page)
   const source = pane(page).locator('[data-look-source]')
@@ -86,25 +94,25 @@ test('打开即所见：场景自带的设定、defaults.camera、时间在走�
 
   await page.reload()
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', 'wide')
-  await expect(timebar(page)).toBeVisible()
+  await expect(timeline(page)).toBeVisible()
   await expectPlaying(page)
 })
 
 test('临时切换写进网址：换镜头、拖时间，刷新后同一画面；回到场景默认去掉参数', async ({ page }) => {
   await openDetail(page, bb, 'stage/route.scene.json')
-  await expect(timebar(page)).toBeVisible()
+  await expect(timeline(page)).toBeVisible()
   await pickCamera(page, 'follow')
-  await timebar(page).getByRole('slider', { name: '时间轴' }).fill('36') // 12 fps: 3 s
-  await expect(timebar(page)).toHaveAttribute('data-scene-time', '3.000')
+  await seekFrame(page, 36) // 12 fps: 3 s
+  await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000')
   await expect.poll(() => new URL(page.url()).searchParams.get('camera')).toBe('follow')
   await expect.poll(() => new URL(page.url()).searchParams.get('t')).toBe('3')
   await expect(pane(page).locator('[data-scene-temp]')).toContainText('临时：')
 
   await page.reload()
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', 'follow')
-  await expect(timebar(page)).toHaveAttribute('data-scene-time', '3.000')
+  await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000')
   await page.waitForTimeout(500)
-  await expect(timebar(page)).toHaveAttribute('data-scene-time', '3.000') // stopped there
+  await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000') // stopped there
 
   await pane(page).getByRole('button', { name: '回到场景默认' }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('camera')).toBeNull()
@@ -116,7 +124,7 @@ test('临时切换写进网址：换镜头、拖时间，刷新后同一画面�
 test('version 1 的场景照常显示，镜头 main 可选', async ({ page }) => {
   await openDetail(page, bb, 'stage/still.scene.json')
   await expect(pane(page).locator('[data-viewer-failure]')).toHaveCount(0)
-  await expect(timebar(page)).toBeVisible() // the walker plays its clip
+  await expect(timeline(page)).toBeVisible() // the walker plays its clip
   await pickCamera(page, 'main')
   await expect.poll(async () => {
     const url = await canvas(page).evaluate((c: HTMLCanvasElement) => c.toDataURL('image/png'))
@@ -161,14 +169,55 @@ test('底子不存在：说出文件和字段，画布不画默认画面', async
 
 test('低分辨率：开场 240，跟拍分镜改成 180', async ({ page }) => {
   await openDetail(page, bb, 'stage/route.scene.json')
-  await expect(timebar(page)).toBeVisible()
-  const slider = timebar(page).getByRole('slider', { name: '时间轴' })
-  await slider.fill('12') // 1 s: 开场
-  await expect(timebar(page)).toHaveAttribute('data-scene-time', '1.000')
+  await expect(timeline(page)).toBeVisible()
+  await seekFrame(page, 12) // 1 s: 开场
+  await expect(timeline(page)).toHaveAttribute('data-scene-time', '1.000')
   await expect(stageBox(page)).toHaveAttribute('data-internal-height', '240')
-  await slider.fill('36') // 3 s: 跟拍
-  await expect(timebar(page)).toHaveAttribute('data-scene-time', '3.000')
+  await seekFrame(page, 36) // 3 s: 跟拍
+  await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000')
   await expect(stageBox(page)).toHaveAttribute('data-internal-height', '180')
+})
+
+test('时间轴：双击分镜放大到那一段，拖播放头改时间', async ({ page }) => {
+  await openDetail(page, bb, 'stage/route.scene.json')
+  await expect(timeline(page)).toBeVisible()
+  const view = async (): Promise<[number, number]> => [Number(await timeline(page).getAttribute('data-view-start')), Number(await timeline(page).getAttribute('data-view-end'))]
+  const [s0, e0] = await view()
+  await timeline(page).locator('button[data-shot="跟拍"]').dblclick()
+  await expect.poll(async () => { const [s, e] = await view(); return e - s }).toBeLessThan(e0 - s0)
+  const [s1, e1] = await view()
+  expect(s1).toBeLessThanOrEqual(2)
+  expect(e1).toBeGreaterThanOrEqual(4.5)
+
+  // back to the whole timeline (F); the playhead dragged along the ruler: the time follows it and stays there
+  await timeline(page).focus()
+  await page.keyboard.press('f')
+  await expect.poll(view).toEqual([s0, e0])
+  const at = (frac: number) => s0 + (e0 - s0) * frac
+  const box = (await timeline(page).locator('[data-ruler]').boundingBox())!
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width * 0.2, y)
+  await page.mouse.down()
+  await expect.poll(() => sceneTime(page)).toBeCloseTo(at(0.2), 0)
+  await page.mouse.move(box.x + box.width * 0.7, y, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(() => sceneTime(page)).toBeCloseTo(at(0.7), 0)
+  const t = await sceneTime(page)
+  await page.waitForTimeout(500)
+  expect(await sceneTime(page)).toBe(t)
+})
+
+test('大纲点一行，细节就是那个物体；时间轴上它的轨道也选中', async ({ page }) => {
+  await openDetail(page, bb, 'stage/route.scene.json')
+  await expect(timeline(page)).toBeVisible()
+  const outliner = pane(page).locator('[data-scene-outliner]')
+  const details = pane(page).locator('[data-scene-details]')
+  await outliner.locator('[role=treeitem][data-path="walker"]').click()
+  await expect(details.locator('[data-name]')).toHaveText('walker')
+  await expect(timeline(page).locator('[data-object="walker"]')).toHaveAttribute('aria-selected', 'true')
+  await outliner.locator('[role=treeitem][data-path="镜头/follow"]').click()
+  await expect(details.locator('[data-name]')).toHaveText('follow')
+  await expect(outliner.locator('[role=treeitem][data-path="walker"]')).toHaveAttribute('aria-selected', 'false')
 })
 
 // P2-12: the grid's hover preview of a scene starts from its thumbnail's shot (defaults.time, that moment's camera, the

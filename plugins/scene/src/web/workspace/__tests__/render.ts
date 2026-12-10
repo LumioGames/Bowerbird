@@ -1,16 +1,13 @@
 /**
- * Rendering the workspace parts in jsdom without @testing-library (the scene plugin does not list it): React's own
- * `act` and react-dom's `createRoot`, which the scene plugin gets through the plugin SDK's install (the shell
- * provides react-dom at run time). Events are plain DOM events, which React picks up at the root.
+ * Rendering the workspace parts in jsdom: @testing-library/react's `render` and `cleanup` (devDependencies of the
+ * scene plugin, as in packages/web), React's own `act` for the events. Events are plain DOM events, which React picks
+ * up at the root.
  */
 import * as React from 'react'
 import { act } from 'react'
-import { createRequire } from 'node:module'
-import path from 'node:path'
+import { cleanup as tlCleanup, render as tlRender } from '@testing-library/react'
 
-const sdk = createRequire(path.resolve(import.meta.dirname, '../../../../../../packages/plugin-sdk/package.json'))
-const { createRoot } = sdk('react-dom/client') as { createRoot(el: Element): { render(node: React.ReactNode): void; unmount(): void } }
-
+// the events below go through React's own `act` too
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 // jsdom has no ResizeObserver (Radix's checkbox measures itself); a silent one, as the shell's own tests use
 ;(globalThis as Record<string, unknown>).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
@@ -21,23 +18,12 @@ export interface Rendered {
   unmount(): void
 }
 
-const mounted = new Set<Rendered>()
-
 export function render(node: React.ReactElement): Rendered {
-  const container = document.createElement('div')
-  document.body.appendChild(container)
-  const root = createRoot(container)
-  act(() => root.render(node))
-  const r: Rendered = {
-    container,
-    rerender: n => act(() => root.render(n)),
-    unmount: () => { act(() => root.unmount()); container.remove(); mounted.delete(r) }
-  }
-  mounted.add(r)
-  return r
+  const r = tlRender(node)
+  return { container: r.container, rerender: n => r.rerender(n), unmount: () => r.unmount() }
 }
 
-export function cleanup(): void { for (const r of [...mounted]) r.unmount() }
+export function cleanup(): void { tlCleanup() }
 
 const PointerCtor: typeof MouseEvent = (globalThis as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? MouseEvent
 

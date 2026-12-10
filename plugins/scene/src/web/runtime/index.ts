@@ -14,11 +14,9 @@ import { framed } from '@bowerbird/three-kit/web/three/bounds'
 import { buildThreeCamera } from '@bowerbird/three-kit/web/three/camera'
 import type { LoadedModel } from '@bowerbird/three-kit/web/three/load'
 import { resolveLookdev, type Resolved } from '@bowerbird/three-kit/web/lookdev/catalog'
-import { registerFailureKind } from '@bowerbird/three-kit/web/failure'
 import { readScene, type ReadScene, type ReadSceneOptions } from '../../shared/read'
 import type { Origin } from '../../shared/v3/convert'
 import type { ComponentDecl } from '../../shared/v3/components'
-import { SceneFormatError } from '../../shared/v3/errors'
 import {
   bindTracks, cameraAt, changesLook, evaluateSceneV3, fileTransform, hasOwnLook, keyAtTime, lookChangesV3, modelPositionSamples,
   openingTime, pointInScene, shotAt, trackFor, valuesOf, type BoundTracks, type ClipPose, type LookChangesV3, type MomentV3
@@ -120,6 +118,19 @@ export interface SceneRuntime {
   loadLooks(preview: string | null, signal?: AbortSignal): Promise<void>
   /** Whether `look` can compose: its base is read (own look, or a preview look loaded). */
   readonly looksLoaded: boolean
+  /**
+   * The base document the look of `path` builds on, as read by `loadLooks`: its volume's own `lookdev`, else the global
+   * volume's, else the preview look (`path` null: the global look's); null when it is not read.
+   */
+  baseLook(path: string | null): Record<string, unknown> | null
+  /** The bases read are old (one of them changed on disk): the next `loadLooks` reads them all again. */
+  forgetLooks(): void
+  /**
+   * The file again after an edit made here (the viewer's saves, in any version): read in place when it keeps every
+   * object, model and clip — the members stay loaded, the moments are evaluated from it — and false when it does not
+   * (the scene must be loaded anew). Throws as `createSceneRuntime` does for a file that does not check.
+   */
+  reread(json: unknown): Promise<boolean>
 }
 
 export interface RuntimeDeps {
@@ -130,16 +141,15 @@ export interface RuntimeDeps {
   components?: ComponentDecl[]
   /** Read the bases of the scene's own look at once (`loadLooks(previewLook ?? null)`); default: not until asked. */
   previewLook?: string | null
+  /**
+   * The look a scene without one of its own is drawn on (its preview look's id), when known before the scene is
+   * read: a version 2 shot `set` goes back to that look's values after the shot. Read once here, nothing else; an
+   * unreadable one leaves the set out (said where the look composes). `previewLook` does this too.
+   */
+  lookBase?: string | null
   /** Language of the error sentences (default: the page's). */
   tr?: T
 }
-
-/** What a member's errors say when the file has no shell (and the kit's failures know version 3 errors). */
-registerFailureKind({
-  is: e => e instanceof SceneFormatError,
-  describe: (e, tr) => ({ title: (tr as T)('scene.err.title'), detail: (e as Error).message }),
-  retryable: () => false
-})
 
 /** The JSON of a scene asset (its URL, else the shell's fetch); `SceneDocError` when it is no JSON. */
 export async function readSceneJson(asset: Pick<AssetDetail, 'name' | 'path'>, source: FileSource, signal?: AbortSignal): Promise<{ json: unknown; file: string }> {
@@ -175,12 +185,9 @@ export async function createSceneRuntime(source: { json: unknown; file: string }
   const doc = read.doc
   const index = indexObjects(doc)
   const bound = bindTracks(doc, index)
-  const nameOf = (path: string): string => {
-    const o = read.origins?.get(path)
-    return o && (o.kind === 'item' || o.kind === 'camera') ? o.name : path
-  }
+  const nameOf = (path: string): string => nameIn(read.origins, path)
 
-  const members = new MemberLoader(file, file, deps.shell, doc.coordinates, { signal: deps.signal, firstPaired: read.sourceVersion === 1 })
+  const members = new MemberLoader(file, file, deps.shell, doc.coordinates, { signal: deps.signal, firstPaired: read.sourceVersion === 1, objects: read.sourceVersion === 3 })
   const memberPaths: string[] = []
   const nodes = new Map<string, THREE.Object3D>()
   const root = new THREE.Group()
@@ -216,11 +223,25 @@ export async function createSceneRuntime(source: { json: unknown; file: string }
     members.dispose()
     throw err
   }
-  const rt = new Runtime(file, read, index, bound, root, nodes, members, memberPaths, nameOf, deps, tr)
+  const rt = new Runtime(file, read, index, bound, root, nodes, members, memberPaths, deps, tr)
   if (deps.previewLook !== undefined) {
     try { await rt.loadLooks(deps.previewLook) } catch (e) { rt.dispose(); throw e }
   }
   return rt
+}
+
+/** The name the file of its own version gives an object: a version 2 item or camera name, else the path. */
+function nameIn(origins: ReadonlyMap<string, Origin> | undefined | null, path: string): string {
+  const o = origins?.get(path)
+  return o && (o.kind === 'item' || o.kind === 'camera') ? o.name : path
+}
+
+/**
+ * What loading a scene depends on: its objects in tree order, the model of each and the clips its animator uses. Two
+ * files with the same structure share their loaded members.
+ */
+function structureOf(doc: SceneDocV3, index: SceneIndex, bound: BoundTracks): string {
+  return JSON.stringify(index.order.map(p => [p, index.get(p)!.object.components?.model?.file ?? null, usesOf(doc, index, p, bound)]))
 }
 
 /** `readScene`, a version 1 or 2 file that does not check said as before (`SceneDocError`: the file, the field). */
@@ -238,7 +259,7 @@ async function withBaseValues(json: unknown, file: string, first: ReadScene, dep
   for (const lookdev of new Set([globalVolume(indexObjects(first.doc))?.object.components?.volume?.lookdev ?? null])) {
     try {
       if (lookdev !== null) bases.set(lookdev, (await resolveSceneBase(deps.shell!, file, { base: lookdev }, deps.signal, tr)).raw)
-      else if (deps.previewLook) bases.set(null, (await resolveLookdev(deps.shell!, deps.previewLook, deps.signal, tr)).raw)
+      else if (deps.previewLook ?? deps.lookBase) bases.set(null, (await resolveLookdev(deps.shell!, (deps.previewLook ?? deps.lookBase)!, deps.signal, tr)).raw)
     } catch (e) {
       if (deps.signal?.aborted || (e as Error)?.name === 'AbortError') throw e
       // an unreadable base is said where the look is composed; the shot's change is then not carried over
@@ -254,32 +275,32 @@ async function withBaseValues(json: unknown, file: string, first: ReadScene, dep
 }
 
 class Runtime implements SceneRuntime {
-  readonly doc: SceneDocV3
-  readonly sourceVersion: 1 | 2 | 3
-  readonly origins: ReadonlyMap<string, Origin> | null
-  readonly notices: string[]
+  doc: SceneDocV3
+  sourceVersion: 1 | 2 | 3
+  origins: ReadonlyMap<string, Origin> | null
+  notices: string[]
   readonly model: LoadedModel
   readonly members: LoadedSceneItem[]
   readonly clipSources: SceneRuntime['clipSources']
-  readonly ownLook: boolean
-  readonly changesLook: boolean
+  ownLook: boolean
+  changesLook: boolean
   private current = 0
   private moments = new Map<number, MomentV3>()
   /** Bases read: by the `lookdev` of a volume as written (relative to the scene), and the preview look (`null`). */
   private bases = new Map<string | null, Resolved>()
   private previewId: string | null | undefined = undefined
+  private staleLooks = false
   private disposed = false
 
   constructor(
     readonly file: string,
     read: ReadScene,
-    readonly index: SceneIndex,
+    public index: SceneIndex,
     private bound: BoundTracks,
     readonly root: THREE.Group,
     private nodes: Map<string, THREE.Object3D>,
     private loader: MemberLoader,
     readonly memberPaths: string[],
-    readonly nameOf: (path: string) => string,
     private deps: RuntimeDeps,
     private tr: T
   ) {
@@ -296,6 +317,26 @@ class Runtime implements SceneRuntime {
   }
 
   get time(): number { return this.current }
+
+  nameOf(path: string): string { return nameIn(this.origins, path) }
+
+  async reread(json: unknown): Promise<boolean> {
+    let read = readLegacyAware(json, this.file, { components: this.deps.components })
+    if (read.unresolved.length && this.deps.shell) read = await withBaseValues(json, this.file, read, this.deps, this.tr)
+    const index = indexObjects(read.doc)
+    const bound = bindTracks(read.doc, index)
+    if (structureOf(read.doc, index, bound) !== structureOf(this.doc, this.index, this.bound)) return false
+    this.doc = read.doc
+    this.index = index
+    this.bound = bound
+    this.sourceVersion = read.sourceVersion
+    this.origins = read.origins ?? null
+    this.notices = read.notices
+    this.ownLook = hasOwnLook(index)
+    this.changesLook = changesLook(this.doc, index)
+    this.moments.clear()
+    return true
+  }
 
   objectOf(path: string): THREE.Object3D | undefined {
     const e = this.index.get(path)
@@ -447,16 +488,26 @@ class Runtime implements SceneRuntime {
   async loadLooks(preview: string | null, signal = this.deps.signal): Promise<void> {
     const shell = this.deps.shell
     if (!shell) return
-    for (const p of this.index.order) {
-      const v = this.index.get(p)!.object.components?.volume
-      if (v?.lookdev === undefined || this.bases.has(v.lookdev)) continue
-      this.bases.set(v.lookdev, await resolveSceneBase(shell, this.file, { base: v.lookdev }, signal, this.tr, volumeLookdevField(p)))
+    // read again from scratch: the looks drawn meanwhile keep the old bases till the new ones are all there
+    const fresh = this.staleLooks
+    this.staleLooks = false
+    const into = fresh ? new Map<string | null, Resolved>() : this.bases
+    try {
+      for (const p of this.index.order) {
+        const v = this.index.get(p)!.object.components?.volume
+        if (v?.lookdev === undefined || into.has(v.lookdev)) continue
+        into.set(v.lookdev, await resolveSceneBase(shell, this.file, { base: v.lookdev }, signal, this.tr, volumeLookdevField(p)))
+      }
+      if (fresh || preview !== this.previewId) {
+        into.delete(null)
+        if (preview !== null) into.set(null, await resolveLookdev(shell, preview, signal, this.tr))
+      }
+    } catch (e) {
+      if (fresh) this.staleLooks = true
+      throw e
     }
-    if (preview !== this.previewId) {
-      this.bases.delete(null)
-      if (preview !== null) this.bases.set(null, await resolveLookdev(shell, preview, signal, this.tr))
-      this.previewId = preview
-    }
+    this.bases = into
+    this.previewId = preview
   }
 
   look(t: number | null, cameraPath: string | null): ComposedLook {
@@ -482,6 +533,15 @@ class Runtime implements SceneRuntime {
     const b = this.bases.get(lookdev)
     if (!b) throw new Error(`${this.file}: the base of its look is not read (loadLooks)`)
     return b
+  }
+
+  forgetLooks(): void { this.staleLooks = true }
+
+  baseLook(path: string | null): Record<string, unknown> | null {
+    const own = path !== null ? this.index.get(path)?.object.components?.volume?.lookdev : undefined
+    const global = globalVolume(this.index)?.object.components?.volume?.lookdev
+    const key = own ?? global ?? null
+    return (this.bases.get(key)?.raw as Record<string, unknown> | undefined) ?? null
   }
 
   lookLights(): Array<{ name: string; overridden: boolean }> {

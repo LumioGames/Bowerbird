@@ -153,7 +153,7 @@ async function streamScene(asset: AssetDetail, source: FileSource, options: Rend
   let info: ReturnType<typeof analyze>
   try {
     info = analyze(rt.model)
-    stage = new SceneStage(rt.model, info, rt.members)
+    stage = new SceneStage(rt.model, info)
   } catch (e) { rt.model.dispose(); throw sceneError(e) }
   stage.setDisplay({ ground: false, grid: false, box: false, skeleton: false })
 

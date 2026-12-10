@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { EventType, JobInfo, LibraryInfo } from '@bowerbird/schema'
-import type { AssetChangeEvent, ShellApi, ShellRoute } from '@bowerbird/plugin-sdk/web'
+import type { AssetChangeEvent, ShellApi, ShellRoute, ViewParams } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { displayActor } from '../lib/actor'
 import { getLocale } from '../lib/i18n'
@@ -55,7 +55,24 @@ export interface ShellApiInput {
   /** The loaded web plugins, read when asked (the value stays the same object while plugins load). */
   registry: () => Pick<PluginRegistry, 'lookdev'>
   /** Stand-ins for the overlays (the render page has none). */
-  overrides?: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset'>>
+  overrides?: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset' | 'viewParams'>>
+}
+
+/**
+ * The viewer's state in the page address (ShellApi.viewParams): reads the query string at call time and writes it back
+ * through `write` (a replace navigation, so no history entry). Keys the page itself reads (`owned`) are refused.
+ */
+export function createViewParams(o: { search: () => string; write: (search: string) => void; owned: readonly string[] }): ViewParams {
+  return {
+    get: key => new URLSearchParams(o.search()).get(key),
+    set(values) {
+      for (const k of Object.keys(values)) if (o.owned.includes(k)) throw new Error(`viewParams: "${k}" belongs to the shell and cannot be set by a plugin`)
+      const sp = new URLSearchParams(o.search())
+      for (const [k, v] of Object.entries(values)) { if (v == null) sp.delete(k); else sp.set(k, v) }
+      const next = sp.toString()
+      o.write(next ? '?' + next : '')
+    }
+  }
 }
 
 /** The ShellApi value (no React): the shell frame and the render page build theirs from it. */
@@ -81,6 +98,7 @@ export function createShellApi(o: ShellApiInput): ShellApi {
     fileSource: (asset, versionHash) => createFileSource(lib, asset, versionHash),
     onJob: (handler: (job: JobInfo) => void) => onLibraryEvent((type, data) => { if (type === 'job.updated') handler(data as JobInfo) }),
     onAssetChange: handler => onLibraryEvent((type, data) => { const c = assetChangeOf(type, data); if (c) handler(c) }),
+    viewParams: o.overrides?.viewParams ?? null,
     lookdevContributions: () => (o.registry().lookdev ?? []).map(x => ({ plugin: x.plugin, contribution: x.contribution }))
   }
 }

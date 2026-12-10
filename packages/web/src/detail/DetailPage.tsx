@@ -17,6 +17,7 @@ import { cut, useFit } from '../components/fit'
 import { AssetActionsMenu } from '../overlays/asset-actions'
 import { useInspectorTarget } from '../shell/inspector-target'
 import { usePluginRegistry } from '../plugins/registry'
+import { createViewParams } from '../plugins/shell-api'
 import { Btn, Num, Skeleton } from '../pages/shared/ui'
 import { Menu } from '../pages/shared/menu'
 import { overlayOpen, toggleInspector, typing, useInspectorOpen } from '../pages/shared/bridge'
@@ -31,7 +32,7 @@ import { ViewerHost } from './ViewerHost'
 import { PluginView, safeApplies } from './PluginView'
 import { ReplacedBanner, StaleBanner } from './banners'
 import { ObjectOverview } from './ObjectOverview'
-import { assetPath, backDelta, closeTarget, crumbs, getDetailList, stepTo, type DetailState } from './nav'
+import { DETAIL_OWNED_PARAMS, assetPath, backDelta, closeTarget, crumbs, getDetailList, stepTo, type DetailState } from './nav'
 import { markFormatSeen } from '../onboarding/store'
 
 export interface DetailTab { id: string; title: string; count?: number; plugin?: string }
@@ -105,6 +106,15 @@ export function DetailPage() {
     return () => setCanvasInspector?.(false)
   }, [canvasMode, setCanvasInspector])
   const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, Boolean(id && hasCreators && tab === 'rel'))
+
+  /* the viewer's temporary state lives in the query string: read from the live location, written with replace so there is no history entry and nothing remounts */
+  const live = React.useRef({ search: location.search, state, navigate })
+  live.current = { search: location.search, state, navigate }
+  const viewParams = React.useMemo(() => createViewParams({
+    owned: DETAIL_OWNED_PARAMS,
+    search: () => live.current.search,
+    write: search => { live.current.search = search; live.current.navigate({ search }, { replace: true, state: live.current.state }) }
+  }), [])
 
   const setTab = (next: string) => navigate(assetPath(lib, id, next), { replace: true, state })
   /* tablist keys (WAI-ARIA tabs, automatic activation): ← → move and open the neighbouring tab, Home / End the ends */
@@ -219,7 +229,7 @@ export function DetailPage() {
         <StaleBanner lib={lib} asset={asset} />
       </div>
       <div className="w2-dpane" key={tab} id={PANEL_ID} role="tabpanel" aria-labelledby={tabDomId(tab)}>
-        {tab === 'view' && <ViewerHost lib={lib} asset={shown} className="w2-vhost" />}
+        {tab === 'view' && <ViewerHost lib={lib} asset={shown} className="w2-vhost" viewParams={viewParams} />}
         {tab === 'rel' && (canvasMode
           ? lineageQ.isPending ? <Skeleton rows={3} /> : (
             <CreationCanvas key={`${lib}/${asset.id}`}

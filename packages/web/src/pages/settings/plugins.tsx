@@ -182,6 +182,79 @@ export function validateProp(p: Prop, raw: string): string | null {
   return null
 }
 
+/** One column of a table setting: the field and its title (the manifest's, in the shell's language). */
+export interface TableColumn { key: string; title: string }
+
+/**
+ * The columns of a list setting whose rows are plain-text fields — an array of objects whose every property is a
+ * string with no choices and nothing secret (e.g. the model plugin's `lookdevByFolder`); null for anything else.
+ */
+export function tableColumns(p: Prop): TableColumn[] | null {
+  if (p.type !== 'array' || p.items?.type !== 'object') return null
+  const fields = Object.entries(p.items.properties ?? {})
+  const plain = fields.length > 0 && fields.every(([, s]) => s.type === 'string' && s.enum === undefined &&
+    s.format !== 'password' && s.writeOnly !== true && s.secret !== true && s.credential !== true)
+  return plain ? fields.map(([key, s]) => ({ key, title: String(s.title ?? key) })) : null
+}
+
+/** The generation plugins' gateway list (their `profiles` setting: protocol, Base URL, key, models), edited by ProfilesEditor. */
+function isGatewayList(p: Prop): boolean {
+  const f = p.items?.properties ?? {}
+  return p.type === 'array' && (p.key === 'profiles' || ('protocol' in f && 'baseUrl' in f))
+}
+
+type TableRow = Record<string, unknown>
+
+/**
+ * A list setting of plain-text rows as a table: one textbox per cell, named by its column; rows are added and
+ * removed here and the whole list is saved at once. Blank cells are left out of a row and a row with no text is
+ * dropped; fields the table does not show are kept as they were.
+ */
+function TableEditor({ columns, value, onSave }: { columns: TableColumn[]; value: TableRow[]; onSave: (next: TableRow[]) => Promise<boolean> }) {
+  const [rows, setRows] = React.useState<TableRow[]>(value)
+  const [dirty, setDirty] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const valueKey = JSON.stringify(value)
+  React.useEffect(() => { setRows(value); setDirty(false) }, [valueKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const change = (next: TableRow[]) => { setRows(next); setDirty(true) }
+  const cell = (r: TableRow, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '')
+  const commit = async () => {
+    const out = rows.map(r => {
+      const row: TableRow = { ...r }
+      for (const c of columns) { const v = cell(r, c.key).trim(); if (v) row[c.key] = v; else delete row[c.key] }
+      return row
+    }).filter(r => columns.some(c => r[c.key] !== undefined))
+    setSaving(true)
+    try { if (await onSave(out)) setDirty(false) } finally { setSaving(false) }
+  }
+  return (
+    <div className="w2-st__tbl">
+      {rows.length > 0 ? (
+        <table>
+          <thead><tr>{columns.map(c => <th key={c.key} scope="col">{c.title}</th>)}<th aria-hidden /></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                {columns.map(c => (
+                  <td key={c.key}>
+                    <input className="w2-st__in" aria-label={c.title} value={cell(r, c.key)} autoComplete="off"
+                      onChange={e => change(rows.map((x, j) => (j === i ? { ...x, [c.key]: e.target.value } : x)))} />
+                  </td>
+                ))}
+                <td><Btn size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={t('set.tbl.remove')} title={t('set.tbl.remove')} onClick={() => change(rows.filter((_, j) => j !== i))} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <small className="w2-st__note">{t('set.tbl.empty')}</small>}
+      <div className="w2-st__tbl-actions">
+        <Btn size="sm" icon="plus" onClick={() => change([...rows, {}])}>{t('set.tbl.add')}</Btn>
+        <Btn size="sm" variant="primary" disabled={!dirty || saving} onClick={() => void commit()}>{t('set.tbl.save')}</Btn>
+      </div>
+    </div>
+  )
+}
+
 function isMaskedSecret(v: unknown): boolean {
   return !!v && typeof v === 'object' && (v as { set?: unknown }).set === true
 }
@@ -603,11 +676,12 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
     }
     void qc.invalidateQueries({ queryKey: ['lib', lib, 'creators'] })
   }
-  const save = async (x: Prop, v: unknown) => {
+  const save = async (x: Prop, v: unknown): Promise<boolean> => {
     try {
       await saveMany(x.scope, { [x.key]: v })
       setErrs(e => ({ ...e, [x.key]: null }))
-    } catch (e) { const m = t('set.saveFailed', { reason: errText(e) }); setErrs(s => ({ ...s, [x.key]: m })); toast({ kind: 'error', title: m }) }
+      return true
+    } catch (e) { const m = t('set.saveFailed', { reason: errText(e) }); setErrs(s => ({ ...s, [x.key]: m })); toast({ kind: 'error', title: m }); return false }
   }
   const commitText = (x: Prop) => {
     const raw = draft[x.key]
@@ -625,14 +699,24 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
       <Heading icon={<Icon name={pluginIcon(p)} />} title={pluginText(p.id, p.displayName)} sub={<Mono>{p.id} {p.version ?? ''}</Mono>} />
       {p.hasDiagnose && <DiagnosticsCard pluginId={pluginId} lib={lib} />}
       {arrayProps.map(x => {
-        const list = (Array.isArray(valueOf(x)) ? valueOf(x) : (Array.isArray(x.default) ? x.default : [])) as GatewayProfileItem[]
+        const list = (Array.isArray(valueOf(x)) ? valueOf(x) : (Array.isArray(x.default) ? x.default : [])) as unknown[]
+        const columns = tableColumns(x)
+        // a list of plain-text rows is a table; the gateway list has its own editor; anything else is shown, not edited
+        const editor = columns ? <TableEditor columns={columns} value={list as TableRow[]} onSave={next => save(x, next)} />
+          : isGatewayList(x) ? <ProfilesEditor pluginId={pluginId} value={list as GatewayProfileItem[]} onSave={async next => { await save(x, next) }} />
+            : <><small className="w2-st__note">{t('set.tbl.readonly')}</small><pre className="w2-st__json"><Mono>{JSON.stringify(list, null, 2)}</Mono></pre></>
         return (
           <Card key={x.key}>
-            <div className="mb-2 flex items-center gap-2">
-              <h3 className="w2-st__h3 m-0">{x.title}</h3>
-              <Tag small>{t(x.scope === 'library' ? 'set.scope.library' : 'set.scope.machine')}</Tag>
+            {/* one block per setting: its heading, scope, note and editor together */}
+            <div data-setting={x.key}>
+              <header className="mb-2 flex items-center gap-2">
+                <h3 className="w2-st__h3 m-0">{x.title}</h3>
+                <Tag small>{t(x.scope === 'library' ? 'set.scope.library' : 'set.scope.machine')}</Tag>
+              </header>
+              {x.description && <p className="w2-st__note m-0 mb-2">{x.description}</p>}
+              {errs[x.key] && <small className="w2-st__note" data-level="error" role="alert">{errs[x.key]}</small>}
+              {editor}
             </div>
-            <ProfilesEditor pluginId={pluginId} value={list} onSave={next => save(x, next)} />
           </Card>
         )
       })}

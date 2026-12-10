@@ -345,9 +345,90 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 ```
 
 - **坐标系**：`coordinates` 沿用 LookDev 的五种坐标系（默认 `gltf`，另支持 `blender`、`unity`、`babylon`、`unreal`）；`rotation` 为欧拉 XYZ 角度（度），`scale` 可写单个数或 `[sx, sy, sz]`。
-- **成员规则**：`file` 相对当前场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景。每个成员模型在 LookDev 的 `shading.rules` 里按自己的文件名、路径、标签与材质名独立匹配；成员缺失或不是 3D 模型时会明确报出是哪个成员。
+- **成员规则**：`file` 相对当前场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景。每个成员模型在 LookDev 的 `shading.rules` 里按自己的文件名、路径、标签（version 2 加上场景里给它写的 `tags`）与材质名独立匹配；成员缺失或不是 3D 模型时会明确报出是哪个成员。
 - **上游提醒**：场景自动建立指向各成员模型的 `source` 关系。任一成员模型更新后，`bb health --type stale-upstream` 会提示场景「上游已更新」，确认后可用 `bb resolve --type stale-upstream --action acknowledge` 消警。
 - **查看器交互**：打开场景后可在画面或侧栏「场景成员」中选中成员，用 3D 变换手柄（移动 / 旋转 / 缩放）或数值框微调摆放并「保存场景」写回 `*.scene.json`。
+
+**version 2：一份文件装下整个镜头**
+
+用到下面任何一个字段就写 `"version": 2`（ADR-113）。`version: 1` 的文件照常读、含义不变；里面写了这些字段会报「这是 version 2 的字段，把 version 改成 2」。
+
+| 字段 | 写什么 |
+|------|--------|
+| `lookdev` | 画面设定：引用一份 LookDev 当底子，只写这个场景改了什么。`base` 是 `builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/`、`lib:` 从资产库根算）或 `插件标识:名字`；`lights` 按 `id` 改底子里的光（只改写出来的字段，`"enabled": false` 关掉，底子里关着的光写 `true` 打开；不能改 `type`），`id` 对不上的是新加的一盏，要写全；场景自己写的文件（例如新加的环境光的 `hdr`）和成员的 `file` 一样相对场景文件读，底子里原有的文件仍相对底子；`set` 按路径改底子里的一个值。只写底子时可以直接写字符串：`"lookdev": "looks/dusk.lookdev.json"`。 |
+| `defaults` | 打开时、不给参数出图时用什么：`camera`（命名镜头，不写是自由镜头）、`time`（秒，默认 0）、`range`（`[从, 到]` 秒，查看器循环播放的范围，要有时间轴）、`size`（`[宽, 高]` 像素，1 到 8192 的整数）。 |
+| `timeline` | 时间轴：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`（轨道）、`shots`（分镜）。 |
+| 成员的 `tags` | 只在这个场景里给成员加的标签，用来匹配 LookDev 的着色规则，不写进成员的 `.bmeta`。 |
+| 成员的 `clipFile` | `clip` 所在的动作文件（配对的单独动作文件），和 `clip` 一起写。 |
+
+- **路径**（`lookdev.set`、分镜的 `set`、画面设定的关键帧轨道）：用 `.` 分隔；光按 `id`（`lights.sun.direction`）；`post.steps`、`shading.rules` 按序号（`post.steps[1].params.pxEdgeDark`），后期步骤写了 `id` 时也可以按 `id`（`post.steps.edge.params.pxEdgeDark`）。值只能是数、布尔、数组（全是数）或 `#RRGGBB`，类型和形状要和底子里的一样。场景里写的方向和位置按场景的 `coordinates` 读。
+- **关键帧轨道**：三选一地指向成员（`"item"` 加 `property`：`position`、`rotation`、`scale`、`visible`）、镜头（`"camera"` 加 `property`：`position`、`target`，透视镜头的 `fov`，正交镜头的 `height`）或画面设定（`"lookdev": "<路径>"`，不写 `property`）。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间；`scale` 的值可以写一个数。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。画面设定轨道各关键帧的值类型和形状一致。
+- **动作轨道**：`{ "item": "boy", "actions": [ … ] }`，每段写 `clip`（可选 `clipFile`）、`from`、`to`，可选 `offset`（默认 0）、`speed`（默认 1）、`loop`（默认 `true`，`false` 停在片段两头）、`sample`（每秒换几次姿势）、`inPlace`（原地做，默认 `false`）。片段里的时间 = `offset` + (时刻 − `from`) × `speed`。各段按 `from` 排好、不重叠；有动作轨道的成员不能再写 `clip`。
+- **分镜**：`name`、`camera`、`from`、`to`，可选只在这一段生效的 `set`；按时间排好、不重叠。不在任何一段里的时刻用 `defaults.camera`。
+- **按名字找**：轨道按 `name` 找成员（没写 `name` 时是文件名去掉扩展名），被用到的名字只能对应一个成员；同一个东西的同一项只能有一条轨道。
+- **同一个值被几处改**：时间轴上的关键帧优先，其次分镜的 `set`，再次 `lookdev.set`，最后是底子。
+- **报错**说出文件、字段和原因，例如「share.scene.json 的 timeline.tracks[0].keys[2].t：要比上一个关键帧（2.8）大」「share.scene.json 的 timeline.shots[1]：和 shots[0] 重叠（4.2–4.5 秒）」。
+
+完整例子（男孩沿路走到码头，镜头跟着他，三段分镜）：
+
+```json
+{
+  "bowerbird": "scene",
+  "version": 2,
+  "name": "分享视频 · 码头一角",
+  "coordinates": "gltf",
+  "lookdev": {
+    "base": "share-3x.lookdev.json",
+    "lights": [
+      { "id": "sun", "shadow": { "size": 8192 } },
+      { "id": "lantern", "type": "point", "color": "#FFC680", "power": 40, "position": [0.4, 0.9, 0.6], "radius": 0.05, "shadow": false }
+    ],
+    "set": { "shading.default.params.pxSteps": 4 }
+  },
+  "defaults": { "camera": "dock", "time": 0, "size": [1920, 1080] },
+  "items": [
+    { "name": "shore", "file": "models/shore-hd2.glb" },
+    { "name": "dock", "file": "models/dock.glb", "position": [-0.33, 0, 0.6], "rotation": [0, -28.5, 0] },
+    { "name": "boy", "file": "../models/boy.glb", "scale": 0.9509, "tags": ["角色"] }
+  ],
+  "cameras": {
+    "wide":   { "projection": "ortho", "position": [-2.75, 6, 7.49], "target": [-2.75, 0, -2.9], "height": 3.64 },
+    "follow": { "projection": "ortho", "position": [-2.6, 6.45, 8.1], "target": [-2.6, 0.45, -2.29], "height": 2.73 },
+    "dock":   { "projection": "ortho", "position": [0.25, 6, 10.69], "target": [0.25, 0, 0.3], "height": 3.64 }
+  },
+  "timeline": {
+    "duration": 18.53,
+    "fps": 60,
+    "tracks": [
+      { "item": "boy", "property": "position", "interp": "smooth", "keys": [
+        { "t": 0, "value": [-3.05, 0.035, -3.45] },
+        { "t": 2.8, "value": [-2.55, 0.035, -2.75] },
+        { "t": 17.6, "value": [0.02, 0.27, 0.79] }
+      ] },
+      { "item": "boy", "property": "rotation", "keys": [
+        { "t": 0, "value": [0, 35, 0] },
+        { "t": 17.6, "value": [0, 62, 0] }
+      ] },
+      { "item": "boy", "actions": [
+        { "clip": "walk", "from": 0, "to": 17.6, "loop": true, "inPlace": true, "sample": 12 }
+      ] },
+      { "camera": "follow", "property": "position", "interp": "step", "keys": [
+        { "t": 4.5, "value": [-2.6, 6.45, 8.1] },
+        { "t": 4.5167, "value": [-2.59, 6.45, 8.11] }
+      ] },
+      { "lookdev": "lights.sun.direction", "keys": [
+        { "t": 0, "value": [0.55, -1, 0.2] },
+        { "t": 18.53, "value": [0.45, -1, 0.3] }
+      ] }
+    ],
+    "shots": [
+      { "name": "开场", "camera": "wide", "from": 0, "to": 4.5 },
+      { "name": "跟拍", "camera": "follow", "from": 4.5, "to": 12, "set": { "resolution.height": 274 } },
+      { "name": "码头", "camera": "dock", "from": 12, "to": 18.53 }
+    ]
+  }
+}
+```
 
 **命名镜头**
 
@@ -358,34 +439,49 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 
 ### 出图：`bb render`
 
-给一个资产出一张 PNG 或连续多帧 PNG，用的是查看器的同一套代码，所以和网页上看到的一样。适合 Agent 自己检查：例如把模型或场景按项目的 LookDev 与命名镜头渲出来，和基准图、原画或四视图对照。
+给一个资产出一张 PNG 或连续多帧 PNG，用的是查看器的同一套代码，所以和网页上看到的一样。适合 Agent 自己检查：例如把模型或场景按项目的 LookDev 与命名镜头渲出来，和基准图、原画或四视图对照；也可以把一份场景整段渲成序列帧，拼成视频。
 
 ```bash
 bb render props/chest/chest.glb --size 1024x1024 --param view=front --param lookdev=looks/day.lookdev.json
 # 写到 ./chest-front.png，并打印这个路径
-bb render scenes/lakeside.scene.json --size 1920x1080 --param lookdev=looks/day.lookdev.json --param camera=lakeside --out lakeside.png
-# 用命名镜头出图，不做自动框满
-bb render scenes/lakeside.scene.json --size 1920x1080 --param lookdev=looks/day.lookdev.json --param camera=lakeside --param frames=24 --param fps=12 --out lakeside.png
-# 一次渲染 24 帧（t = 0, 1/12, ...），输出 lakeside-000.png … lakeside-023.png
+bb render scenes/share.scene.json
+# 按场景文件说的出一张：它的画面设定、defaults.time 那一刻所在分镜的镜头（不在分镜里用 defaults.camera）、defaults.size
+bb render scenes/share.scene.json --param range=all --out out/share.png
+# 整条时间轴，按时间轴的 fps：out/share-000.png …，另写 out/share.frames.json
+bb render scenes/share.scene.json --params '{"shot":["码头","开场"]}' --out out/
+# 先码头、后开场，两段分镜接起来，写进 out/ 文件夹
+bb render scenes/lakeside.scene.json --size 1920x1080 --param camera=lakeside --param frames=24 --param fps=12 --out lakeside.png
+# 从 time（场景默认 defaults.time）起 24 帧，t = time + i / 12：lakeside-000.png … lakeside-023.png
 ```
 
-- `--size`：`宽x高`，或一个数表示正方形；默认 1024×1024。像素比固定为 1，同样的参数在同一台电脑上得到同样的图。
-- `--out`：写到哪个文件；不给时写到当前目录的 `<资产名>-<camera|view|render>.png`；给出 `frames` 时自动在扩展名前加 `-000` 序号。
+**场景不给参数就按文件**：画面设定、镜头、时刻、尺寸都取场景自己写的（`lookdev`、`defaults`；有分镜时每一帧用它那一刻所在分镜的镜头），成员按时间轴摆好、动作摆到那一刻。参数只用来临时改，不改文件。
+
+- `--size`：`宽x高`，或一个数表示正方形。不给时：场景写了 `defaults.size` 就用它，否则 1024×1024。像素比固定为 1。
+- `--out`：单张写到这个文件；不给时写到当前目录的 `<资产名>-<camera|view|render>.png`。给的是已有的文件夹（或以 `/` 结尾）时，在里面用默认名字。
 - `--param 名=值`（可重复）与 `--params JSON`：原样交给格式插件。3D 模型 / 场景插件认：
-  - `lookdev`：内置名、资产库 `*.lookdev.json` 路径或 `插件标识:名字`。
-  - `camera`：已保存的命名镜头名（场景取 `*.scene.json` 的 `cameras`，单模型取 `.bmeta` 的 `fields["bowerbird-model"].cameras`）。不做自动框满；不存在时报错并列出已有镜头名；**不能与 `view` 或 `projection` 同时使用**（同时给会报错）。
-  - `view`（`front`、`three-quarter`、`side`、`back`、`top`）与 `projection`（`ortho`、`persp`）：自动框满取景。
-  - `clip`：动作片段名、显示名或序号（单模型/动画；场景的动作写在成员 `clip` 里，不支持 `--param clip`）。
-  - `time`：时间（秒，≥ 0，默认 0），同时驱动动作片段与 LookDev 着色/后期/背景的 `time` 输入，对无动作片段的模型和场景同样生效。
-  - `frames`（整数 `1..600`）与 `fps`（> 0，默认 12，仅可与 `frames` 同用）：在同一次浏览器会话里按 `t = time + i / fps` 连续出多帧。
+  - `lookdev`：内置名、资产库 `*.lookdev.json` 路径或 `插件标识:名字`，整份换成这一份。场景自己对画面设定的改动（`lookdev` 的 `lights`、`set`，分镜的 `set`，画面设定的关键帧）这时都不套用，摘要里会说。不给时按「默认预览设定」：场景自己的 `lookdev`，资产所在文件夹的预览设定（`lookdevByFolder`），全库默认，内置「工作室」；每次出图都重新读设置。
+  - `camera`：已保存的命名镜头名（场景取 `*.scene.json` 的 `cameras`，单模型取 `.bmeta` 的 `fields["bowerbird-model"].cameras`）。不做自动框满；场景的所有帧都用它，不跟着分镜切，它自己的关键帧照样随时间变。不存在时报错并列出已有镜头名；**不能与 `view` 或 `projection` 同时使用**（同时给会报错）。
+  - `view`（`front`、`three-quarter`、`side`、`back`、`top`）与 `projection`（`ortho`、`persp`）：自动框满取景，整段同一个镜头。场景按 `defaults.time` 那一刻的样子框。
+  - `clip`：动作片段名、显示名或序号（单模型/动画；场景的动作写在场景文件里，不支持 `--param clip`）。
+  - `time`：时间（秒，≥ 0），同时驱动动作片段、场景的时间轴和 LookDev 着色/后期/背景的 `time` 输入。单张就是这一刻（场景默认 `defaults.time`，单模型默认 0）；`frames` 从这里起。和 `range`、`shot` 同给时不起作用。
+  - 出序列（下面三个给一个）：
+    - `frames`：从 `time` 起连续多少帧（整数 `1..10000`），`t = time + i / fps`。
+    - `range`（场景，要有时间轴）：`all`（整条时间轴）、`default`（`defaults.range`，没写时同 `all`）或 `<从>..<到>`（秒，例如 `2..4.5`）。
+    - `shot`（场景，要有时间轴）：分镜名，一个或几个（几个用 `--params '{"shot":["开场","跟拍"]}'`），按给的顺序接起来。
+    - `frames` 不能和 `range`、`shot` 同时给；`range` 和 `shot` 也只给一个。
+    - 每一段 `[从, 到)` 出 `max(1, ceil((到 − 从) × fps))` 帧，时刻是 `从 + i / fps`，镜头、成员、动作、画面设定的关键帧逐帧变化。
+  - `fps`：出序列时每秒几帧（> 0）。默认场景时间轴的 `fps`，没有时间轴时 12；只出一张时不能给。
   - `channel`：材质/检查通道；`background`（`lookdev`、`transparent`）。
+- **序列帧的文件**：`<名字>-<序号>.png`，整段连续编号，序号位数取 3 位和总帧数位数中大的那个；每画好一帧就交回、写盘，不在内存里攒。同时写一份 `<名字>.frames.json`：`{ asset, width, height, fps, frames: [{ file, index, time, shot, camera }], summary }`，逐帧记文件名、时刻（场景时间轴上的秒）、所在分镜和用的镜头（没有的项不写），拼视频、配音乐时对时间用。一次最多 10000 帧。
+- **摘要**：成功时先打印一两行：用了哪份画面设定、场景改了几处，尺寸，几段分镜几帧（单张时是第几秒）；有提醒时打印「提醒：…」，例如「成员 walker 有动作 lean、wave，但场景没让它动」；最后是写到了哪里。`--json` 和 frames.json 里的 `summary` 是完整的：画面设定的来源与场景的每处改动、每段分镜的镜头和帧数、每个成员的文件与内容指纹（`hash`）、用到的动作片段及其文件、套上的着色规则，以及提醒。
+- **一个字节不差**：同一条命令跑两次，每一帧都一样；整段里的某一帧和单独出那一刻（同样的镜头和参数）也一样。阴影铺的范围按整条时间轴算一次，整段不变。
 - 只读：不登记、不改缩略图。要把图存成资产，再用 `bb add` 登记并写上出处。
 - **要有浏览器**：Bowerbird 不带浏览器，用这台电脑上已有的。找的顺序是 `BOWERBIRD_BROWSER` 给的路径，装着的 Chrome、Edge、Chromium，再是 Playwright 下载过的 Chromium。都没有时报 `unavailable: 这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定`。
 - **要有构建好的网页外壳**：出图页是外壳的一页，服务（`bb serve`，或命令自己起的服务）托管着外壳才能出图；从源码运行时先 `pnpm build`。
-- 一张图（或一组连续帧）最多等 120 秒，可以用 `BOWERBIRD_RENDER_TIMEOUT`（秒）改。
-- 格式插件不支持出图时报 `unsupported`；读不出、成员缺失、镜头不存在或编译不过时报 `render_failed`，后面是插件说的哪个文件、哪个字段/成员或哪一行，退出码 1，不出图。
+- **等多久**：整段在同一个页面里画完。加载（资产、成员、LookDev）最多等 120 秒，之后每两帧之间最多等 120 秒；写盘的时间不算。可以用 `BOWERBIRD_RENDER_TIMEOUT`（秒）改。
+- 格式插件不支持出图时报 `unsupported`；参数不对、读不出、成员缺失、镜头或分镜不存在或编译不过时报 `render_failed`，后面是插件说的哪个参数、哪个文件、哪个字段/成员或哪一行，退出码 1。序列中途出错时，已经写好的帧留着，不写 frames.json。
 - 没开服务时命令自己打开资产库，但不识别新文件的格式：刚放进来、还没被服务处理过的文件先开一次服务。
-- MCP 的 `bb_render` 参数是 `ref`、`size`、`params`，把图（连续帧时为多张图片内容）交回。
+- MCP 的 `bb_render` 参数是 `ref`、`size`、`out`、`params`。不给 `out` 时直接把图交回（连续帧时为多张图片内容），最多 24 张，更长的序列要给 `out`（输出目录或文件），交回文件路径和摘要。
 
 ## MCP（给 Agent 用）
 

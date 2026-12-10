@@ -14,6 +14,8 @@ import { PluginRegistryContext, type PluginRegistry } from '../plugins/registry'
 import { renderRoutes } from '../pages/shared/test/harness'
 import { detail, fakeApi, gid, libraryInfo, lineage, relation, resetFakeApi, version } from '../pages/shared/test/fake'
 import { setDetailList } from './nav'
+import { ShellContext, type ShellApi } from '@bowerbird/plugin-sdk/web'
+import { createShellApi } from '../plugins/shell-api'
 
 const A = detail({ id: gid(1), name: 'chest.glb', format: 'model' })
 const B = detail({ id: gid(2), name: 'chest_basecolor.png' })
@@ -172,5 +174,59 @@ describe('detail page: plugin tabs run in their own slot (P1-1)', () => {
     expect(screen.queryByRole('tab', { name: '坏的' })).toBeNull()
     expect(screen.getByRole('tab', { name: '好的' })).toBeTruthy()
     quiet.mockRestore()
+  })
+})
+
+describe('detail page: viewParams (the viewer state in the address)', () => {
+  let mounts = 0
+  let seen: ShellApi['viewParams']
+  const Viewer = () => {
+    const shell = React.useContext(ShellContext)
+    seen = shell?.viewParams
+    React.useEffect(() => { mounts++ }, [])
+    return <p>viewer</p>
+  }
+  const model: PluginRegistry = {
+    plugins: [], ready: true,
+    formatView: () => ({ pluginId: 'bb.model', view: { Viewer } as never }),
+    ui: { inspectorSections: [], detailTabs: [], toolbarItems: [], sidebarSections: [], pages: [], settingsPages: [] }
+  }
+  const shell = createShellApi({ lib: 'lib1', info: undefined, theme: 'dark', go: () => {}, registry: () => ({}) })
+  const page = [{ path: '/libraries/:lib/asset/:id', element: <ShellContext.Provider value={shell}><PluginRegistryContext.Provider value={model}><DetailPage /></PluginRegistryContext.Provider></ShellContext.Provider> }]
+  const open = (search = '') => renderRoutes(page, [{ pathname: `/libraries/lib1/asset/${A.id}`, search, state: { from, trail: [] } }])
+  beforeEach(() => { mounts = 0; seen = undefined })
+
+  it('is non-null in the detail page and null in a plain shell', async () => {
+    expect(shell.viewParams).toBeNull()
+    open()
+    await screen.findByText('viewer')
+    expect(seen).not.toBeNull()
+  })
+
+  it('set replaces the address without a new history entry, keeps the tab, null removes a key, and the viewer is not remounted nor the asset refetched', async () => {
+    open('?tab=view')
+    await screen.findByText('viewer')
+    const gets = fakeApi.assets.get.mock.calls.length
+    act(() => { seen!.set({ t: '3.2', look: 'a b' }) })
+    await waitFor(() => expect(loc()).toBe(`/libraries/lib1/asset/${A.id}?tab=view&t=3.2&look=a+b`))
+    expect(seen!.get('t')).toBe('3.2')
+    expect(seen!.get('look')).toBe('a b')
+    act(() => { seen!.set({ t: null }); seen!.set({ camera: '1,2' }) })
+    await waitFor(() => expect(loc()).toBe(`/libraries/lib1/asset/${A.id}?tab=view&look=a+b&camera=1%2C2`))
+    expect(seen!.get('t')).toBeNull()
+    expect(mounts).toBe(1)
+    expect(fakeApi.assets.get.mock.calls.length).toBe(gets)
+    // no history entry: back leaves the page for the browse route
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', ctrlKey: true, metaKey: true })) })
+    await waitFor(() => expect(loc()).toBe('/libraries/lib1'))
+  })
+
+  it('reads what is in the address on arrival (refresh) and refuses the shell\'s own keys', async () => {
+    open('?t=1.5&shot=s2')
+    await screen.findByText('viewer')
+    expect(seen!.get('t')).toBe('1.5')
+    expect(seen!.get('shot')).toBe('s2')
+    expect(() => seen!.set({ tab: 'rev' })).toThrow(/"tab"/)
+    expect(loc()).toBe(`/libraries/lib1/asset/${A.id}?t=1.5&shot=s2`)
   })
 })

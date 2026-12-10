@@ -117,9 +117,16 @@ describe('settings', () => {
     const props = pkg.bowerbird.contributes.settings.properties
     expect(props.lookdev!.default).toBe('builtin:studio')
     expect(props.lookdev!.scope).toBe('library')
-    expect(props.thumbnailLookdev!.default).toBe(false)
+    // no default written: the server's settings reader fills defaults in, and an absent `thumbnails` must stay absent
+    // for the old switch to be read (thumbnailsSetting: `studio` when neither is there)
+    expect(props.thumbnails!.scope).toBe('library')
+    expect(props.thumbnails!.default).toBeUndefined()
+    expect(props.lookdevByFolder!.scope).toBe('library')
+    // the old switch stays declared, so a library that has it can still save its settings (ADR-114 §2)
+    expect(props.thumbnailLookdev).toMatchObject({ type: 'boolean', scope: 'library' })
+    expect(props.thumbnailLookdev!.title).toContain('缩略图')
     for (const loc of ['en', 'ja', 'ko'] as const) {
-      for (const k of ['lookdev', 'thumbnailLookdev'] as const) expect(pkg.bowerbird.l10n[loc]![props[k]!.title!], `${loc} ${k}`).toMatch(/\S/)
+      for (const k of ['lookdev', 'lookdevByFolder', 'thumbnails', 'thumbnailLookdev'] as const) expect(pkg.bowerbird.l10n[loc]![props[k]!.title!], `${loc} ${k}`).toMatch(/\S/)
     }
   })
   it('reads the old defaultEnvironment as the built-in preset of the same name (ADR-075 §2)', () => {

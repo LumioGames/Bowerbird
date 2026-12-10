@@ -12,7 +12,7 @@ import { Centered, FailureNote, LookPicker, SideLabel, useCompareLook, useModel,
 
 export function ModelCompare({ left, right, mode, split, toolbar }: CompareProps) {
   const a = useModel(left), b = useModel(right)
-  const { look, setLook, entries } = useCompareLook()
+  const { look, setLook, entries } = useCompareLook(left)
   const redraw = React.useRef<() => void>(() => {})
   const la = useStageLooks(a, left, look, () => redraw.current()), lb = useStageLooks(b, right, look, () => redraw.current())
   const canvasRef = React.useRef<HTMLCanvasElement>(null)

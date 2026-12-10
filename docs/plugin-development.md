@@ -229,8 +229,8 @@ export default defineWebPlugin({
 | `Compare` | 对比视图，收到 `left`、`right`、`mode`（`side` / `wipe` / `overlay` / `diff`）和卷帘位置 `split`。**卷帘分界线由外壳画**，插件只按 `split` 裁切 |
 | `compareModes(left, right)` | 这一对资产能用哪些方式；用不了的附 `reason`，外壳在点击时用提示条说明。不处理这一对时返回 `null`（另一侧可以是别的格式，例如模型对四视图） |
 | `GridCell` | 自定义网格单元（`hover.active` 与横向位置 `hover.x` 由外壳给出）；不提供时显示缩略图 |
-| `renderThumbnail` | 浏览器渲染工作者调用，返回 `RenderedSet`（WebP Blob 与 `aspect`） |
-| `renderSummary` | 浏览器渲染 Agent 摘要的概览图 |
+| `renderThumbnail(asset, source, options)` | 浏览器渲染工作者调用，返回 `RenderedSet`（WebP Blob 与 `aspect`）；`options.shell` 是页面的外壳服务（读资产库设置、别的资产的文件），渲染工作者每次都给 |
+| `renderSummary(asset, source, options)` | 浏览器渲染 Agent 摘要的概览图；`options` 同上 |
 | `render(asset, source, options)` | `bb render` 在无界面浏览器里调用（ADR-077）：按 `options.width`、`height` 和格式自己的 `params` 出一张 PNG；`options.shell` 是外壳服务。参数不对、读不出时抛出说明原因的一句话 |
 | `techLabels` | 对比页技术信息表里显示哪些 `tech` 键、叫什么 |
 | `formatBadge(badge, locale)` | 把服务端写下的角标换成外壳当前的语言（见下文「多种语言」） |

@@ -34,3 +34,10 @@ describe('detail page trail (浏览路径)', () => {
     expect(assetPath('lib1', 'c', 'rel')).toBe('/libraries/lib1/asset/c?tab=rel')
   })
 })
+
+describe('detail owned query keys (viewParams)', () => {
+  it('lists every key the detail page reads itself', async () => {
+    const { DETAIL_OWNED_PARAMS } = await import('./nav')
+    expect([...DETAIL_OWNED_PARAMS].sort()).toEqual(['relSlot', 'relTo', 'relType', 'tab'])
+  })
+})

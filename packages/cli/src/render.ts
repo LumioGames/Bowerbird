@@ -1,14 +1,16 @@
 /**
- * `bb render` / MCP `bb_render` (ADR-077): one picture of an asset, drawn by the format plugin's own viewer code in a
+ * `bb render` / MCP `bb_render` (ADR-077): pictures of an asset, drawn by the format plugin's own viewer code in a
  * headless browser on this computer. The browser is found here (never bundled), driven with playwright-core, pointed
- * at the shell's render page on the connected server (`/render`, packages/web/src/render). Nothing is written to
- * the library.
+ * at the shell's render page on the connected server (`/render`, packages/web/src/render). A whole sequence is drawn
+ * in that one page; each frame comes back through `__bowerbirdFrame` as soon as it is drawn and goes to the caller's
+ * sink before the page draws the next. Nothing is written to the library.
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { Browser } from 'playwright-core'
 import { BowerbirdApiError, ERROR_CODES, type ErrorCode } from '@bowerbird/schema'
-import type { Renderer, RenderRequest } from '@bowerbird/mcp'
+import { isSequenceRequest, pngSize, type Renderer, type RenderRequest, type StreamRenderer, type StreamResult, type StreamSink } from '@bowerbird/mcp'
 
 /* ───────────── finding a browser ───────────── */
 
@@ -117,9 +119,14 @@ export function findBrowser(d: FindBrowserDeps): BrowserFound {
 
 /** What the render page answers on `window.__bowerbirdRender` (packages/web/src/render/render-page.ts). */
 export type PageOutcome =
+  /** Every frame came through `__bowerbirdFrame`. */
+  | { ok: true; streamed: true }
+  /** A page from before the stream: the pictures in one answer. */
   | { ok: true; png: string; type?: string; bytes?: number }
   | { ok: true; pngs: string[]; type?: string; bytes?: number }
   | { ok: false; code: string; message: string; format?: string; plugin?: string; failed?: Array<{ id: string; reason: string }> }
+
+type Plan = Parameters<StreamSink['plan']>[0]
 
 function throwOutcomeError(o: Extract<PageOutcome, { ok: false }>): never {
   const who = o.plugin ? `插件 ${o.plugin}` : '格式插件'
@@ -136,28 +143,27 @@ function throwOutcomeError(o: Extract<PageOutcome, { ok: false }>): never {
   throw new BowerbirdApiError(ERROR_CODES[code], code, o.message || '出图页出错了')
 }
 
+/** The pictures of a page that answered them all at once, or the page's error. */
+function outcomePngs(o: PageOutcome): Uint8Array[] {
+  if (!o.ok) throwOutcomeError(o)
+  const all = 'png' in o ? [o.png] : 'pngs' in o ? o.pngs : []
+  if (!all.length) throw new BowerbirdApiError(422, 'render_failed', '出图页没有给出图片')
+  return all.map(s => new Uint8Array(Buffer.from(s, 'base64')))
+}
+
 /** The page's answer as the command's: the PNG, or an error with the plugin's or the server's own sentence. */
 export function outcomeResult(o: PageOutcome): Uint8Array {
-  if (!o.ok) throwOutcomeError(o)
-  if ('png' in o) return new Uint8Array(Buffer.from(o.png, 'base64'))
-  if (o.pngs.length) return new Uint8Array(Buffer.from(o.pngs[0]!, 'base64'))
-  throw new BowerbirdApiError(422, 'render_failed', '出图页没有给出图片')
+  return outcomePngs(o)[0]!
 }
 
-/** The page's answer as a sequence of PNGs (`frames` > 0). */
-export function outcomeSequenceResult(o: PageOutcome): Uint8Array[] {
-  if (!o.ok) throwOutcomeError(o)
-  if ('pngs' in o) return o.pngs.map(s => new Uint8Array(Buffer.from(s, 'base64')))
-  return [new Uint8Array(Buffer.from(o.png, 'base64'))]
-}
-
-/** The render page's address for one request. */
+/** The render page's address for one request; `sized=0` when the size is the command's default. */
 export function renderPageUrl(r: RenderRequest): string {
   const u = new URL('/render', r.baseUrl.replace(/\/+$/, '') + '/')
   u.searchParams.set('library', r.library)
   u.searchParams.set('id', r.id)
   u.searchParams.set('width', String(r.width))
   u.searchParams.set('height', String(r.height))
+  u.searchParams.set('sized', r.sizeGiven === false ? '0' : '1')
   if (Object.keys(r.params).length) u.searchParams.set('params', JSON.stringify(r.params))
   return u.href
 }
@@ -171,15 +177,43 @@ async function shellHosted(baseUrl: string, f: typeof fetch): Promise<boolean> {
   } catch { return false }
 }
 
+const numberParam = (v: unknown): number | null => {
+  if (v === undefined || v === null || String(v).trim() === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+/** A page from before the stream answered every picture at once: hand them to the sink as its plan and frames. */
+async function replay(pngs: Uint8Array[], sequence: boolean, req: RenderRequest, sink: StreamSink): Promise<StreamResult> {
+  const size = pngSize(pngs[0]!) ?? { width: req.width, height: req.height }
+  const fpsGiven = numberParam(req.params.fps)
+  const fps = sequence ? (fpsGiven !== null && fpsGiven > 0 ? fpsGiven : 12) : null
+  const start = numberParam(req.params.time) ?? 0
+  await sink.plan({ frames: pngs.length, ...size, fps })
+  for (const [i, png] of pngs.entries()) await sink.frame(png, { index: i, time: start + (fps ? i / fps : 0) })
+  return { summary: null }
+}
+
+/** The plugin's summary as the page sent it; anything else is no summary. */
+function summaryOf(raw: unknown): StreamResult['summary'] {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const data = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? (r.data as Record<string, unknown>) : {}
+  return { lines: strings(r.lines), data, warnings: strings(r.warnings) }
+}
+
 /* ───────────── driving the browser ───────────── */
 
 export interface BrowserRendererOptions {
   env: NodeJS.ProcessEnv
   fetch?: typeof fetch
-  /** Seconds the page may take (default `BOWERBIRD_RENDER_TIMEOUT` or 120). */
+  /** How long the page may take until its plan, and then between two frames (default `BOWERBIRD_RENDER_TIMEOUT` seconds, or 120). */
   timeoutMs?: number
   /** Test seam: find the browser differently. */
   find?: () => BrowserFound
+  /** Test seam: start the browser (default: playwright-core's Chromium, headless, at `executablePath` with `args`). */
+  launch?: (executablePath: string, args: string[]) => Promise<Browser>
 }
 
 /** Flags for a deterministic picture: sRGB output, no scroll bars. WebGL by software only when the GPU gives none. */
@@ -188,27 +222,41 @@ const SOFTWARE_GL = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '
 /** Evaluated in the page (as text: this package has no DOM types). */
 const HAS_WEBGL = "(() => { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')) })()"
 
+const seconds = (ms: number) => String(Math.round(ms / 100) / 10)
+const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split('\n')[0]!
+/** The page may still be settling (a navigation inside it): ask again. */
+const transient = (e: unknown) => /context was destroyed|navigat|frame was detached/i.test(firstLine(e))
+const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
+
 export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const timeoutMs = o.timeoutMs ?? (Number(o.env.BOWERBIRD_RENDER_TIMEOUT) > 0 ? Number(o.env.BOWERBIRD_RENDER_TIMEOUT) * 1000 : 120_000)
-  const runPage = async (req: RenderRequest): Promise<PageOutcome> => {
+  const fail = (message: string) => new BowerbirdApiError(422, 'render_failed', message)
+
+  const stream: StreamRenderer = async (req, sink) => {
     if (!(await shellHosted(req.baseUrl, f))) {
       throw new BowerbirdApiError(503, 'unavailable', '这个 Bowerbird 服务没有托管构建好的网页外壳，出不了图（先运行 pnpm build，再重启服务）')
     }
     const found = (o.find ?? (() => findBrowser({ env: o.env })))()
-    let pw: typeof import('playwright-core')
-    try { pw = await import('playwright-core') } catch (e) {
-      throw new BowerbirdApiError(503, 'unavailable', `控制浏览器的 playwright-core 没有装好：${(e as Error).message}`)
+    let start = o.launch
+    if (!start) {
+      let pw: typeof import('playwright-core')
+      try { pw = await import('playwright-core') } catch (e) {
+        throw new BowerbirdApiError(503, 'unavailable', `控制浏览器的 playwright-core 没有装好：${(e as Error).message}`)
+      }
+      start = (executablePath, args) => pw.chromium.launch({ executablePath, headless: true, args })
     }
     const launch = async (args: string[]) => {
-      try { return await pw.chromium.launch({ executablePath: found.executablePath, headless: true, args: [...BASE_ARGS, ...args] }) } catch (e) {
-        throw new BowerbirdApiError(503, 'unavailable', `打不开浏览器 ${found.executablePath}：${String((e as Error).message).split('\n')[0]}`)
+      try { return await start(found.executablePath, [...BASE_ARGS, ...args]) } catch (e) {
+        throw new BowerbirdApiError(503, 'unavailable', `打不开浏览器 ${found.executablePath}：${firstLine(e)}`)
       }
     }
-    const hasWebgl = (browser: Awaited<ReturnType<typeof launch>>) => browser.newPage().then(async p => {
+    const hasWebgl = (browser: Browser) => browser.newPage().then(async p => {
       try { return await p.evaluate<boolean>(HAS_WEBGL) } finally { await p.close() }
     })
     let browser = await launch([])
+    let timer: NodeJS.Timeout | undefined
+    let over = false
     try {
       if (!(await hasWebgl(browser))) {
         await browser.close()
@@ -219,38 +267,105 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
       const page = await context.newPage()
       const pageErrors: string[] = []
       page.on('pageerror', e => { pageErrors.push(e.message) })
-      const deadline = Date.now() + timeoutMs
-      const left = () => Math.max(1, deadline - Date.now())
-      const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split('\n')[0]!
-      // the page may still be settling (a navigation inside it): ask again until the time is up
-      const transient = (e: unknown) => /context was destroyed|navigat|frame was detached/i.test(firstLine(e))
-      let outcome: PageOutcome | null = null
-      let lastError = ''
-      try { await page.goto(renderPageUrl(req), { waitUntil: 'load', timeout: left() }) } catch (e) { lastError = firstLine(e) }
-      while (!outcome && !lastError && Date.now() < deadline) {
-        try {
-          await page.waitForFunction('window.__bowerbirdRender !== undefined', null, { timeout: left() })
-          // a render that never settles must not hold the command: evaluate has no time limit of its own
-          let timer: NodeJS.Timeout | undefined
-          outcome = await Promise.race([
-            page.evaluate<PageOutcome>('window.__bowerbirdRender'),
-            new Promise<null>(r => { timer = setTimeout(() => r(null), left()); timer.unref?.() })
-          ]).finally(() => clearTimeout(timer))
-        } catch (e) {
-          if (!transient(e)) lastError = firstLine(e)
-          else await new Promise(r => setTimeout(r, 100))
+
+      // what the page has handed over so far
+      let plan: Plan | null = null
+      let received = 0
+      let summary: StreamResult['summary'] = null
+      const waiting = (why: string) => (!plan
+        ? `出图页没有交回图片：${why}`
+        : received < plan.frames ? `出图页没有交回第 ${received + 1} 帧：${why}` : `出图页交回 ${received} 帧后没有收尾：${why}`)
+
+      // the run stops early when the time is up, the sink refuses, or the page breaks the protocol
+      let failure: unknown = null
+      let stop!: (e: unknown) => void
+      const stopped = new Promise<never>((_resolve, reject) => { stop = reject })
+      stopped.catch(() => undefined)
+      const halt = (e: unknown) => { failure ??= e; stop(failure) }
+      // T until the plan, then T between two frames (and after the last one until the page is done); storing a frame does not count
+      const arm = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          const why = `超时（${seconds(timeoutMs)} 秒）`
+          halt(fail(waiting(plan ? why : (pageErrors[0] ?? why))))
+        }, timeoutMs)
+        timer.unref?.()
+      }
+
+      const handle = async (raw: unknown) => {
+        const m = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+        if (m.kind === 'plan') {
+          if (plan) throw fail('出图页交了两次出图计划')
+          const { frames, width, height, fps } = m
+          if (!isWhole(frames) || !isWhole(width) || !isWhole(height) || !(fps === null || (typeof fps === 'number' && Number.isFinite(fps) && fps > 0))) {
+            throw fail(`出图页的出图计划不对：${JSON.stringify({ frames, width, height, fps })}`)
+          }
+          plan = { frames, width, height, fps }
+          await sink.plan(plan)
+        } else if (m.kind === 'frame') {
+          if (!plan) throw fail('出图页没有先交出图计划就交了帧')
+          if (received >= plan.frames) throw fail(`出图页交回的帧比出图计划的 ${plan.frames} 帧多`)
+          if (m.index !== received) throw fail(`出图页交回的帧序号不对：该是第 ${received + 1} 帧，来的是第 ${Number(m.index) + 1} 帧`)
+          const info = (m.info && typeof m.info === 'object' ? m.info : {}) as Record<string, unknown>
+          if (typeof m.png !== 'string' || typeof info.time !== 'number' || !Number.isFinite(info.time)) {
+            throw fail(`出图页交回的第 ${received + 1} 帧不完整：要有 png 和 info.time`)
+          }
+          await sink.frame(new Uint8Array(Buffer.from(m.png, 'base64')), {
+            index: received, time: info.time,
+            ...(typeof info.shot === 'string' ? { shot: info.shot } : {}),
+            ...(typeof info.camera === 'string' ? { camera: info.camera } : {})
+          })
+          received++
+        } else if (m.kind === 'done') {
+          summary = summaryOf(m.summary)
+        } else throw fail(`出图页交来了不认识的消息：${String(m.kind)}`)
+      }
+      // registered before the page loads; each call returns once the message is handled (the frame is stored)
+      await page.exposeBinding('__bowerbirdFrame', async (_source: unknown, raw: unknown) => {
+        clearTimeout(timer)
+        if (failure) throw failure
+        try { await handle(raw) } catch (e) { halt(e); throw e }
+        arm()
+      })
+
+      const settle = async (): Promise<PageOutcome> => {
+        let lastError = ''
+        try { await page.goto(renderPageUrl(req), { waitUntil: 'load', timeout: 0 }) } catch (e) { lastError = firstLine(e) }
+        while (!lastError && !over) {
+          try {
+            await page.waitForFunction('window.__bowerbirdRender !== undefined', null, { timeout: 0 })
+            return await page.evaluate<PageOutcome>('window.__bowerbirdRender')
+          } catch (e) {
+            if (!transient(e)) lastError = firstLine(e)
+            else await new Promise(r => setTimeout(r, 100))
+          }
         }
+        throw fail(waiting(pageErrors[0] ?? lastError))
       }
-      if (!outcome) {
-        const why = pageErrors[0] ?? (Date.now() >= deadline ? `超时（${Math.round(timeoutMs / 1000)} 秒）` : lastError)
-        throw new BowerbirdApiError(422, 'render_failed', `出图页没有交回图片：${why}`)
+
+      arm()
+      const outcome = await Promise.race([settle(), stopped])
+      if (failure) throw failure
+      if (!outcome.ok) throwOutcomeError(outcome)
+      if ('streamed' in outcome) {
+        if (!plan) throw fail('出图页没有交回出图计划')
+        if (received < (plan as Plan).frames) throw fail(`出图页只交回了 ${received} 帧，出图计划是 ${(plan as Plan).frames} 帧`)
+        return { summary }
       }
-      return outcome
+      return await replay(outcomePngs(outcome), 'pngs' in outcome || isSequenceRequest(req.params), req, sink)
     } finally {
+      over = true
+      clearTimeout(timer)
       await browser.close().catch(() => undefined)
     }
   }
-  const renderer: Renderer = async (req: RenderRequest): Promise<Uint8Array> => outcomeResult(await runPage(req))
-  renderer.renderSequence = async (req: RenderRequest): Promise<Uint8Array[]> => outcomeSequenceResult(await runPage(req))
-  return renderer
+
+  /** One picture: the first frame of the stream. */
+  const single = async (req: RenderRequest): Promise<Uint8Array> => {
+    const got: Uint8Array[] = []
+    await stream(req, { plan: async () => {}, frame: async png => { got.push(png) } })
+    if (!got.length) throw fail('出图页没有给出图片')
+    return got[0]!
+  }
+  return Object.assign(single, { renderStream: stream })
 }

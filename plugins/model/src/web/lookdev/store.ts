@@ -13,6 +13,9 @@ type Listener = (changed: Set<string>) => void
 export const MODIFIED = '~'
 export function baseOf(id: string): string { return id.endsWith(MODIFIED) ? id.slice(0, -1) : id }
 
+/** Presets that find files by library path (a library file, a scene's look): a file that comes or goes may be one. */
+function readsLibraryPaths(id: string): boolean { return id.startsWith('lib:') || id.startsWith('scene:') }
+
 export class LookdevStore {
   private resolved = new Map<string, Promise<Resolved>>()
   private edits = new Map<string, Record<string, unknown>>()
@@ -37,12 +40,12 @@ export class LookdevStore {
     this.resolved.clear(); this.edits.clear(); this.watching?.(); this.watching = null; this.version++
   }
 
-  /** Forget presets that read this asset (or, when files came or went, every library preset). */
+  /** Forget presets that read this asset (or, when files came or went, every library preset and scene look). */
   private async dropReading(assetId: string, any: boolean): Promise<void> {
     const changed = new Set<string>()
     for (const [id, p] of this.resolved) {
       const r = await p.catch(() => null)
-      if (any ? id.startsWith('lib:') || !r : r?.watched.has(assetId) || !r) { this.resolved.delete(id); changed.add(id); changed.add(id + MODIFIED) }
+      if (any ? readsLibraryPaths(id) || !r : r?.watched.has(assetId) || !r) { this.resolved.delete(id); changed.add(id); changed.add(id + MODIFIED) }
     }
     if (changed.size || any) this.emit(changed)
   }

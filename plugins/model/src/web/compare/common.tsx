@@ -11,8 +11,8 @@ import { StageLooks } from '../lookdev/looks'
 import { lookdevStore } from '../lookdev/store'
 import type { CatalogEntry } from '../lookdev/catalog'
 import { describeLookdevError } from '../lookdev/errors'
+import { forgetLookSettings, previewLook } from '../lookdev/preview-look'
 import { rememberShell } from '../lookdev/shell'
-import { loadSettings, modelSettings } from '../settings'
 import { Orbit } from '../three/orbit'
 import { Icon } from '../icons'
 import { describeFailure } from '../failure'
@@ -44,23 +44,46 @@ export function useModel(side: CompareSide | null): LoadResult {
 }
 
 /**
- * The LookDev of a compare view (ADR-075 §10): the library's default until someone picks another in the top bar;
- * the list is the viewer's (built-in, library, plugins, edited copies).
+ * The LookDev of a compare view (ADR-075 §10, ADR-114): both sides in the preview look of the first asset (`first`:
+ * the left one, or the model of a model · image pair) — a scene's own, its folder's, the library's, the built-in —
+ * until someone picks another in the top bar; the list is the viewer's (built-in, library, plugins, edited copies),
+ * with the scene's own look at the top when that is where it started. `look` is empty until the preview look is known.
  */
-export function useCompareLook(): { look: string; setLook(id: string): void; entries: CatalogEntry[] } {
+export function useCompareLook(first: CompareSide | null): { look: string; setLook(id: string): void; entries: CatalogEntry[] } {
   const shell = useShell()
-  const [look, setLookState] = React.useState(modelSettings().lookdev)
+  const tr = useT()
+  const trRef = React.useRef(tr)
+  trRef.current = tr
+  const [look, setLookState] = React.useState('')
   const [entries, setEntries] = React.useState<CatalogEntry[]>([])
   const touched = React.useRef(false)
+  const path = first?.asset.path ?? null
+  const format = first?.asset.format ?? ''
   React.useEffect(() => {
     rememberShell(shell)
     lookdevStore.attach(shell)
-    void loadSettings(shell).then(s => { if (!touched.current) setLookState(s.lookdev) })
     const list = () => void lookdevStore.list(shell).then(setEntries).catch(() => setEntries([]))
     list()
     return lookdevStore.subscribe(list)
   }, [shell])
-  return { look, setLook: id => { touched.current = true; setLookState(id) }, entries }
+  React.useEffect(() => {
+    if (path === null) return
+    const ac = new AbortController()
+    // the settings as they are now (someone may just have changed them)
+    forgetLookSettings()
+    previewLook(shell, { path, format }, ac.signal).then(l => { if (!touched.current) setLookState(l.id) }).catch((e: unknown) => {
+      if (ac.signal.aborted) return
+      const f = describeFailure(e, trRef.current)
+      shell.toast({ title: trRef.current('lookFailed'), description: f.detail ?? f.title, kind: 'error' })
+    })
+    return () => ac.abort()
+  }, [shell, path, format])
+  const shown = React.useMemo(() => {
+    if (!look.startsWith('scene:') || entries.some(e => e.id === look)) return entries
+    const scene = look.slice('scene:'.length)
+    return [{ id: look, title: scene.slice(scene.lastIndexOf('/') + 1), origin: 'scene' as const, path: scene }, ...entries]
+  }, [look, entries])
+  return { look, setLook: id => { touched.current = true; setLookState(id) }, entries: shown }
 }
 
 /** The LookDev scenes of one side's model; `onReady` redraws when one is built or rebuilt. */
@@ -83,7 +106,7 @@ export function useStageLooks(r: LoadResult, side: CompareSide | null, look: str
     return () => l.dispose()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r])
-  React.useEffect(() => { looks?.want([look]); ready.current() }, [looks, look])
+  React.useEffect(() => { if (look) looks?.want([look]); ready.current() }, [looks, look])
   return looks
 }
 

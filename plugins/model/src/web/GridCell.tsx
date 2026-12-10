@@ -177,7 +177,7 @@ export function ModelGridCell({ asset, size, hover, thumbnail }: GridCellProps) 
         const detail = await shell.api.assets.get(shell.library.id, asset.id)
         if (ac.signal.aborted) return
         const source = shell.fileSource(detail)
-        const p = await cached(`${asset.id}:${detail.hash}:${pairedModel(detail)?.to ?? ''}`, async () => { const x = await prepare(source, detail, undefined, shell); await thumbnailLook(x, detail, 'thumb'); return x })
+        const p = await cached(`${asset.id}:${detail.hash}:${pairedModel(detail)?.to ?? ''}`, async () => { const x = await prepare(source, detail, undefined, shell); await thumbnailLook(x, detail, 'thumb', shell); return x })
         if (ac.signal.aborted || !canvasRef.current) return
         stop = isAnimationAsset(detail) && p.stage.entries[0]
           ? playClip(p, canvasRef.current, size)

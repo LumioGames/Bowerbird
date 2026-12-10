@@ -28,9 +28,32 @@ export function getAt(raw: unknown, path: Path): unknown {
   return cur
 }
 
+/**
+ * The shadow settings (`{ size, extent, center }`, ADR-113) of the lights whose shadow was switched off in an edited
+ * copy, by light id: switching it on again brings them back instead of a bare `true`. Kept with each copy `setAt`
+ * makes from it, so other edits in between do not lose them.
+ */
+const offShadows = new WeakMap<object, Map<string, unknown>>()
+
+/** `['lights', i, 'shadow']` set to a switch: off keeps a settings object, on brings it back. */
+function shadowSwitch(raw: Record<string | number, unknown>, root: object, path: Path, value: unknown): unknown {
+  if (typeof value !== 'boolean' || path.length !== 3 || path[0] !== 'lights' || typeof path[1] !== 'number' || path[2] !== 'shadow') return value
+  const light = getAt(raw, path.slice(0, 2)) as Record<string, unknown> | undefined
+  const key = String(light?.id ?? path[1])
+  const kept = offShadows.get(root) ?? new Map<string, unknown>()
+  const was = light?.shadow
+  if (!value && was !== null && typeof was === 'object') kept.set(key, structuredClone(was))
+  if (value && kept.has(key)) { const back = kept.get(key); kept.delete(key); offShadows.set(root, kept); return back }
+  if (kept.size) offShadows.set(root, kept)
+  return value
+}
+
 /** A copy of `raw` with `value` at `path` (objects and arrays on the way are created as needed). */
 export function setAt<R extends Record<string, unknown>>(raw: R, path: Path, value: unknown): R {
   const root = structuredClone(raw) as Record<string | number, unknown>
+  const kept = offShadows.get(raw)
+  if (kept) offShadows.set(root, new Map(kept))
+  value = shadowSwitch(raw, root, path, value)
   let cur: Record<string | number, unknown> = root
   path.forEach((k, i) => {
     if (i === path.length - 1) { cur[k] = value; return }

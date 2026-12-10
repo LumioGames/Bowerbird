@@ -11,12 +11,23 @@ export type Vec3 = [number, number, number]
 export type Follow = 'world' | 'camera'
 
 interface LightBase { id: string; enabled: boolean; follow: Follow }
+/** Shadow map settings of a light (ADR-113): `shadow` may be written as `{ size?, extent?, center? }` instead of `true`. */
+export interface ShadowMap {
+  /** Edge of the shadow map in pixels: one of `SHADOW_MAP_SIZES`, 2048 when not written. */
+  size: number
+  /** Half-width the shadow covers, in the LookDev's length unit; computed by the viewer when not written. */
+  extent?: number
+  /** Where the shadow covers, in the LookDev's coordinates; computed by the viewer when not written. */
+  center?: Vec3
+}
+export const SHADOW_MAP_SIZES = [512, 1024, 2048, 4096, 8192] as const
 export interface EnvironmentLight extends LightBase { type: 'environment'; hdr: string; strength: number; rotation: number }
 export interface HemisphereLight extends LightBase { type: 'hemisphere'; sky: string; ground: string; strength: number }
-export interface SunLight extends LightBase { type: 'sun'; color: string; strength: number; direction: Vec3; shadow: boolean }
-export interface PointLight extends LightBase { type: 'point'; color: string; power: number; position: Vec3; radius: number; shadow: boolean }
+/** `shadow` is true when the file writes `true` or a settings object; `shadowMap` is always there (default `{ size: 2048 }`). */
+export interface SunLight extends LightBase { type: 'sun'; color: string; strength: number; direction: Vec3; shadow: boolean; shadowMap: ShadowMap }
+export interface PointLight extends LightBase { type: 'point'; color: string; power: number; position: Vec3; radius: number; shadow: boolean; shadowMap: ShadowMap }
 export interface SpotLight extends LightBase {
-  type: 'spot'; color: string; power: number; position: Vec3; radius: number; shadow: boolean
+  type: 'spot'; color: string; power: number; position: Vec3; radius: number; shadow: boolean; shadowMap: ShadowMap
   direction: Vec3; angle: number; blend: number
 }
 export type Light = EnvironmentLight | HemisphereLight | SunLight | PointLight | SpotLight
@@ -35,17 +46,18 @@ export interface ShadingRule { match: Match; shader?: ShaderRef; params?: Params
 export interface Shading { default: { shader: ShaderRef; params: Params }; rules: ShadingRule[] }
 
 export type ToneMode = 'aces' | 'agx' | 'neutral' | 'reinhard' | 'none'
+/** A post step; `id` (optional, unique in the document) lets a scene address it as `post.steps.<id>` (ADR-113). */
 export type PostStep =
-  | { type: 'antialias'; enabled: boolean; samples: number; fxaa: boolean }
-  | { type: 'bloom'; enabled: boolean; threshold: number; strength: number; radius: number; scale: number }
-  | { type: 'exposure'; enabled: boolean; ev: number }
-  | { type: 'tonemap'; enabled: boolean; mode: ToneMode }
-  | { type: 'color'; enabled: boolean; contrast: number; saturation: number }
-  | { type: 'lut'; enabled: boolean; file: string; strength: number }
-  | { type: 'vignette'; enabled: boolean; strength: number; radius: number; color: string }
-  | { type: 'sharpen'; enabled: boolean; edge: number }
-  | { type: 'shader'; enabled: boolean; shader: GlslRef; params: Params }
-  | { type: 'part'; enabled: boolean; part: string; params: Params }
+  | { id?: string; type: 'antialias'; enabled: boolean; samples: number; fxaa: boolean }
+  | { id?: string; type: 'bloom'; enabled: boolean; threshold: number; strength: number; radius: number; scale: number }
+  | { id?: string; type: 'exposure'; enabled: boolean; ev: number }
+  | { id?: string; type: 'tonemap'; enabled: boolean; mode: ToneMode }
+  | { id?: string; type: 'color'; enabled: boolean; contrast: number; saturation: number }
+  | { id?: string; type: 'lut'; enabled: boolean; file: string; strength: number }
+  | { id?: string; type: 'vignette'; enabled: boolean; strength: number; radius: number; color: string }
+  | { id?: string; type: 'sharpen'; enabled: boolean; edge: number }
+  | { id?: string; type: 'shader'; enabled: boolean; shader: GlslRef; params: Params }
+  | { id?: string; type: 'part'; enabled: boolean; part: string; params: Params }
 export type PostStepType = PostStep['type']
 
 export type PostPreset = 'babylon' | 'three'
@@ -96,6 +108,7 @@ export const BACKGROUND_FIELDS = { viewDir: 'vec3', uv: 'vec2', resolution: 'vec
 export type LookdevErrorCode =
   | 'json' | 'notLookdev' | 'version' | 'unknownField' | 'required' | 'type' | 'enum' | 'range'
   | 'duplicateId' | 'unknownLight' | 'unknownLightField' | 'unknownParam' | 'unknownStep' | 'resolutionConflict'
+  | 'duplicateStepId'
 
 export class LookdevError extends Error {
   constructor(readonly field: string, readonly code: LookdevErrorCode, readonly detail: Record<string, string | number> = {}) {
@@ -218,6 +231,27 @@ export const LIGHT_FIELDS: Record<LightType, readonly string[]> = {
   spot: ['color', 'power', 'position', 'radius', 'direction', 'angle', 'blend']
 }
 
+/** `shadow`: `true` / `false`, or `{ size?, extent?, center? }` (which means `true`). */
+function shadowOf(o: Obj, f: string): { shadow: boolean; shadowMap: ShadowMap } {
+  const v = o.shadow
+  const sf = join(f, 'shadow')
+  if (v === undefined || typeof v === 'boolean') return { shadow: v === true, shadowMap: { size: 2048 } }
+  if (!isObj(v)) throw new LookdevError(sf, 'type', { expected: 'boolean | { size, extent, center }' })
+  known(v, sf, ['size', 'extent', 'center'])
+  const size = v.size === undefined ? 2048 : v.size
+  if (typeof size !== 'number' || !(SHADOW_MAP_SIZES as readonly number[]).includes(size)) {
+    throw new LookdevError(join(sf, 'size'), 'enum', { allowed: SHADOW_MAP_SIZES.join(', ') })
+  }
+  const shadowMap: ShadowMap = { size }
+  if (v.extent !== undefined) {
+    const extent = num(v.extent, join(sf, 'extent'), 0)
+    if (extent <= 0) throw new LookdevError(join(sf, 'extent'), 'range', { min: 0, max: Infinity })
+    shadowMap.extent = extent
+  }
+  if (v.center !== undefined) shadowMap.center = vec3(v.center, join(sf, 'center'))
+  return { shadow: true, shadowMap }
+}
+
 function light(v: unknown, f: string): Light {
   const o = obj(v, f)
   const type = oneOf(required(o, 'type', f), join(f, 'type'), LIGHT_TYPES)
@@ -238,7 +272,7 @@ function light(v: unknown, f: string): Light {
       k(['color', 'strength', 'direction', 'shadow'])
       return {
         ...base, type, color: o.color === undefined ? '#FFFFFF' : color(o.color, join(f, 'color')), strength: optNum(o, 'strength', f, 1, 0),
-        direction: vec3(required(o, 'direction', f), join(f, 'direction')), shadow: optBool(o, 'shadow', f, false)
+        direction: vec3(required(o, 'direction', f), join(f, 'direction')), ...shadowOf(o, f)
       }
     case 'point':
     case 'spot': {
@@ -246,7 +280,7 @@ function light(v: unknown, f: string): Light {
       k(['color', 'power', 'position', 'radius', 'shadow', ...extra])
       const p = {
         ...base, color: o.color === undefined ? '#FFFFFF' : color(o.color, join(f, 'color')), power: optNum(o, 'power', f, 100, 0),
-        position: vec3(required(o, 'position', f), join(f, 'position')), radius: optNum(o, 'radius', f, 0.1, 0), shadow: optBool(o, 'shadow', f, false)
+        position: vec3(required(o, 'position', f), join(f, 'position')), radius: optNum(o, 'radius', f, 0.1, 0), ...shadowOf(o, f)
       }
       if (type === 'point') return { ...p, type }
       return {
@@ -292,8 +326,13 @@ const STEP_TYPES: readonly PostStepType[] = ['antialias', 'bloom', 'exposure', '
 function step(v: unknown, f: string): PostStep {
   const o = obj(v, f)
   const type = oneOf(required(o, 'type', f), join(f, 'type'), STEP_TYPES)
+  const s = stepBody(o, f, type)
+  return o.id === undefined ? s : { id: str(o.id, join(f, 'id')), ...s }
+}
+
+function stepBody(o: Obj, f: string, type: PostStepType): PostStep {
   const enabled = optBool(o, 'enabled', f, true)
-  const k = (keys: string[]) => known(o, f, ['type', 'enabled', ...keys])
+  const k = (keys: string[]) => known(o, f, ['type', 'id', 'enabled', ...keys])
   switch (type) {
     case 'antialias': k(['samples', 'fxaa']); return { type, enabled, samples: optNum(o, 'samples', f, 4, 0, 16), fxaa: optBool(o, 'fxaa', f, false) }
     case 'bloom':
@@ -348,7 +387,14 @@ function post(v: unknown, f: string): Post {
   known(o, f, ['steps'])
   const raw = o.steps ?? []
   if (!Array.isArray(raw)) throw new LookdevError(join(f, 'steps'), 'type', { expected: 'array' })
-  return { steps: raw.map((s, i) => step(s, join(join(f, 'steps'), i))) }
+  const steps = raw.map((s, i) => step(s, join(join(f, 'steps'), i)))
+  const ids = new Set<string>()
+  steps.forEach((s, i) => {
+    if (s.id === undefined) return
+    if (ids.has(s.id)) throw new LookdevError(join(join(join(f, 'steps'), i), 'id'), 'duplicateStepId', { id: s.id })
+    ids.add(s.id)
+  })
+  return { steps }
 }
 
 function background(v: unknown, f: string): Background {

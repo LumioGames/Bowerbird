@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssetDetail, LibraryInfo, PluginInfo } from '@bowerbird/schema'
 import { BowerbirdApiError } from '@bowerbird/schema'
-import type { AssetChangeEvent, FormatView, LookdevContribution, RenderOptions } from '@bowerbird/plugin-sdk/web'
+import type { AssetChangeEvent, FormatView, LookdevContribution, RenderOptions, RenderSink } from '@bowerbird/plugin-sdk/web'
 import { emitLibraryEvent } from '../lib/events'
 import { mergeRegistry, type LoadedWebPlugin } from '../plugins/registry'
 import { assetChangeOf, createShellApi } from '../plugins/shell-api'
-import { parseRenderQuery, runRender, startRenderFromLocation, type RenderDeps } from './render-page'
+import { parseRenderQuery, runRender, startRenderFromLocation, type FrameMessage, type RenderDeps, type RenderQuery } from './render-page'
 
 const info = (id: string, o: Partial<PluginInfo> = {}): PluginInfo => ({
   id, packageName: id, version: '1.0.0', displayName: id, builtin: false, status: 'enabled', contributes: [], formats: [], hasWeb: true,
@@ -16,6 +16,10 @@ const asset = (o: Partial<AssetDetail> = {}): AssetDetail => ({
   hash: 'sha256:22', versions: [], relations: { outgoing: [], incoming: [] }, ...o
 } as unknown as AssetDetail)
 const Viewer = () => null
+/** A 2×1 PNG (its header is what the page reads for the size of a plugin's picture). */
+const ONE_PX = Uint8Array.from('89504e470d0a1a0a0000000d49484452000000020000000108060000007b40e8dd0000000d49444154789c6360000002000001e221bc330000000049454e44ae426082'.match(/../g)!.map(h => parseInt(h, 16)))
+const b64 = (bytes: ArrayLike<number>) => btoa(String.fromCharCode(...Array.from(bytes)))
+const q = (o: Partial<RenderQuery> = {}): RenderQuery => ({ library: 'lib', id: asset().id, width: 8, height: 8, sized: true, params: {}, ...o })
 
 describe('ShellApi.onAssetChange (ADR-075 §9)', () => {
   it('maps the library event stream to asset changes', () => {
@@ -58,7 +62,7 @@ describe('ShellApi.lookdevContributions (ADR-075 §8)', () => {
 })
 
 describe('render page (bb render, ADR-077)', () => {
-  afterEach(() => { delete window.__bowerbirdRender })
+  afterEach(() => { delete window.__bowerbirdRender; delete window.__bowerbirdFrame })
 
   const deps = (view: FormatView | null, o: { failLoad?: boolean; assetError?: unknown } = {}): RenderDeps & { calls: RenderOptions[] } => {
     const calls: RenderOptions[] = []
@@ -73,7 +77,13 @@ describe('render page (bb render, ADR-077)', () => {
       loader: async (p: PluginInfo): Promise<LoadedWebPlugin> => {
         if (p.id === 'bowerbird.model') {
           if (o.failLoad) throw new Error('404 web.js')
-          const wrapped = view?.render ? { ...view, render: async (a: AssetDetail, s: Parameters<NonNullable<FormatView['render']>>[1], opts: RenderOptions) => { calls.push(opts); return view.render!(a, s, opts) } } : view
+          type Src = Parameters<NonNullable<FormatView['render']>>[1]
+          const wrapped = view && {
+            ...view,
+            ...(view.render ? { render: async (a: AssetDetail, s: Src, opts: RenderOptions) => { calls.push(opts); return view.render!(a, s, opts) } } : {}),
+            ...(view.renderSequence ? { renderSequence: async (a: AssetDetail, s: Src, opts: RenderOptions) => { calls.push(opts); return view.renderSequence!(a, s, opts) } } : {}),
+            ...(view.renderStream ? { renderStream: async (a: AssetDetail, s: Src, opts: RenderOptions, sink: RenderSink) => { calls.push(opts); return view.renderStream!(a, s, opts, sink) } } : {})
+          }
           return { info: p, module: wrapped ? { formats: { model: wrapped } } : {} }
         }
         return { info: p, module: { lookdev: { presets: [{ name: 'day', doc: {} }] } } }
@@ -82,7 +92,7 @@ describe('render page (bb render, ADR-077)', () => {
   }
 
   it('reads the page address; a wrong one is refused', () => {
-    expect(parseRenderQuery('?library=lib&id=a&width=640&height=480&params=%7B%22view%22%3A%22front%22%7D')).toEqual({ library: 'lib', id: 'a', width: 640, height: 480, params: { view: 'front' } })
+    expect(parseRenderQuery('?library=lib&id=a&width=640&height=480&params=%7B%22view%22%3A%22front%22%7D')).toEqual({ library: 'lib', id: 'a', width: 640, height: 480, sized: true, params: { view: 'front' } })
     expect(parseRenderQuery('?library=lib&id=a&width=640&height=480')).toMatchObject({ params: {} })
     expect(parseRenderQuery('?library=lib&width=640&height=480')).toHaveProperty('error')
     expect(parseRenderQuery('?library=lib&id=a&width=0&height=480')).toHaveProperty('error')
@@ -90,10 +100,17 @@ describe('render page (bb render, ADR-077)', () => {
     expect(parseRenderQuery('?library=lib&id=a&width=64&height=64&params=%5B1%5D')).toHaveProperty('error')
   })
 
+  it('sized=0|1 says whether the size was given (--size); without it the size in the address counts as given', () => {
+    expect(parseRenderQuery('?library=lib&id=a&width=1024&height=1024&sized=0')).toMatchObject({ width: 1024, height: 1024, sized: false })
+    expect(parseRenderQuery('?library=lib&id=a&width=64&height=64&sized=1')).toMatchObject({ sized: true })
+    expect(parseRenderQuery('?library=lib&id=a&width=64&height=64')).toMatchObject({ sized: true })
+    expect(parseRenderQuery('?library=lib&id=a&width=64&height=64&sized=yes')).toEqual({ error: 'sized' })
+  })
+
   it('calls the format view’s render with size, params and the shell, and hands back the PNG as base64', async () => {
     const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], { type: 'image/png' })
     const d = deps({ Viewer, render: async () => png })
-    const out = await runRender({ library: 'lib', id: asset().id, width: 320, height: 200, params: { view: 'front' } }, d)
+    const out = await runRender(q({ width: 320, height: 200, params: { view: 'front' } }), d)
     expect(out).toEqual({ ok: true, png: btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 1, 2, 3)), type: 'image/png', bytes: 7 })
     expect(d.calls).toHaveLength(1)
     expect(d.calls[0]).toMatchObject({ width: 320, height: 200, params: { view: 'front' } })
@@ -103,18 +120,18 @@ describe('render page (bb render, ADR-077)', () => {
   })
 
   it('a format without render is unsupported; a plugin that did not load is named', async () => {
-    expect(await runRender({ library: 'lib', id: 'a', width: 8, height: 8, params: {} }, deps({ Viewer }))).toMatchObject({ ok: false, code: 'unsupported', format: 'model', plugin: 'bowerbird.model' })
-    const out = await runRender({ library: 'lib', id: 'a', width: 8, height: 8, params: {} }, deps({ Viewer, render: async () => new Blob(['x']) }, { failLoad: true }))
+    expect(await runRender(q(), deps({ Viewer }))).toMatchObject({ ok: false, code: 'unsupported', format: 'model', plugin: 'bowerbird.model' })
+    const out = await runRender(q(), deps({ Viewer, render: async () => new Blob(['x']) }, { failLoad: true }))
     expect(out).toMatchObject({ ok: false, code: 'unsupported', failed: [{ id: 'bowerbird.model', reason: '404 web.js' }] })
   })
 
   it('what render throws comes back as its message; an API error keeps its code', async () => {
     const thrown = deps({ Viewer, render: async () => { throw new Error('looks/clear.lookdev.json：lights[0].strength 要是数字') } })
-    expect(await runRender({ library: 'lib', id: 'a', width: 8, height: 8, params: {} }, thrown)).toEqual({
+    expect(await runRender(q(), thrown)).toEqual({
       ok: false, code: 'render_failed', message: 'looks/clear.lookdev.json：lights[0].strength 要是数字', format: 'model', plugin: 'bowerbird.model'
     })
     const gone = deps({ Viewer }, { assetError: new BowerbirdApiError(404, 'not_found', '没有这个资产') })
-    expect(await runRender({ library: 'lib', id: 'a', width: 8, height: 8, params: {} }, gone)).toEqual({ ok: false, code: 'not_found', message: '没有这个资产' })
+    expect(await runRender(q(), gone)).toEqual({ ok: false, code: 'not_found', message: '没有这个资产' })
   })
 
   it('publishes one outcome on window for the controlling process', async () => {
@@ -132,7 +149,7 @@ describe('render page (bb render, ADR-077)', () => {
     const a = new Blob([new Uint8Array([1, 2])], { type: 'image/png' })
     const b = new Blob([new Uint8Array([3, 4, 5])], { type: 'image/png' })
     const d = deps({ Viewer, render: async () => a, renderSequence: async () => [a, b] })
-    const out = await runRender({ library: 'lib', id: asset().id, width: 64, height: 64, params: { frames: 2, fps: 12 } }, d)
+    const out = await runRender(q({ width: 64, height: 64, params: { frames: 2, fps: 12 } }), d)
     expect(out).toEqual({
       ok: true,
       pngs: [btoa(String.fromCharCode(1, 2)), btoa(String.fromCharCode(3, 4, 5))],
@@ -140,7 +157,122 @@ describe('render page (bb render, ADR-077)', () => {
       bytes: 5
     })
     const unsupported = deps({ Viewer, render: async () => a })
-    expect(await runRender({ library: 'lib', id: asset().id, width: 64, height: 64, params: { frames: 2 } }, unsupported))
+    expect(await runRender(q({ width: 64, height: 64, params: { frames: 2 } }), unsupported))
       .toMatchObject({ ok: false, code: 'unsupported', format: 'model', plugin: 'bowerbird.model' })
+  })
+
+  /** The controlling process's side of `__bowerbirdFrame`: records each message, and takes a moment to store a frame. */
+  const controller = (log: string[] = []) => {
+    const msgs: FrameMessage[] = []
+    const send = async (m: FrameMessage) => {
+      msgs.push(m)
+      log.push(m.kind === 'frame' ? `got ${m.index}` : `got ${m.kind}`)
+      if (m.kind === 'frame') { await new Promise(r => setTimeout(r, 2)); log.push(`stored ${m.index}`) }
+    }
+    return { msgs, send, log }
+  }
+
+  it('streams through renderStream: the plan, each frame as base64 with its index once the last one is stored, then done with the summary', async () => {
+    const c = controller()
+    const view: FormatView = {
+      Viewer,
+      renderStream: async (_a, _s, _o, sink) => {
+        await sink.plan({ frames: 2, width: 2, height: 1, fps: 24 })
+        await sink.frame(new Blob([ONE_PX], { type: 'image/png' }), { time: 0, shot: '开场', camera: 'wide' })
+        c.log.push('drawing 1')
+        await sink.frame(new Blob([new Uint8Array([3, 4])], { type: 'image/png' }), { time: 1 / 24 })
+        return { lines: ['场景 shore：2 帧'], data: { shots: 1 }, warnings: ['镜头 far 没有用上'] }
+      }
+    }
+    const d = deps(view)
+    const out = await runRender(q({ width: 1024, height: 1024, sized: false, params: { range: 'all' } }), { ...d, send: c.send })
+    expect(out).toEqual({ ok: true, streamed: true })
+    expect(c.msgs).toEqual([
+      { kind: 'plan', frames: 2, width: 2, height: 1, fps: 24 },
+      { kind: 'frame', index: 0, png: b64(ONE_PX), info: { time: 0, shot: '开场', camera: 'wide' } },
+      { kind: 'frame', index: 1, png: b64([3, 4]), info: { time: 1 / 24 } },
+      { kind: 'done', summary: { lines: ['场景 shore：2 帧'], data: { shots: 1 }, warnings: ['镜头 far 没有用上'] } }
+    ])
+    // the next frame is drawn only after the controller stored the previous one
+    expect(c.log).toEqual(['got plan', 'got 0', 'stored 0', 'drawing 1', 'got 1', 'stored 1', 'got done'])
+    // params pass through untouched; whether --size was given reaches the plugin
+    expect(d.calls[0]).toMatchObject({ width: 1024, height: 1024, sizeGiven: false, params: { range: 'all' } })
+    expect(d.calls[0]!.shell!.library.id).toBe('lib')
+  })
+
+  it('a plugin without renderStream: the page plans and hands over the frames of render / renderSequence itself', async () => {
+    const single = controller()
+    const d = deps({ Viewer, render: async () => new Blob([ONE_PX], { type: 'image/png' }) })
+    expect(await runRender(q({ params: { view: 'front', time: 1.5 } }), { ...d, send: single.send })).toEqual({ ok: true, streamed: true })
+    expect(single.msgs).toEqual([
+      { kind: 'plan', frames: 1, width: 2, height: 1, fps: null },
+      { kind: 'frame', index: 0, png: b64(ONE_PX), info: { time: 1.5 } },
+      { kind: 'done', summary: null }
+    ])
+    expect(d.calls[0]).toMatchObject({ sizeGiven: true })
+
+    const seq = controller()
+    const a = new Blob([ONE_PX], { type: 'image/png' })
+    const s = deps({ Viewer, render: async () => a, renderSequence: async () => [a, a, a] })
+    expect(await runRender(q({ params: { frames: 3, fps: 6, time: 1 } }), { ...s, send: seq.send })).toEqual({ ok: true, streamed: true })
+    expect(seq.msgs[0]).toEqual({ kind: 'plan', frames: 3, width: 2, height: 1, fps: 6 })
+    expect(seq.msgs.filter(m => m.kind === 'frame').map(m => m.kind === 'frame' && [m.index, m.info.time])).toEqual([[0, 1], [1, 1 + 1 / 6], [2, 1 + 2 / 6]])
+    expect(seq.msgs.at(-1)).toEqual({ kind: 'done', summary: null })
+    // fps defaults to 12, as the plugins' renderSequence does
+    const twelve = controller()
+    await runRender(q({ params: { frames: 2 } }), { ...s, send: twelve.send })
+    expect(twelve.msgs[0]).toMatchObject({ fps: 12 })
+  })
+
+  it('frames, range or shot ask for a sequence; without renderStream that needs renderSequence. Empty values ask for nothing', async () => {
+    const render = async () => new Blob([ONE_PX], { type: 'image/png' })
+    for (const params of [{ range: 'all' }, { shot: ['开场'] }, { frames: 2 }]) {
+      expect(await runRender(q({ params }), deps({ Viewer, render }))).toMatchObject({ ok: false, code: 'unsupported', format: 'model', plugin: 'bowerbird.model' })
+    }
+    const c = controller()
+    expect(await runRender(q({ params: { frames: '', range: null, shot: [] } }), { ...deps({ Viewer, render }), send: c.send })).toEqual({ ok: true, streamed: true })
+    expect(c.msgs[0]).toMatchObject({ kind: 'plan', frames: 1 })
+    // a format with renderStream only also renders a single picture
+    const only = controller()
+    const stream: FormatView['renderStream'] = async (_a, _s, _o, sink) => { await sink.plan({ frames: 1, width: 2, height: 1, fps: null }); await sink.frame(new Blob([ONE_PX]), { time: 0 }); return { lines: [], data: {}, warnings: [] } }
+    expect(await runRender(q(), { ...deps({ Viewer, renderStream: stream }), send: only.send })).toEqual({ ok: true, streamed: true })
+  })
+
+  it('what renderStream throws, mid-way too, comes back as its message; a frame that is no picture is render_failed without words', async () => {
+    const c = controller()
+    const thrown: FormatView['renderStream'] = async (_a, _s, _o, sink) => {
+      await sink.plan({ frames: 3, width: 2, height: 1, fps: 12 })
+      await sink.frame(new Blob([ONE_PX]), { time: 0 })
+      throw new Error('stage/route.scene.json：members[2].asset 找不到')
+    }
+    expect(await runRender(q({ params: { range: 'all' } }), { ...deps({ Viewer, renderStream: thrown }), send: c.send })).toEqual({
+      ok: false, code: 'render_failed', message: 'stage/route.scene.json：members[2].asset 找不到', format: 'model', plugin: 'bowerbird.model'
+    })
+    expect(c.msgs.map(m => m.kind)).toEqual(['plan', 'frame'])
+    const empty: FormatView['renderStream'] = async (_a, _s, _o, sink) => {
+      await sink.plan({ frames: 1, width: 2, height: 1, fps: null })
+      await sink.frame(new Blob([]), { time: 0 })
+      return { lines: [], data: {}, warnings: [] }
+    }
+    expect(await runRender(q(), { ...deps({ Viewer, renderStream: empty }), send: controller().send })).toEqual({ ok: false, code: 'render_failed', message: '', format: 'model', plugin: 'bowerbird.model' })
+  })
+
+  it('a renderStream plugin still answers a controller without the frame channel in one outcome', async () => {
+    const stream: FormatView['renderStream'] = async (_a, _s, o, sink) => {
+      const n = o.params.frames ? 2 : 1
+      await sink.plan({ frames: n, width: 2, height: 1, fps: n > 1 ? 12 : null })
+      for (let i = 0; i < n; i++) await sink.frame(new Blob([ONE_PX], { type: 'image/png' }), { time: i / 12 })
+      return { lines: [], data: {}, warnings: [] }
+    }
+    expect(await runRender(q(), deps({ Viewer, renderStream: stream }))).toEqual({ ok: true, png: b64(ONE_PX), type: 'image/png', bytes: ONE_PX.length })
+    expect(await runRender(q({ params: { frames: 2 } }), deps({ Viewer, renderStream: stream }))).toEqual({ ok: true, pngs: [b64(ONE_PX), b64(ONE_PX)], type: 'image/png', bytes: 2 * ONE_PX.length })
+  })
+
+  it('the page streams through window.__bowerbirdFrame when the controller exposed it, and says so in its outcome', async () => {
+    const c = controller()
+    window.__bowerbirdFrame = c.send
+    const p = startRenderFromLocation('?library=lib&id=a&width=8&height=8&sized=0', deps({ Viewer, render: async () => new Blob([ONE_PX], { type: 'image/png' }) }))
+    expect(await p).toEqual({ ok: true, streamed: true })
+    expect(c.msgs.map(m => m.kind)).toEqual(['plan', 'frame', 'done'])
   })
 })

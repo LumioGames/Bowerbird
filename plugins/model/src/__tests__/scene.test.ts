@@ -61,7 +61,7 @@ describe('scene document checking', () => {
   it('reports strict field errors for bad scene files and cameras', () => {
     expect(() => parseScene('{ bad')).toThrow(SceneError)
     expect(failsScene({ bowerbird: 'lookdev', version: 1, items: [] })).toMatchObject({ field: 'bowerbird', code: 'notScene' })
-    expect(failsScene({ bowerbird: 'scene', version: 2, items: [] })).toMatchObject({ field: 'version', code: 'version' })
+    expect(failsScene({ bowerbird: 'scene', version: 3, items: [] })).toMatchObject({ field: 'version', code: 'version' })
     expect(failsScene({ bowerbird: 'scene', version: 1 })).toMatchObject({ field: 'items', code: 'required' })
     expect(failsScene({ bowerbird: 'scene', version: 1, items: [], extra: 1 })).toMatchObject({ field: 'extra', code: 'unknownField' })
     expect(failsScene({ bowerbird: 'scene', version: 1, items: [{ position: [0, 0, 0] }] })).toMatchObject({ field: 'items[0].file', code: 'required' })
@@ -130,7 +130,7 @@ describe('server scene handler', () => {
 
   it('produces source relations, tech, badge, summary, and renderInputs', async () => {
     const doc = parseScene(JSON.stringify(sample))
-    const probe = sceneProbeResult('scenes/lake.scene.json', doc)
+    const probe = sceneProbeResult('scenes/lake.scene.json', doc, null)
     expect(probe.badge).toBe(sceneBadge(3))
     expect(probe.tech).toMatchObject({ items: 3, models: 2, cameras: 2, coordinates: 'gltf', title: '湖边小屋试摆' })
     expect(probe.relations).toEqual([

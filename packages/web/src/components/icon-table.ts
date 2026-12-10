@@ -144,6 +144,7 @@ import {
   TagsIcon,
   TargetIcon,
   TextIcon,
+  TimelineIcon,
   TrashIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -157,6 +158,7 @@ import {
   VolumeIcon,
   WandSparklesIcon,
   WaypointsIcon,
+  WeightIcon,
   XIcon
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -303,6 +305,7 @@ export const ICONS: Readonly<Record<string, LucideIcon>> = {
   'tags': TagsIcon,
   'target': TargetIcon,
   'text': TextIcon,
+  'timeline': TimelineIcon,
   'trash': TrashIcon,
   'trash-2': Trash2Icon,
   'triangle-alert': TriangleAlertIcon,
@@ -316,5 +319,6 @@ export const ICONS: Readonly<Record<string, LucideIcon>> = {
   'volume': VolumeIcon,
   'wand-sparkles': WandSparklesIcon,
   'waypoints': WaypointsIcon,
+  'weight': WeightIcon,
   'x': XIcon
 }

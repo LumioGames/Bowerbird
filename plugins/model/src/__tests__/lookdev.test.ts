@@ -11,6 +11,8 @@ import { checkLookdev, parseLookdev, referencedFiles, resolvePath, LookdevError,
 import { azElFromDir, dirFromAzEl, fromThreeDir, globMatch, matches, toThreeDir, toThreePos, blenderPowerToIntensity } from '../shared/lookdev/space'
 import { builtinDoc, builtinJson, BUILTIN_IDS, forThumbnail, legacyEnvironment, settingToId } from '../shared/lookdev/builtin'
 import { renderInputs } from '../server/render-inputs'
+import { describeLookdevError } from '../web/lookdev/errors'
+import { en, zh } from '../web/i18n'
 
 const base = { bowerbird: 'lookdev', version: 1, name: 't' }
 
@@ -91,6 +93,41 @@ describe('checking a document', () => {
   it('refuses tone mapping and built-in PBR in a gamma LookDev', () => {
     expect(fails({ ...base, space: 'gamma', shading: { default: { shader: 'unlit' } }, post: { steps: [{ type: 'tonemap', mode: 'aces' }] } })).toMatchObject({ field: 'post.steps[0].mode', code: 'enum' })
     expect(fails({ ...base, space: 'gamma' })).toMatchObject({ field: 'shading.default.shader', code: 'enum' })
+  })
+
+  it('a shadow may be a set of settings (ADR-113): shadow stays a boolean, shadowMap carries size, extent, center', () => {
+    const sun = (shadow: unknown) => ({ ...base, lights: [{ id: 's', type: 'sun', direction: [0, -1, 0], ...(shadow === undefined ? {} : { shadow }) }] })
+    expect(checkLookdev(sun(undefined)).lights[0]).toMatchObject({ shadow: false, shadowMap: { size: 2048 } })
+    expect(checkLookdev(sun(false)).lights[0]).toMatchObject({ shadow: false, shadowMap: { size: 2048 } })
+    expect(checkLookdev(sun(true)).lights[0]).toMatchObject({ shadow: true, shadowMap: { size: 2048 } })
+    expect(checkLookdev(sun({})).lights[0]).toMatchObject({ shadow: true, shadowMap: { size: 2048 } })
+    const s = checkLookdev(sun({ size: 4096, extent: 6, center: [0, 1, 0] })).lights[0]
+    expect(s).toMatchObject({ shadow: true, shadowMap: { size: 4096, extent: 6, center: [0, 1, 0] } })
+    expect((s as { shadowMap: object }).shadowMap).toEqual({ size: 4096, extent: 6, center: [0, 1, 0] })
+    expect(fails(sun({ size: 3000 }))).toMatchObject({ field: 'lights[0].shadow.size', code: 'enum', detail: { allowed: '512, 1024, 2048, 4096, 8192' } })
+    expect(fails(sun({ size: '4096' }))).toMatchObject({ field: 'lights[0].shadow.size', code: 'enum' })
+    expect(fails(sun({ extent: 0 }))).toMatchObject({ field: 'lights[0].shadow.extent', code: 'range' })
+    expect(fails(sun({ center: [0, 0] }))).toMatchObject({ field: 'lights[0].shadow.center', code: 'type' })
+    expect(fails(sun({ bias: 0.1 }))).toMatchObject({ field: 'lights[0].shadow.bias', code: 'unknownField' })
+    expect(fails(sun('soft'))).toMatchObject({ field: 'lights[0].shadow', code: 'type' })
+    const point = checkLookdev({ ...base, lights: [{ id: 'p', type: 'point', position: [0, 1, 0], shadow: { size: 512 } }] }).lights[0]
+    expect(point).toMatchObject({ shadow: true, shadowMap: { size: 512 } })
+    const spot = checkLookdev({ ...base, lights: [{ id: 'p', type: 'spot', position: [0, 1, 0], direction: [0, -1, 0], shadow: { extent: 2 } }] }).lights[0]
+    expect(spot).toMatchObject({ shadow: true, shadowMap: { size: 2048, extent: 2 } })
+    expect(fails({ ...base, lights: [{ id: 'h', type: 'hemisphere', sky: '#FFFFFF', ground: '#000000', shadow: true }] })).toMatchObject({ field: 'lights[0].shadow', code: 'unknownField' })
+  })
+
+  it('a post step may carry an id (ADR-113), used once', () => {
+    const d = checkLookdev({ ...base, post: { steps: [{ type: 'exposure', ev: 1, id: 'expo' }, { type: 'color', id: 'grade' }, { type: 'tonemap' }] } })
+    const steps = (d.post as { steps: Array<{ id?: string }> }).steps
+    expect(steps.map(s => s.id)).toEqual(['expo', 'grade', undefined])
+    expect('id' in steps[2]!).toBe(false)
+    expect(fails({ ...base, post: { steps: [{ type: 'exposure', id: 'a' }, { type: 'tonemap', id: 'a' }] } })).toMatchObject({ field: 'post.steps[1].id', code: 'duplicateStepId', detail: { id: 'a' } })
+    const twice = fails({ ...base, post: { steps: [{ type: 'exposure', id: 'a' }, { type: 'tonemap', id: 'a' }] } })
+    expect(describeLookdevError(twice, zh)).toBe(' 的 post.steps[1].id：后期步骤的 id「a」重复了')
+    expect(describeLookdevError(twice, en)).toBe(', post.steps[1].id: Post step id "a" is used twice')
+    expect(fails({ ...base, post: { steps: [{ type: 'exposure', id: '' }] } })).toMatchObject({ field: 'post.steps[0].id', code: 'type' })
+    expect(fails({ ...base, post: { steps: [{ type: 'exposure', id: 3 }] } })).toMatchObject({ field: 'post.steps[0].id', code: 'type' })
   })
 
   it('reports text that is not JSON', () => {
@@ -211,19 +248,31 @@ describe('thumbnails (ADR-075 §11)', () => {
     expect(() => checkLookdev(t)).not.toThrow()
   })
 
-  it('depend on the default LookDev and its files only when the setting is on', async () => {
+  it('depend on the preview look and its files only when thumbnails are not the studio', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-lookdev-'))
     fs.writeFileSync(path.join(dir, 'day.lookdev.json'), JSON.stringify({ ...clearwater, shading: { ...clearwater.shading, default: { ...clearwater.shading.default, params: { ...clearwater.shading.default.params, cwRamp: { texture: '../tex/ramp.png' } } } } }))
     const files: Record<string, string> = { 'look/day.lookdev.json': path.join(dir, 'day.lookdev.json') }
-    const settings = (v: Record<string, unknown>) => ({ get: <T,>(k: string) => v[k] as T, all: () => v })
+    // as the kernel reads them (core settingsReader): a key the manifest declares `scope: library` comes from the
+    // library's values, else its default; any other key is not the library's (read on this machine, here: nothing)
+    const props = (JSON.parse(fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8')) as { bowerbird: { contributes: { settings: { properties: Record<string, { scope?: string; default?: unknown }> } } } })
+      .bowerbird.contributes.settings.properties
+    const settings = (v: Record<string, unknown>) => {
+      const get = <T,>(k: string) => (props[k]?.scope === 'library' && v[k] !== undefined ? v[k] : props[k]?.default) as T
+      return { get, all: () => Object.fromEntries(Object.keys(props).map(k => [k, get(k)])) }
+    }
     const library = {
       getByPath: async (p: string) => (files[p] ? { id: p } : null),
       filePath: async (id: string) => files[id] ?? null
     } as never
-    expect(await renderInputs({ settings: settings({}), library })).toEqual([])
-    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true }), library })).toEqual([{ value: 'thumbnailLookdev:builtin:studio' }])
-    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library })).toEqual([
-      { value: 'thumbnailLookdev:lib:look/day.lookdev.json' },
+    expect(await renderInputs({ settings: settings({}), library }, 'm/a.glb')).toEqual([])
+    // the old switch (ADR-114 §2): true reads as preview, false as the default; an explicit `thumbnails` wins
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:builtin:studio' }])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: false }), library }, 'm/a.glb')).toEqual([])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, thumbnails: 'studio' }), library }, 'm/a.glb')).toEqual([])
+    expect(await renderInputs({ settings: settings({ thumbnails: 'full' }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:full' }, { value: 'look:builtin:studio' }])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library }, 'm/a.glb')).toEqual([
+      { value: 'thumbnails:preview' },
+      { value: 'look:lib:look/day.lookdev.json' },
       { path: 'look/day.lookdev.json' },
       { path: 'look/cw-look.glsl' },
       { path: 'tex/ramp.png' },
@@ -252,5 +301,23 @@ describe('the published JSON Schema (lookdev.schema.json)', () => {
     expect(schema.properties.resolution).toEqual({ $ref: '#/$defs/resolution' })
     expect(schema.$defs.resolution.oneOf[0].properties.height).toMatchObject({ type: 'integer', minimum: 1, maximum: 4096 })
     expect(schema.$defs.resolution.oneOf[1].properties.scale).toMatchObject({ type: 'number', minimum: 0.1, maximum: 2 })
+  })
+  it('describes the shadow settings and the post step id like the checker (ADR-113)', () => {
+    const lights = schema.properties.lights.items.oneOf as Array<{ properties: Record<string, { oneOf?: unknown[]; $ref?: string }> & { type: { const: string } } }>
+    for (const type of ['sun', 'point', 'spot']) {
+      expect(lights.find(l => l.properties.type.const === type)!.properties.shadow, type).toEqual({ $ref: '#/$defs/shadow' })
+    }
+    for (const type of ['environment', 'hemisphere']) expect(lights.find(l => l.properties.type.const === type)!.properties.shadow, type).toBeUndefined()
+    const shadow = schema.$defs.shadow
+    expect(shadow.oneOf[0]).toMatchObject({ type: 'boolean', default: false })
+    const settings = shadow.oneOf[1]
+    const sun = (s: unknown) => fails({ ...base, lights: [{ id: 's', type: 'sun', direction: [0, -1, 0], shadow: s }] }).detail.allowed
+    expect(Object.keys(settings.properties).join(', ')).toBe(sun({ zzz: 1 }))
+    expect(settings.properties.size.enum.join(', ')).toBe(sun({ size: 3 }))
+    expect(settings.properties.size.default).toBe(2048)
+    expect(settings.properties.extent).toMatchObject({ type: 'number', exclusiveMinimum: 0 })
+    const steps = schema.properties.post.oneOf[0].properties.steps.items.oneOf as Array<{ properties: Record<string, unknown> & { type: { const: string } } }>
+    for (const s of steps) expect(s.properties.id, s.properties.type.const).toEqual({ $ref: '#/$defs/stepId' })
+    expect(schema.$defs.stepId).toMatchObject({ type: 'string', minLength: 1 })
   })
 })

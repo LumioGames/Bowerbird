@@ -1,6 +1,7 @@
 /**
  * bowerbird.model — web part: the 3D viewer, the grid cell with its hover turntable, the browser-rendered
- * thumbnail and summary picture (ADR-025), `bb render` (ADR-077), and the compare views for model · model and
+ * thumbnail and summary picture (ADR-025), `bb render` (ADR-077; frames streamed one by one, a scene as its file
+ * says), and the compare views for model · model and
  * model · image — all drawn with LookDev presets (ADR-075). The `animation` format (clips without a mesh,
  * ADR-086) uses the same viewer, cell and renders; it has no compare view of its own (the shell puts two viewers
  * side by side).
@@ -13,7 +14,7 @@ import { ModelGridCell } from './GridCell'
 import { ModelCompareView } from './compare/CompareView'
 import { compareModes } from './lib/compare-modes'
 import { renderSummary, renderThumbnail } from './thumbnail'
-import { renderModel, renderModelSequence } from './render'
+import { renderModel, renderModelSequence, renderModelStream } from './render'
 import { inLocale, t, type T } from './i18n'
 import { animationBadgeText, modelBadge, sceneBadgeText, sizeCheckView } from './lib/check'
 import { SIZE_CHECK } from '../shared/size'
@@ -64,6 +65,7 @@ export const modelFormat: FormatView = {
   renderSummary,
   render: renderModel,
   renderSequence: renderModelSequence,
+  renderStream: renderModelStream,
   get techLabels() { return techLabels() },
   formatBadge: (badge, locale) => modelBadge(badge, inLocale(locale)),
   techRows: (asset, locale) => modelTechRows(asset, inLocale(locale)),
@@ -97,6 +99,7 @@ export const animationFormat: FormatView = {
   renderSummary,
   render: renderModel,
   renderSequence: renderModelSequence,
+  renderStream: renderModelStream,
   get techLabels() { return Object.fromEntries(ANIMATION_TECH_KEYS.map(k => [k, t(`tech.${k}`)])) },
   formatBadge: (badge, locale) => animationBadgeText(badge, inLocale(locale)),
   techRows: (asset, locale) => animationTechRows(asset, inLocale(locale)),
@@ -125,6 +128,7 @@ export const sceneFormat: FormatView = {
   renderSummary,
   render: renderModel,
   renderSequence: renderModelSequence,
+  renderStream: renderModelStream,
   get techLabels() { return Object.fromEntries(SCENE_TECH_KEYS.map(k => [k, t(`tech.${k}`)])) },
   formatBadge: (badge, locale) => sceneBadgeText(badge, inLocale(locale)),
   techRows: (asset, locale) => sceneTechRows(asset, inLocale(locale)),

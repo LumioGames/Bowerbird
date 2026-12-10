@@ -105,7 +105,7 @@ export function textureUse(t: TextureEntry, tr: T): string {
   return t.roles.length ? t.roles.map(r => tr(`role.${r}` as Key)).join(' · ') : textureName(t, tr)
 }
 
-export function Panel({ st, set, asset, analysis, textures, clips, animation, lookdev, sceneSection, cameras, activeCamera, camInputRef, camSaving, onApplyCamera, onSaveCamera, onDeleteCamera, sections, toggleSection, open }: {
+export function Panel({ st, set, asset, analysis, textures, clips, animation, lookdev, sceneSection, cameras, activeCamera, camInputRef, camSaving, onApplyCamera, onSaveCamera, onDeleteCamera, sections, toggleSection, open, frame }: {
   st: ViewState
   set: Patch
   asset: AssetDetail
@@ -128,6 +128,8 @@ export function Panel({ st, set, asset, analysis, textures, clips, animation, lo
   sections: Record<string, boolean>
   toggleSection(id: string): void
   open: boolean
+  /** A scene's frame of `defaults.size` (black bars outside it): shown or not; null: the scene has no size. */
+  frame?: { on: boolean; onChange(on: boolean): void } | null
 }) {
   const shell = useShell()
   const tr = useT()
@@ -176,6 +178,7 @@ export function Panel({ st, set, asset, analysis, textures, clips, animation, lo
           <SwitchField name={tr('grid')} label={tr('grid')} checked={st.grid} onChange={v => set({ grid: v })} />
         </Row>
         <Row label={tr('dims')}><SwitchField name={tr('dims')} checked={st.dims} onChange={v => set({ dims: v })} /></Row>
+        {frame && <Row label={tr('sv.frame')}><SwitchField name={tr('sv.frame')} checked={frame.on} onChange={frame.onChange} /></Row>}
         <div className="mt-1 grid gap-1.5 border-t border-line-hairline pt-2">
           <div className="flex items-center justify-between text-[11px] text-ink-2">
             <span>{tr('cam.saved')}</span>

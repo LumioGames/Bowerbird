@@ -81,6 +81,48 @@ export interface RenderOptions {
    * through `api`, `lookdevContributions()`, `fileSource` for other assets. The render page always passes it.
    */
   shell?: ShellApi
+  /** false: the caller used its default size (no --size); the plugin may use the asset's own (a scene's defaults.size). */
+  sizeGiven?: boolean
+}
+
+/** One frame's identity in a streamed render. */
+export interface RenderFrameInfo {
+  /** Seconds on the asset's own clock (a scene's timeline time). */
+  time: number
+  shot?: string
+  /** Camera name used for this frame; absent for an auto-framed view. */
+  camera?: string
+}
+export interface RenderPlan { frames: number; width: number; height: number; fps: number | null }
+export interface RenderSink {
+  /** Once, before the first frame. */
+  plan(plan: RenderPlan): Promise<void>
+  /** Each frame in order as soon as it is drawn; resolves once the caller has stored it (back-pressure). */
+  frame(png: Blob, info: RenderFrameInfo): Promise<void>
+}
+export interface RenderSummary {
+  /** One or two lines for the command's text output. */
+  lines: string[]
+  /** What `--json` prints under `summary`. */
+  data: Record<string, unknown>
+  /** Worth a look but did not stop the render. */
+  warnings: string[]
+}
+
+/** What the render worker hands `renderThumbnail` / `renderSummary` besides the file (added later: a plugin may ignore it). */
+export interface ThumbnailOptions {
+  /** The page's shell for the library the task is from; null: the page has none to give (the plugin fails the task as retryable). */
+  shell?: ShellApi | null
+}
+
+/** The viewer's state in the page address (query string). */
+export interface ViewParams {
+  get(key: string): string | null
+  /**
+   * Replace the given keys (null removes one) in the page address, without a new history entry. Throws on a key the
+   * shell owns: `tab`, `relTo`, `relType`, `relSlot`.
+   */
+  set(values: Record<string, string | null>): void
 }
 
 /* ───────────── LookDev contributions (ADR-075 §8) ───────────── */
@@ -166,7 +208,12 @@ export interface FormatView {
    */
   compareModes?(left: AssetDetail, right: AssetDetail): CompareModeSupport[] | null
   GridCell?: ComponentType<GridCellProps>
-  renderThumbnail?(asset: AssetDetail, source: FileSource): Promise<RenderedSet>
+  /**
+   * The thumbnail the page's render worker takes (ADR-025). `options.shell` is the page's shell for this library (its
+   * settings, `lookdevContributions()`, `fileSource` for other assets): the worker always passes it, so a plugin need
+   * not wait for a component to mount. Throw an error with `message` and `retryable` to fail the task.
+   */
+  renderThumbnail?(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<RenderedSet>
   /**
    * One picture on request (`bb render`, ADR-077): the same code as the viewer, run in a headless browser.
    * `params` are this format's own (the model plugin: lookdev, view, projection, camera, clip, time, channel, background).
@@ -178,7 +225,13 @@ export interface FormatView {
    * session so multi-frame exports avoid reloading the model/LookDev on every frame. Returns PNG blobs in frame order.
    */
   renderSequence?(asset: AssetDetail, source: FileSource, options: RenderOptions): Promise<Blob[]>
-  renderSummary?(asset: AssetDetail, source: FileSource): Promise<Blob>
+  /**
+   * Frames handed over one by one: `sink.plan` once, then `sink.frame` for each frame in order. The next frame is not
+   * drawn until the promise of `sink.frame` settles. Resolves with the summary the command prints.
+   */
+  renderStream?(asset: AssetDetail, source: FileSource, options: RenderOptions, sink: RenderSink): Promise<RenderSummary>
+  /** The summary picture the render worker takes, with the same `options` as `renderThumbnail`. */
+  renderSummary?(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<Blob>
   /** Tech keys to show in the compare table, in order, with display labels. */
   techLabels?: Record<string, string>
   /**
@@ -332,6 +385,8 @@ export interface ShellApi {
   onAssetChange(handler: (change: AssetChangeEvent) => void): () => void
   /** LookDev contributions of the enabled web plugins, with the plugin id each came from (ADR-075 §8). */
   lookdevContributions(): Array<{ plugin: string; contribution: LookdevContribution }>
+  /** The viewer's state in the page address; null where there is no address (render page, workers, quick look). */
+  readonly viewParams?: ViewParams | null
 }
 
 export type AssetChangeEvent =

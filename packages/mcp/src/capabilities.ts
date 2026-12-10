@@ -65,13 +65,24 @@ export interface RenderRequest {
   height: number
   /** Passed through to the format plugin's `render` as they are. */
   params: Record<string, unknown>
+  /** false: no explicit size was given; the plugin may use the asset's own. */
+  sizeGiven?: boolean
 }
+
+export interface StreamFrameInfo { index: number; time: number; shot?: string; camera?: string }
+export interface StreamSink {
+  plan(p: { frames: number; width: number; height: number; fps: number | null }): Promise<void>
+  frame(png: Uint8Array, info: StreamFrameInfo): Promise<void>
+}
+export interface StreamResult { summary: { lines: string[]; data: Record<string, unknown>; warnings: string[] } | null }
+/** Streams frames to the sink as they are drawn, one at a time. */
+export type StreamRenderer = (req: RenderRequest, sink: StreamSink) => Promise<StreamResult>
 
 /** Runs the render page in a browser and answers a sequence of PNGs in one session. */
 export type SequenceRenderer = (req: RenderRequest) => Promise<Uint8Array[]>
 
 /** Runs the render page in a browser and answers the PNG; throws `unavailable` / `unsupported` / `render_failed`. */
-export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer }
+export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer; renderStream?: StreamRenderer }
 
 export interface CapResult {
   text: string
@@ -284,12 +295,58 @@ export function renderFileName(assetName: string, params: Record<string, unknown
   return `${stem}-${tag}.png`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
 }
 
-/** Frame file paths for `bb render --param frames=N`: `<base>-000.png` … `<base>-NNN.png`. */
-export function sequenceFilePaths(basePath: string, count: number): string[] {
+const pngStem = (basePath: string): string => {
   const ext = path.extname(basePath)
-  const stem = ext.toLowerCase() === '.png' ? basePath.slice(0, -ext.length) : basePath
-  const digits = Math.max(3, String(Math.max(0, count - 1)).length)
+  return ext.toLowerCase() === '.png' ? basePath.slice(0, -ext.length) : basePath
+}
+
+/** Frame file paths of a sequence: `<base>-000.png` …, three digits or as many as the frame count has. */
+export function sequenceFilePaths(basePath: string, count: number): string[] {
+  const stem = pngStem(basePath)
+  const digits = Math.max(3, String(count).length)
   return Array.from({ length: count }, (_, i) => `${stem}-${String(i).padStart(digits, '0')}.png`)
+}
+
+/** The frame list written next to a sequence's frames: `<base>.frames.json`. */
+export function framesJsonPath(basePath: string): string {
+  return `${pngStem(basePath)}.frames.json`
+}
+
+/** A request asks for a sequence when any of `frames`, `range`, `shot` has a value; what the value means is the plugin's. */
+export function isSequenceRequest(params: Record<string, unknown>): boolean {
+  return ['frames', 'range', 'shot'].some(k => params[k] !== undefined && params[k] !== null && String(params[k]).trim() !== '')
+}
+
+/** Most frames one render may have. */
+const MAX_RENDER_FRAMES = 10000
+/** Most frames MCP hands back as pictures; more need `out`. */
+const MCP_INLINE_FRAMES = 24
+
+/** A renderer from before the stream, as a stream: everything is drawn first, then handed to the sink. */
+function legacyStream(r: Renderer, sequence: boolean): StreamRenderer {
+  return async (req, sink) => {
+    const given = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== ''
+    const fpsGiven = given(req.params.fps) ? Number(req.params.fps) : NaN
+    const fps = Number.isFinite(fpsGiven) && fpsGiven > 0 ? fpsGiven : 12
+    const startGiven = given(req.params.time) ? Number(req.params.time) : 0
+    const start = Number.isFinite(startGiven) ? startGiven : 0
+    let pngs: Uint8Array[]
+    if (!sequence) pngs = [await r(req)]
+    else if (r.renderSequence) pngs = await r.renderSequence(req)
+    else {
+      // one picture at a time, each at its own time
+      const base = { ...req.params }
+      delete base.frames
+      delete base.fps
+      pngs = []
+      const count = given(req.params.frames) ? Number(req.params.frames) : 1
+      for (let i = 0; i < count; i++) pngs.push(await r({ ...req, params: { ...base, time: start + i / fps } }))
+    }
+    if (!pngs.length) return { summary: null }
+    await sink.plan({ frames: pngs.length, ...(pngSize(pngs[0]!) ?? { width: req.width, height: req.height }), fps: sequence ? fps : null })
+    for (const [i, png] of pngs.entries()) await sink.frame(png, { index: i, time: start + (sequence ? i / fps : 0) })
+    return { summary: null }
+  }
 }
 
 /* ───────────── the capabilities ───────────── */
@@ -537,82 +594,97 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'render', title: '出图',
-    summary: '用这台电脑上的无界面浏览器，按查看器的同一套代码给一个资产出一张 PNG 或连续多帧 PNG（只读，不登记、不改缩略图）。params 交给格式插件，模型/场景插件认 lookdev、camera（已保存镜头，不可与 view/projection 同用）、view（front | three-quarter | side | back | top）、projection、clip、time（秒，驱动动画和着色器时间）、channel、background、frames（1..600 连续出帧）、fps（默认 12）',
+    summary: '用这台电脑上的无界面浏览器，按查看器的同一套代码给一个资产出一张 PNG 或连续多帧 PNG（只读，不登记、不改缩略图）。整段在一个页面里画，每画好一帧就写盘；多帧时另写一份 <名字>.frames.json，记着每帧的文件、时刻、分镜和镜头。'
+      + 'params 交给格式插件，模型/场景插件认 lookdev、camera（已保存镜头，不可与 view/projection 同用）、view（front | three-quarter | side | back | top）、projection、clip、time（秒，驱动动画和着色器时间）、channel、background、'
+      + 'frames（1..10000 连续出帧）、fps、range（场景时间轴的一段）、shot（分镜名）。MCP 不给 out 时直接交回图片，最多 24 帧；更多帧要给 out',
     args: [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
-      { name: 'size', kind: 'string', description: '尺寸：宽x高，或一个数（正方形）；默认 1024x1024' },
-      { name: 'out', kind: 'string', only: 'cli', description: '写到哪个文件（默认当前目录的 <资产名>-<camera|view|render>.png；连续出帧时自动加 -000 序号）' },
+      { name: 'size', kind: 'string', description: '尺寸：宽x高，或一个数（正方形）；不给时 1024x1024，场景可用它自己的默认尺寸' },
+      { name: 'out', kind: 'string', description: '写到这台电脑上的哪里：文件路径，或已有的文件夹（也可以用 / 结尾表示文件夹，里面用默认名字）。默认当前目录的 <资产名>-<camera|view|render>.png；多帧时加 -000 序号，并写 <名字>.frames.json' },
       { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复，例如 camera=lakeside 或 frames=24' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象），例如 {"camera":"lakeside","lookdev":"builtin:studio"}' }
     ],
     async run(ctx, a) {
+      const sizeGiven = str(a.size) !== undefined
       const { width, height } = parseSize(str(a.size))
       const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
       const lib = await ctx.library()
       const id = await ref(ctx, lib, String(a.ref))
       const asset = await ctx.client.assets.get(lib, id)
       if (!ctx.renderer) throw new BowerbirdApiError(503, 'unavailable', '这里不能出图：没有接上这台电脑的浏览器')
-
-      const wantFrames = params.frames !== undefined && params.frames !== null && String(params.frames).trim() !== ''
-      if (wantFrames) {
-        const frames = Number(params.frames)
-        if (!Number.isInteger(frames) || frames < 1 || frames > 600) {
-          throw new BowerbirdApiError(422, 'render_failed', '参数 frames 只能是 1..600 的整数')
-        }
-        const fpsRaw = params.fps !== undefined && params.fps !== null && String(params.fps).trim() !== '' ? Number(params.fps) : 12
-        if (!Number.isFinite(fpsRaw) || fpsRaw <= 0) {
-          throw new BowerbirdApiError(422, 'render_failed', '参数 fps 只能是 > 0 的数')
-        }
-        const startTime = params.time !== undefined && params.time !== null && String(params.time).trim() !== '' ? Number(params.time) : 0
-        if (!Number.isFinite(startTime) || startTime < 0) {
-          throw new BowerbirdApiError(422, 'render_failed', '参数 time 只能是 ≥ 0 的数')
-        }
-        let pngs: Uint8Array[]
-        if (ctx.renderer.renderSequence) {
-          pngs = await ctx.renderer.renderSequence({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params })
-        } else {
-          const baseParams = { ...params }
-          delete baseParams.frames
-          delete baseParams.fps
-          pngs = []
-          for (let i = 0; i < frames; i++) {
-            pngs.push(await ctx.renderer({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params: { ...baseParams, time: startTime + i / fpsRaw } }))
-          }
-        }
-        if (!pngs.length) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 没有给出图片`)
-        const firstSize = pngSize(pngs[0]!)
-        if (!firstSize) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)
-        let totalBytes = 0
-        for (const p of pngs) {
-          if (!pngSize(p)) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)
-          totalBytes += p.byteLength
-        }
-        const data = { id, name: asset.name, width: firstSize.width, height: firstSize.height, frames: pngs.length, fps: fpsRaw, startTime, bytes: totalBytes, params }
-        if (ctx.surface === 'mcp') {
-          return {
-            text: `已出图 ${pngs.length} 帧（${firstSize.width}×${firstSize.height}，${fpsRaw} fps）：${asset.name}`,
-            data,
-            images: pngs.map(p => ({ data: Buffer.from(p).toString('base64'), mimeType: 'image/png' }))
-          }
-        }
-        const baseFile = str(a.out) ? absLocal(ctx, str(a.out)!) : path.join(ctx.cwd, renderFileName(asset.name, params))
-        const paths = sequenceFilePaths(baseFile, pngs.length)
-        await fs.promises.mkdir(path.dirname(paths[0]!), { recursive: true })
-        await Promise.all(paths.map((p, i) => fs.promises.writeFile(p, pngs[i]!)))
-        return { text: paths.join('\n'), data: { ...data, paths } }
+      const who = `插件 ${asset.plugin ?? asset.format}`
+      const sequence = isSequenceRequest(params)
+      if (params.frames !== undefined && params.frames !== null && String(params.frames).trim() !== '') {
+        const n = Number(params.frames)
+        if (!Number.isInteger(n) || n < 1 || n > MAX_RENDER_FRAMES) throw new BowerbirdApiError(422, 'render_failed', `参数 frames 只能是 1..${MAX_RENDER_FRAMES} 的整数`)
+      }
+      // MCP without out answers pictures, so it can take only a few: refused as soon as the count is known
+      const out = str(a.out)
+      const toFiles = ctx.surface === 'cli' || out !== undefined
+      const tooManyInline = () => new BowerbirdApiError(400, 'validation_failed', `超过 ${MCP_INLINE_FRAMES} 帧要给 out（输出目录）`)
+      if (!toFiles && Number(params.frames) > MCP_INLINE_FRAMES) throw tooManyInline()
+      let base = path.join(ctx.cwd, renderFileName(asset.name, params))
+      if (out !== undefined) {
+        const abs = absLocal(ctx, out)
+        const folder = /[\\/]$/.test(out) || fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()
+        base = folder ? path.join(abs, renderFileName(asset.name, params)) : abs
       }
 
-      const png = await ctx.renderer({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params })
-      const size = pngSize(png)
-      if (!size) throw new BowerbirdApiError(422, 'render_failed', `插件 ${asset.plugin ?? asset.format} 给出的不是 PNG`)
-      const data = { id, name: asset.name, width: size.width, height: size.height, bytes: png.byteLength, params }
-      if (ctx.surface === 'mcp') {
-        return { text: `已出图 ${size.width}×${size.height}：${asset.name}`, data, images: [{ data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }] }
+      let plan: Parameters<StreamSink['plan']>[0] | null = null
+      let single = false
+      let files: string[] = []
+      const frames: Array<{ file: string; index: number; time: number; shot?: string; camera?: string }> = []
+      const pngs: Uint8Array[] = []
+      let bytes = 0
+      const sink: StreamSink = {
+        async plan(p) {
+          if (p.frames > MAX_RENDER_FRAMES) throw new BowerbirdApiError(422, 'render_failed', `一次最多 ${MAX_RENDER_FRAMES} 帧，这次要 ${p.frames} 帧`)
+          if (!toFiles && p.frames > MCP_INLINE_FRAMES) throw tooManyInline()
+          plan = p
+          single = p.frames === 1 && !sequence
+          files = single ? [base] : sequenceFilePaths(base, p.frames)
+          if (toFiles) await fs.promises.mkdir(path.dirname(base), { recursive: true })
+        },
+        async frame(png, info) {
+          const p = plan
+          if (!p) throw new BowerbirdApiError(422, 'render_failed', `${who} 没有先给出图计划就交了帧`)
+          const i = frames.length
+          if (i >= p.frames) throw new BowerbirdApiError(422, 'render_failed', `${who} 交回的帧比出图计划的 ${p.frames} 帧多`)
+          const size = pngSize(png)
+          if (!size) throw new BowerbirdApiError(422, 'render_failed', `${who} 给出的不是 PNG`)
+          if (size.width !== p.width || size.height !== p.height) {
+            throw new BowerbirdApiError(422, 'render_failed', `${who} 交回的第 ${i + 1} 帧是 ${size.width}×${size.height}，出图计划是 ${p.width}×${p.height}`)
+          }
+          if (toFiles) await fs.promises.writeFile(files[i]!, png)
+          else pngs.push(png)
+          bytes += png.byteLength
+          frames.push({ file: path.basename(files[i]!), index: i, time: info.time, ...(info.shot ? { shot: info.shot } : {}), ...(info.camera ? { camera: info.camera } : {}) })
+        }
       }
-      const file = str(a.out) ? absLocal(ctx, str(a.out)!) : path.join(ctx.cwd, renderFileName(asset.name, params))
-      await fs.promises.mkdir(path.dirname(file), { recursive: true })
-      await fs.promises.writeFile(file, png)
-      return { text: file, data: { ...data, path: file } }
+      const stream = ctx.renderer.renderStream ?? legacyStream(ctx.renderer, sequence)
+      const { summary } = await stream({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params, sizeGiven }, sink)
+      const done = plan as Parameters<StreamSink['plan']>[0] | null
+      if (!done || !frames.length) throw new BowerbirdApiError(422, 'render_failed', `${who} 没有给出图片`)
+      if (frames.length < done.frames) throw new BowerbirdApiError(422, 'render_failed', `${who} 只交回了 ${frames.length} 帧，出图计划是 ${done.frames} 帧`)
+
+      const said = [...(summary?.lines ?? []), ...(summary?.warnings ?? []).map(w => `提醒：${w}`)]
+      const data: Record<string, unknown> = { id, name: asset.name, width: done.width, height: done.height, frames: frames.length, fps: done.fps, bytes, params }
+      if (!toFiles) {
+        const head = single
+          ? `已出图 ${done.width}×${done.height}：${asset.name}`
+          : `已出图 ${frames.length} 帧（${done.width}×${done.height}${done.fps ? `，${done.fps} fps` : ''}）：${asset.name}`
+        return {
+          text: [head, ...said].join('\n'),
+          data: { ...data, summary: summary ?? null },
+          images: pngs.map(p => ({ data: Buffer.from(p).toString('base64'), mimeType: 'image/png' }))
+        }
+      }
+      if (single) return { text: [...said, files[0]!].join('\n'), data: { ...data, path: files[0]!, summary: summary ?? null } }
+      const framesJson = framesJsonPath(base)
+      const list = { asset: asset.name, width: done.width, height: done.height, fps: done.fps, frames, summary: summary ?? null }
+      await fs.promises.writeFile(framesJson, JSON.stringify(list, null, 2) + '\n')
+      const where = `${frames.length} 帧写到 ${path.dirname(files[0]!)}（${frames[0]!.file} … ${frames.at(-1)!.file}），帧清单：${framesJson}`
+      return { text: [...said, where].join('\n'), data: { ...data, paths: files, framesJson, summary: summary ?? null } }
     }
   },
   {

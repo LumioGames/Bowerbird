@@ -22,6 +22,7 @@ import { evaluateScene } from '../../shared/scene/timeline'
 import type { SceneState } from '../../shared/scene/state'
 import { PreviewLookError } from '../../shared/preview-look'
 import { thumbnailChoice } from '../thumbnail'
+import { lookLine } from '../render'
 import { LookSettingsError, toRenderFailure } from '../failure'
 import { en, zh } from '../i18n'
 
@@ -507,5 +508,20 @@ describe('thumbnailChoice (P2-3: the render worker hands the shell; without sett
     expect(src).toMatch(/export function renderThumbnail\(asset: AssetDetail, source: FileSource, options\?: ThumbnailOptions\)/)
     expect(src).toMatch(/export function renderSummary\(asset: AssetDetail, source: FileSource, options\?: ThumbnailOptions\)/)
     expect(src).not.toMatch(/SHELL_WAIT_MS|shellSoon/)
+  })
+})
+
+/* ───────────── the render summary says where the look came from, in the page's words ───────────── */
+
+describe('lookLine (P2-7: bb render\'s look line)', () => {
+  it('names the look and its source through i18n, like the viewer\'s source label', () => {
+    expect(lookLine({ id: 'lib:looks/dusk.lookdev.json', source: 'folder', folder: 'rig' }, zh)).toBe('LookDev looks/dusk.lookdev.json（文件夹 rig）')
+    expect(lookLine({ id: 'lib:looks/dusk.lookdev.json', source: 'folder', folder: '' }, zh)).toBe('LookDev looks/dusk.lookdev.json（文件夹 /）')
+    expect(lookLine({ id: 'lib:looks/dusk.lookdev.json', source: 'library' }, zh)).toBe('LookDev looks/dusk.lookdev.json（全库默认）')
+    expect(lookLine({ id: 'builtin:studio', source: 'builtin' }, zh)).toBe('LookDev builtin:studio（内置）')
+    expect(lookLine({ id: `scene:${SCENE_PATH}`, source: 'scene' }, zh)).toBe(`LookDev scene:${SCENE_PATH}（场景自带）`)
+    expect(lookLine({ id: 'builtin:night', source: 'param' }, zh)).toBe('LookDev builtin:night（参数 lookdev）')
+    expect(lookLine({ id: 'builtin:night', source: 'param' }, en)).toBe('LookDev builtin:night (lookdev parameter)')
+    expect(lookLine({ id: 'lib:looks/dusk.lookdev.json', source: 'library' }, en)).toBe('LookDev looks/dusk.lookdev.json (Library default)')
   })
 })

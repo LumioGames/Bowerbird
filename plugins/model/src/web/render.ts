@@ -53,7 +53,7 @@ import type { SceneState } from '../shared/scene/state'
 import type { Coordinates } from '../shared/lookdev/format'
 import { describeFailure, NoWebGLError } from './failure'
 import { idleClips, isSequence, lookChanges, MAX_FRAMES, planFps, planFrames, present, shotRuns, type PlannedFrame } from './render-plan'
-import { t } from './i18n'
+import { t, type T } from './i18n'
 
 const VIEWS = ['front', 'three-quarter', 'side', 'back', 'top'] as const
 type View = (typeof VIEWS)[number]
@@ -192,15 +192,17 @@ function autoCamera(info: Framed, view: View, projection: 'ortho' | 'persp', W: 
 /* ───────────── the look ───────────── */
 
 /** Which look a render uses and where it came from (`param`: the `lookdev` parameter). */
-interface LookChoice { id: string; source: LookSource | 'param'; folder?: string }
+export interface LookChoice { id: string; source: LookSource | 'param'; folder?: string }
 
 /** How a look is named in the summary: a library file by its path, anything else by its id. */
 const lookLabel = (id: string) => (id.startsWith('lib:') ? id.slice(4) : id)
 
-/** One summary line for a look the asset does not change: its name and where it came from. */
-function lookLine(c: LookChoice): string {
-  const from = c.source === 'folder' && c.folder !== undefined ? `folder ${c.folder || '/'}` : c.source
-  return `${t('ld.lookdev')} ${lookLabel(c.id)} (${from})`
+/** One summary line for a look the asset does not change: its name and where it came from, as the viewer labels it. */
+export function lookLine(c: LookChoice, tr: T = t): string {
+  const from = c.source === 'param' ? tr('src.param')
+    : c.source === 'folder' ? tr('src.folder', { folder: c.folder || '/' })
+      : tr(c.source === 'scene' ? 'src.scene' : c.source === 'library' ? 'src.library' : 'src.builtin')
+  return tr('render.sum.lookFrom', { look: lookLabel(c.id), from })
 }
 
 /** Without a shell (no page around) only built-in presets can be read. */

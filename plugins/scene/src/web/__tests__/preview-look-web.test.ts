@@ -474,12 +474,17 @@ describe('momentLook (P1-2: a scene without its own look whose timeline changes 
     expect((e as LookdevFileError).file).toBe('look/share.lookdev.json')
   })
 
-  it('the viewer, thumbnails and bb render all take a scene\'s look from momentLook', () => {
+  it('the viewer, thumbnails and bb render all take a scene\'s look by one rule', () => {
     const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
-    for (const f of ['render.ts', 'thumbnail.ts', 'viewer/Viewer.tsx']) {
-      expect(src(f), f).toMatch(/\bmomentLook\(/)
+    // thumbnails and bb render: the runtime's look per moment, by the runtime's rule (drawsMomentLook)
+    for (const f of ['render.ts', 'thumbnail.ts']) {
+      expect(src(f), f).toMatch(/\bdrawsMomentLook\(/)
+      expect(src(f), f).toMatch(/RuntimeLook\.create\(/)
       expect(src(f), f).not.toMatch(/SceneLook\.create\(/)
     }
+    // the viewer, until it draws on the runtime too
+    expect(src('viewer/Viewer.tsx')).toMatch(/\bmomentLook\(/)
+    expect(src('viewer/Viewer.tsx')).not.toMatch(/SceneLook\.create\(/)
   })
 })
 

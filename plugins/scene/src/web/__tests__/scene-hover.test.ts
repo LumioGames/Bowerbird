@@ -3,18 +3,19 @@
  * thumbnail's shot — `defaults.time`, that moment's camera, the thumbnail's aspect — and plays on as the viewer does,
  * each moment through its own camera, the look asked for that moment's values one at a time. The thumbnail and the
  * hover take a moment's camera as the viewer and `bb render` do: the shot playing, else `defaults.camera`.
- * Pure parts only: the members are not loaded (no WebGL).
+ * The scene is on its runtime (version 2 read as version 3), without members (no models to load, no WebGL).
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { parseScene } from '../../shared/scene/format'
-import { evaluateScene } from '../../shared/scene/timeline'
-import type { SceneState } from '../../shared/scene/state'
 import { framed } from '@bowerbird/three-kit/web/three/bounds'
 import type { ThumbnailChoice } from '@bowerbird/three-kit/web/thumbnail'
 import { thumbnailView, type Prepared, type SceneShot } from '../thumbnail'
 import { SceneHoverPlay, sceneHoverKind } from '../scene-hover'
-import type { SceneLook } from '../lookdev/scene-look'
+import { createSceneRuntime, type SceneRuntime } from '../runtime/index'
+import type { RuntimeLook } from '../runtime/look'
+import { sceneMoves } from '../../shared/v3/evaluate'
+import { parseSceneV3 } from '../../shared/v3/parse'
+import { indexObjects } from '../../shared/v3/paths'
 
 const ROUTE = {
   bowerbird: 'scene',
@@ -23,7 +24,7 @@ const ROUTE = {
   coordinates: 'gltf',
   lookdev: { base: 'looks/dusk.lookdev.json', set: { 'post.steps.grade.saturation': 1.1 } },
   defaults: { camera: 'wide', time: 0, range: [0, 6], size: [640, 360] },
-  items: [{ name: 'walker', file: '/rig/puppet.glb' }],
+  items: [] as unknown[],
   cameras: {
     wide: { projection: 'persp', position: [3, 2.2, 7], target: [3, 0.8, 0], fov: 40 },
     follow: { projection: 'persp', position: [0, 1.4, 4], target: [0, 0.6, 0], fov: 30 },
@@ -33,7 +34,6 @@ const ROUTE = {
     duration: 6,
     fps: 12,
     tracks: [
-      { item: 'walker', property: 'position', keys: [{ t: 0, value: [0, 0, 0] }, { t: 6, value: [6, 0, 0] }] },
       { camera: 'follow', property: 'position', keys: [{ t: 2, value: [1.8, 1.4, 4] }, { t: 4.5, value: [4.2, 1.4, 4] }] },
       { lookdev: 'lights.sun.strength', keys: [{ t: 0, value: 1 }, { t: 6, value: 3 }] }
     ],
@@ -44,47 +44,50 @@ const ROUTE = {
     ]
   }
 }
-const docOf = (raw: unknown) => parseScene(JSON.stringify(raw))
-const route = docOf(ROUTE)
+const docOf = (raw: unknown): Promise<SceneRuntime> => createSceneRuntime({ json: structuredClone(raw), file: 'stage/route.scene.json' }, { shell: null })
+const route = await docOf(ROUTE)
 const still = (cameras: boolean) => docOf({
-  bowerbird: 'scene', version: 2, name: 'Still', items: [{ name: 'crate', file: '/stage/props/crate.glb' }],
+  bowerbird: 'scene', version: 2, name: 'Still', items: [],
   ...(cameras ? { cameras: { main: ROUTE.cameras.wide }, defaults: { camera: 'main' } } : {})
 })
 
 /** A prepared scene without members: what the hover and the thumbnail's view read. */
-function prepared(doc = route): Prepared {
+function prepared(rt = route): Prepared {
   const shot = framed(new THREE.Box3(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(7, 2, 1)))
-  return { stage: {} as never, info: { radius: shot.radius } as never, look: null, shot, scene: { doc, items: [], label: doc.name } as never }
+  return { stage: {} as never, info: { radius: shot.radius } as never, look: null, shot, scene: rt }
 }
 
-/** A scene look whose `at` waits until the test lets it go; it records what it was asked. */
-function fakeLook() {
-  const asked: SceneState[] = []
+/** A scene look whose `at` waits until the test lets it go; it records the moments it was asked for. */
+function fakeLook(rt = route) {
+  const asked: Array<{ time: number; camera: string | null }> = []
   const pending: Array<{ ok: () => void; fail: (e: unknown) => void }> = []
   const current = { doc: {} } as never
   const look = {
     look: current,
-    at(state: SceneState) {
-      asked.push(state)
+    keyAt: (time: number, camera: string | null) => rt.lookKey(time, camera),
+    at(time: number, camera: string | null) {
+      asked.push({ time, camera })
       return new Promise((ok, fail) => pending.push({ ok: () => ok(current), fail }))
     }
-  } as unknown as SceneLook
+  } as unknown as RuntimeLook
   return { look, asked, pending }
 }
 
 const own: ThumbnailChoice = { id: 'scene:stage/route.scene.json', own: true, mode: 'studio' }
-const shotOf = (doc: typeof route, sceneLook: SceneLook | null): SceneShot => {
-  const state = evaluateScene(doc, doc.defaults.time)
-  return { choice: own, shot: { state, time: doc.defaults.time, sceneLook } }
+const shotOf = (rt: SceneRuntime, sceneLook: RuntimeLook | null): SceneShot => {
+  const time = rt.doc.defaults?.time ?? 0
+  return { choice: own, shot: { moment: time, time, sceneLook } }
 }
 const flush = () => new Promise(r => setTimeout(r, 0))
 
 describe('what resting the pointer on a scene does', () => {
-  it('a scene that moves plays; a still one turns without a camera and stays its thumbnail with one', () => {
+  it('a scene that moves plays; a still one turns without a camera and stays its thumbnail with one', async () => {
     expect(sceneHoverKind(route)).toBe('play')
-    expect(sceneHoverKind(docOf({ bowerbird: 'scene', version: 1, name: 'v1', items: [{ name: 'w', file: '/rig/puppet.glb', clip: 'wave' }] }))).toBe('play')
-    expect(sceneHoverKind(still(false))).toBe('turn')
-    expect(sceneHoverKind(still(true))).toBe('still')
+    // an animator playing its own clip moves (its member needs a shell to load: the rule is evaluate's)
+    const v3 = parseSceneV3({ bowerbird: 'scene', version: 3, coordinates: 'gltf', objects: [{ name: 'w', components: { model: { file: 'w.glb' }, animator: { clip: 'wave' } } }] }, 'w.scene.json').doc
+    expect(sceneMoves(v3, indexObjects(v3))).toBe(true)
+    expect(sceneHoverKind(await still(false))).toBe('turn')
+    expect(sceneHoverKind(await still(true))).toBe('still')
   })
 })
 
@@ -95,7 +98,7 @@ describe('the hover plays the timeline from the thumbnail\'s moment (P2-12)', ()
     const play = new SceneHoverPlay(p, s, () => {})
     expect(play.start).toBe(0)
     const first = play.moment(play.start, 512)
-    const thumb = thumbnailView(p, s.shot.state, s.choice)
+    const thumb = thumbnailView(p, s.shot.moment, s.choice)
     expect(first.time).toBe(0)
     expect([first.width, first.height]).toEqual([thumb.width, thumb.height])
     expect(first.width / first.height).toBeCloseTo(640 / 360, 2)
@@ -111,12 +114,12 @@ describe('the hover plays the timeline from the thumbnail\'s moment (P2-12)', ()
     expect(play.moment(5, 200).camera).toBeInstanceOf(THREE.OrthographicCamera)
   })
 
-  it('plays on the real clock within defaults.range and comes round; a long pause does not jump far', () => {
+  it('plays on the real clock within defaults.range and comes round; a long pause does not jump far', async () => {
     const play = new SceneHoverPlay(prepared(), shotOf(route, null), () => {})
     expect(play.after(1, 0.1)).toBeCloseTo(1.1)
     expect(play.after(5.9, 0.2)).toBeCloseTo(0.1)
     expect(play.after(1, 30)).toBeCloseTo(1.25)
-    const ranged = docOf({ ...ROUTE, defaults: { ...ROUTE.defaults, time: 2, range: [2, 4] } })
+    const ranged = await docOf({ ...ROUTE, defaults: { ...ROUTE.defaults, time: 2, range: [2, 4] } })
     const r = new SceneHoverPlay(prepared(ranged), shotOf(ranged, null), () => {})
     expect(r.start).toBe(2)
     expect(r.after(3.9, 0.2)).toBeCloseTo(2.1)
@@ -134,7 +137,8 @@ describe('the hover plays the timeline from the thumbnail\'s moment (P2-12)', ()
     f.pending[0]!.ok()
     await flush()
     expect(f.asked.map(s => s.time)).toEqual([1, 3])
-    expect(f.asked[1]!.set['lights.sun.strength']).toBeCloseTo(2)
+    expect(f.asked[1]!.camera).toBe('镜头/follow')
+    expect(route.moment(3).set['lights.sun.strength']).toBeCloseTo(2)
   })
 
   it('a look that cannot take a moment stops the hover (onFail); rewind takes the thumbnail\'s moment again', async () => {
@@ -153,14 +157,14 @@ describe('the hover plays the timeline from the thumbnail\'s moment (P2-12)', ()
 })
 
 describe('a scene\'s thumbnail takes the camera of its moment as the viewer and bb render do', () => {
-  it('inside a shot the shot\'s camera, not defaults.camera', () => {
-    const doc = docOf({ ...ROUTE, defaults: { ...ROUTE.defaults, camera: 'wide', time: 3 } })
-    const p = prepared(doc)
-    const state = evaluateScene(doc, 3)
-    expect(state.camera).toBe('follow')
-    expect(thumbnailView(p, state, own).camera.position.toArray().map(v => Math.round(v * 1000) / 1000)).toEqual([2.76, 1.4, 4])
+  it('inside a shot the shot\'s camera, not defaults.camera', async () => {
+    const rt = await docOf({ ...ROUTE, defaults: { ...ROUTE.defaults, camera: 'wide', time: 3 } })
+    const p = prepared(rt)
+    expect(rt.cameraAt(3)).toBe('镜头/follow')
+    rt.setTime(3)
+    expect(thumbnailView(p, 3, own).camera.position.toArray().map(v => Math.round(v * 1000) / 1000)).toEqual([2.76, 1.4, 4])
     // outside every shot: defaults.camera
-    const noShots = docOf({ ...ROUTE, defaults: { ...ROUTE.defaults, camera: 'dock', time: 1 }, timeline: { ...ROUTE.timeline, shots: [] } })
-    expect(thumbnailView(prepared(noShots), evaluateScene(noShots, 1), own).camera).toBeInstanceOf(THREE.OrthographicCamera)
+    const noShots = await docOf({ ...ROUTE, defaults: { ...ROUTE.defaults, camera: 'dock', time: 1 }, timeline: { ...ROUTE.timeline, shots: [] } })
+    expect(thumbnailView(prepared(noShots), 1, own).camera).toBeInstanceOf(THREE.OrthographicCamera)
   })
 })

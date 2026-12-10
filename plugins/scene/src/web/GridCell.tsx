@@ -50,7 +50,7 @@ const sceneHover: HoverLoader = async (source, detail, shell) => {
   } catch (e) { release(p, null); throw e }
   return {
     start: async (canvas, size, _signal, onFail) => {
-      const kind = shot && p.scene ? sceneHoverKind(p.scene.doc) : null
+      const kind = shot && p.scene ? sceneHoverKind(p.scene) : null
       if (kind === 'still') return null // a scene seen through a camera that does not move: its thumbnail is that shot
       if (kind === 'play') {
         // a moment that cannot be drawn (now or once its look is read): the thumbnail stays

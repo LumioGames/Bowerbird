@@ -105,8 +105,13 @@
             "title": "缩略图",
             "enum": ["studio", "preview", "full"],
             "enumNames": ["内置工作室", "预览设定（不画背景）", "和查看器一样"],
+            "scope": "library"
+          },
+          "thumbnailLookdev": {
+            "type": "boolean",
+            "title": "缩略图用默认 LookDev（旧设置，已由「缩略图」取代）",
             "scope": "library",
-            "default": "studio"
+            "default": false
           },
           "maxPixelRatio": {
             "type": "number",
@@ -131,6 +136,9 @@
         "预览设定（不画背景）": "Preview look (no background)",
         "和查看器一样": "Same as the viewer",
         "文件夹": "Folder",
+        "LookDev": "LookDev",
+        "某个文件夹（含子文件夹）里的资产用这里写的 LookDev；多行时取最深的一行，同一个文件夹只能写一行": "Assets in a folder (and its subfolders) use the LookDev written here; of several rows the deepest one applies, and a folder may have only one row",
+        "缩略图用默认 LookDev（旧设置，已由「缩略图」取代）": "Thumbnails use the default LookDev (old setting, replaced by “Thumbnails”)",
         "动画": "Animation",
         "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查": "GLB, glTF, FBX models and animations: probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check"
       },
@@ -147,6 +155,9 @@
         "预览设定（不画背景）": "プレビュー設定（背景なし）",
         "和查看器一样": "ビューアと同じ",
         "文件夹": "フォルダ",
+        "LookDev": "LookDev",
+        "某个文件夹（含子文件夹）里的资产用这里写的 LookDev；多行时取最深的一行，同一个文件夹只能写一行": "フォルダ（サブフォルダを含む）内のアセットはここに書いた LookDev を使います。複数行あるときは最も深い行が使われ、同じフォルダは1行だけ書けます",
+        "缩略图用默认 LookDev（旧设置，已由「缩略图」取代）": "サムネイルに既定の LookDev を使う（旧設定。「サムネイル」に置き換え済み）",
         "动画": "アニメーション",
         "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查": "GLB、glTF、FBX のモデルとアニメーション：情報の読み取り、ブラウザ側のサムネイル、LookDev ビューア、アニメーション再生、比較、四面図の重ね表示、サイズチェック"
       },
@@ -163,6 +174,9 @@
         "预览设定（不画背景）": "미리보기 설정(배경 없음)",
         "和查看器一样": "뷰어와 동일",
         "文件夹": "폴더",
+        "LookDev": "LookDev",
+        "某个文件夹（含子文件夹）里的资产用这里写的 LookDev；多行时取最深的一行，同一个文件夹只能写一行": "폴더(하위 폴더 포함) 안의 에셋은 여기에 적은 LookDev를 사용합니다. 여러 줄이면 가장 깊은 줄이 적용되며, 같은 폴더는 한 줄만 쓸 수 있습니다",
+        "缩略图用默认 LookDev（旧设置，已由「缩略图」取代）": "썸네일에 기본 LookDev 사용(이전 설정, ‘썸네일’로 대체됨)",
         "动画": "애니메이션",
         "GLB、glTF、FBX 的模型与动画：读取信息、浏览器缩略图、LookDev 查看器、动作播放、对比、四视图叠加、尺寸检查": "GLB, glTF, FBX 모델과 애니메이션: 정보 읽기, 브라우저 썸네일, LookDev 뷰어, 애니메이션 재생, 비교, 4면도 겹쳐 보기, 크기 검사"
       }

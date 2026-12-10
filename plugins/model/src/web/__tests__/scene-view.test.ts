@@ -270,6 +270,21 @@ describe('「设为默认」in the library settings', () => {
   it('the library default', () => {
     expect(withLibraryLook({ thumbnails: 'preview', lookdev: 'builtin:studio' }, 'builtin:night')).toEqual({ thumbnails: 'preview', lookdev: 'builtin:night' })
   })
+  it('an old library: thumbnailLookdev becomes thumbnails (true → preview), defaultEnvironment becomes lookdev; both dropped (ADR-114 §2)', () => {
+    // what the kernel refuses to keep (undeclared keys) is never written back
+    expect(withLibraryLook({ thumbnailLookdev: true }, 'builtin:night')).toEqual({ thumbnails: 'preview', lookdev: 'builtin:night' })
+    expect(withLibraryLook({ thumbnailLookdev: false }, 'builtin:night')).toEqual({ lookdev: 'builtin:night' })
+    expect(withFolderLook({ thumbnailLookdev: true, lookdev: 'looks/day.lookdev.json' }, 'rig', 'builtin:sunset')).toEqual({
+      thumbnails: 'preview', lookdev: 'looks/day.lookdev.json', lookdevByFolder: [{ folder: 'rig', lookdev: 'builtin:sunset' }]
+    })
+    // an explicit thumbnails wins over the old switch
+    expect(withLibraryLook({ thumbnails: 'studio', thumbnailLookdev: true }, 'builtin:night')).toEqual({ thumbnails: 'studio', lookdev: 'builtin:night' })
+    // the older defaultEnvironment: the built-in preset of the same name, unless lookdev is written
+    expect(withFolderLook({ defaultEnvironment: 'night' }, 'rig', 'builtin:sunset')).toEqual({
+      lookdev: 'builtin:night', lookdevByFolder: [{ folder: 'rig', lookdev: 'builtin:sunset' }]
+    })
+    expect(withLibraryLook({ defaultEnvironment: 'night' }, 'builtin:sunset')).toEqual({ lookdev: 'builtin:sunset' })
+  })
   it('what a look id is in the settings', () => {
     expect(idToSetting('lib:stage/looks/dusk.lookdev.json')).toBe('stage/looks/dusk.lookdev.json')
     expect(idToSetting('builtin:sunset')).toBe('builtin:sunset')

@@ -252,13 +252,24 @@ describe('thumbnails (ADR-075 §11)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-lookdev-'))
     fs.writeFileSync(path.join(dir, 'day.lookdev.json'), JSON.stringify({ ...clearwater, shading: { ...clearwater.shading, default: { ...clearwater.shading.default, params: { ...clearwater.shading.default.params, cwRamp: { texture: '../tex/ramp.png' } } } } }))
     const files: Record<string, string> = { 'look/day.lookdev.json': path.join(dir, 'day.lookdev.json') }
-    const settings = (v: Record<string, unknown>) => ({ get: <T,>(k: string) => v[k] as T, all: () => v })
+    // as the kernel reads them (core settingsReader): a key the manifest declares `scope: library` comes from the
+    // library's values, else its default; any other key is not the library's (read on this machine, here: nothing)
+    const props = (JSON.parse(fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8')) as { bowerbird: { contributes: { settings: { properties: Record<string, { scope?: string; default?: unknown }> } } } })
+      .bowerbird.contributes.settings.properties
+    const settings = (v: Record<string, unknown>) => {
+      const get = <T,>(k: string) => (props[k]?.scope === 'library' && v[k] !== undefined ? v[k] : props[k]?.default) as T
+      return { get, all: () => Object.fromEntries(Object.keys(props).map(k => [k, get(k)])) }
+    }
     const library = {
       getByPath: async (p: string) => (files[p] ? { id: p } : null),
       filePath: async (id: string) => files[id] ?? null
     } as never
     expect(await renderInputs({ settings: settings({}), library }, 'm/a.glb')).toEqual([])
+    // the old switch (ADR-114 §2): true reads as preview, false as the default; an explicit `thumbnails` wins
     expect(await renderInputs({ settings: settings({ thumbnailLookdev: true }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:builtin:studio' }])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: false }), library }, 'm/a.glb')).toEqual([])
+    expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, thumbnails: 'studio' }), library }, 'm/a.glb')).toEqual([])
+    expect(await renderInputs({ settings: settings({ thumbnails: 'full' }), library }, 'm/a.glb')).toEqual([{ value: 'thumbnails:full' }, { value: 'look:builtin:studio' }])
     expect(await renderInputs({ settings: settings({ thumbnailLookdev: true, lookdev: 'look/day.lookdev.json' }), library }, 'm/a.glb')).toEqual([
       { value: 'thumbnails:preview' },
       { value: 'look:lib:look/day.lookdev.json' },

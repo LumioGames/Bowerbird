@@ -14,6 +14,7 @@ import type { Coordinates, ResolutionConfig } from '../../shared/lookdev/format'
 import { composeLookdev, SceneLookError } from '../../shared/scene/compose'
 import { SceneError, type CameraDef, type SceneDoc, type SceneLookdev } from '../../shared/scene/format'
 import { sceneBaseId } from '../lookdev/catalog'
+import { upgradeSettings } from '../../shared/preview-look'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -256,17 +257,21 @@ export function idToSetting(id: string): string | null {
   return id.startsWith('lib:') ? id.slice(4) : id
 }
 
-/** The settings with `folder`'s row naming `setting`: that row changed when there is one, else one added at the end. */
+/**
+ * The settings with `folder`'s row naming `setting`: that row changed when there is one, else one added at the end.
+ * Old keys are written as today's (`upgradeSettings`): the kernel keeps only what the manifest declares.
+ */
 export function withFolderLook(values: Obj, folder: string, setting: string): Obj {
   const rows = Array.isArray(values.lookdevByFolder) ? [...values.lookdevByFolder] : []
   const want = trimSlashes(folder)
   const at = rows.findIndex(r => isObj(r) && typeof r.folder === 'string' && trimSlashes(r.folder) === want)
   if (at >= 0) rows[at] = { ...(rows[at] as Obj), lookdev: setting }
   else rows.push({ folder: want, lookdev: setting })
-  return { ...values, lookdevByFolder: rows }
+  return { ...upgradeSettings(values), lookdevByFolder: rows }
 }
 
-export function withLibraryLook(values: Obj, setting: string): Obj { return { ...values, lookdev: setting } }
+/** The settings with the library's `lookdev` naming `setting` (old keys written as today's, as `withFolderLook`). */
+export function withLibraryLook(values: Obj, setting: string): Obj { return { ...upgradeSettings(values), lookdev: setting } }
 
 /* ───────────── another base ───────────── */
 

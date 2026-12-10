@@ -3,7 +3,7 @@
  * then the library's `lookdev`, then the built-in studio. Pure — the viewers, thumbnails, `bb render` and the
  * server all call it. A scene's own look comes before this and is not decided here.
  */
-import { settingToId } from './lookdev/builtin.js'
+import { legacyEnvironment, settingToId } from './lookdev/builtin.js'
 
 export type ThumbnailMode = 'studio' | 'preview' | 'full'
 export type LookSource = 'scene' | 'folder' | 'library' | 'builtin'
@@ -20,11 +20,31 @@ export class PreviewLookError extends Error {
 
 const MODES: readonly string[] = ['studio', 'preview', 'full']
 
-/** Which thumbnails to draw; the old boolean `thumbnailLookdev` still reads as `preview`. */
+/**
+ * Which thumbnails to draw: `thumbnails` as written; without it the old boolean `thumbnailLookdev` (`true` reads as
+ * `preview`), else `studio`. The manifest gives `thumbnails` no default on purpose: the server's settings reader fills
+ * defaults in, and an absent `thumbnails` has to stay absent for the old switch to be seen.
+ */
 export function thumbnailsSetting(values: Record<string, unknown> | undefined): ThumbnailMode {
   const t = values?.thumbnails
   if (typeof t === 'string' && MODES.includes(t)) return t as ThumbnailMode
   return values?.thumbnailLookdev === true ? 'preview' : 'studio'
+}
+
+/**
+ * The library's settings as the plugin writes them back (ADR-114 §2): the old `thumbnailLookdev` is written as
+ * `thumbnails` (`true` → `preview`; `false` keeps the default) unless `thumbnails` is there already, and the older
+ * `defaultEnvironment` (ADR-075) as `lookdev` (the built-in preset of the same name) unless `lookdev` is there; the
+ * old keys are dropped. Everything else stays as it is. Pure.
+ */
+export function upgradeSettings(values: Record<string, unknown>): Record<string, unknown> {
+  const { thumbnailLookdev, defaultEnvironment, ...out } = values
+  if (out.thumbnails === undefined && thumbnailLookdev === true) out.thumbnails = 'preview'
+  if (out.lookdev === undefined && defaultEnvironment !== undefined) {
+    const id = legacyEnvironment(defaultEnvironment)
+    if (id) out.lookdev = id
+  }
+  return out
 }
 
 const trimSlashes = (p: string): string => p.replace(/^\/+|\/+$/g, '')

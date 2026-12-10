@@ -113,19 +113,30 @@ describe.skipIf(!BUILT)('LookDev reads its preset and shader files after the doc
     expect([...look.watched].sort()).toEqual([byPath.get(LOOK)!.id, byPath.get(SHADER)!.id].sort())
   })
 
-  it('the model plugin\'s server part names both files as thumbnail inputs, and the kernel has their fingerprints', async () => {
-    await api.plugins.putLibrarySettings(lib, 'bowerbird.model', { thumbnailLookdev: true, lookdev: LOOK })
+  const crateInputs = async () => {
     const svc = await hub.library(lib)
     const model = svc.plugins().format('model')
     expect(model?.pluginId).toBe('bowerbird.model')
     const crate = await api.assets.get(lib, byPath.get('looks/crate.glb')!.id)
-    const inputs = await model!.handler!.renderInputs!({ id: crate.id, name: crate.name, path: crate.path } as never)
-    expect(inputs).toEqual([{ value: 'thumbnailLookdev:lib:' + LOOK }, { path: LOOK }, { path: SHADER }])
+    return model!.handler!.renderInputs!({ id: crate.id, name: crate.name, path: crate.path } as never)
+  }
+
+  it('the model plugin\'s server part names both files as thumbnail inputs, and the kernel has their fingerprints', async () => {
+    // a library from before ADR-114 keeps the old switch: it still saves, and reads as `thumbnails: preview`
+    await api.plugins.putLibrarySettings(lib, 'bowerbird.model', { thumbnailLookdev: true, lookdev: LOOK })
+    expect(await crateInputs()).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:lib:' + LOOK }, { path: LOOK }, { path: SHADER }])
     // what the kernel puts in the cache key for those paths: the content hash it indexed
     for (const p of [LOOK, SHADER]) {
       const detail = await api.assets.get(lib, byPath.get(p)!.id)
       expect(detail.hash, p).toMatch(/^sha256:[0-9a-f]{64}$/)
       expect(detail.path).toBe(p)
     }
+  })
+
+  it('the same with the setting a library has since ADR-114 (thumbnails)', async () => {
+    await api.plugins.putLibrarySettings(lib, 'bowerbird.model', { thumbnails: 'full', lookdev: LOOK })
+    expect(await crateInputs()).toEqual([{ value: 'thumbnails:full' }, { value: 'look:lib:' + LOOK }, { path: LOOK }, { path: SHADER }])
+    await api.plugins.putLibrarySettings(lib, 'bowerbird.model', { lookdev: LOOK })
+    expect(await crateInputs()).toEqual([])
   })
 })

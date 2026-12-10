@@ -1,7 +1,7 @@
 /**
  * 3D scene files (`*.scene.json`) and named cameras: strict schema validation, coordinate conversions
  * across all five coordinate systems, `.bmeta` camera helpers, server match/probe/summary/renderInputs,
- * and schema parity with `scene.schema.json`.
+ * and schema parity with `scene.v2.schema.json`.
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -15,6 +15,7 @@ import {
   fromThreePos, fromThreeRotMatrix, fromThreeScale, toThreePos, toThreeRotMatrix, toThreeScale
 } from '@bowerbird/three-kit/shared/lookdev/space'
 import { matchScene, sceneHandler, sceneProbeResult, sceneSummaryText } from '../server/scene'
+import { readScene } from '../shared/read'
 
 function failsScene(v: unknown): SceneError {
   try { checkScene(v) } catch (e) { if (e instanceof SceneError) return e; throw e }
@@ -130,29 +131,31 @@ describe('server scene handler', () => {
 
   it('produces source relations, tech, badge, summary, and renderInputs', async () => {
     const doc = parseScene(JSON.stringify(sample))
-    const probe = sceneProbeResult('scenes/lake.scene.json', doc, null)
+    const read = readScene(sample, 'scenes/lake.scene.json')
+    const probe = sceneProbeResult({ scenePath: 'scenes/lake.scene.json', read, raws: () => null })
     expect(probe.badge).toBe(sceneBadge(3))
-    expect(probe.tech).toMatchObject({ items: 3, models: 2, cameras: 2, coordinates: 'gltf', title: '湖边小屋试摆' })
+    expect(probe.tech).toMatchObject({ objects: 6, models: 2, cameras: 2, coordinates: 'gltf', title: '湖边小屋试摆' })
     expect(probe.relations).toEqual([
       { type: 'source', path: 'models/boy.glb', role: 'boy' },
       { type: 'source', path: 'models/boat.glb', role: 'boat' }
     ])
-    expect(sceneSummaryText('lake.scene.json', doc)).toContain('湖边小屋试摆')
+    expect(sceneSummaryText('lake.scene.json', read)).toContain('湖边小屋试摆')
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-scene-'))
     const file = path.join(dir, 'lake.scene.json')
     fs.writeFileSync(file, JSON.stringify(sample))
     const h = sceneHandler({
       settings: { get: () => undefined, all: () => ({}) } as never,
-      library: { getByPath: async () => null, filePath: async () => null } as never
+      library: { getByPath: async () => null, filePath: async () => null } as never,
+      components: () => []
     })
     const inputs = await h.renderInputs!({ path: 'scenes/lake.scene.json', name: 'lake.scene.json', absPath: file, read: async () => fs.readFileSync(file) } as never)
     expect(inputs).toEqual([{ path: 'models/boy.glb' }, { path: 'models/boat.glb' }])
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  it('keeps scene.schema.json aligned with the checker', () => {
-    const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '../../scene.schema.json'), 'utf8'))
+  it('keeps scene.v2.schema.json aligned with the checker', () => {
+    const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '../../scene.v2.schema.json'), 'utf8'))
     expect(Object.keys(schema.properties)).toEqual(['bowerbird', 'version', 'name', 'coordinates', 'items', 'cameras'])
     expect(Object.keys(schema.properties.items.items.properties)).toEqual(['name', 'file', 'position', 'rotation', 'scale', 'clip', 'visible'])
     expect(Object.keys(schema.$defs.camera.properties)).toEqual(['position', 'target', 'projection', 'fov', 'height', 'near', 'far'])

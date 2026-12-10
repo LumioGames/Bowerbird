@@ -97,6 +97,8 @@ interface PluginCase {
   search?: { shortTerms: boolean }
   /** Registrations the plugin must make, by extension point. */
   registers: Record<string, string[]>
+  /** What the test context offers (other plugins' settings it declares it reads, contributions to its points). */
+  context?: Parameters<typeof loadPluginForTest>[1]
 }
 
 const PLUGINS: Record<string, PluginCase> = {
@@ -153,9 +155,10 @@ const PLUGINS: Record<string, PluginCase> = {
   },
   'bowerbird.scene': {
     dir: 'plugins/scene',
-    registers: { formats: ['scene'] },
+    registers: { formats: ['scene'], actions: ['upgrade'] },
+    context: { settingsOf: { 'bowerbird.model': {} } },
     samples: () => [
-      { file: S.scene!, format: 'scene', tech: { items: 2, models: 2, cameras: 1, coordinates: 'gltf' }, badge: '2 个模型', summary: /湖边小屋试摆/ }
+      { file: S.scene!, format: 'scene', tech: { objects: 4, models: 2, cameras: 1, coordinates: 'gltf' }, badge: '2 个模型', summary: /湖边小屋试摆/ }
     ]
   },
   'bowerbird.doc': {
@@ -182,7 +185,7 @@ const PLUGINS: Record<string, PluginCase> = {
 }
 
 const loaded: Record<string, Promise<LoadedPlugin>> = {}
-const load = (id: string) => (loaded[id] ??= loadPluginForTest(path.join(ROOT, PLUGINS[id]!.dir)))
+const load = (id: string) => (loaded[id] ??= loadPluginForTest(path.join(ROOT, PLUGINS[id]!.dir), PLUGINS[id]!.context))
 
 afterAll(async () => {
   for (const p of Object.values(loaded)) {

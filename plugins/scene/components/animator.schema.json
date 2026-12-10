@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "clip": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "clipFile": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "speed": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "sample": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "inPlace": {
+      "type": "boolean"
+    }
+  }
+}

@@ -323,108 +323,138 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 
 ### 3D 场景文件（`*.scene.json`）与命名镜头
 
-当需要把多个模型摆在一起检查整体构图、比例、光影与阴影时，可以在资产库里放一份 `*.scene.json` 文件（格式 Schema 见 [`plugins/model/scene.schema.json`](../plugins/model/scene.schema.json)）。它会被识别为 `scene` 格式资产：有缩略图、能在查看器里打开与对比（例如直接与基准示意图并排对比）、能 `bb render`，并自动建立指向每个成员模型的 `source` 关系。
+当需要把多个模型摆在一起检查整体构图、比例、光影与阴影时，可以在资产库里放一份 `*.scene.json` 文件（格式 Schema 见 [`plugins/scene/scene.schema.json`](../plugins/scene/scene.schema.json)）。场景由内置插件 `bowerbird.scene` 提供（常开，在插件页里能看到它的版本、自带的五种组件和设置）。它会被识别为 `scene` 格式资产：有缩略图、能在查看器里打开与对比（例如直接与基准示意图并排对比）、能 `bb render`，并自动建立指向每个模型、动作文件和画面设定文件的 `source` 关系。
+
+**现在的写法是 `"version": 3`**：场景是一棵物体树，物体有名字和变换，能嵌套；功能都是物体上挂的组件（模型、动作、镜头、灯、画面）。version 1、2 的文件照常读，不用迁移，见下面「旧版本与升级」。
 
 最小例子（`scenes/lakeside.scene.json`）：
 
 ```json
 {
   "bowerbird": "scene",
-  "version": 1,
+  "version": 3,
   "name": "湖边小屋试摆",
   "coordinates": "gltf",
-  "items": [
-    { "name": "boy",  "file": "../models/boy.glb",  "position": [0, 0, 0],   "rotation": [0, 90, 0], "scale": 1, "clip": "idle" },
-    { "name": "boat", "file": "../models/boat.glb", "position": [1.2, 0, 3], "rotation": [0, 0, 0],  "scale": 1 }
-  ],
-  "cameras": {
-    "lakeside": { "projection": "persp", "position": [6, 5, 8], "target": [0.6, 0.8, 1.5], "fov": 35 },
-    "topdown":  { "projection": "ortho", "position": [0, 12, 8], "target": [0, 0, 0], "height": 6.5 }
-  }
+  "objects": [
+    { "name": "boy", "position": [0, 0, 0], "rotation": [0, 90, 0],
+      "components": { "model": { "file": "../models/boy.glb" }, "animator": { "clip": "idle" } } },
+    { "name": "boat", "position": [1.2, 0, 3],
+      "components": { "model": { "file": "../models/boat.glb" } } },
+    { "name": "镜头", "children": [
+      { "name": "lakeside", "position": [6, 5, 8],
+        "components": { "camera": { "projection": "persp", "fov": 35, "target": [0.6, 0.8, 1.5] } } },
+      { "name": "topdown", "position": [0, 12, 8],
+        "components": { "camera": { "projection": "ortho", "height": 6.5, "target": [0, 0, 0] } } }
+    ] }
+  ]
 }
 ```
 
-- **坐标系**：`coordinates` 沿用 LookDev 的五种坐标系（默认 `gltf`，另支持 `blender`、`unity`、`babylon`、`unreal`）；`rotation` 为欧拉 XYZ 角度（度），`scale` 可写单个数或 `[sx, sy, sz]`。
-- **成员规则**：`file` 相对当前场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景。每个成员模型在 LookDev 的 `shading.rules` 里按自己的文件名、路径、标签（version 2 加上场景里给它写的 `tags`）与材质名独立匹配；成员缺失或不是 3D 模型时会明确报出是哪个成员。
-- **上游提醒**：场景自动建立指向各成员模型的 `source` 关系。任一成员模型更新后，`bb health --type stale-upstream` 会提示场景「上游已更新」，确认后可用 `bb resolve --type stale-upstream --action acknowledge` 消警。
-- **查看器交互**：打开场景后可在画面或侧栏「场景成员」中选中成员，用 3D 变换手柄（移动 / 旋转 / 缩放）或数值框微调摆放并「保存场景」写回 `*.scene.json`。
+顶层只有 `bowerbird`、`version`、`name`、`coordinates`、`defaults`、`objects`、`timeline`。
 
-**version 2：一份文件装下整个镜头**
+- **坐标系**：`coordinates` 沿用 LookDev 的五种坐标系（默认 `gltf`，另支持 `blender`、`unity`、`babylon`、`unreal`）；`rotation` 为欧拉 XYZ 角度（度），`scale` 可写单个数或 `[sx, sy, sz]`（都不能是 0）。
+- **物体**：`name`（必填，不能含 `/`，同一层里不能重名）、`position`、`rotation`、`scale`（相对父物体）、`visible`（`false` 时它和它下面的都不画）、`tags`（只在这个场景里给它加的标签，用来匹配 LookDev 的着色规则，不写进模型的 `.bmeta`，子物体继承）、`components`（组件，键是组件类型，同一个物体上同一种组件只能挂一个）、`children`。没有组件的物体就是分组。
+- **路径**：从根起按名字用 `/` 连起来，例如 `镜头/lakeside`。轨道、分镜、`defaults.camera`、`bb render` 的 `camera` 参数都写路径；整个场景里只有一个物体叫这个名字时可以只写名字（`lakeside`），有两个以上时报错并列出它们的路径。
+- **组件**：
 
-用到下面任何一个字段就写 `"version": 2`（ADR-113）。`version: 1` 的文件照常读、含义不变；里面写了这些字段会报「这是 version 2 的字段，把 version 改成 2」。
+  | 组件 | 字段 | 说明 |
+  |------|------|------|
+  | `model` | `file`（必填） | 资产库里的模型，相对场景文件解析（`/` 开头从资产库根目录算），不支持场景嵌套场景 |
+  | `animator` | `clip`、`clipFile`、`speed`、`sample`、`inPlace` | 物体上要同时有 `model`；`clip` 是不受时间轴控制时循环播的片段，`clipFile` 是它所在的动作文件；有动作轨道时听轨道的（这时不能再写 `clip`） |
+  | `camera` | `projection`、`fov`（透视，1–179°）或 `height`（正交）、`near`、`far`、`target` | 位置是物体的位置；写了 `target`（场景坐标）就看向它，不写就按物体的朝向看（物体的 -Z）。输出画幅和保存时不同，保持竖向视野角（透视）或竖向高度（正交）不变，水平方向自动扩展或裁切 |
+  | `light` | 同 LookDev 的光，不写 `id` 和 `position` | 灯的 `id` 就是物体名（场景里所有灯的名字唯一），点光、聚光的位置是物体的位置 |
+  | `volume` | `lookdev`、`set` | 画面设定，见下 |
 
-| 字段 | 写什么 |
-|------|--------|
-| `lookdev` | 画面设定：引用一份 LookDev 当底子，只写这个场景改了什么。`base` 是 `builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/`、`lib:` 从资产库根算）或 `插件标识:名字`；`lights` 按 `id` 改底子里的光（只改写出来的字段，`"enabled": false` 关掉，底子里关着的光写 `true` 打开；不能改 `type`），`id` 对不上的是新加的一盏，要写全；场景自己写的文件（例如新加的环境光的 `hdr`）和成员的 `file` 一样相对场景文件读，底子里原有的文件仍相对底子；`set` 按路径改底子里的一个值。只写底子时可以直接写字符串：`"lookdev": "looks/dusk.lookdev.json"`。 |
-| `defaults` | 打开时、不给参数出图时用什么：`camera`（命名镜头，不写是自由镜头）、`time`（秒，默认 0）、`range`（`[从, 到]` 秒，查看器循环播放的范围，要有时间轴）、`size`（`[宽, 高]` 像素，1 到 8192 的整数）。 |
-| `timeline` | 时间轴：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`（轨道）、`shots`（分镜）。 |
-| 成员的 `tags` | 只在这个场景里给成员加的标签，用来匹配 LookDev 的着色规则，不写进成员的 `.bmeta`。 |
-| 成员的 `clipFile` | `clip` 所在的动作文件（配对的单独动作文件），和 `clip` 一起写。 |
+- **画面 `volume`**：挂在不是镜头的物体上是全局画面（整个场景只能有一个）：`lookdev` 写底子——`builtin:studio` 这样的内置名、资产库里的 `*.lookdev.json`（相对场景文件，或以 `/`、`lib:` 从资产库根算）或 `插件标识:名字`；`set` 按路径改底子里的一个值（路径用 `.` 分隔，光按 `id`：`lights.sun.direction`，`post.steps`、`shading.rules` 按序号，值只能是数、布尔、全是数的数组或 `#RRGGBB`，类型和形状要和底子里的一样）。底子里的灯是全局画面物体的子物体：写一个同名的子物体（带 `light` 组件）就是改这盏灯，只写改了的字段，`visible: false` 关掉它；别处的灯是新加的，要写全字段。没有全局画面的场景用默认预览设定。挂在镜头上的 `volume` 只在从这个镜头出画面时生效：不写 `lookdev` 以全局画面为底，写了就整份换掉。同一个值几处都改时：时间轴的关键帧 → 镜头上的画面 → 全局画面的 `set` 和灯物体 → 底子。
+- **`defaults`**：打开时、不给参数出图时用什么：`camera`（镜头物体的路径，不写是自由镜头）、`time`（秒，默认 0）、`range`（`[从, 到]` 秒，查看器循环播放的范围，要有时间轴）、`size`（`[宽, 高]` 像素，1 到 8192 的整数）。
+- **`timeline`**：`duration`（秒，必填）、`fps`（默认 30，最大 240）、`tracks`、`shots`。
+  - **关键帧轨道**：`object`（路径）、`component`（不写就是变换）、`property`，加 `interp` 和 `keys`。变换能打 `position`、`rotation`、`scale`、`visible`；镜头能打 `target`、`fov`、`height`；灯能打 `color`、`strength`、`direction` 等那种灯自己有的数和颜色；画面的 `property` 写路径（同 `set` 的键）；模型没有。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。同一个物体的同一个组件的同一个属性只能有一条轨道。
+  - **动作轨道**：`{ "object": "boy", "component": "animator", "clips": [ … ] }`，每段写 `clip`（可选 `clipFile`）、`from`、`to`，可选 `offset`（默认 0）、`speed`（默认 1）、`loop`（默认 `true`）、`sample`（每秒换几次姿势）、`inPlace`（原地做，默认 `false`）。片段里的时间 = `offset` + (时刻 − `from`) × `speed`。各段按 `from` 排好、不重叠。
+  - **分镜** `shots`：`name`、`camera`（镜头物体的路径）、`from`、`to`；按时间排好、不重叠；不在任何一段里的时刻用 `defaults.camera`。分镜不带 `set`：只在这一段换的画面挂在这段的镜头物体上，写成它的 `volume`。
+- **别的插件的组件**写成 `"插件标识:类型": { … }`，字段按那个插件在清单里声明的 schema 检查。那个插件没启用时文件照常打开，只提醒「组件 … 来自没启用的插件 …」，保存时原样保留。
+- **上游提醒**：场景自动建立指向各模型、动作文件、画面设定文件（含镜头上的画面）的 `source` 关系。其中任何一个更新后，`bb health --type stale-upstream` 会提示场景「上游已更新」，确认后可用 `bb resolve --type stale-upstream --action acknowledge` 消警。
+- **查看器交互**：打开场景后在画面里点物体（镜头和灯点它们的图标）、在层级里点、在时间轴的轨道头点，三处同时选中同一个物体；用 3D 变换手柄（移动 / 旋转 / 缩放）或检查器里的数值框微调后「保存场景」写回文件。
+- **报错**说出文件、物体路径、组件和字段，例如「share.scene.json 的 镜头/follow 上的 volume.set["resolution.height"]：底子 sample-hd2.lookdev.json 里没有这个值」「轨道 boy · animator：物体 boy 上没有 model 组件」「名字 tree 对应 2 个物体：环境/tree、码头/tree，写路径」。
 
-- **路径**（`lookdev.set`、分镜的 `set`、画面设定的关键帧轨道）：用 `.` 分隔；光按 `id`（`lights.sun.direction`）；`post.steps`、`shading.rules` 按序号（`post.steps[1].params.pxEdgeDark`），后期步骤写了 `id` 时也可以按 `id`（`post.steps.edge.params.pxEdgeDark`）。值只能是数、布尔、数组（全是数）或 `#RRGGBB`，类型和形状要和底子里的一样。场景里写的方向和位置按场景的 `coordinates` 读。
-- **关键帧轨道**：三选一地指向成员（`"item"` 加 `property`：`position`、`rotation`、`scale`、`visible`）、镜头（`"camera"` 加 `property`：`position`、`target`，透视镜头的 `fov`，正交镜头的 `height`）或画面设定（`"lookdev": "<路径>"`，不写 `property`）。`keys` 是 `{ "t": 秒, "value": 值 }`，按 `t` 从小到大、不重复，都在 0 到 `duration` 之间；`scale` 的值可以写一个数。插值 `step`、`linear`（默认）、`smooth`（逐分量单调三次，不冲过关键帧）：轨道上的 `interp` 是默认，关键帧上的 `interp` 管它到下一帧这一段；`visible` 只能 `step`。画面设定轨道各关键帧的值类型和形状一致。
-- **动作轨道**：`{ "item": "boy", "actions": [ … ] }`，每段写 `clip`（可选 `clipFile`）、`from`、`to`，可选 `offset`（默认 0）、`speed`（默认 1）、`loop`（默认 `true`，`false` 停在片段两头）、`sample`（每秒换几次姿势）、`inPlace`（原地做，默认 `false`）。片段里的时间 = `offset` + (时刻 − `from`) × `speed`。各段按 `from` 排好、不重叠；有动作轨道的成员不能再写 `clip`。
-- **分镜**：`name`、`camera`、`from`、`to`，可选只在这一段生效的 `set`；按时间排好、不重叠。不在任何一段里的时刻用 `defaults.camera`。
-- **按名字找**：轨道按 `name` 找成员（没写 `name` 时是文件名去掉扩展名），被用到的名字只能对应一个成员；同一个东西的同一项只能有一条轨道。
-- **同一个值被几处改**：时间轴上的关键帧优先，其次分镜的 `set`，再次 `lookdev.set`，最后是底子。
-- **报错**说出文件、字段和原因，例如「share.scene.json 的 timeline.tracks[0].keys[2].t：要比上一个关键帧（2.8）大」「share.scene.json 的 timeline.shots[1]：和 shots[0] 重叠（4.2–4.5 秒）」。
+**旧版本与升级**
 
-完整例子（男孩沿路走到码头，镜头跟着他，三段分镜）：
+version 1、2 的文件照常读：读进来时在内存里按下面的对应变成物体树，查看器、出图、缩略图、校验都只认一种结构，画面和 `bb render` 的输出不变。
+
+| version 2 | version 3 |
+|-----------|-----------|
+| `lookdev`（字符串或 `{base, set, lights}`） | 物体「画面」，挂 `volume { lookdev: base, set }`；`lights` 每一项成为「画面」下的子物体 |
+| `items[]` | 一个物体：变换、`visible`、`tags` 在物体上，`file` 是 `model` 组件；写了 `clip` 或有动作轨道的再挂 `animator` |
+| `cameras.<名字>` | 分组「镜头」下的物体：`position` 是物体位置，其余是 `camera` 组件 |
+| 轨道的 `item` / `camera` / `lookdev` | `object` + `component` + `property` |
+| 分镜的 `set` | 这个镜头只出现在写了同一份 `set` 的分镜里时挂到这个镜头的 `volume` 上；否则换成全局画面上的 `step` 关键帧（分镜开始时变、结束时变回） |
+| `defaults.camera: "wide"` | `"镜头/wide"` |
+
+- **升级动作** `bowerbird.scene:upgrade`：把 version 1、2 的场景文件改写成 version 3，只改文件内容，GUID 和 `.bmeta` 不变。网页里选中场景（可以多选）在「⋯」里点；命令行 `bb action bowerbird.scene:upgrade --on <路径…>`（确认写入加 `--param confirm=true`）；MCP 工具 `bb_action` 用同一个动作。预览的内容在这次运行的任务说明里（`bb create --job <任务号>` 查看，网页里在任务列表里）。参数 `confirm`：不给（或 `false`）只列出每个文件会怎么变、升级后的完整内容，不写任何文件；`confirm: true` 才写回。已经是 version 3 的文件跳过并说明。有些分镜的 `set` 在底子里找不到要变回去的值时，那一项带不过去，预览里会说，这样的文件默认不写，要写再加 `acceptLoss: true`。
+- 在网页里保存旧版本的场景：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写；写不下（加了子物体、挂了新组件）才升到 version 3，并提示一次。
+- 生成场景的脚本继续写 version 2 不受影响，什么时候改写 version 3 由项目自己定。旧版本的格式 Schema 在 [`plugins/scene/scene.v2.schema.json`](../plugins/scene/scene.v2.schema.json)。
+
+完整例子（男孩沿路走到码头，镜头跟着他，三段分镜；跟拍那一段换小一档的内部分辨率，所以写在 `follow` 镜头的 `volume` 上）：
 
 ```json
 {
   "bowerbird": "scene",
-  "version": 2,
+  "version": 3,
   "name": "分享视频 · 码头一角",
   "coordinates": "gltf",
-  "lookdev": {
-    "base": "share-3x.lookdev.json",
-    "lights": [
-      { "id": "sun", "shadow": { "size": 8192 } },
-      { "id": "lantern", "type": "point", "color": "#FFC680", "power": 40, "position": [0.4, 0.9, 0.6], "radius": 0.05, "shadow": false }
-    ],
-    "set": { "shading.default.params.pxSteps": 4 }
-  },
-  "defaults": { "camera": "dock", "time": 0, "size": [1920, 1080] },
-  "items": [
-    { "name": "shore", "file": "models/shore-hd2.glb" },
-    { "name": "dock", "file": "models/dock.glb", "position": [-0.33, 0, 0.6], "rotation": [0, -28.5, 0] },
-    { "name": "boy", "file": "../models/boy.glb", "scale": 0.9509, "tags": ["角色"] }
+  "defaults": { "camera": "镜头/dock", "time": 0, "size": [1920, 1080] },
+  "objects": [
+    { "name": "画面",
+      "components": { "volume": { "lookdev": "share-3x.lookdev.json", "set": { "shading.default.params.pxSteps": 4 } } },
+      "children": [
+        { "name": "sun", "components": { "light": { "shadow": { "size": 8192 } } } },
+        { "name": "lantern", "position": [0.4, 0.9, 0.6],
+          "components": { "light": { "type": "point", "color": "#FFC680", "power": 40, "radius": 0.05, "shadow": false } } }
+      ] },
+    { "name": "shore", "components": { "model": { "file": "models/shore-hd2.glb" } } },
+    { "name": "dock", "position": [-0.33, 0, 0.6], "rotation": [0, -28.5, 0],
+      "components": { "model": { "file": "models/dock.glb" } } },
+    { "name": "boy", "scale": 0.9509, "tags": ["角色"],
+      "components": { "model": { "file": "../models/boy.glb" }, "animator": {} } },
+    { "name": "镜头", "children": [
+      { "name": "wide", "position": [-2.75, 6, 7.49],
+        "components": { "camera": { "projection": "ortho", "height": 3.64, "target": [-2.75, 0, -2.9] } } },
+      { "name": "follow", "position": [-2.6, 6.45, 8.1],
+        "components": {
+          "camera": { "projection": "ortho", "height": 2.73, "target": [-2.6, 0.45, -2.29] },
+          "volume": { "set": { "resolution.height": 274 } } } },
+      { "name": "dock", "position": [0.25, 6, 10.69],
+        "components": { "camera": { "projection": "ortho", "height": 3.64, "target": [0.25, 0, 0.3] } } }
+    ] }
   ],
-  "cameras": {
-    "wide":   { "projection": "ortho", "position": [-2.75, 6, 7.49], "target": [-2.75, 0, -2.9], "height": 3.64 },
-    "follow": { "projection": "ortho", "position": [-2.6, 6.45, 8.1], "target": [-2.6, 0.45, -2.29], "height": 2.73 },
-    "dock":   { "projection": "ortho", "position": [0.25, 6, 10.69], "target": [0.25, 0, 0.3], "height": 3.64 }
-  },
   "timeline": {
     "duration": 18.53,
     "fps": 60,
     "tracks": [
-      { "item": "boy", "property": "position", "interp": "smooth", "keys": [
+      { "object": "boy", "property": "position", "interp": "smooth", "keys": [
         { "t": 0, "value": [-3.05, 0.035, -3.45] },
         { "t": 2.8, "value": [-2.55, 0.035, -2.75] },
         { "t": 17.6, "value": [0.02, 0.27, 0.79] }
       ] },
-      { "item": "boy", "property": "rotation", "keys": [
+      { "object": "boy", "property": "rotation", "keys": [
         { "t": 0, "value": [0, 35, 0] },
         { "t": 17.6, "value": [0, 62, 0] }
       ] },
-      { "item": "boy", "actions": [
+      { "object": "boy", "component": "animator", "clips": [
         { "clip": "walk", "from": 0, "to": 17.6, "loop": true, "inPlace": true, "sample": 12 }
       ] },
-      { "camera": "follow", "property": "position", "interp": "step", "keys": [
+      { "object": "镜头/follow", "property": "position", "interp": "step", "keys": [
         { "t": 4.5, "value": [-2.6, 6.45, 8.1] },
         { "t": 4.5167, "value": [-2.59, 6.45, 8.11] }
       ] },
-      { "lookdev": "lights.sun.direction", "keys": [
+      { "object": "画面/sun", "component": "light", "property": "direction", "keys": [
         { "t": 0, "value": [0.55, -1, 0.2] },
         { "t": 18.53, "value": [0.45, -1, 0.3] }
       ] }
     ],
     "shots": [
-      { "name": "开场", "camera": "wide", "from": 0, "to": 4.5 },
-      { "name": "跟拍", "camera": "follow", "from": 4.5, "to": 12, "set": { "resolution.height": 274 } },
-      { "name": "码头", "camera": "dock", "from": 12, "to": 18.53 }
+      { "name": "开场", "camera": "镜头/wide", "from": 0, "to": 4.5 },
+      { "name": "跟拍", "camera": "镜头/follow", "from": 4.5, "to": 12 },
+      { "name": "码头", "camera": "镜头/dock", "from": 12, "to": 18.53 }
     ]
   }
 }
@@ -432,8 +462,7 @@ curl 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-git/status'
 
 **命名镜头**
 
-- **存放位置**：场景的镜头写在 `*.scene.json` 的 `"cameras"` 下（使用场景的 `coordinates`）；单个模型/动画的镜头存在其 `.bmeta` 的 `fields["bowerbird-model"].cameras` 下（固定用 `gltf` 坐标）。
-- **字段**：`position`、`target`（必填 `vec3`）、`projection`（`"persp"` 或 `"ortho"`，省略时有 `height` 推为 `ortho` 否则 `persp`）、`fov`（透视竖向视野角，1–179°，默认 35）或 `height`（正交可见竖向高度）、可选 `near` / `far`。
+- **存放位置**：场景的镜头是带 `camera` 组件的物体（位置是物体的位置，使用场景的 `coordinates`），习惯放在「镜头」分组下；单个模型/动画的镜头存在其 `.bmeta` 的 `fields["bowerbird-model"].cameras` 下（固定用 `gltf` 坐标，字段 `position`、`target`、`projection`、`fov` 或 `height`、`near`、`far`）。
 - **画幅自适应**：输出宽高比与保存镜头时不同时，**保持竖向视野角（透视）或竖向高度（正交）不变**，水平方向按输出画幅自动扩展或裁切。
 - **查看器操作**：工具栏「镜头」菜单或侧栏「相机与展示」分区可直接切换、保存当前视角、覆盖更新或删除镜头。
 
@@ -454,13 +483,13 @@ bb render scenes/lakeside.scene.json --size 1920x1080 --param camera=lakeside --
 # 从 time（场景默认 defaults.time）起 24 帧，t = time + i / 12：lakeside-000.png … lakeside-023.png
 ```
 
-**场景不给参数就按文件**：画面设定、镜头、时刻、尺寸都取场景自己写的（`lookdev`、`defaults`；有分镜时每一帧用它那一刻所在分镜的镜头），成员按时间轴摆好、动作摆到那一刻。参数只用来临时改，不改文件。
+**场景不给参数就按文件**：画面设定、镜头、时刻、尺寸都取场景自己写的（全局画面、`defaults`；有分镜时每一帧用它那一刻所在分镜的镜头），物体按时间轴摆好、动作摆到那一刻。参数只用来临时改，不改文件。
 
 - `--size`：`宽x高`，或一个数表示正方形。不给时：场景写了 `defaults.size` 就用它，否则 1024×1024。像素比固定为 1。
 - `--out`：单张写到这个文件；不给时写到当前目录的 `<资产名>-<camera|view|render>.png`。给的是已有的文件夹（或以 `/` 结尾）时，在里面用默认名字。
 - `--param 名=值`（可重复）与 `--params JSON`：原样交给格式插件。3D 模型 / 场景插件认：
-  - `lookdev`：内置名、资产库 `*.lookdev.json` 路径或 `插件标识:名字`，整份换成这一份。场景自己对画面设定的改动（`lookdev` 的 `lights`、`set`，分镜的 `set`，画面设定的关键帧）这时都不套用，摘要里会说。不给时按「默认预览设定」：场景自己的 `lookdev`，资产所在文件夹的预览设定（`lookdevByFolder`），全库默认，内置「工作室」；每次出图都重新读设置。
-  - `camera`：已保存的命名镜头名（场景取 `*.scene.json` 的 `cameras`，单模型取 `.bmeta` 的 `fields["bowerbird-model"].cameras`）。不做自动框满；场景的所有帧都用它，不跟着分镜切，它自己的关键帧照样随时间变。不存在时报错并列出已有镜头名；**不能与 `view` 或 `projection` 同时使用**（同时给会报错）。
+  - `lookdev`：内置名、资产库 `*.lookdev.json` 路径或 `插件标识:名字`，整份换成这一份。场景自己对画面设定的改动（全局画面和镜头上的 `volume`、灯物体、画面的关键帧）这时都不套用，摘要里会说。不给时按「默认预览设定」：场景自己的全局画面，资产所在文件夹的预览设定（`lookdevByFolder`），全库默认，内置「工作室」；每次出图都重新读设置。
+  - `camera`：已保存的命名镜头（场景写镜头物体的路径，例如 `镜头/lakeside`，整个场景里只有一个物体叫这个名字时可以只写名字，version 1、2 的场景里的镜头都在「镜头」分组下；单模型取 `.bmeta` 的 `fields["bowerbird-model"].cameras` 里的名字）。不做自动框满；场景的所有帧都用它，不跟着分镜切，它自己的关键帧照样随时间变。不存在时报错并列出已有镜头名；**不能与 `view` 或 `projection` 同时使用**（同时给会报错）。
   - `view`（`front`、`three-quarter`、`side`、`back`、`top`）与 `projection`（`ortho`、`persp`）：自动框满取景，整段同一个镜头。场景按 `defaults.time` 那一刻的样子框。
   - `clip`：动作片段名、显示名或序号（单模型/动画；场景的动作写在场景文件里，不支持 `--param clip`）。
   - `time`：时间（秒，≥ 0），同时驱动动作片段、场景的时间轴和 LookDev 着色/后期/背景的 `time` 输入。单张就是这一刻（场景默认 `defaults.time`，单模型默认 0）；`frames` 从这里起。和 `range`、`shot` 同给时不起作用。

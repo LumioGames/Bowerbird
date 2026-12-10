@@ -1,23 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/LumioGames/Bowerbird/plugins/scene/scene.schema.json",
-  "title": "Bowerbird 3D Scene (*.scene.json), versions 1 and 2",
-  "description": "Composes 3D model assets with transforms and named cameras (version 1); version 2 adds the look (a LookDev base and what the scene changes), the default view, and a timeline with key tracks, action tracks and shots (ADR-113).",
+  "title": "Bowerbird 3D Scene (*.scene.json), version 3",
+  "description": "A tree of objects that carry components, and a timeline bound to object / component / property. Versions 1 and 2 are still read (and can be upgraded with the bowerbird.scene:upgrade action); their schema is scene.v2.schema.json. Components of other plugins are written as \"<plugin id>:<type>\" and checked against the schema that plugin contributes to bowerbird.scene:components.",
   "type": "object",
   "required": [
     "bowerbird",
     "version",
-    "items"
+    "objects"
   ],
+  "additionalProperties": false,
   "properties": {
     "bowerbird": {
       "const": "scene"
     },
     "version": {
-      "enum": [
-        1,
-        2
-      ]
+      "const": 3
     },
     "name": {
       "type": "string",
@@ -33,292 +31,6 @@
       ],
       "default": "gltf"
     },
-    "items": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1
-          },
-          "file": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Library path to a 3D model asset, relative to this scene file or starting with '/' from the library root."
-          },
-          "position": {
-            "$ref": "#/$defs/vec3"
-          },
-          "rotation": {
-            "$ref": "#/$defs/vec3",
-            "description": "Euler XYZ rotation in degrees, in the scene's coordinates."
-          },
-          "scale": {
-            "oneOf": [
-              {
-                "type": "number"
-              },
-              {
-                "$ref": "#/$defs/vec3"
-              }
-            ],
-            "default": 1
-          },
-          "clip": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Optional default animation clip (name, display name, or index)."
-          },
-          "visible": {
-            "type": "boolean",
-            "default": true
-          }
-        }
-      }
-    },
-    "cameras": {
-      "type": "object",
-      "propertyNames": {
-        "minLength": 1
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/camera"
-      }
-    }
-  },
-  "oneOf": [
-    {
-      "$ref": "#/$defs/version1"
-    },
-    {
-      "$ref": "#/$defs/version2"
-    }
-  ],
-  "$defs": {
-    "version1": {
-      "description": "Version 1: placement and named cameras only.",
-      "propertyNames": {
-        "enum": [
-          "bowerbird",
-          "version",
-          "name",
-          "coordinates",
-          "items",
-          "cameras"
-        ]
-      },
-      "properties": {
-        "version": {
-          "const": 1
-        },
-        "items": {
-          "items": {
-            "propertyNames": {
-              "enum": [
-                "name",
-                "file",
-                "position",
-                "rotation",
-                "scale",
-                "clip",
-                "visible"
-              ]
-            }
-          }
-        }
-      }
-    },
-    "version2": {
-      "description": "Version 2: any of lookdev, defaults, timeline, item tags or clipFile.",
-      "propertyNames": {
-        "enum": [
-          "bowerbird",
-          "version",
-          "name",
-          "coordinates",
-          "lookdev",
-          "defaults",
-          "items",
-          "cameras",
-          "timeline"
-        ]
-      },
-      "properties": {
-        "version": {
-          "const": 2
-        },
-        "lookdev": {
-          "$ref": "#/$defs/lookdev"
-        },
-        "defaults": {
-          "$ref": "#/$defs/defaults"
-        },
-        "items": {
-          "items": {
-            "$ref": "#/$defs/item2"
-          }
-        },
-        "timeline": {
-          "$ref": "#/$defs/timeline"
-        }
-      }
-    },
-    "item2": {
-      "propertyNames": {
-        "enum": [
-          "name",
-          "file",
-          "position",
-          "rotation",
-          "scale",
-          "clip",
-          "visible",
-          "tags",
-          "clipFile"
-        ]
-      },
-      "properties": {
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Tags in this scene only, for matching the LookDev's shading rules (with the asset's own tags); not written to the asset."
-        },
-        "clipFile": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The animation file clip is in (a paired clip file), relative to this scene or starting with / from the library root. Needs clip."
-        }
-      }
-    },
-    "vec3": {
-      "type": "array",
-      "items": {
-        "type": "number"
-      },
-      "minItems": 3,
-      "maxItems": 3
-    },
-    "camera": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "position",
-        "target"
-      ],
-      "properties": {
-        "position": {
-          "$ref": "#/$defs/vec3"
-        },
-        "target": {
-          "$ref": "#/$defs/vec3"
-        },
-        "projection": {
-          "enum": [
-            "persp",
-            "ortho"
-          ]
-        },
-        "fov": {
-          "type": "number",
-          "minimum": 1,
-          "maximum": 179
-        },
-        "height": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "near": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
-        "far": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        }
-      }
-    },
-    "setValue": {
-      "description": "A number, a boolean, an array of numbers, or a #RRGGBB colour, of the same type and shape as in the base.",
-      "oneOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "boolean"
-        },
-        {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 1
-        },
-        {
-          "type": "string",
-          "pattern": "^#[0-9A-Fa-f]{6}$"
-        }
-      ]
-    },
-    "set": {
-      "type": "object",
-      "propertyNames": {
-        "type": "string",
-        "minLength": 1,
-        "description": "A value's path in the base LookDev: names split by '.', lights by id, post.steps and shading.rules by index ([1]) or post.steps by step id."
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/setValue"
-      }
-    },
-    "lookdev": {
-      "description": "The look: a LookDev base, and what this scene changes in it. A string is just the base.",
-      "oneOf": [
-        {
-          "type": "string",
-          "minLength": 1
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "base"
-          ],
-          "properties": {
-            "base": {
-              "type": "string",
-              "minLength": 1,
-              "description": "builtin:<name>, a *.lookdev.json in the library (relative to this scene, or starting with / from the library root), or <plugin id>:<name>."
-            },
-            "lights": {
-              "type": "array",
-              "description": "By id: an id of the base changes only the fields written (type cannot change; enabled: false turns it off); another id adds a light written in full. Directions and positions are in the scene's coordinates.",
-              "items": {
-                "type": "object",
-                "required": [
-                  "id"
-                ],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
-              }
-            },
-            "set": {
-              "$ref": "#/$defs/set"
-            }
-          }
-        }
-      ]
-    },
     "defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -326,13 +38,11 @@
         "camera": {
           "type": "string",
           "minLength": 1,
-          "description": "A named camera; not written: the free camera."
+          "description": "Path of an object that has a camera component."
         },
         "time": {
           "type": "number",
-          "minimum": 0,
-          "default": 0,
-          "description": "Seconds; inside range (the whole timeline when range is not written)."
+          "minimum": 0
         },
         "range": {
           "type": "array",
@@ -341,33 +51,35 @@
             "minimum": 0
           },
           "minItems": 2,
-          "maxItems": 2,
-          "description": "[from, to] seconds, from < to, inside the timeline. Only with a timeline."
+          "maxItems": 2
         },
         "size": {
           "type": "array",
           "items": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 8192
+            "minimum": 1
           },
           "minItems": 2,
-          "maxItems": 2,
-          "description": "[width, height] pixels."
+          "maxItems": 2
         }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/object"
       }
     },
     "timeline": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "duration"
       ],
+      "additionalProperties": false,
       "properties": {
         "duration": {
           "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "Seconds."
+          "exclusiveMinimum": 0
         },
         "fps": {
           "type": "number",
@@ -380,36 +92,235 @@
           "items": {
             "oneOf": [
               {
-                "$ref": "#/$defs/itemKeyTrack"
+                "$ref": "#/$defs/keyTrack"
               },
               {
-                "$ref": "#/$defs/actionTrack"
-              },
-              {
-                "$ref": "#/$defs/cameraKeyTrack"
-              },
-              {
-                "$ref": "#/$defs/lookdevKeyTrack"
+                "$ref": "#/$defs/clipTrack"
               }
             ]
-          },
-          "description": "One track per property of one thing."
+          }
         },
         "shots": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/shot"
-          },
-          "description": "In order of from, not overlapping."
+          }
         }
       }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
     },
-    "interp": {
-      "enum": [
-        "step",
-        "linear",
-        "smooth"
+    "setValue": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1
+        }
       ]
+    },
+    "object": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[^/\\s](?:[^/]*[^/\\s])?$",
+          "description": "No \"/\", no leading or trailing space; unique among its siblings. An object is addressed by its path: names from the root joined with \"/\" (a name alone works when only one object has it)."
+        },
+        "position": {
+          "$ref": "#/$defs/vec3"
+        },
+        "rotation": {
+          "$ref": "#/$defs/vec3",
+          "description": "Euler XYZ rotation in degrees, in the scene coordinates."
+        },
+        "scale": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/vec3"
+            }
+          ],
+          "description": "A number, or three numbers; none may be 0."
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "components": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "object",
+              "required": [
+                "file"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "animator": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "clip": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "clipFile": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "speed": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "sample": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "inPlace": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "camera": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "projection": {
+                  "enum": [
+                    "persp",
+                    "ortho"
+                  ]
+                },
+                "fov": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 179
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "near": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "far": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "target": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              }
+            },
+            "light": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "environment",
+                    "hemisphere",
+                    "sun",
+                    "point",
+                    "spot"
+                  ]
+                }
+              }
+            },
+            "volume": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "lookdev": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "set": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 1
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "patternProperties": {
+            "^[a-z][a-z0-9_.-]*:[a-z0-9-]+$": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/object"
+          }
+        }
+      }
     },
     "key": {
       "type": "object",
@@ -417,261 +328,137 @@
         "t",
         "value"
       ],
-      "propertyNames": {
-        "enum": [
-          "t",
-          "value",
-          "interp"
-        ]
-      },
+      "additionalProperties": false,
       "properties": {
         "t": {
           "type": "number",
-          "minimum": 0,
-          "description": "Seconds from the start of the timeline, 0 to duration."
+          "minimum": 0
         },
         "value": {},
         "interp": {
-          "$ref": "#/$defs/interp",
-          "description": "From this key to the next; the track interp when not written."
+          "enum": [
+            "step",
+            "linear",
+            "smooth"
+          ]
         }
       }
     },
-    "itemKeyTrack": {
+    "keyTrack": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
-        "item",
+        "object",
         "property",
         "keys"
       ],
+      "additionalProperties": false,
       "properties": {
-        "item": {
+        "object": {
+          "type": "string",
+          "minLength": 1
+        },
+        "component": {
           "type": "string",
           "minLength": 1,
-          "description": "The name of exactly one item."
+          "description": "Absent: the transform (position, rotation, scale, visible)."
         },
         "property": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A volume binds any LookDev path, written as the keys of \"set\"."
+        },
+        "interp": {
           "enum": [
-            "position",
-            "rotation",
-            "scale",
-            "visible"
+            "step",
+            "linear",
+            "smooth"
           ]
         },
-        "interp": {
-          "$ref": "#/$defs/interp",
-          "description": "Default linear; visible only step."
-        },
         "keys": {
           "type": "array",
-          "minItems": 1,
           "items": {
-            "allOf": [
-              {
-                "$ref": "#/$defs/key"
-              }
-            ],
-            "properties": {
-              "value": {
-                "oneOf": [
-                  {
-                    "$ref": "#/$defs/vec3"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "boolean"
-                  }
-                ],
-                "description": "position, rotation (degrees): number[3]; scale: a number or number[3]; visible: boolean."
-              }
-            }
+            "$ref": "#/$defs/key"
           },
-          "description": "In increasing t, no two with the same t."
+          "minItems": 1
         }
       }
     },
-    "actionTrack": {
+    "clipTrack": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
-        "item",
-        "actions"
+        "object",
+        "component",
+        "clips"
       ],
+      "additionalProperties": false,
       "properties": {
-        "item": {
+        "object": {
           "type": "string",
-          "minLength": 1,
-          "description": "The name of exactly one item; it cannot also have clip."
+          "minLength": 1
         },
-        "actions": {
+        "component": {
+          "const": "animator"
+        },
+        "clips": {
           "type": "array",
           "minItems": 1,
           "items": {
-            "$ref": "#/$defs/action"
-          },
-          "description": "In order of from, not overlapping."
-        }
-      }
-    },
-    "cameraKeyTrack": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "camera",
-        "property",
-        "keys"
-      ],
-      "properties": {
-        "camera": {
-          "type": "string",
-          "minLength": 1,
-          "description": "A named camera."
-        },
-        "property": {
-          "enum": [
-            "position",
-            "target",
-            "fov",
-            "height"
-          ],
-          "description": "fov for a perspective camera, height for an orthographic one."
-        },
-        "interp": {
-          "$ref": "#/$defs/interp",
-          "description": "Default linear."
-        },
-        "keys": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "allOf": [
-              {
-                "$ref": "#/$defs/key"
-              }
+            "type": "object",
+            "required": [
+              "clip",
+              "from",
+              "to"
             ],
+            "additionalProperties": false,
             "properties": {
-              "value": {
-                "oneOf": [
-                  {
-                    "$ref": "#/$defs/vec3"
-                  },
-                  {
-                    "type": "number"
-                  }
-                ]
+              "clip": {
+                "type": "string",
+                "minLength": 1
+              },
+              "clipFile": {
+                "type": "string",
+                "minLength": 1
+              },
+              "from": {
+                "type": "number",
+                "minimum": 0
+              },
+              "to": {
+                "type": "number",
+                "minimum": 0
+              },
+              "offset": {
+                "type": "number",
+                "minimum": 0
+              },
+              "speed": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "loop": {
+                "type": "boolean"
+              },
+              "sample": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "inPlace": {
+                "type": "boolean"
               }
             }
-          },
-          "description": "In increasing t, no two with the same t."
-        }
-      }
-    },
-    "lookdevKeyTrack": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "lookdev",
-        "keys"
-      ],
-      "properties": {
-        "lookdev": {
-          "type": "string",
-          "minLength": 1,
-          "description": "A value's path in the base LookDev: names split by '.', lights by id, post.steps and shading.rules by index ([1]) or post.steps by step id."
-        },
-        "interp": {
-          "$ref": "#/$defs/interp",
-          "description": "Default linear."
-        },
-        "keys": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "allOf": [
-              {
-                "$ref": "#/$defs/key"
-              }
-            ],
-            "properties": {
-              "value": {
-                "$ref": "#/$defs/setValue",
-                "description": "Every key of one type and shape."
-              }
-            }
-          },
-          "description": "In increasing t, no two with the same t."
-        }
-      }
-    },
-    "action": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "clip",
-        "from",
-        "to"
-      ],
-      "properties": {
-        "clip": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Clip name, display name, or index."
-        },
-        "clipFile": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The animation file the clip is in."
-        },
-        "from": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Seconds from the start of the timeline, 0 to duration."
-        },
-        "to": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Seconds, after from, at most duration."
-        },
-        "offset": {
-          "type": "number",
-          "minimum": 0,
-          "default": 0,
-          "description": "Clip time = offset + (time - from) × speed."
-        },
-        "speed": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "default": 1
-        },
-        "loop": {
-          "type": "boolean",
-          "default": true,
-          "description": "false: hold at the ends of the clip."
-        },
-        "sample": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "description": "Poses per second; every frame when not written."
-        },
-        "inPlace": {
-          "type": "boolean",
-          "default": false,
-          "description": "Take out the horizontal drift of the root-most bone with a position track."
+          }
         }
       }
     },
     "shot": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "name",
         "camera",
         "from",
         "to"
       ],
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
@@ -680,21 +467,15 @@
         "camera": {
           "type": "string",
           "minLength": 1,
-          "description": "A named camera."
+          "description": "Path of an object that has a camera component. A change for the shot hangs on that camera as a volume."
         },
         "from": {
           "type": "number",
-          "minimum": 0,
-          "description": "Seconds from the start of the timeline, 0 to duration."
+          "minimum": 0
         },
         "to": {
           "type": "number",
-          "minimum": 0,
-          "description": "Seconds, after from, at most duration."
-        },
-        "set": {
-          "$ref": "#/$defs/set",
-          "description": "Changes to the look in this shot only."
+          "minimum": 0
         }
       }
     }

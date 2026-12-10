@@ -15,7 +15,9 @@
   "type": "module",
   "files": [
     "dist",
-    "scene.schema.json"
+    "components",
+    "scene.schema.json",
+    "scene.v2.schema.json"
   ],
   "scripts": {
     "build": "tsc -b && three-kit-css-source && bowerbird-plugin-build --css-source node_modules/.cache/three-kit-css && node scripts/copy-hdri.mjs",
@@ -28,6 +30,17 @@
     "apiVersion": 1,
     "server": "./dist/server.js",
     "web": "./dist/web.js",
+    "extensionPoints": [
+      {
+        "id": "components",
+        "description": "场景物体上的组件类型"
+      }
+    ],
+    "reads": {
+      "settings": [
+        "bowerbird.model"
+      ]
+    },
     "contributes": {
       "formats": [
         {
@@ -39,20 +52,192 @@
           "priority": 110,
           "thumbnail": "browser"
         }
+      ],
+      "actions": [
+        {
+          "id": "upgrade"
+        }
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "timeDisplay": {
+            "type": "string",
+            "title": "时间显示",
+            "description": "时间轴上时间怎么写：秒与帧、时间码、帧数",
+            "enum": [
+              "seconds",
+              "timecode",
+              "frames"
+            ],
+            "enumNames": [
+              "秒（10.07 s · 第 604 帧）",
+              "时间码（00:00:10:04）",
+              "帧数（604）"
+            ],
+            "default": "seconds",
+            "scope": "machine"
+          },
+          "wheel": {
+            "type": "string",
+            "title": "时间轴滚轮",
+            "description": "时间轴上滚轮是左右移动还是缩放",
+            "enum": [
+              "scroll",
+              "zoom"
+            ],
+            "enumNames": [
+              "滚轮左右移，⌘/Ctrl＋滚轮缩放",
+              "滚轮缩放，Shift＋滚轮左右移"
+            ],
+            "default": "scroll",
+            "scope": "machine"
+          },
+          "timelinePanel": {
+            "type": "string",
+            "title": "时间轴默认",
+            "description": "打开场景时时间轴是展开还是折叠",
+            "enum": [
+              "open",
+              "folded"
+            ],
+            "enumNames": [
+              "展开",
+              "折叠"
+            ],
+            "default": "open",
+            "scope": "machine"
+          }
+        }
+      },
+      "bowerbird.scene:components": [
+        {
+          "id": "model",
+          "displayName": "模型",
+          "icon": "box",
+          "fields": "./components/model.schema.json",
+          "animatable": []
+        },
+        {
+          "id": "animator",
+          "displayName": "动作",
+          "icon": "play",
+          "fields": "./components/animator.schema.json",
+          "animatable": [],
+          "requires": [
+            "model"
+          ]
+        },
+        {
+          "id": "camera",
+          "displayName": "镜头",
+          "icon": "camera",
+          "fields": "./components/camera.schema.json",
+          "animatable": {
+            "target": "vec3",
+            "fov": "number",
+            "height": "number"
+          }
+        },
+        {
+          "id": "light",
+          "displayName": "灯",
+          "icon": "sun",
+          "fields": "./components/light.schema.json",
+          "animatable": {
+            "color": "color",
+            "strength": "number",
+            "direction": "vec3",
+            "power": "number",
+            "radius": "number",
+            "angle": "number",
+            "blend": "number",
+            "rotation": "number",
+            "sky": "color",
+            "ground": "color"
+          }
+        },
+        {
+          "id": "volume",
+          "displayName": "画面",
+          "icon": "image",
+          "fields": "./components/volume.schema.json",
+          "animatable": "lookdev-path"
+        }
       ]
     },
     "l10n": {
       "en": {
         "3D 场景": "3D scene",
-        "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json scenes: members, cameras, LookDev, timeline and shots; viewer, browser thumbnails, renders, compare"
+        "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json scenes: members, cameras, LookDev, timeline and shots; viewer, browser thumbnails, renders, compare",
+        "升级到 version 3": "Upgrade to version 3",
+        "场景物体上的组件类型": "Component types on scene objects",
+        "时间显示": "Time display",
+        "时间轴上时间怎么写：秒与帧、时间码、帧数": "How time is written on the timeline: seconds and frames, timecode, frame number",
+        "秒（10.07 s · 第 604 帧）": "Seconds (10.07 s · frame 604)",
+        "时间码（00:00:10:04）": "Timecode (00:00:10:04)",
+        "帧数（604）": "Frames (604)",
+        "时间轴滚轮": "Timeline wheel",
+        "时间轴上滚轮是左右移动还是缩放": "Whether the wheel scrolls or zooms the timeline",
+        "滚轮左右移，⌘/Ctrl＋滚轮缩放": "Wheel scrolls, ⌘/Ctrl + wheel zooms",
+        "滚轮缩放，Shift＋滚轮左右移": "Wheel zooms, Shift + wheel scrolls",
+        "时间轴默认": "Timeline by default",
+        "打开场景时时间轴是展开还是折叠": "Whether the timeline is open or folded when a scene opens",
+        "展开": "Open",
+        "折叠": "Folded",
+        "模型": "Model",
+        "动作": "Animator",
+        "镜头": "Camera",
+        "灯": "Light",
+        "画面": "Volume"
       },
       "ja": {
         "3D 场景": "3D シーン",
-        "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json シーン：メンバー、カメラ、LookDev、タイムラインとショット。ビューア、ブラウザ側のサムネイル、レンダリング、比較"
+        "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json シーン：メンバー、カメラ、LookDev、タイムラインとショット。ビューア、ブラウザ側のサムネイル、レンダリング、比較",
+        "升级到 version 3": "version 3 にアップグレード",
+        "场景物体上的组件类型": "シーンのオブジェクトに付けるコンポーネントの種類",
+        "时间显示": "時間の表示",
+        "时间轴上时间怎么写：秒与帧、时间码、帧数": "タイムラインでの時間の表し方：秒とフレーム、タイムコード、フレーム数",
+        "秒（10.07 s · 第 604 帧）": "秒（10.07 s · 604 フレーム目）",
+        "时间码（00:00:10:04）": "タイムコード（00:00:10:04）",
+        "帧数（604）": "フレーム数（604）",
+        "时间轴滚轮": "タイムラインのホイール",
+        "时间轴上滚轮是左右移动还是缩放": "ホイールで左右に動かすかズームするか",
+        "滚轮左右移，⌘/Ctrl＋滚轮缩放": "ホイールで左右移動、⌘/Ctrl＋ホイールでズーム",
+        "滚轮缩放，Shift＋滚轮左右移": "ホイールでズーム、Shift＋ホイールで左右移動",
+        "时间轴默认": "タイムラインの初期状態",
+        "打开场景时时间轴是展开还是折叠": "シーンを開いたときにタイムラインを開くか畳むか",
+        "展开": "開く",
+        "折叠": "畳む",
+        "模型": "モデル",
+        "动作": "アニメーター",
+        "镜头": "カメラ",
+        "灯": "ライト",
+        "画面": "ボリューム"
       },
       "ko": {
         "3D 场景": "3D 씬",
-        "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json 씬: 멤버, 카메라, LookDev, 타임라인과 샷; 뷰어, 브라우저 썸네일, 렌더링, 비교"
+        "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json 씬: 멤버, 카메라, LookDev, 타임라인과 샷; 뷰어, 브라우저 썸네일, 렌더링, 비교",
+        "升级到 version 3": "version 3으로 업그레이드",
+        "场景物体上的组件类型": "씬 오브젝트에 붙는 컴포넌트 종류",
+        "时间显示": "시간 표시",
+        "时间轴上时间怎么写：秒与帧、时间码、帧数": "타임라인에서 시간을 적는 방식: 초와 프레임, 타임코드, 프레임 수",
+        "秒（10.07 s · 第 604 帧）": "초 (10.07 s · 604번째 프레임)",
+        "时间码（00:00:10:04）": "타임코드 (00:00:10:04)",
+        "帧数（604）": "프레임 수 (604)",
+        "时间轴滚轮": "타임라인 휠",
+        "时间轴上滚轮是左右移动还是缩放": "휠로 좌우 이동할지 확대·축소할지",
+        "滚轮左右移，⌘/Ctrl＋滚轮缩放": "휠은 좌우 이동, ⌘/Ctrl＋휠은 확대·축소",
+        "滚轮缩放，Shift＋滚轮左右移": "휠은 확대·축소, Shift＋휠은 좌우 이동",
+        "时间轴默认": "타임라인 기본값",
+        "打开场景时时间轴是展开还是折叠": "씬을 열 때 타임라인을 펼칠지 접을지",
+        "展开": "펼침",
+        "折叠": "접음",
+        "模型": "모델",
+        "动作": "애니메이터",
+        "镜头": "카메라",
+        "灯": "라이트",
+        "画面": "볼륨"
       }
     }
   },

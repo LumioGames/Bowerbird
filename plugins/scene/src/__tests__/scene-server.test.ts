@@ -1,15 +1,16 @@
 /**
- * Server side of version 2 scenes (ADR-113, ADR-114): relations (members, base, files the look uses, action
- * files), problems found at probe time, summary / tech / analysis, version 1 unchanged, and the render inputs that
- * follow the asset's own preview look. Written before the code (card J2).
+ * Server side of scenes of every version (ADR-113, ADR-114, ADR-115): relations (models, bases, files the looks use,
+ * animation files), problems found at probe time, summary / tech / analysis, and the render inputs that follow the
+ * asset's own preview look. Version 1 and 2 files are read as the objects they become; version 3 is read as written.
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { parseScene } from '../shared/scene/format'
-import { sceneHandler, sceneProbeResult, sceneReferences, sceneSummaryText } from '../server/scene'
+import { sceneHandler, type SceneHandlerContext } from '../server/scene'
+import { modelSettings } from '../server/settings'
 import { renderInputs } from '@bowerbird/three-kit/server/render-inputs'
+import type { ComponentDecl } from '../shared/v3/components'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-scene-server-'))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -50,178 +51,256 @@ const v2 = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   ...over
 })
 
+const v3 = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  bowerbird: 'scene', version: 3, name: 'dock', coordinates: 'gltf',
+  defaults: { camera: '镜头/main', time: 1.5 },
+  objects: [
+    { name: '画面', components: { volume: { lookdev: '../look/day.lookdev.json', set: { 'background.color': '#223344' } } }, children: [{ name: 'sun', components: { light: { strength: 5 } } }] },
+    { name: 'boy', components: { model: { file: '../models/boy.glb' }, animator: { clip: 'walk', clipFile: '../models/boy@walk.glb' } } },
+    { name: 'shore', components: { model: { file: '../models/shore.glb' }, animator: {} } },
+    { name: '镜头', children: [
+      { name: 'main', position: [0, 2, 5], components: { camera: { target: [0, 0, 0] } } },
+      { name: 'close', position: [0, 1, 2], components: { camera: { target: [0, 1, 0] }, volume: { lookdev: '../look/night.lookdev.json', set: { 'background.color': '#000000' } } } },
+      { name: 'wide', position: [0, 4, 9], components: { camera: { target: [0, 0, 0] }, volume: { set: { 'background.color': '#445566' } } } }
+    ] }
+  ],
+  timeline: {
+    duration: 8, fps: 30,
+    tracks: [{ object: 'shore', component: 'animator', clips: [{ clip: 'sway', clipFile: '/models/shore@sway.glb', from: 0, to: 4 }] }],
+    shots: [{ name: '开场', camera: '镜头/main', from: 0, to: 4 }]
+  },
+  ...over
+})
+
 const SCENE = 'scenes/dock.scene.json'
-const doc2 = (over: Record<string, unknown> = {}) => parseScene(JSON.stringify(v2(over)))
+
+/** A library with these LookDev files (by library path). */
+const files: Record<string, string> = {}
+const put = (rel: string, content: unknown): void => {
+  const f = path.join(dir, rel.replace(/\//g, '_'))
+  fs.writeFileSync(f, typeof content === 'string' ? content : JSON.stringify(content))
+  files[rel] = f
+}
+put('look/day.lookdev.json', lookdev())
+put('look/night.lookdev.json', lookdev({ lights: [{ id: 'env', type: 'environment', hdr: 'builtin:night', strength: 1 }, { id: 'sun', type: 'sun', color: '#CCCCFF', strength: 1, direction: [0, -1, 0] }], post: { steps: [] } }))
+const library = { getByPath: async (p: string) => (files[p] ? { id: p } : null), filePath: async (id: string) => files[id] ?? null } as never
+const settings = (v: Record<string, unknown>) => ({ get: <T,>(k: string) => v[k] as T, all: () => v })
+
+const handler = (v: Record<string, unknown> = {}, components: ComponentDecl[] = [], lib: unknown = library) =>
+  sceneHandler({ settings: settings(v) as never, library: lib as never, components: () => components } satisfies SceneHandlerContext)
+let n = 0
+const sceneAsset = (content: unknown, at = SCENE) => {
+  const name = path.basename(at)
+  const f = path.join(dir, `s${n++}-${name}`)
+  fs.writeFileSync(f, typeof content === 'string' ? content : JSON.stringify(content))
+  return { path: at, name, absPath: f, read: async () => fs.readFileSync(f) } as never
+}
+const probe = (content: unknown, h = handler()) => h.probe!(sceneAsset(content))
+const paths = (p: { relations?: Array<{ path: string }> }) => p.relations!.map(r => r.path)
 
 describe('relations', () => {
-  it('lists members, the base, files the look uses and action files, in that order, once per path', () => {
-    const refs = sceneReferences(SCENE, doc2(), lookdev())
-    expect(refs).toEqual([
-      { path: 'models/boy.glb', role: 'boy', field: 'items[0].file' },
-      { path: 'models/shore.glb', role: 'shore', field: 'items[1].file' },
-      { path: 'look/day.lookdev.json', role: '画面设定', field: 'lookdev.base' },
-      { path: 'hdr/sky.hdr', role: '画面设定用到的文件', field: 'lookdev' },
-      { path: 'look/ramp.cube', role: '画面设定用到的文件', field: 'lookdev' },
-      { path: 'models/boy@walk.glb', role: '动作 boy', field: 'items[0].clipFile' },
-      { path: 'models/shore@sway.glb', role: '动作 shore', field: 'timeline.tracks[0].actions[0].clipFile' }
+  const EXPECT = [
+    'models/boy.glb', 'models/shore.glb',
+    'look/day.lookdev.json', 'hdr/sky.hdr', 'look/ramp.cube',
+    'models/boy@walk.glb', 'models/shore@sway.glb'
+  ]
+
+  it('version 2 lists models, the base, files the look uses and animation files, in that order, once per path', async () => {
+    const p = await probe(v2())
+    expect(p.relations).toEqual([
+      { type: 'source', path: 'models/boy.glb', role: 'boy' },
+      { type: 'source', path: 'models/shore.glb', role: 'shore' },
+      { type: 'source', path: 'look/day.lookdev.json', role: '画面设定' },
+      { type: 'source', path: 'hdr/sky.hdr', role: '画面设定用到的文件' },
+      { type: 'source', path: 'look/ramp.cube', role: '画面设定用到的文件' },
+      { type: 'source', path: 'models/boy@walk.glb', role: '动作 boy' },
+      { type: 'source', path: 'models/shore@sway.glb', role: '动作 shore' }
     ])
   })
 
-  it('keeps the first role when the same path appears again', () => {
-    const refs = sceneReferences(SCENE, doc2(), lookdev())
-    expect(refs.filter(r => r.path === 'models/boy@walk.glb')).toHaveLength(1)
-    expect(refs.filter(r => r.path === 'models/boy.glb')).toEqual([{ path: 'models/boy.glb', role: 'boy', field: 'items[0].file' }])
-  })
-
-  it('a built-in base has no base relation, and builtin: files are not relations', () => {
-    const d = doc2({ lookdev: { base: 'builtin:studio', lights: [], set: {} } })
-    const paths = sceneReferences(SCENE, d, null).map(r => r.path)
-    expect(paths).toEqual(['models/boy.glb', 'models/shore.glb', 'models/boy@walk.glb', 'models/shore@sway.glb'])
-  })
-
-  it('the probe turns them into source relations', () => {
-    const p = sceneProbeResult(SCENE, doc2(), lookdev())
-    expect(p.relations).toHaveLength(7)
-    expect(p.relations![2]).toEqual({ type: 'source', path: 'look/day.lookdev.json', role: '画面设定' })
-  })
-
-  it('a lib: base is a library file from the root, as the web reads it: its relation and the files its look uses', () => {
-    const d = doc2({ lookdev: { base: 'lib:look/day.lookdev.json', lights: [], set: {} } })
-    expect(sceneReferences(SCENE, d, lookdev()).filter(r => r.role.startsWith('画面设定'))).toEqual([
-      { path: 'look/day.lookdev.json', role: '画面设定', field: 'lookdev.base' },
-      { path: 'hdr/sky.hdr', role: '画面设定用到的文件', field: 'lookdev' },
-      { path: 'look/ramp.cube', role: '画面设定用到的文件', field: 'lookdev' }
+  it('version 3 lists the same files for the same scene, and the looks a camera brings', async () => {
+    const p = await probe(v3())
+    expect(paths(p)).toEqual([
+      'models/boy.glb', 'models/shore.glb',
+      'look/day.lookdev.json', 'look/night.lookdev.json',
+      'hdr/sky.hdr', 'look/ramp.cube',
+      'models/boy@walk.glb', 'models/shore@sway.glb'
     ])
+    expect(p.relations!.find(r => r.path === 'look/night.lookdev.json')).toEqual({ type: 'source', path: 'look/night.lookdev.json', role: '画面设定' })
+  })
+
+  it('a version 3 scene without a camera look lists exactly what version 2 listed', async () => {
+    const d = v3()
+    ;(d.objects as Array<{ children?: unknown[] }>)[3]!.children!.splice(1, 2)
+    expect(paths(await probe(d))).toEqual(EXPECT)
+  })
+
+  it('a built-in base has no base relation, and builtin: files are not relations', async () => {
+    const p = await probe(v2({ lookdev: { base: 'builtin:studio', lights: [], set: {} } }))
+    expect(paths(p)).toEqual(['models/boy.glb', 'models/shore.glb', 'models/boy@walk.glb', 'models/shore@sway.glb'])
+  })
+
+  it('a lib: base is a library file from the root, as the web reads it: its relation and the files its look uses', async () => {
+    const p = await probe(v2({ lookdev: { base: 'lib:look/day.lookdev.json', lights: [], set: {} } }))
+    expect(p.relations!.filter(r => r.role.startsWith('画面设定')).map(r => r.path)).toEqual(['look/day.lookdev.json', 'hdr/sky.hdr', 'look/ramp.cube'])
     // a plugin's preset has none
-    const plugin = doc2({ lookdev: { base: 'acme.looks:toon', lights: [], set: {} } })
-    expect(sceneReferences(SCENE, plugin, null).filter(r => r.role.startsWith('画面设定'))).toEqual([])
+    const plugin = await probe(v2({ lookdev: { base: 'acme.looks:toon', lights: [], set: {} } }))
+    expect(plugin.relations!.filter(r => r.role.startsWith('画面设定'))).toEqual([])
   })
 
-  it('a file the scene itself writes (an added light\'s hdr) is relative to the scene, not to the base', () => {
-    const d = doc2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sky', type: 'environment', hdr: 'sky2.hdr' }, { id: 'env', hdr: '../hdr/night.hdr' }], set: {} } })
-    const files = sceneReferences(SCENE, d, lookdev()).filter(r => r.role === '画面设定用到的文件').map(r => r.path)
-    expect(files).toEqual(['hdr/night.hdr', 'scenes/sky2.hdr', 'look/ramp.cube'])
+  it('a file the scene itself writes (an added light\'s hdr) is relative to the scene, not to the base', async () => {
+    const p = await probe(v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sky', type: 'environment', hdr: 'sky2.hdr' }, { id: 'env', hdr: '../hdr/night.hdr' }], set: {} } }))
+    expect(p.relations!.filter(r => r.role === '画面设定用到的文件').map(r => r.path)).toEqual(['hdr/night.hdr', 'scenes/sky2.hdr', 'look/ramp.cube'])
   })
 
-  it('a missing base is still a relation (the kernel reports it unresolved) and nothing is composed', () => {
-    const p = sceneProbeResult(SCENE, doc2(), null)
-    expect(p.relations!.map(r => r.path)).toContain('look/day.lookdev.json')
-    expect(p.relations!.map(r => r.path)).not.toContain('hdr/sky.hdr')
+  it('a missing base is still a relation (the kernel reports it unresolved) and nothing is composed', async () => {
+    const p = await probe(v2(), handler({}, [], { getByPath: async () => null, filePath: async () => null }))
+    expect(paths(p)).toContain('look/day.lookdev.json')
+    expect(paths(p)).not.toContain('hdr/sky.hdr')
+  })
+
+  it('a camera\'s own look that is missing is a relation too', async () => {
+    const lib = { getByPath: async (p: string) => (p === 'look/day.lookdev.json' ? { id: p } : null), filePath: async (id: string) => files[id] ?? null }
+    expect(paths(await probe(v3(), handler({}, [], lib)))).toContain('look/night.lookdev.json')
   })
 })
 
 describe('problems found at probe time', () => {
-  it('names the scene file, the field and the cause when the look does not compose', () => {
-    const d = doc2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'nope', strength: 1 }], set: {} } })
-    expect(() => sceneProbeResult(SCENE, d, lookdev())).toThrow(/scenes\/dock\.scene\.json.*lookdev\.lights\[0\].*nope/)
+  it('names the scene file, the object and the cause when the look does not compose (version 2 file)', async () => {
+    const d = v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'nope', strength: 1 }], set: {} } })
+    await expect(probe(d)).rejects.toThrow(/scenes\/dock\.scene\.json 的 画面\/nope 上的 light.*nope/)
   })
 
-  it('a base that is not a valid LookDev says so, in the words the web uses (scene.err.look.badBase)', () => {
-    const d = doc2({ lookdev: { base: '../look/day.lookdev.json', lights: [], set: {} } })
-    expect(() => sceneProbeResult(SCENE, d, { bowerbird: 'nope' })).toThrow(/^scenes\/dock\.scene\.json：lookdev\.base 底子 look\/day\.lookdev\.json 不是有效的画面设定（.+）$/)
+  it('a base that is not a valid LookDev says so, in the words the web uses (scene.err.look.badBase), and names the object', async () => {
+    put('look/bad.lookdev.json', { bowerbird: 'nope' })
+    const d = v2({ lookdev: { base: '../look/bad.lookdev.json', lights: [], set: {} } })
+    await expect(probe(d)).rejects.toThrow(/^scenes\/dock\.scene\.json 的 画面 上的 volume\.lookdev：底子 look\/bad\.lookdev\.json 不是有效的画面设定（.+）$/)
+  })
+
+  it('a value a camera\'s volume sets that the base does not have names that camera object', async () => {
+    const d = v3()
+    ;((d.objects as Array<{ children?: Array<{ components?: { volume?: { set?: Record<string, unknown> } } }> }>)[3]!.children![2]!.components!.volume!.set!)['resolution.height'] = 5
+    await expect(probe(d)).rejects.toThrow(/scenes\/dock\.scene\.json 的 镜头\/wide 上的 volume\.set\["resolution\.height"\]：底子 look\/day\.lookdev\.json 里没有 resolution\.height/)
+  })
+
+  it('a light that is wrong inside a camera\'s own look is found as well', async () => {
+    const d = v3()
+    ;(d.objects as Array<{ children?: unknown[] }>)[0]!.children!.push({ name: 'moon', components: { light: { strength: 1 } } })
+    // `moon` is a patch of the global look and the base has no such light; the camera with its own look gets it as an added light with no type
+    await expect(probe(d)).rejects.toThrow(/scenes\/dock\.scene\.json 的 .*moon 上的 light/)
   })
 
   it('a base that exists but cannot be read is its own problem, not "missing"', async () => {
     const f = path.join(dir, 'broken.lookdev.json')
     fs.writeFileSync(f, 'not json {')
-    const text = JSON.stringify(v2())
-    const sf = path.join(dir, 'dock.scene.json')
-    fs.writeFileSync(sf, text)
-    const mk = (exists: boolean) => sceneHandler({
-      settings: { get: () => undefined } as never,
-      library: { getByPath: async (p: string) => (exists && p === 'look/day.lookdev.json' ? { id: 'b' } : null), filePath: async () => f } as never
-    })
-    const asset = { path: SCENE, name: 'dock.scene.json', absPath: sf, read: async () => fs.readFileSync(sf) } as never
-    await expect(mk(true).probe!(asset)).rejects.toThrow(/look\/day\.lookdev\.json.*读不出来/)
-    const missing = await mk(false).probe!(asset)
-    expect(missing.relations!.map(r => r.path)).toContain('look/day.lookdev.json')
+    const mk = (exists: boolean) => handler({}, [], { getByPath: async (p: string) => (exists && p === 'look/day.lookdev.json' ? { id: 'b' } : null), filePath: async () => f })
+    await expect(mk(true).probe!(sceneAsset(v2()))).rejects.toThrow(/scenes\/dock\.scene\.json 的 画面 上的 volume\.lookdev：.*look\/day\.lookdev\.json.*读不出来/)
+    expect(paths(await mk(false).probe!(sceneAsset(v2())))).toContain('look/day.lookdev.json')
+  })
+
+  it('a file that is not JSON, and a version 3 file with a wrong field, each name the file', async () => {
+    await expect(probe('{ nope')).rejects.toThrow(/^scenes\/dock\.scene\.json 不是合法的 JSON/)
+    const d = v3()
+    ;(d.objects as Array<{ components?: Record<string, unknown> }>)[1]!.components!.model = { file: 5 }
+    await expect(probe(d)).rejects.toThrow(/scenes\/dock\.scene\.json.*boy 上的 model/)
+  })
+
+  it('a version 2 file the version 2 checker rejects keeps its error, with the file in front', async () => {
+    await expect(probe({ ...v2(), items: [{ name: 'boy' }] })).rejects.toThrow(/^scenes\/dock\.scene\.json：items\[0\]/)
+  })
+})
+
+describe('components of other plugins', () => {
+  const emitter: ComponentDecl = {
+    type: 'community.audio:emitter', plugin: 'community.audio', displayName: '音效点', icon: 'volume',
+    fields: { type: 'object', additionalProperties: false, properties: { volume: { type: 'number', minimum: 0, maximum: 1 } } }, animatable: { volume: 'number' }
+  }
+  const withEmitter = (volume: unknown) => {
+    const d = v3()
+    ;(d.objects as Array<{ components?: Record<string, unknown> }>)[2]!.components!['community.audio:emitter'] = { volume }
+    return d
+  }
+
+  it('a component of a plugin that is not enabled opens the scene and shows as a notice, not an error', async () => {
+    const p = await probe(withEmitter(2))
+    expect(p.analysis!.notices).toEqual(['组件 community.audio:emitter 来自没启用的插件 community.audio'])
+    expect(p.tech).toMatchObject({ objects: 8, version: 3 })
+  })
+
+  it('once the plugin contributes it, the fields are checked and the object is named', async () => {
+    const h = handler({}, [emitter])
+    expect((await probe(withEmitter(0.5), h)).analysis!.notices).toBeUndefined()
+    await expect(probe(withEmitter(2), h)).rejects.toThrow(/scenes\/dock\.scene\.json.*shore 上的 community\.audio:emitter.*volume.*不能大于 1/)
   })
 })
 
 describe('summary, tech and analysis', () => {
-  it('adds duration, shots, lookdev, defaults and timeline for version 2', () => {
-    const p = sceneProbeResult(SCENE, doc2(), lookdev())
-    expect(p.tech).toMatchObject({ duration: 8, shots: 2, items: 3, models: 2 })
+  it('version 2: tech has objects, models, cameras, coordinates, duration and shots; analysis names the look, defaults and timeline', async () => {
+    const p = await probe(v2())
+    // dock: 画面 + its light, 3 items, the 镜头 group and its camera
+    expect(p.tech).toMatchObject({ objects: 7, models: 2, cameras: 1, coordinates: 'gltf', duration: 8, shots: 2, version: 2, title: 'dock' })
+    expect(p.badge).toBe('3 个模型')
     expect(p.analysis).toMatchObject({
       lookdev: { base: '../look/day.lookdev.json', changes: 2 },
-      defaults: { camera: 'main', time: 1.5 },
-      timeline: { duration: 8, fps: 30, shots: ['开场', '收尾'], tracks: 1 }
+      defaults: { camera: '镜头/main', time: 1.5 },
+      timeline: { duration: 8, fps: 30, shots: ['开场', '收尾'], tracks: 1 },
+      cameras: ['镜头/main']
     })
   })
 
-  it('the summary text says the look, defaults, timeline, shots and each member\'s actions', () => {
-    const t = sceneSummaryText('dock.scene.json', doc2())
-    expect(t).toContain('画面设定：底子 ../look/day.lookdev.json，改了 2 处')
-    expect(t).toContain('默认：镜头 main，时刻 1.5 秒')
-    expect(t).toContain('时间轴：时长 8 秒 · 30 fps · 2 个分镜')
-    expect(t).toContain('分镜：开场（镜头 main，0–4 秒）、收尾（镜头 main，4–8 秒）')
-    expect(t).toContain('动作 walk（来自 ../models/boy@walk.glb）')
-    expect(t).toContain('动作轨道：sway（来自 /models/shore@sway.glb） 0–4 秒')
+  it('version 3 reads as written', async () => {
+    const p = await probe(v3())
+    expect(p.tech).toMatchObject({ objects: 8, models: 2, cameras: 3, version: 3, shots: 1 })
+    expect(p.analysis).toMatchObject({ cameras: ['镜头/main', '镜头/close', '镜头/wide'], lookdev: { base: '../look/day.lookdev.json', changes: 2 } })
+    expect(p.text).toContain('boy')
+    expect(p.text).toContain('镜头/close')
   })
 
-  it('version 1 scenes read exactly as before', () => {
-    const d = parseScene(JSON.stringify(v1))
-    const p = sceneProbeResult('scenes/a.scene.json', d, null)
+  it('the summary text names the objects, the look, defaults, timeline, shots and each model\'s animation', async () => {
+    const t = (await handler().summarize!(sceneAsset(v2())))!.text!
+    expect(t.split('\n')[0]).toBe('dock.scene.json（dock）：3D 场景 · 7 个物体 · 3 个模型 · 1 个镜头 · 坐标 gltf')
+    expect(t).toContain('文件是 version 2')
+    expect(t).toContain('- boy：模型 ../models/boy.glb · 动作 walk（来自 ../models/boy@walk.glb）')
+    expect(t).toContain('画面设定：画面，底子 ../look/day.lookdev.json，改了 2 处')
+    expect(t).toContain('默认：镜头 镜头/main，时刻 1.5 秒')
+    expect(t).toContain('时间轴：时长 8 秒 · 30 fps · 2 个分镜')
+    expect(t).toContain('分镜：开场（镜头 镜头/main，0–4 秒）、收尾')
+    expect(t).toContain('动作轨道 shore：sway（来自 /models/shore@sway.glb） 0–4 秒')
+    const t3 = (await handler().summarize!(sceneAsset(v3())))!.text!
+    expect(t3).not.toContain('文件是 version')
+  })
+
+  it('version 1 scenes read as the objects they become', async () => {
+    const p = await probe(v1)
     expect(p.relations).toEqual([
       { type: 'source', path: 'models/boy.glb', role: 'boy' },
       { type: 'source', path: 'scenes/models/shore.glb', role: 'shore' }
     ])
-    expect(p.tech).toEqual({ items: 2, models: 2, cameras: 1, coordinates: 'gltf' })
-    expect(p.analysis).toEqual({
-      name: '', coordinates: 'gltf',
-      items: [{ name: 'boy', file: '../models/boy.glb', clip: 'idle' }, { name: 'shore', file: 'models/shore.glb' }],
-      cameras: ['main']
-    })
-    expect(sceneSummaryText('a.scene.json', d)).toBe([
-      'a.scene.json：3D 场景 · 2 个成员 · 1 个镜头 · 坐标 gltf',
-      '  - boy：../models/boy.glb @ [0, 0, 0] · 动作 idle',
-      '  - shore：models/shore.glb @ [0, 0, 0]',
-      '镜头：main'
+    // two items, the 镜头 group and its camera
+    expect(p.tech).toEqual({ objects: 4, models: 2, cameras: 1, coordinates: 'gltf', version: 1 })
+    expect(p.analysis).toMatchObject({ name: '', coordinates: 'gltf', cameras: ['镜头/main'], version: 1 })
+    expect((await handler().summarize!(sceneAsset(v1, 'scenes/a.scene.json')))!.text).toBe([
+      'a.scene.json：3D 场景 · 4 个物体 · 2 个模型 · 1 个镜头 · 坐标 gltf',
+      '文件是 version 1，按 version 3 的物体树读出（可用动作 bowerbird.scene:upgrade 升级）',
+      '物体：',
+      '  - boy：模型 ../models/boy.glb · 动作 idle',
+      '  - shore：模型 models/shore.glb',
+      '  - 镜头',
+      '    - main：镜头 @ [0, 2, 5]',
+      '镜头：镜头/main'
     ].join('\n'))
   })
 })
 
 describe('render inputs follow the asset\'s own preview look', () => {
-  const files: Record<string, string> = {}
-  const put = (rel: string, content: unknown) => {
-    const f = path.join(dir, rel.replace(/\//g, '_'))
-    fs.writeFileSync(f, typeof content === 'string' ? content : JSON.stringify(content))
-    files[rel] = f
-  }
-  put('look/day.lookdev.json', lookdev())
-  put('look/night.lookdev.json', lookdev({ lights: [{ id: 'env', type: 'environment', hdr: 'builtin:night', strength: 1 }] }))
-  const library = { getByPath: async (p: string) => (files[p] ? { id: p } : null), filePath: async (id: string) => files[id] ?? null } as never
-  const settings = (v: Record<string, unknown>) => ({ get: <T,>(k: string) => v[k] as T, all: () => v })
+  const sets = settings
 
   it('studio thumbnails depend on nothing, whatever the folder rows say', async () => {
-    expect(await renderInputs({ settings: settings({ thumbnails: 'studio', lookdevByFolder: [{ folder: 'a', lookdev: 'look/day.lookdev.json' }] }), library }, 'a/m.glb')).toEqual([])
+    expect(await renderInputs({ settings: sets({ thumbnails: 'studio', lookdevByFolder: [{ folder: 'a', lookdev: 'look/day.lookdev.json' }] }) as never, library }, 'a/m.glb')).toEqual([])
   })
 
-  it('a folder row changes the key of that folder only', async () => {
-    const s = settings({ thumbnails: 'preview', lookdevByFolder: [{ folder: 'a', lookdev: 'look/day.lookdev.json' }] })
-    const inA = await renderInputs({ settings: s, library }, 'a/b/m.glb')
-    const inB = await renderInputs({ settings: s, library }, 'b/m.glb')
-    expect(inA).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:lib:look/day.lookdev.json' }, { path: 'look/day.lookdev.json' }, { path: 'hdr/sky.hdr' }, { path: 'look/ramp.cube' }])
-    expect(inB).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:builtin:studio' }])
-    const s2 = settings({ thumbnails: 'preview', lookdevByFolder: [{ folder: 'a', lookdev: 'look/night.lookdev.json' }] })
-    expect(await renderInputs({ settings: s2, library }, 'a/b/m.glb')).not.toEqual(inA)
-    expect(await renderInputs({ settings: s2, library }, 'b/m.glb')).toEqual(inB)
-  })
-
-  it('a folder listed twice is look:invalid', async () => {
-    const s = settings({ thumbnails: 'full', lookdevByFolder: [{ folder: 'a', lookdev: 'builtin:night' }, { folder: 'a/', lookdev: 'builtin:sunset' }] })
-    expect(await renderInputs({ settings: s, library }, 'a/m.glb')).toEqual([{ value: 'thumbnails:full' }, { value: 'look:invalid' }])
-  })
-
-  const handler = (v: Record<string, unknown>) => sceneHandler({ settings: settings(v) as never, library })
-  const sceneAsset = (name: string, content: unknown) => {
-    const f = path.join(dir, name)
-    fs.writeFileSync(f, JSON.stringify(content))
-    return { path: `scenes/${name}`, name, absPath: f, read: async () => fs.readFileSync(f) } as never
-  }
-
-  it('a scene with its own look lists base, composed files, members, action files and the mode, even in studio mode', async () => {
-    const out = await handler({}).renderInputs!(sceneAsset('own.scene.json', v2()))
+  it('a scene with its own look lists models, animation files, base, composed files and the mode, even in studio mode', async () => {
+    const out = await handler().renderInputs!(sceneAsset(v2()))
     expect(out).toEqual([
       { path: 'models/boy.glb' }, { path: 'models/shore.glb' },
       { path: 'models/boy@walk.glb' }, { path: 'models/shore@sway.glb' },
@@ -230,27 +309,56 @@ describe('render inputs follow the asset\'s own preview look', () => {
     ])
   })
 
+  it('a camera\'s own look is in the key', async () => {
+    const out = await handler().renderInputs!(sceneAsset(v3()))
+    expect(out).toContainEqual({ path: 'look/night.lookdev.json' })
+    expect(out.at(-1)).toEqual({ value: 'thumbnails:studio' })
+  })
+
   it('a file the scene adds is in the key at its path relative to the scene', async () => {
-    const out = await handler({}).renderInputs!(sceneAsset('hdr.scene.json', v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'env', hdr: 'dusk.hdr' }], set: {} } })))
+    const out = await handler().renderInputs!(sceneAsset(v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'env', hdr: 'dusk.hdr' }], set: {} } })))
     expect(out.slice(4)).toEqual([{ path: 'look/day.lookdev.json' }, { path: 'scenes/dusk.hdr' }, { path: 'look/ramp.cube' }, { value: 'thumbnails:studio' }])
   })
 
   it('a lib: base is read from the library root: its file and the files its look uses are in the key', async () => {
-    const out = await handler({}).renderInputs!(sceneAsset('lib.scene.json', v2({ lookdev: { base: 'lib:look/day.lookdev.json', lights: [], set: {} } })))
+    const out = await handler().renderInputs!(sceneAsset(v2({ lookdev: { base: 'lib:look/day.lookdev.json', lights: [], set: {} } })))
     expect(out.slice(4)).toEqual([{ path: 'look/day.lookdev.json' }, { path: 'hdr/sky.hdr' }, { path: 'look/ramp.cube' }, { value: 'thumbnails:studio' }])
   })
 
-  it('changing lookdev.lights in the scene file changes its own content hash (kernel) while the inputs keep naming the base files', async () => {
-    const a = await handler({}).renderInputs!(sceneAsset('l1.scene.json', v2()))
-    const b = await handler({}).renderInputs!(sceneAsset('l2.scene.json', v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sun', strength: 9 }], set: {} } })))
+  it('changing the scene\'s own lights changes its content hash (kernel) while the inputs keep naming the base files', async () => {
+    const a = await handler().renderInputs!(sceneAsset(v2()))
+    const b = await handler().renderInputs!(sceneAsset(v2({ lookdev: { base: '../look/day.lookdev.json', lights: [{ id: 'sun', strength: 9 }], set: {} } })))
     expect(b).toEqual(a)
   })
 
-  it('a scene without its own look takes the folder look; in studio mode it only lists members and actions', async () => {
+  it('a scene without a global look takes the folder look; in studio mode it only lists models and animation files', async () => {
     const noLook = v2({ lookdev: undefined })
-    const studio = await handler({}).renderInputs!(sceneAsset('n1.scene.json', noLook))
+    const studio = await handler().renderInputs!(sceneAsset(noLook))
     expect(studio).toEqual([{ path: 'models/boy.glb' }, { path: 'models/shore.glb' }, { path: 'models/boy@walk.glb' }, { path: 'models/shore@sway.glb' }])
-    const prev = await handler({ thumbnails: 'preview', lookdev: 'look/day.lookdev.json' }).renderInputs!(sceneAsset('n2.scene.json', noLook))
+    const prev = await handler({ thumbnails: 'preview', lookdev: 'look/day.lookdev.json' }).renderInputs!(sceneAsset(noLook))
     expect(prev.slice(4)).toEqual([{ value: 'thumbnails:preview' }, { value: 'look:lib:look/day.lookdev.json' }, { path: 'look/day.lookdev.json' }, { path: 'hdr/sky.hdr' }, { path: 'look/ramp.cube' }])
+  })
+
+  it('the preview look comes from the model plugin\'s settings read through settingsOf, at each call', async () => {
+    let current: Record<string, unknown> = { thumbnails: 'preview', lookdevByFolder: [{ folder: 'scenes', lookdev: 'look/day.lookdev.json' }] }
+    const asked: string[] = []
+    const reader = modelSettings({ settingsOf: id => { asked.push(id); return Object.freeze({ ...current }) } })
+    const h = sceneHandler({ settings: reader, library, components: () => [] })
+    const noLook = v2({ lookdev: undefined })
+    const a = await h.renderInputs!(sceneAsset(noLook))
+    expect(a).toContainEqual({ value: 'look:lib:look/day.lookdev.json' })
+    expect(asked.every(id => id === 'bowerbird.model')).toBe(true)
+    current = { thumbnails: 'preview', lookdevByFolder: [{ folder: 'scenes', lookdev: 'look/night.lookdev.json' }] }
+    const b = await h.renderInputs!(sceneAsset(noLook))
+    expect(b).toContainEqual({ value: 'look:lib:look/night.lookdev.json' })
+    expect(reader.get('thumbnails')).toBe('preview')
+    expect(reader.all()).toMatchObject({ thumbnails: 'preview' })
+  })
+
+  it('a global volume with no base of its own still follows the preview settings\' thumbnails mode', async () => {
+    const d = v3()
+    ;(d.objects as Array<{ components?: { volume?: Record<string, unknown> } }>)[0]!.components!.volume = { set: { 'background.color': '#223344' } }
+    const out = await handler().renderInputs!(sceneAsset(d))
+    expect(out.at(-1)).toEqual({ value: 'thumbnails:studio' })
   })
 })

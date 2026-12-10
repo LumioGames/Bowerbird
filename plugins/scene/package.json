@@ -112,14 +112,14 @@
       },
       "bowerbird.scene:components": [
         {
-          "type": "model",
+          "id": "model",
           "displayName": "模型",
           "icon": "box",
           "fields": "./components/model.schema.json",
           "animatable": []
         },
         {
-          "type": "animator",
+          "id": "animator",
           "displayName": "动作",
           "icon": "play",
           "fields": "./components/animator.schema.json",
@@ -129,7 +129,7 @@
           ]
         },
         {
-          "type": "camera",
+          "id": "camera",
           "displayName": "镜头",
           "icon": "camera",
           "fields": "./components/camera.schema.json",
@@ -140,7 +140,7 @@
           }
         },
         {
-          "type": "light",
+          "id": "light",
           "displayName": "灯",
           "icon": "sun",
           "fields": "./components/light.schema.json",
@@ -158,7 +158,7 @@
           }
         },
         {
-          "type": "volume",
+          "id": "volume",
           "displayName": "画面",
           "icon": "image",
           "fields": "./components/volume.schema.json",

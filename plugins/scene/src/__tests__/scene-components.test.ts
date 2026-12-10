@@ -49,12 +49,12 @@ describe('the built-in components, declared in the manifest', () => {
   const entries = manifest.contributes['bowerbird.scene:components'] as Array<Record<string, unknown>>
 
   it('are the five, in the same order as BUILTIN_COMPONENTS', () => {
-    expect(entries.map(e => e.id ?? e.type)).toEqual(BUILTIN_COMPONENTS.map(d => d.type))
+    expect(entries.map(e => e.id)).toEqual(BUILTIN_COMPONENTS.map(d => d.type))
   })
 
   it.each(BUILTIN_COMPONENTS.map(d => [d.type, d] as const))('%s: the manifest entry and its schema file say what the code says', (type, decl) => {
-    const entry = entries.find(e => (e.id ?? e.type) === type)!
-    const got = declFromEntry('bowerbird.scene', { ...entry, id: type }, own) as ComponentDecl
+    const entry = entries.find(e => e.id === type)!
+    const got = declFromEntry('bowerbird.scene', entry, own) as ComponentDecl
     expect(typeof got).toBe('object')
     expect(got.type).toBe(decl.type)
     expect(got.plugin).toBe(decl.plugin)
@@ -106,6 +106,11 @@ describe('other plugins\' declarations', () => {
     expect(d.animatable).toEqual({ volume: 'number', tint: 'color', at: 'vec3', loop: 'boolean' })
     expect(d.requires).toEqual(['model'])
     expect(validateFields(d.fields, { volume: 2 }, 'x')).toHaveLength(1)
+  })
+
+  it('the id may also be written as type', () => {
+    const { id, ...rest } = entry
+    expect((declFromEntry('a.b', { ...rest, type: id }, src) as ComponentDecl).type).toBe('a.b:emitter')
   })
 
   it('animatable can also be written as { name: kind }', () => {

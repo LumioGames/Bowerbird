@@ -79,7 +79,7 @@ function animatableOf(raw: unknown, fields: FieldSchema): ComponentDecl['animata
  */
 export function declFromEntry(plugin: string, entry: unknown, src: ComponentSources): ComponentDecl | string {
   if (!isObj(entry)) return '应是对象'
-  const id = entry.id
+  const id = entry.id ?? entry.type // `type` is accepted for `id`
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id)) return 'id 要写小写字母、数字、连字符'
   let fields: FieldSchema | null = null
   if (isObj(entry.fields)) fields = entry.fields as FieldSchema

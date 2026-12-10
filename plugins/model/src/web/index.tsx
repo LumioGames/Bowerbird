@@ -1,25 +1,23 @@
 /**
  * bowerbird.model — web part: the 3D viewer, the grid cell with its hover turntable, the browser-rendered
- * thumbnail and summary picture (ADR-025), `bb render` (ADR-077; frames streamed one by one, a scene as its file
- * says), and the compare views for model · model and
- * model · image — all drawn with LookDev presets (ADR-075). The `animation` format (clips without a mesh,
- * ADR-086) uses the same viewer, cell and renders; it has no compare view of its own (the shell puts two viewers
- * side by side).
+ * thumbnail and summary picture (ADR-025), `bb render` (ADR-077; frames streamed one by one), and the compare views
+ * for model · model and model · image — all drawn with LookDev presets (ADR-075), with the shared
+ * `@bowerbird/three-kit`. The `animation` format (clips without a mesh, ADR-086) uses the same viewer, cell and
+ * renders; it has no compare view of its own (the shell puts two viewers side by side).
  */
 import { defineWebPlugin, type FormatView } from '@bowerbird/plugin-sdk/web'
 import type { AssetDetail } from '@bowerbird/schema'
 import { CandidateViewer } from './viewer/CandidateViewer'
 import { ModelViewer } from './viewer/Viewer'
-import { ModelGridCell } from './GridCell'
-import { ModelCompareView } from './compare/CompareView'
-import { compareModes } from './lib/compare-modes'
-import { renderSummary, renderThumbnail } from './thumbnail'
-import { renderModel, renderModelSequence, renderModelStream } from './render'
+import { ModelGridCell } from '@bowerbird/three-kit/web/GridCell'
+import { ModelCompareView } from '@bowerbird/three-kit/web/compare/CompareView'
+import { compareModes } from '@bowerbird/three-kit/web/lib/compare-modes'
+import { renderSummary, renderThumbnail } from '@bowerbird/three-kit/web/thumbnail'
+import { renderModel, renderModelSequence, renderModelStream } from '@bowerbird/three-kit/web/render'
 import { inLocale, t, type T } from './i18n'
-import { animationBadgeText, modelBadge, sceneBadgeText, sizeCheckView } from './lib/check'
-import { SIZE_CHECK } from '../shared/size'
-import { FORMAT_ANIMATION, FORMAT_MODEL, type ClipInfo } from '../shared/anim'
-import { FORMAT_SCENE } from '../shared/scene/format'
+import { animationBadgeText, modelBadge, sizeCheckView } from './lib/check'
+import { SIZE_CHECK } from '@bowerbird/three-kit/shared/size'
+import { FORMAT_ANIMATION, FORMAT_MODEL, type ClipInfo } from '@bowerbird/three-kit/shared/anim'
 
 /**
  * Every tech key the plugin writes (builtin-plugins.md「提取的技术信息」), labelled, in the prototype's order
@@ -106,36 +104,7 @@ export const animationFormat: FormatView = {
   intro: locale => inLocale(locale)('intro.anim')
 }
 
-export function sceneTechRows(asset: AssetDetail, tr: T): Array<[string, string]> | null {
-  const tech = asset.tech
-  if (typeof tech.items !== 'number') return null
-  const rows: Array<[string, string]> = [
-    [tr('tech.items'), String(tech.items)],
-    [tr('tech.cameras'), String(typeof tech.cameras === 'number' ? tech.cameras : 0)]
-  ]
-  if (typeof tech.coordinates === 'string') rows.push([tr('tech.coordinates'), tech.coordinates])
-  return rows
-}
-
-const SCENE_TECH_KEYS = ['items', 'models', 'cameras', 'coordinates'] as const
-
-export const sceneFormat: FormatView = {
-  Viewer: ModelViewer,
-  Compare: ModelCompareView,
-  compareModes: (left, right) => compareModes(left, right),
-  GridCell: ModelGridCell,
-  renderThumbnail,
-  renderSummary,
-  render: renderModel,
-  renderSequence: renderModelSequence,
-  renderStream: renderModelStream,
-  get techLabels() { return Object.fromEntries(SCENE_TECH_KEYS.map(k => [k, t(`tech.${k}`)])) },
-  formatBadge: (badge, locale) => sceneBadgeText(badge, inLocale(locale)),
-  techRows: (asset, locale) => sceneTechRows(asset, inLocale(locale)),
-  intro: locale => inLocale(locale)('intro.scene')
-}
-
 export default defineWebPlugin({
-  formats: { [FORMAT_MODEL]: modelFormat, [FORMAT_ANIMATION]: animationFormat, [FORMAT_SCENE]: sceneFormat },
+  formats: { [FORMAT_MODEL]: modelFormat, [FORMAT_ANIMATION]: animationFormat },
   validators: { [SIZE_CHECK]: sizeCheckView }
 })

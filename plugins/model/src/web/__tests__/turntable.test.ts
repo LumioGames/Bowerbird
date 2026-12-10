@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { spinCamera, turnAbout } from '../GridCell'
-import type { ModelAnalysis } from '../three/analyze'
+import { spinCamera, turnAbout } from '@bowerbird/three-kit/web/GridCell'
+import type { ModelAnalysis } from '@bowerbird/three-kit/web/three/analyze'
 
 /** A long, off-centre box (like a chest that is wider than deep), with the minimal analysis the turntable reads. */
 function info(): ModelAnalysis {

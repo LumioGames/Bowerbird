@@ -12,9 +12,9 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { inflateSync } from 'node:zlib'
 import type { AssetFile, FileRef } from '@bowerbird/plugin-sdk'
-import { openGltf, type ByteSource } from '../shared/gltf.js'
-import { fbxAnimInfo, parseFbx } from '../shared/fbx.js'
-import { FORMAT_MODEL, familyOf, gltfAnimInfo, isModelFileName, pickModel, type PairCandidate } from '../shared/anim.js'
+import { openGltf, type ByteSource } from '@bowerbird/three-kit/shared/gltf'
+import { fbxAnimInfo, parseFbx } from '@bowerbird/three-kit/shared/fbx'
+import { FORMAT_MODEL, familyOf, gltfAnimInfo, isModelFileName, pickModel, type PairCandidate } from '@bowerbird/three-kit/shared/anim'
 import { classify, MAX_CLASSIFY_FBX_BYTES, MAX_CLASSIFY_JSON_BYTES } from './match.js'
 
 const inflate = (d: Uint8Array, max: number): Uint8Array => new Uint8Array(inflateSync(d, { maxOutputLength: Math.max(1, max) }))

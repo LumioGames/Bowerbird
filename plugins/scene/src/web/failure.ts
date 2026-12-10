@@ -1,0 +1,56 @@
+/**
+ * What to say when a scene cannot be shown or rendered (its document, a member, its look), in the shell's language,
+ * and whether trying again can help — registered with the kit's failures (`registerFailureKind`), so the viewer,
+ * thumbnails and renders say them as everything else. A scene that does not check, or a look of its own that does
+ * not resolve, gives the same answer next time; a member that did not load is tried again when its loader says so.
+ */
+import { registerFailureKind, type FailureText } from '@bowerbird/three-kit/web/failure'
+import { SceneDocError, SceneMemberError } from './three/scene-load'
+import { SceneLookDocError } from './lookdev/catalog'
+import { SceneError } from '../shared/scene/format'
+import type { Key, T } from './i18n'
+
+export { BlankRenderError, describeFailure, LookSettingsError, NoWebGLError, RenderFailure, toRenderFailure } from '@bowerbird/three-kit/web/failure'
+export type { FailureText } from '@bowerbird/three-kit/web/failure'
+
+function sceneReason(e: SceneError, tr: T): string {
+  const d = Object.fromEntries(Object.entries(e.detail).map(([k, v]) => [k, String(v)]))
+  return tr(`scene.err.${e.code}` as Key, d)
+}
+
+export function describeSceneError(e: SceneDocError | SceneMemberError | SceneError, tr: T): string {
+  if (e instanceof SceneDocError) {
+    return tr('scene.err.doc', { file: e.source, field: e.problem.field || tr('ld.err.root'), reason: sceneReason(e.problem, tr) })
+  }
+  if (e instanceof SceneError) {
+    return tr('scene.err.doc', { file: '', field: e.field || tr('ld.err.root'), reason: sceneReason(e, tr) })
+  }
+  return tr(`scene.err.member.${e.code}` as Key, {
+    scene: e.scene, member: e.member, file: e.file, path: e.path, detail: e.detail
+  })
+}
+
+type SceneFailure = SceneDocError | SceneMemberError | SceneError | SceneLookDocError
+
+function isSceneFailure(e: unknown): e is SceneFailure {
+  return e instanceof SceneDocError || e instanceof SceneMemberError || e instanceof SceneError || e instanceof SceneLookDocError
+}
+
+function describeScene(e: SceneFailure, tr: T): FailureText {
+  // the sentence again in `tr`'s language (the error keeps the one it was made with as its message)
+  if (e instanceof SceneLookDocError) return { title: tr('scene.err.title'), detail: new SceneLookDocError(e.source, e.problem, tr).message }
+  return { title: tr('scene.err.title'), detail: describeSceneError(e, tr) }
+}
+
+function retryableScene(e: SceneFailure): boolean {
+  // the render worker calls without a shell: a scene taken before the page's components remembered one
+  // (lookdev/shell.ts) loads once they have
+  if (e instanceof SceneMemberError) return e.code === 'noShell' ? true : e.retryable
+  return false
+}
+
+registerFailureKind({
+  is: isSceneFailure,
+  describe: (e, tr) => describeScene(e as SceneFailure, tr as T),
+  retryable: e => retryableScene(e as SceneFailure)
+})

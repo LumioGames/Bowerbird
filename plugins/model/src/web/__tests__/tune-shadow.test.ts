@@ -3,7 +3,7 @@
  * object (`{ size, extent, center }`) gets the same object back, not `true`; edits in between keep it.
  */
 import { describe, expect, it } from 'vitest'
-import { getAt, setAt } from '../lookdev/tune'
+import { getAt, setAt } from '@bowerbird/three-kit/web/lookdev/tune'
 
 const raw = () => ({
   bowerbird: 'lookdev', version: 1, name: 'S', space: 'linear', coordinates: 'gltf',

@@ -13,7 +13,8 @@ const alias = [
   { find: /^@bowerbird\/core$/, replacement: r('packages/core/src/index.ts') },
   { find: /^@bowerbird\/server$/, replacement: r('packages/server/src/index.ts') },
   { find: /^@bowerbird\/mcp$/, replacement: r('packages/mcp/src/index.ts') },
-  { find: /^@bowerbird\/pipeline-kit$/, replacement: r('packages/pipeline-kit/src/index.ts') }
+  { find: /^@bowerbird\/pipeline-kit$/, replacement: r('packages/pipeline-kit/src/index.ts') },
+  { find: /^@bowerbird\/three-kit\/(.*)$/, replacement: r('packages/three-kit/src') + '/$1' }
 ]
 
 /**
@@ -31,7 +32,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
-          include: ['packages/{schema,core,server,cli,mcp,plugin-sdk,pipeline-kit}/src/**/*.test.ts', 'plugins/*/src/**/*.test.ts', 'plugins-optional/*/src/**/*.test.ts', 'fixtures/**/*.test.ts', 'tests/**/*.test.ts'],
+          include: ['packages/{schema,core,server,cli,mcp,plugin-sdk,pipeline-kit,three-kit}/src/**/*.test.ts', 'plugins/*/src/**/*.test.ts', 'plugins-optional/*/src/**/*.test.ts', 'fixtures/**/*.test.ts', 'tests/**/*.test.ts'],
           // the timing benchmarks run in their own project, after everything else, one file at a time (BENCH below)
           exclude: ['**/node_modules/**', '**/dist/**', 'packages/plugin-sdk/src/web/**', ...BENCH],
           testTimeout: 30_000,
@@ -55,7 +56,7 @@ export default defineConfig({
           name: 'web',
           environment: 'jsdom',
           setupFiles: [r('vitest.web-setup.ts')],
-          include: ['packages/web/src/**/*.test.{ts,tsx}', 'packages/plugin-sdk/src/web/**/*.test.{ts,tsx}', 'plugins/*/src/web/**/*.test.{ts,tsx}'],
+          include: ['packages/web/src/**/*.test.{ts,tsx}', 'packages/plugin-sdk/src/web/**/*.test.{ts,tsx}', 'packages/three-kit/src/web/**/*.test.{ts,tsx}', 'plugins/*/src/web/**/*.test.{ts,tsx}'],
           testTimeout: 30_000
         }
       }

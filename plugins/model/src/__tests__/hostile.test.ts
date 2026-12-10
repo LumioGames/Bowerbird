@@ -11,7 +11,7 @@ import { fileRefFor } from '@bowerbird/plugin-sdk/testing'
 import { probeIsolated, runIsolated } from './isolated.js'
 import { fbxBackwardsEnd, fbxDeepAscii, fbxHugeArray, fbxNestedBackwards, fbxZlibBomb, gltfChildCycle, gltfChildFanout, gltfIbmBomb } from './hostile.js'
 import { asciiFbx, GltfBuilder } from './builders.js'
-import { fbxInfo, parseFbx } from '../shared/fbx.js'
+import { fbxInfo, parseFbx } from '@bowerbird/three-kit/shared/fbx'
 import { matchBuffer } from '../server/match.js'
 import { readModel } from '../server/probe.js'
 
@@ -20,11 +20,11 @@ const write = (name: string, data: Uint8Array | string) => { const p = path.join
 
 describe('FBX binary: offsets come from the file (P1-1)', () => {
   it('a node that ends where it starts is a parse error, not an endless loop', async () => {
-    const r = await runIsolated(`import { parseFbx, fbxInfo } from '@src/shared/fbx.ts'`, `return fbxInfo(parseFbx(new Uint8Array(data))).triangles`, fbxBackwardsEnd())
+    const r = await runIsolated(`import { parseFbx, fbxInfo } from '@bowerbird/three-kit/shared/fbx'`, `return fbxInfo(parseFbx(new Uint8Array(data))).triangles`, fbxBackwardsEnd())
     expect(r.status).toBe('error')
   })
   it('a child that ends before its parent\'s properties is a parse error', async () => {
-    const r = await runIsolated(`import { parseFbx, fbxInfo } from '@src/shared/fbx.ts'`, `return fbxInfo(parseFbx(new Uint8Array(data))).triangles`, fbxNestedBackwards())
+    const r = await runIsolated(`import { parseFbx, fbxInfo } from '@bowerbird/three-kit/shared/fbx'`, `return fbxInfo(parseFbx(new Uint8Array(data))).triangles`, fbxNestedBackwards())
     expect(r.status).toBe('error')
   })
   it('the server probe rejects such a file quickly', async () => {
@@ -32,7 +32,7 @@ describe('FBX binary: offsets come from the file (P1-1)', () => {
     expect(r.status).toBe('error')
   })
   it('ASCII nesting deeper than any real file stops with an error, not a stack overflow', async () => {
-    const r = await runIsolated(`import { parseFbx } from '@src/shared/fbx.ts'`, `try { parseFbx(new TextEncoder().encode(data)); return 'parsed' } catch (e: any) { return e instanceof RangeError ? 'stack' : 'error:' + e.message }`, fbxDeepAscii())
+    const r = await runIsolated(`import { parseFbx } from '@bowerbird/three-kit/shared/fbx'`, `try { parseFbx(new TextEncoder().encode(data)); return 'parsed' } catch (e: any) { return e instanceof RangeError ? 'stack' : 'error:' + e.message }`, fbxDeepAscii())
     expect(r).toMatchObject({ status: 'ok' })
     expect(String((r as { value: unknown }).value)).toMatch(/^error:/)
   })

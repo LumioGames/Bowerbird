@@ -5,17 +5,14 @@
 import { describe, expect, it } from 'vitest'
 import type { FileSource } from '@bowerbird/plugin-sdk/web'
 import { packGlb } from '../../__tests__/builders'
-import { loadModel, ModelLoadError } from '../three/load'
-import { describeFailure, NoWebGLError, toRenderFailure } from '../failure'
-import { renderSummary, renderThumbnail } from '../thumbnail'
+import { loadModel, ModelLoadError } from '@bowerbird/three-kit/web/three/load'
+import { describeFailure, NoWebGLError, toRenderFailure } from '@bowerbird/three-kit/web/failure'
+import { renderSummary, renderThumbnail } from '@bowerbird/three-kit/web/thumbnail'
 import { en, zh } from '../i18n'
-import { LookdevDocError, LookdevFileError, SceneLookDocError } from '../lookdev/catalog'
-import { SceneMemberError } from '../three/scene-load'
-import { ShaderFileError } from '../lookdev/glsl'
-import { SceneLookError } from '../../shared/scene/compose'
-import { SceneError } from '../../shared/scene/format'
-import { LookdevError } from '../../shared/lookdev/format'
-import { PreviewLookError } from '../../shared/preview-look'
+import { LookdevDocError, LookdevFileError } from '@bowerbird/three-kit/web/lookdev/catalog'
+import { ShaderFileError } from '@bowerbird/three-kit/web/lookdev/glsl'
+import { LookdevError } from '@bowerbird/three-kit/shared/lookdev/format'
+import { PreviewLookError } from '@bowerbird/three-kit/shared/preview-look'
 
 function source(main: Uint8Array): FileSource {
   const url = 'data:application/octet-stream;base64,' + Buffer.from(main).toString('base64')
@@ -66,32 +63,11 @@ describe('Draco and WebGL failures', () => {
 })
 
 /**
- * Thumbnails and summaries draw with the asset's preview look (ADR-114): a scene's own look that cannot be used, a
- * folder listed twice in the settings, a LookDev that does not check — each is said in the page's words, and only
+ * Thumbnails and summaries draw with the asset's preview look (ADR-114): a folder listed twice in the settings, a
+ * LookDev that does not check — each is said in the page's words, and only
  * a file that could not be fetched is worth another try (fixing the others changes the thumbnail's cache key).
  */
 describe('a look that cannot be used', () => {
-  const gone = () => new SceneLookError('lookdev.base', 'noBase', { base: 'stage/looks/gone.lookdev.json', reason: 'missing' })
-
-  it("a scene's own look that does not resolve (SceneLookDocError) is a scene error: titled, named, final", () => {
-    const e = new SceneLookDocError('stage/route.scene.json', gone(), zh)
-    expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: 'stage/route.scene.json 的 lookdev.base：资产库里没有 stage/looks/gone.lookdev.json' })
-    // in the language asked for, whatever the error was made with
-    expect(describeFailure(e, en)).toEqual({ title: 'Could not load scene', detail: 'stage/route.scene.json, lookdev.base: stage/looks/gone.lookdev.json is not in the library' })
-    expect(toRenderFailure(e, zh)).toMatchObject({
-      retryable: false, message: '无法加载场景: stage/route.scene.json 的 lookdev.base：资产库里没有 stage/looks/gone.lookdev.json'
-    })
-  })
-
-  it('a scene file that does not check, read for its look, is the same kind of failure', () => {
-    const e = new SceneLookDocError('stage/route.scene.json', new SceneError('defaults.camera', 'unknownCamera', { camera: 'nope' }), zh)
-    const d = describeFailure(e, zh)
-    expect(d.title).toBe('无法加载场景')
-    expect(d.detail).toMatch(/^stage\/route\.scene\.json 的 defaults\.camera：/)
-    expect(d.raw).toBeFalsy()
-    expect(toRenderFailure(e, zh)).toMatchObject({ retryable: false, message: `无法加载场景: ${d.detail}` })
-  })
-
   it('a folder listed twice in lookdevByFolder says which folder, and is final', () => {
     const e = new PreviewLookError('folderTwice', { folder: 'rig' })
     expect(describeFailure(e, zh)).toEqual({ title: '读不出这个 LookDev', detail: '设置 lookdevByFolder 里文件夹 rig 写了两行' })
@@ -109,10 +85,4 @@ describe('a look that cannot be used', () => {
     expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'http', 503), zh)).toMatchObject({ retryable: true, message: '读不出这个 LookDev: 读不到 look/sky.hdr（HTTP 503）' })
   })
 
-  it('a scene thumbnail taken before the page remembered a shell is tried again; a member that is not there is not', () => {
-    const early = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/puppet.glb', 'rig/puppet.glb', 'noShell')
-    expect(toRenderFailure(early, zh)).toMatchObject({ retryable: true, message: '无法加载场景: 成员「walker」（/rig/puppet.glb）需要通过资产库加载' })
-    const missing = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/gone.glb', 'rig/gone.glb', 'missing')
-    expect(toRenderFailure(missing, zh).retryable).toBe(false)
-  })
 })

@@ -6,9 +6,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { FileSource } from '@bowerbird/plugin-sdk/web'
 import { GltfBuilder, asciiFbx } from '../../__tests__/builders'
-import { loadModel, ModelLoadError } from '../three/load'
-import { analyze } from '../three/analyze'
-import { unreadable } from '../lib/channels'
+import { loadModel, ModelLoadError } from '@bowerbird/three-kit/web/three/load'
+import { analyze } from '@bowerbird/three-kit/web/three/analyze'
+import { unreadable } from '@bowerbird/three-kit/web/lib/channels'
 
 function dataUrl(bytes: Uint8Array | string): string {
   return 'data:application/octet-stream;base64,' + Buffer.from(bytes).toString('base64')

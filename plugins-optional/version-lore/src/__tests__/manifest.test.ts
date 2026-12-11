@@ -17,7 +17,8 @@ describe('bowerbird.version-lore manifest', () => {
     const p = await loadPluginForTest(DIR, { library: { root: tmp('lib') }, dataDir: tmp('data') })
     expect(p.manifest.id).toBe('bowerbird.version-lore')
     expect(p.packageName).toBe('@bowerbird/plugin-version-lore')
-    expect(p.manifest.contributes.versionStore).toEqual({ id: 'lore', displayName: 'Lore' })
+    // Lore's leftovers of a merge it could not finish are not assets: the kernel never takes them in
+    expect(p.manifest.contributes.versionStore).toEqual({ id: 'lore', displayName: 'Lore', ignore: ['*~base', '*~mine', '*~theirs'] })
     expect(p.manifest.requires.tools).toEqual(['lore'])
     expect(p.ctx.registered.versionStores.map(s => s.id)).toEqual(['lore'])
     expect(p.ctx.registered.routes.map(r => `${r.method} ${r.path}`)).toEqual(['GET status', 'POST sync'])

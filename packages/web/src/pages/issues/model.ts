@@ -11,12 +11,12 @@ export const LEVELS: IssueLevel[] = ['error', 'warning', 'info']
 export const TYPE_ORDER: IssueType[] = [
   'broken-reference', 'missing-file', 'lfs-pointer', 'duplicate-guid', 'metadata-conflict',
   'stale-upstream', 'orphan-sidecar', 'pipeline-failed', 'plugin-missing',
-  'thumbnail-stale', 'duplicate-content'
+  'thumbnail-stale', 'duplicate-content', 'version-commit-failed'
 ]
 export const TYPE_ICON: Record<IssueType, string> = {
   'broken-reference': 'unlink', 'missing-file': 'file-question', 'lfs-pointer': 'hard-drive', 'duplicate-guid': 'copy', 'metadata-conflict': 'git-compare-arrows',
   'stale-upstream': 'circle-arrow-up', 'orphan-sidecar': 'file-question', 'pipeline-failed': 'triangle-alert', 'plugin-missing': 'puzzle',
-  'thumbnail-stale': 'image', 'duplicate-content': 'copy'
+  'thumbnail-stale': 'image', 'duplicate-content': 'copy', 'version-commit-failed': 'history'
 }
 
 /** Row action ids: API resolve actions (ISSUE_ACTIONS) plus UI ones that lead elsewhere. */
@@ -43,7 +43,8 @@ export const ROW_ACTIONS: Record<IssueType, RowAction[]> = {
   'pipeline-failed': ['log', 'retry'],
   'plugin-missing': ['install'],
   'thumbnail-stale': ['clear-thumbnail', 'reshot'],
-  'duplicate-content': ['ignore', 'mark-copy']
+  'duplicate-content': ['ignore', 'mark-copy'],
+  'version-commit-failed': ['retry']
 }
 
 /** The row action that is a dialog, opened directly when a link points at the issue (`/issues?issue=<id>`). */
@@ -96,10 +97,31 @@ export function assetCount(issues: Issue[]): number {
 const str = (v: unknown) => (v == null ? '' : String(v))
 const VERB: Record<string, string> = { source: 'w2.rel.type.source', uses: 'w2.rel.type.uses', belongs: 'w2.rel.type.belongs' }
 
-/** The name shown on the row. */
+/** The name shown on the row; a library-wide problem of the version store is named by the store. */
 export function issueName(i: Issue, assets: Record<string, AssetSummary>): string {
   const a = i.assetId ? assets[i.assetId] : undefined
+  if (!a && i.type === 'version-commit-failed') return str(i.details.store) || str(i.details.plugin) || t('iss.type.version-commit-failed')
   return a?.name ?? baseName(i.path ?? (str(i.details.name) || i.id))
+}
+
+/** The asset file name a record (`x.png.bmeta`) belongs to. */
+export function recordOf(i: Pick<Issue, 'details' | 'path'>): string {
+  return baseName(str(i.details.conflictPath) || i.path || '').replace(/\.bmeta$/, '')
+}
+
+/**
+ * The kind of a metadata conflict: a cloud-sync copy, a record with merge conflict markers, one that cannot be read,
+ * or relations with slot names that are not relative paths (ADR-048). Only the first two have two records to merge.
+ */
+export type ConflictKind = 'copy' | 'merge' | 'broken' | 'slot'
+export function conflictKind(i: Pick<Issue, 'details'>): ConflictKind {
+  const k = i.details.kind
+  return k === 'merge' || k === 'broken' || k === 'slot' ? k : 'copy'
+}
+
+/** The slot names a `slot` conflict found, as one list. */
+export function badSlots(i: Pick<Issue, 'details'>): string {
+  return Array.isArray(i.details.slots) ? i.details.slots.map(String).join(', ') : ''
 }
 
 /** The other asset of a relation / duplicate, by name. */
@@ -125,7 +147,12 @@ export function issueText(i: Issue, assets: Record<string, AssetSummary>, inTras
     case 'lfs-pointer': return t('iss.text.lfs', { path: i.path ?? a?.path ?? '', size: fmtSize(Number(d.expectedSize ?? a?.size) || 0) })
     case 'duplicate-guid': return t('iss.text.identity', { name: otherName(i, assets) })
     /* the file name only, as in copy.md / the prototype; the folder is on the row's second line */
-    case 'metadata-conflict': return t('iss.text.conflict', { file: baseName(str(d.conflictPath) || i.path || '') })
+    case 'metadata-conflict': {
+      const kind = conflictKind(i)
+      if (kind === 'copy') return t('iss.text.conflict', { file: baseName(str(d.conflictPath) || i.path || '') })
+      if (kind === 'slot') return t('iss.text.conflictSlot', { file: recordOf(i), slots: badSlots(i) })
+      return t(kind === 'merge' ? 'iss.text.conflictMerge' : 'iss.text.conflictBroken', { file: recordOf(i) })
+    }
     case 'stale-upstream': return t('iss.text.stale', { name: otherName(i, assets), a: str(d.fromVersion) || '?', b: str(d.toVersion) || '?' })
     case 'orphan-sidecar': return t('iss.text.orphan', { name: baseName((i.path ?? '').replace(/\.bmeta$/, '')) })
     case 'pipeline-failed': return t('iss.text.failed', { stage: d.stage ? t(`stage.${str(d.stage)}`) : t('iss.text.process'), error: str(d.error) })
@@ -136,5 +163,7 @@ export function issueText(i: Issue, assets: Record<string, AssetSummary>, inTras
       const other = otherName(i, assets), self = i.assetId ? assets[i.assetId]?.name : baseName(i.path ?? '')
       return t('iss.text.dup', { name: other === self && str(d.otherPath) ? str(d.otherPath) : other })
     }
+    case 'version-commit-failed':
+      return t('iss.text.commitFailed', { store: str(d.store) || str(d.plugin), error: str(d.error), n: String(Number(d.paths) || 0) })
   }
 }

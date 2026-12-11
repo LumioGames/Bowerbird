@@ -8,6 +8,8 @@ import type { AssetDetail, AssetSummary, Issue, LibraryInfo, Lineage, RelationVi
 
 const fn = () => vi.fn()
 export const fakeApi = {
+  /** The client's raw request helper: routes with no method of their own yet (the version store) go through it. */
+  json: fn(),
   libraries: { get: fn(), patch: fn(), vocabulary: fn(), cache: fn(), cleanCache: fn(), rescan: fn(), stopScan: fn(), eventsUrl: (l: string) => `/api/v1/libraries/${l}/events` },
   config: { get: fn(), patch: fn() },
   plugins: { list: fn(), install: fn(), update: fn(), enable: fn(), disable: fn(), diagnose: fn(), machineSettings: fn(), putMachineSettings: fn(), librarySettings: fn(), putLibrarySettings: fn(), webUrl: (id: string) => `/api/v1/plugins/${id}/web` },

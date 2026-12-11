@@ -111,6 +111,94 @@ describe('integrity page', () => {
     expect(document.querySelector('[data-issue="i2"]')!.getAttribute('aria-current')).toBeNull()
   })
 
+  it('a version commit that failed: one library-wide row named by the store; 重试 commits again and says so', async () => {
+    const failed = issue({ id: 'version-commit-failed', type: 'version-commit-failed', level: 'warning', details: { plugin: 'bowerbird.version-lore', store: 'Lore', error: 'lore commit 失败（80）：Address not found', paths: 3, at: '2026-12-10T22:52:28.000Z' } })
+    expect(issueText(failed, {}, false)).toBe('Lore 没能把改动存成版本：lore commit 失败（80）：Address not found（3 个文件等着）')
+    fakeApi.issues.list.mockResolvedValue({ issues: [failed], assets: {}, assetCount: 1, total: 1 })
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: ['version-commit-failed'], failed: [] })
+    renderRoutes(page, ['/libraries/lib1/issues'])
+    const row = (await screen.findByText('Lore', { selector: 'b' })).closest('[data-issue]') as HTMLElement
+    expect(screen.getByText('改动没存成版本', { selector: 'b' })).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(fakeApi.issues.resolve).toHaveBeenCalledWith('lib1', 'version-commit-failed', { action: 'retry', params: undefined }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'success', title: '改动已存成版本' })))
+  })
+
+  it('a retry that fails again says why, and the problem stays', async () => {
+    const failed = issue({ id: 'version-commit-failed', type: 'version-commit-failed', level: 'warning', details: { store: 'Lore', error: 'x', paths: 1 } })
+    fakeApi.issues.list.mockResolvedValue({ issues: [failed], assets: {}, assetCount: 1, total: 1 })
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: [], failed: [{ id: 'version-commit-failed', message: '还是没能存成版本：assets/junk/boot.png.bmeta 在 Lore 里还有冲突' }] })
+    renderRoutes(page, ['/libraries/lib1/issues'])
+    const row = (await screen.findByText('Lore', { selector: 'b' })).closest('[data-issue]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error', title: '还是没能存成版本：assets/junk/boot.png.bmeta 在 Lore 里还有冲突' })))
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'success' }))
+  })
+
+  it('a record both sides of a merge changed: its own sentence; keep either side or merge the two', async () => {
+    const boot = summary({ id: gid(5), name: 'boot.png', path: 'assets/junk/boot.png', issueLevel: 'error' })
+    const merge = issue({ id: 'metadata-conflict:assets/junk/boot.png.bmeta', type: 'metadata-conflict', level: 'error', assetId: boot.id, path: 'assets/junk/boot.png',
+      details: { kind: 'merge', conflictPath: 'assets/junk/boot.png.bmeta', localTags: ['定稿', 'B又改'], conflictTags: ['定稿', '第二个人改过'], fields: ['tags', 'modified'], hasBase: true } })
+    expect(issueText(merge, { [boot.id]: boot }, false)).toBe('合并时两边都改了 boot.png 的记录')
+    fakeApi.issues.list.mockResolvedValue({ issues: [merge], assets: { [boot.id]: boot }, assetCount: 1, total: 1 })
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: [merge.id], failed: [] })
+    renderRoutes(page, ['/libraries/lib1/issues'])
+    fireEvent.click(await screen.findByRole('button', { name: '选择保留哪一份…' }))
+    const dlg = await screen.findByRole('alertdialog')
+    expect(dlg.textContent).toContain('合并时两边都改了 boot.png 的记录')
+    expect(dlg.textContent).toContain('两边不一样的地方：tags, modified。')
+    expect(within(dlg).getByText('B又改')).toBeTruthy()
+    expect(within(dlg).getByText('第二个人改过')).toBeTruthy()
+    expect(within(dlg).getByRole('button', { name: '留本机这份' })).toBeTruthy()
+    expect(within(dlg).getByRole('button', { name: '留另一边那份' })).toBeTruthy()
+    fireEvent.click(within(dlg).getByRole('button', { name: '合并两份' }))
+    await waitFor(() => expect(fakeApi.issues.resolve).toHaveBeenCalledWith('lib1', merge.id, { action: 'merge', params: undefined }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已合并两份记录' })))
+  })
+
+  it('a record that cannot be read: one choice, the library\'s own copy written back', async () => {
+    const broken = issue({ id: 'metadata-conflict:a.png.bmeta', type: 'metadata-conflict', level: 'error', path: 'a.png', details: { kind: 'broken', conflictPath: 'a.png.bmeta', error: 'Unexpected token' } })
+    expect(issueText(broken, {}, false)).toBe('a.png 的记录文件读不出来')
+    fakeApi.issues.list.mockResolvedValue({ issues: [broken], assets: {}, assetCount: 1, total: 1 })
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: [broken.id], failed: [] })
+    renderRoutes(page, ['/libraries/lib1/issues'])
+    fireEvent.click(await screen.findByRole('button', { name: '选择保留哪一份…' }))
+    const dlg = await screen.findByRole('alertdialog')
+    expect(within(dlg).queryByRole('button', { name: '合并两份' })).toBeNull()
+    fireEvent.click(within(dlg).getByRole('button', { name: '用资产库记着的那份重写' }))
+    await waitFor(() => expect(fakeApi.issues.resolve).toHaveBeenCalledWith('lib1', broken.id, { action: 'keep-local', params: undefined }))
+  })
+
+  it('a cloud conflict copy: keep either record, or merge the two', async () => {
+    const boot = summary({ id: gid(6), name: 'boot.png', path: 'assets/boot.png', issueLevel: 'error' })
+    const copy = issue({ id: 'metadata-conflict:assets/boot (conflicted copy).png.bmeta', type: 'metadata-conflict', level: 'error', assetId: boot.id, path: 'assets/boot.png',
+      details: { kind: 'copy', conflictPath: 'assets/boot (conflicted copy).png.bmeta', localTags: ['定稿'], conflictTags: ['草稿'] } })
+    fakeApi.issues.list.mockResolvedValue({ issues: [copy], assets: { [boot.id]: boot }, assetCount: 1, total: 1 })
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: [copy.id], failed: [] })
+    renderRoutes(page, ['/libraries/lib1/issues'])
+    fireEvent.click(await screen.findByRole('button', { name: '选择保留哪一份…' }))
+    const dlg = await screen.findByRole('alertdialog')
+    expect(within(dlg).getByRole('button', { name: '保留冲突副本' })).toBeTruthy()
+    expect(within(dlg).getByRole('button', { name: '保留本机这份' })).toBeTruthy()
+    fireEvent.click(within(dlg).getByRole('button', { name: '合并两份' }))
+    await waitFor(() => expect(fakeApi.issues.resolve).toHaveBeenCalledWith('lib1', copy.id, { action: 'merge', params: undefined }))
+  })
+
+  it('slot names that are not relative paths: their own sentence, one choice, no merge', async () => {
+    const m = summary({ id: gid(7), name: 'chest.gltf', path: 'models/chest.gltf', issueLevel: 'error' })
+    const slot = issue({ id: `metadata-conflict:slot:${m.id}`, type: 'metadata-conflict', level: 'error', assetId: m.id, path: 'models/chest.gltf', details: { kind: 'slot', slots: ['../tex/a.png', '/abs.png'] } })
+    expect(issueText(slot, { [m.id]: m }, false)).toBe('chest.gltf 的关系里有不合法的位置名：../tex/a.png, /abs.png')
+    fakeApi.issues.list.mockResolvedValue({ issues: [slot], assets: { [m.id]: m }, assetCount: 1, total: 1 })
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: [slot.id], failed: [] })
+    renderRoutes(page, ['/libraries/lib1/issues'])
+    fireEvent.click(await screen.findByRole('button', { name: '选择保留哪一份…' }))
+    const dlg = await screen.findByRole('alertdialog')
+    expect(within(dlg).queryByRole('button', { name: '合并两份' })).toBeNull()
+    fireEvent.click(within(dlg).getByRole('button', { name: '去掉这些位置名' }))
+    await waitFor(() => expect(fakeApi.issues.resolve).toHaveBeenCalledWith('lib1', slot.id, { action: 'keep-local', params: undefined }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已去掉不合法的位置名' })))
+  })
+
   it('empty: 资产库没有问题', async () => {
     fakeApi.issues.list.mockResolvedValue({ issues: [], assets: {}, assetCount: 0, total: 0 })
     renderRoutes(page, ['/libraries/lib1/issues'])

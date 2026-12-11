@@ -14,9 +14,10 @@ import {
  * What a scan keeps per sidecar. `same`: the sidecar was still the one the index holds (same mtime and the exact size
  * of what we would write) — the stat seen then, so reconciliation can skip reading it again if it has not moved since.
  */
-type SideInfo = { ok: true; id: Guid; same?: { mtimeMs: number; size: number } } | { ok: false; error: string }
+type SideInfo = { ok: true; id: Guid; same?: { mtimeMs: number; size: number } } | { ok: false; error: string; raw: string | null }
 import { canonicalMetaJson, parkedPath, PARKED_PREFIX, type AssetRow } from '../index/store.js'
 import { IDENTITY_FIELD, issueId, type IdentityNote } from '../integrity/index.js'
+import { conflictDetails } from '../integrity/merged-record.js'
 import { LFS_POINTER_MAX_BYTES, type LfsPointer } from '../library/lfs.js'
 import { isUnder, relOf } from '../library/paths.js'
 import { nowIso, type LibraryCore } from '../model/core.js'
@@ -457,7 +458,7 @@ export class Scanner {
     }
     const r = await core.fs.readSidecar(p)
     if (!r) return null
-    return r.ok ? { ok: true, id: r.meta.id } : { ok: false, error: r.error }
+    return r.ok ? { ok: true, id: r.meta.id } : { ok: false, error: r.error, raw: r.raw }
   }
 
   /** The parsed sidecar now (rare paths: copies, missing candidates, conflict details). */
@@ -478,6 +479,7 @@ export class Scanner {
     const fresh: FileInfo[] = []
     const gone: Guid[] = []
     this.displaced.clear()
+    this.movedFrom.clear()
 
     // sidecars
     const side = new Map<string, SideInfo>()
@@ -580,11 +582,11 @@ export class Scanner {
         if (walked.has(p)) {
           handled.add(p)
           conflictPaths.add(sc)
-          core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row?.id ?? null, path: p, details: { kind: 'broken', conflictPath: sc, error: r.error } })
+          core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row?.id ?? null, path: p, details: conflictDetails(sc, r.error, r.raw) })
           if (row) touched.add(row.id)
         } else if (row) {
           conflictPaths.add(sc)
-          core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row.id, path: p, details: { kind: 'broken', conflictPath: sc, error: r.error } })
+          core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row.id, path: p, details: conflictDetails(sc, r.error, r.raw) })
           if (!row.missing) missing.set(row.id, { path: p, meta: store.meta(row), sidecar: null })
         } else {
           // an unreadable cloud conflict copy (`x.png (… conflicted copy …)`, `x.png (1)`, `x.png 2`, `x.png-MACHINE`)
@@ -803,13 +805,18 @@ export class Scanner {
     this.mem('enqueued')
     if (touched.size && (core.hooks.wantsChanges?.() ?? true)) {
       const pathOf = store.db.prepare('SELECT path FROM assets WHERE id = ?').pluck()
-      core.hooks.changed([...touched].map(id => pathOf.get(id) as string | undefined).filter((p): p is string => !!p), SCANNER_ACTOR, 'scan')
+      // an asset moved outside Bowerbird is reported at both ends, so a version store records a move, not a new file
+      // and a deletion (versioning.md「内核与版本插件的配合」)
+      const now = [...touched].map(id => pathOf.get(id) as string | undefined).filter((p): p is string => !!p)
+      core.hooks.changed([...new Set([...now, ...this.movedFrom])], SCANNER_ACTOR, 'scan')
     }
     return touched
   }
 
   /** Ids pushed off their index path during this reconcile (path now held by another asset). */
   private readonly displaced = new Set<Guid>()
+  /** Where the assets found moved during this reconcile were before (R5). */
+  private readonly movedFrom = new Set<string>()
 
   /** Make room for `id` at `p` in the index: another asset still recorded there moves to a temporary path. */
   private freePath(p: string, id: Guid): void {
@@ -880,7 +887,7 @@ export class Scanner {
     const now = await core.fs.readSidecar(p)
     if (!now) return { added: false, content: false, changed: false }
     if (!now.ok) {
-      core.integrity.raise({ id: issueId.conflict(p + SIDECAR_SUFFIX), type: 'metadata-conflict', assetId: row?.id ?? null, path: p, details: { kind: 'broken', conflictPath: p + SIDECAR_SUFFIX, error: now.error } })
+      core.integrity.raise({ id: issueId.conflict(p + SIDECAR_SUFFIX), type: 'metadata-conflict', assetId: row?.id ?? null, path: p, details: conflictDetails(p + SIDECAR_SUFFIX, now.error, now.raw) })
       return { added: false, content: false, changed: false }
     }
     if (now.meta.id !== expectId) return { added: false, content: false, changed: false }
@@ -941,7 +948,10 @@ export class Scanner {
       return { added: true, content: false, changed: true }
     }
     if (fields.length) core.emit('asset.updated', { id: m.id, fields, by: SCANNER_ACTOR, ...(content ? { version: m.versions?.length } : {}) })
-    if (moved) core.log.info('asset moved', { id: m.id, from: row.path, to: p })
+    if (moved) {
+      core.log.info('asset moved', { id: m.id, from: row.path, to: p })
+      if (!row.path.startsWith(PARKED_PREFIX)) this.movedFrom.add(row.path)
+    }
     return { added: false, content: content || !!row.missing, changed: true }
   }
 

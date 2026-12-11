@@ -482,7 +482,10 @@ button.w2-vtr:hover { background: var(--fill-hover); }
 
 .w2-tr { padding: var(--space-3) var(--space-5) var(--space-12); }
 .w2-tr__sel { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); font-size: 12px; color: var(--ink-2); }
-.w2-tr__table { display: grid; grid-template-columns: 28px minmax(200px, 1.6fr) minmax(120px, 1fr) 96px 120px 56px auto; }
+/* the days left and the buttons are as wide as their text, never narrower: a squeezed cell let「恢复」cover the days
+   (「7Restore」at 800 px); the name and the folder give way first. No overflow here: VirtualRows takes the nearest
+   element that scrolls for the page's scroller */
+.w2-tr__table { display: grid; grid-template-columns: 28px minmax(96px, 1.6fr) minmax(64px, 1fr) max-content minmax(64px, 120px) max-content max-content; }
 .w2-tr__h, .w2-tr__r { display: contents; }
 .w2-tr__h > span { padding: var(--space-1) var(--space-2); color: var(--ink-3); font-size: 11px; box-shadow: inset 0 -1px 0 var(--line-hairline); }
 .w2-tr__r > * { display: flex; align-items: center; min-width: 0; height: 44px; box-sizing: border-box; padding: var(--space-1h) var(--space-2); box-shadow: inset 0 -1px 0 var(--line-hairline); font-size: 13px; } /* fixed: virtual rows (TRASH_ROW_H) */

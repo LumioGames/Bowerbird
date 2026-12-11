@@ -18,7 +18,7 @@ import type {
   ChangeSet, CommitMeta, LibraryInfoLite, Logger, SettingsReader, SyncResult, VersionPoint, VersionPointId, VersionStore, VersionStoreStatus
 } from '@bowerbird/plugin-sdk'
 import { ADDRESS, FingerprintCache, pathHistory, readStream, type HistoryEntry } from './history.js'
-import { eventsOf, lore, LoreError, loreVersion, NOTHING_STAGED, olderThan, pathArg, TIMEOUT } from './lore.js'
+import { ADDRESS_NOT_FOUND, eventsOf, IN_CONFLICT, lore, LoreError, loreVersion, NOTHING_STAGED, olderThan, pathArg, TIMEOUT, type LoreResult } from './lore.js'
 import { ensureIgnore, isWorkspaceRoot, locateWorkspace, repositoryName, repositoryUrl, workspaceInfo, type Workspace } from './workspace.js'
 
 export const STORE_ID = 'lore'
@@ -84,6 +84,20 @@ export function validServer(server: string): boolean {
 
 function messageOf(e: unknown): string { return e instanceof Error ? e.message : String(e) }
 
+/** The files Lore leaves next to a file it could not merge: the common ancestor, this computer's and the other side's. */
+export const SIDE_FILES = ['~base', '~mine', '~theirs'] as const
+/** A line Lore (or git) writes where a merge left both sides in a text file. */
+const MARKER = /^(<{7}|>{7}) /m
+
+/** What to say when a merge still holds conflicts the plugin may not settle by itself. */
+export function conflictMessage(paths: string[]): string {
+  const names = paths.slice(0, 5).join('、') + (paths.length > 5 ? ` 等 ${paths.length} 个文件` : '')
+  return `合并还没完成：${names} 还在冲突里，没法提交；改动没有丢，冲突解决以后会一起提交。` +
+    '记录文件（.bmeta）在资产库的「完整性」里选好留哪一份，插件就告诉 Lore 已解决；' +
+    '资产文件两边都改了的，文件夹里留着这台电脑的那一版，另一边的在「<文件>~theirs」：在资产库文件夹里用 ' +
+    'lore branch merge resolve mine <文件> 留这台电脑的，或 lore branch merge resolve theirs <文件> 换成另一边的。'
+}
+
 /** What `lore status --scan` found changed under some folders: the files, not the folders. */
 interface Scanned { added: string[]; deleted: string[] }
 
@@ -107,6 +121,8 @@ export class LoreVersionStore implements VersionStore {
   private createError: string | null = null
   /** `lore --version`; null while it cannot be run. */
   private version: string | null = null
+  /** The last commit that failed, until one succeeds. */
+  private failure: { at: string; error: string } | null = null
   private warned = new Set<string>()
 
   constructor(private readonly o: StoreOptions) {
@@ -210,11 +226,17 @@ export class LoreVersionStore implements VersionStore {
   async status(): Promise<VersionStoreStatus> {
     const s = await this.state()
     if (s.mode !== 'managed' || !s.ws) return { ready: s.ready, dirty: false, message: s.message }
-    const r = await lore(this.root, ['status', '--scan'], { global: ['--offline'] })
+    let r: LoreResult
+    try { r = await lore(this.root, ['status', '--scan'], { global: ['--offline'] }) } catch (e) {
+      if (!(e instanceof LoreError) || e.code !== ADDRESS_NOT_FOUND) throw e
+      return { ready: true, dirty: true, message: `${s.message} 从服务器拉下来的版本有些数据这台电脑上还没有，下一次提交时联网取一次。` }
+    }
     const sum = eventsOf(r, 'repositoryStatusSummary')[0] ?? {}
     const changed = ['adds', 'deletes', 'modifies', 'moves', 'copies'].some(k => Number(sum[k] ?? 0) > 0)
-    const staged = eventsOf(r, 'repositoryStatusFile').some(f => f.flagStaged === true)
-    return { ready: true, dirty: changed || staged, message: s.message }
+    const files = eventsOf(r, 'repositoryStatusFile')
+    const staged = files.some(f => f.flagStaged === true)
+    const conflicts = files.filter(f => f.flagConflictUnresolved === true && typeof f.path === 'string').map(f => f.path as string)
+    return { ready: true, dirty: changed || staged, message: conflicts.length ? `${s.message} ${conflictMessage(conflicts)}` : s.message }
   }
 
   /** Batches are committed in the order they were reported: the earlier report of a path is the one that records it. */
@@ -222,12 +244,16 @@ export class LoreVersionStore implements VersionStore {
     return this.enqueue(async () => {
       const s = await this.state()
       if (s.mode !== 'managed') return null
-      const ws = await this.prepare(false)
-      if (!ws) return null
-      const paths = [...new Set(changes.paths.filter(safeRelative).map(p => p.replace(/\\/g, '/')))]
-      if (await ensureIgnore(this.root)) paths.push('.loreignore')
-      await this.stage(paths)
-      return this.commitStaged(meta.message, meta.actor || 'system:scanner', meta.at)
+      return this.recorded(async () => {
+        const ws = await this.prepare(false)
+        if (!ws) return null
+        const paths = [...new Set(changes.paths.filter(safeRelative).map(p => p.replace(/\\/g, '/')))]
+        return this.withData(async () => {
+          if (await ensureIgnore(this.root)) paths.push('.loreignore')
+          await this.stage(paths)
+          return this.commitStaged(meta.message, meta.actor || 'system:scanner', meta.at)
+        })
+      })
     })
   }
 
@@ -272,13 +298,22 @@ export class LoreVersionStore implements VersionStore {
       const st = await this.remoteState()
       if (!st.reachable) throw new Error(`连不上 Lore 服务器 ${info.remoteUrl}。`)
       if (st.localAhead && st.remoteAhead) {
-        return { pushed: 0, pulled: 0, conflicts: ['这台电脑和服务器各有对方没有的版本，没有自动合并。在资产库文件夹里用 lore sync 合并之后再同步。'] }
+        return {
+          pushed: 0, pulled: 0,
+          conflicts: [
+            '这台电脑和服务器各有对方没有的版本，没有自动合并。在资产库文件夹里用 lore sync 合并，再回来同步一次，把合并的结果推上去。' +
+            '两边都改过的记录文件会出现在资产库的「完整性」里，选好留哪一份就能接着提交；' +
+            '两边都改过的资产文件要在文件夹里用 lore branch merge resolve mine|theirs <文件> 决定留哪一版。'
+          ]
+        }
       }
       if (st.remoteAhead) {
         try { await lore(this.root, ['sync'], { timeoutMs: TIMEOUT.transfer }) } finally {
           this.headMemo = null
           this.memo.clear()
         }
+        // a merge revision that came down leaves its data on the server: fetch it now, while the server answers
+        await this.fetchData().catch(e => this.o.log.warn('could not fetch the data of the revisions just taken', { error: messageOf(e) }))
         return { pushed: 0, pulled: Math.max(1, st.remoteNumber - st.localNumber), conflicts: [] }
       }
       if (st.localAhead) {
@@ -373,15 +408,81 @@ export class LoreVersionStore implements VersionStore {
    * paired first, as in `stage`: Lore's own scan records a move as a deletion and an addition, and the history would
    * stop there. What the kernel has not handed over yet (its five-second window) is swept in too, under the plugin's name.
    */
-  private async collect(message: string): Promise<VersionPoint | null> {
-    await ensureIgnore(this.root)
-    const found = await this.scanned(['.'])
-    if (found.deleted.length && found.added.length) {
-      const info = await this.fileInfo(found.deleted)
-      await this.stageMoves(found.deleted.filter(p => info.get(p)?.deleted && info.get(p)!.isFile), info, found.added)
+  private collect(message: string): Promise<VersionPoint | null> {
+    return this.withData(async () => {
+      await ensureIgnore(this.root)
+      const found = await this.scanned(['.'])
+      if (found.deleted.length && found.added.length) {
+        const info = await this.fileInfo(found.deleted)
+        await this.stageMoves(found.deleted.filter(p => info.get(p)?.deleted && info.get(p)!.isFile), info, found.added)
+      }
+      await lore(this.root, ['stage', '--scan', '--case', 'rename', '.'], { global: ['--offline'] })
+      return this.commitStaged(message, SYSTEM_IDENTITY)
+    })
+  }
+
+  /** Run a commit, remembering whether it failed (`describe`); a commit that succeeds forgets an earlier failure. */
+  private async recorded<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      const r = await fn()
+      this.failure = null
+      return r
+    } catch (e) {
+      this.failure = { at: new Date().toISOString(), error: messageOf(e) }
+      throw e
     }
-    await lore(this.root, ['stage', '--scan', '--case', 'rename', '.'], { global: ['--offline'] })
-    return this.commitStaged(message, SYSTEM_IDENTITY)
+  }
+
+  /**
+   * Run work made of offline commands; when Lore answers that data is missing (a merge revision that came from the
+   * server, ADDRESS_NOT_FOUND), fetch it once from the server and run the work again.
+   */
+  private async withData<T>(fn: () => Promise<T>): Promise<T> {
+    try { return await fn() } catch (e) {
+      if (!(e instanceof LoreError) || e.code !== ADDRESS_NOT_FOUND) throw e
+      await this.fetchData()
+      return fn()
+    }
+  }
+
+  /**
+   * Fetch what an offline command found missing. Any online read of a path fetches the data of the revision the
+   * workspace is at; `.loreignore` is always there in the managed way.
+   */
+  private async fetchData(): Promise<void> {
+    try { await lore(this.root, ['file', 'info', '.loreignore'], { timeoutMs: TIMEOUT.ask }) } catch (e) {
+      const why = e instanceof LoreError ? e.detail : messageOf(e)
+      throw new Error(`从服务器拉下来的版本有些数据这台电脑上还没有，要连上 Lore 服务器取一次才能提交，这次没取到（${why}）。改动没有丢：连上服务器以后再试，或者等下一次改动时自动再试。`)
+    }
+    this.headMemo = null
+  }
+
+  /**
+   * After a merge left conflicts: tell Lore the files it merged as text are resolved once nothing in them is a
+   * conflict marker any more (the library wrote a record again after the choice in「完整性」, or someone edited the
+   * file); their side files go. A file Lore could not merge as text (no `~mine` next to it) is never resolved here:
+   * resolving it would keep this computer's side without anyone choosing. Returns the paths still in conflict.
+   */
+  private async resolveMerged(): Promise<string[]> {
+    const offline = { global: ['--offline'] } as const
+    const list = async (): Promise<string[]> => eventsOf(await lore(this.root, ['branch', 'merge', 'conflicts', 'list'], offline), 'branchMergeConflictFile')
+      .map(d => d.path).filter((p): p is string => typeof p === 'string' && safeRelative(p))
+    const held = await list()
+    const settled: string[] = []
+    for (const p of held) {
+      const abs = path.join(this.root, p)
+      if (!fs.existsSync(abs + '~mine')) continue
+      try { if (MARKER.test(await fsp.readFile(abs, 'utf8'))) continue } catch { continue }
+      settled.push(p)
+    }
+    for (const part of chunks(settled)) {
+      const r = await lore(this.root, ['branch', 'merge', 'resolve', ...part.map(pathArg)], offline)
+      for (const d of eventsOf(r, 'branchMergeResolveFile')) {
+        if (typeof d.path !== 'string' || !safeRelative(d.path)) continue
+        for (const side of SIDE_FILES) await fsp.rm(path.join(this.root, d.path + side), { force: true })
+      }
+    }
+    return settled.length ? list() : held
   }
 
   /** Create the workspace in the library folder: offline, or on the server the settings name. Never both. */
@@ -532,9 +633,19 @@ export class LoreVersionStore implements VersionStore {
     for (const list of chunks(scan)) await lore(this.root, ['stage', '--scan', '--case', 'rename', ...list.map(pathArg)], offline)
   }
 
-  /** Commit what is staged; null when nothing is. */
+  /**
+   * Commit what is staged; null when nothing is. A commit refused because a merge still holds conflicts settles what
+   * it may (`resolveMerged`) and is tried once more; what is left is said in plain words.
+   */
   private async commitStaged(message: string, identity: string, at?: string): Promise<VersionPoint | null> {
-    const r = await lore(this.root, ['commit', message], { global: ['--offline', '--identity', identity], accept: [NOTHING_STAGED] })
+    const run = () => lore(this.root, ['commit', message], { global: ['--offline', '--identity', identity], accept: [NOTHING_STAGED] })
+    let r: LoreResult
+    try { r = await run() } catch (e) {
+      if (!(e instanceof LoreError) || e.code !== IN_CONFLICT) throw e
+      const left = await this.resolveMerged()
+      if (left.length) throw new Error(conflictMessage(left))
+      r = await run()
+    }
     if (r.code === NOTHING_STAGED) return null
     const rev = eventsOf(r, 'revisionCommitRevision')[0]?.revision
     if (typeof rev !== 'string') throw new Error('Lore 说提交成功，但没有说提交成了哪个版本')
@@ -555,7 +666,8 @@ export class LoreVersionStore implements VersionStore {
     return {
       mode: s.mode, wanted: this.wantedMode(), state: s.code, ready: st.ready, dirty: st.dirty, message: s.message,
       workspace: s.ws?.top ?? null, folder: s.ws?.prefix ?? null, repository: info?.name || null,
-      server: info ? info.remoteUrl || null : null, serverSetting: this.server(), remote, lore: this.version
+      server: info ? info.remoteUrl || null : null, serverSetting: this.server(), remote, lore: this.version,
+      lastFailure: this.failure
     }
   }
 

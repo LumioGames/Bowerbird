@@ -1,19 +1,53 @@
 /**
  * Version store commits (versioning.md「内核与版本插件的配合」): changes within a short window are merged into one
  * commit; asset files are committed together with their sidecars. Without a version store plugin nothing happens.
+ *
+ * A commit that fails is not dropped: its paths are handed over again with the next one, and the failure is reported
+ * (a library issue, versioning.md「提交失败」) until a commit succeeds.
  */
 import { SIDECAR_SUFFIX } from '@bowerbird/schema'
 import type { CoreLogger, LibraryPlugins } from '../contracts.js'
+
+/** The last commit (or set-up of the store) that failed and has not been made up for since. */
+export interface CommitFailure { at: string; error: string; paths: number }
+
+export interface CommitReport {
+  /** A commit or the store's set-up failed: called again with what is true now each time it fails again. */
+  failed(f: CommitFailure & { plugin: string; store: string }): void
+  /** What failed has been made since. */
+  succeeded(): void
+}
+
+function messageOf(e: unknown): string { return e instanceof Error ? e.message : String(e) }
 
 export class VersionCommitter {
   private paths = new Set<string>()
   private actors = new Set<string>()
   private messages = new Set<string>()
+  /** A batch whose commit failed: handed over again with the next one, until one succeeds. */
+  private failedPaths = new Set<string>()
+  private failedActors = new Set<string>()
+  private failedMessages = new Set<string>()
+  private lastFailure: CommitFailure | null = null
   private timer: NodeJS.Timeout | null = null
   /** The commit under way, if any: commits go one after another, and `flush` waits for all of them (ADR-095). */
   private running: Promise<void> = Promise.resolve()
 
-  constructor(private readonly plugins: () => LibraryPlugins | null, private readonly log: CoreLogger, private readonly windowMs = 5000) {}
+  constructor(
+    private readonly plugins: () => LibraryPlugins | null,
+    private readonly log: CoreLogger,
+    private readonly windowMs = 5000,
+    private readonly report?: CommitReport
+  ) {}
+
+  /** The last failure not made up for yet; null when the last commit succeeded. */
+  get failure(): CommitFailure | null { return this.lastFailure }
+
+  /** Whether a batch that failed waits to be handed over again. */
+  get waiting(): boolean { return this.failedPaths.size > 0 }
+
+  /** Whether a change of this path waits in the window, not handed to the version store yet. */
+  pending(path: string): boolean { return this.paths.has(path) }
 
   add(paths: string[], actor: string, message: string): void {
     const vs = this.plugins()?.versionStore()
@@ -40,27 +74,61 @@ export class VersionCommitter {
   async settled(): Promise<void> { await this.running }
 
   /**
-   * Hand over what is waiting and return once the version store has it, including a commit the timer started
-   * earlier and the store's own set-up: a caller about to overwrite a file must not race what is still reading it.
+   * The store's set-up (`init`) failed or succeeded. A failed one is reported like a failed commit (a store may
+   * commit there, ADR-095); a successful one makes up for an earlier failure only when no failed batch waits.
+   */
+  setUp(ok: boolean, error?: unknown): void {
+    const vs = this.plugins()?.versionStore()
+    if (ok) {
+      if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
+      return
+    }
+    if (!vs) return
+    this.lastFailure = { at: new Date().toISOString(), error: messageOf(error), paths: this.failedPaths.size }
+    this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
+  }
+
+  /** The version store changed or went away: what failed for the old one is not handed to the new one. */
+  reset(): void {
+    this.failedPaths.clear(); this.failedActors.clear(); this.failedMessages.clear()
+    if (this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
+  }
+
+  /**
+   * Hand over what is waiting — the window's changes and a batch that failed before — and return once the version
+   * store has it, including a commit the timer started earlier and the store's own set-up: a caller about to
+   * overwrite a file must not race what is still reading it. Never rejects: a failure is kept and reported.
    */
   async flush(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null }
-    if (!this.paths.size) { await this.running; return }
+    if (!this.paths.size && !this.failedPaths.size) { await this.running; return }
     const plugins = this.plugins()
     const vs = plugins?.versionStore()
-    const paths = [...this.paths]
-    const actors = [...this.actors]
+    const paths = [...new Set([...this.failedPaths, ...this.paths])]
+    const actors = [...new Set([...this.failedActors, ...this.actors])]
     const actor = actors[0] ?? 'system:scanner'
     // everyone who changed something in this window is named (P2-14)
-    const message = `${[...this.messages].join('; ')}（执行者：${actors.join('、') || actor}）`
+    const message = `${[...new Set([...this.failedMessages, ...this.messages])].join('; ')}（执行者：${actors.join('、') || actor}）`
+    const retried = { paths: [...this.failedPaths], actors: [...this.failedActors], messages: [...this.failedMessages] }
+    const fresh = { actors: [...this.actors], messages: [...this.messages] }
     this.paths.clear(); this.actors.clear(); this.messages.clear()
     if (!vs || !plugins) return
     const at = new Date().toISOString()
     const run = this.running.then(async () => {
       try {
         await plugins.invoke(vs.pluginId, 'versionStore.commit', () => vs.store.commit({ paths }, { actor, message, at }))
+        // only what this commit carried: a batch that failed while it waited is still to be made
+        for (const p of retried.paths) this.failedPaths.delete(p)
+        for (const a of retried.actors) this.failedActors.delete(a)
+        for (const m of retried.messages) this.failedMessages.delete(m)
+        if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
       } catch (e) {
-        this.log.warn('version commit failed', { error: String(e) })
+        for (const p of paths) this.failedPaths.add(p)
+        for (const a of fresh.actors) this.failedActors.add(a)
+        for (const m of fresh.messages) this.failedMessages.add(m)
+        this.lastFailure = { at, error: messageOf(e), paths: this.failedPaths.size }
+        this.log.warn('version commit failed', { error: String(e), paths: this.failedPaths.size })
+        this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
       }
     })
     this.running = run

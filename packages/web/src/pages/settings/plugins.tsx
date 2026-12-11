@@ -17,6 +17,7 @@ import { errText } from '../shared/text'
 import { KIND_ICON, kindOf } from '../shared/kinds'
 import { usePlugins } from '../shared/queries'
 import { Card, Heading, Row } from './parts'
+import { VersionStoreCard } from './version-store'
 
 export type PluginState = 'enabled' | 'disabled' | 'failed' | 'missing'
 const STATE_CLASS: Record<PluginState, string> = { enabled: 'ok', disabled: 'off', failed: 'bad', missing: 'warn' }
@@ -29,16 +30,20 @@ export function pluginIcon(p: Pick<PluginInfo, 'formats' | 'contributes' | 'id'>
   return 'puzzle'
 }
 
-/** Whether a plugin has a settings page here: a settings schema with properties, diagnostics, or its own settings pages. */
+/**
+ * Whether a plugin has a settings page here: a settings schema with properties, diagnostics, its own settings pages,
+ * or a version store (its page shows the store's status and 同步).
+ */
 export function hasSettings(p: PluginInfo, pages: Array<{ pluginId: string }>): boolean {
   const props = (p.settings as { properties?: Record<string, unknown> } | null)?.properties
-  return p.status === 'enabled' && (!!(props && Object.keys(props).length) || !!p.hasDiagnose || pages.some(x => x.pluginId === p.id))
+  return p.status === 'enabled' && (!!(props && Object.keys(props).length) || !!p.hasDiagnose || p.contributes.includes('versionStore') || pages.some(x => x.pluginId === p.id))
 }
 
 /**
  * 插件 (pages.md 设置「插件」): the fixed trust note; enabled / disabled / failed (with the reason) / needed by the
  * library but not installed (安装) / missing external tools / repeated failures (warn only, never disabled);
- * update (confirm); built-ins cannot be disabled;「安装插件…」takes an npm name or a local path.
+ * update (confirm); built-ins cannot be disabled;「安装插件…」takes an npm name or a local path. Turning on a version
+ * plugin while another is on asks to switch: the library uses one version plugin at a time.
  */
 export function PluginsSection({ lib, info, focus }: { lib: string; info: LibraryInfo; focus: string | null }) {
   const qc = useQueryClient()
@@ -83,8 +88,20 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
         toast({ kind: 'success', title: t('set.p.updated', { name: p.displayName, v: p.update?.version ?? '' }) })
         return
       }
-      if (p.status === 'enabled') { await api.plugins.disable(p.id, lib); toast({ title: t('set.p.disabled', { name: p.displayName }) }) }
-      else { await api.plugins.enable(p.id, lib); toast({ kind: 'success', title: t('set.p.enabled', { name: p.displayName }) }) }
+      const isStore = (x: PluginInfo) => x.contributes.includes('versionStore')
+      if (p.status === 'enabled') {
+        await api.plugins.disable(p.id, lib)
+        toast({ title: t(isStore(p) ? 'set.p.vsDisabled' : 'set.p.disabled', { name: p.displayName }) })
+      } else if (isStore(p) && (q.data?.plugins ?? []).some(x => x.id !== p.id && x.status === 'enabled' && isStore(x))) {
+        /* a library uses one version plugin at a time (versioning.md): switch over, or change nothing */
+        const others = (q.data?.plugins ?? []).filter(x => x.id !== p.id && x.status === 'enabled' && isStore(x))
+        const other = others.map(x => pluginText(x.id, x.displayName)).join('、')
+        const ok = await confirm({ title: t('set.p.vsSwitchTitle', { name: p.displayName }), body: t('set.p.vsSwitchText', { name: p.displayName, other }), confirmLabel: t('set.p.vsSwitch', { name: p.displayName, other }) })
+        if (!ok) return
+        for (const x of others) await api.plugins.disable(x.id, lib)
+        await api.plugins.enable(p.id, lib)
+        toast({ kind: 'success', title: t('set.p.vsSwitched', { name: p.displayName, other }) })
+      } else { await api.plugins.enable(p.id, lib); toast({ kind: 'success', title: t('set.p.enabled', { name: p.displayName }) }) }
       refresh()
     } catch (e) { toast({ kind: 'error', title: errText(e) }) }
   }
@@ -653,8 +670,8 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
 
 /**
  * 插件设置: a form generated from the manifest's JSON Schema; each item says where it is kept —「随资产库」or
- * 「只在本机」— and credentials only ever on this machine; then diagnostics, multi-gateway profile editors,
- * and the plugin's own settings pages.
+ * 「只在本机」— and credentials only ever on this machine; for a version plugin first its 版本库状态; then
+ * diagnostics, multi-gateway profile editors, and the plugin's own settings pages.
  */
 export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId: string }) {
   const qc = useQueryClient()
@@ -703,6 +720,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
   return (
     <>
       <Heading icon={<Icon name={pluginIcon(p)} />} title={pluginText(p.id, p.displayName)} sub={<Mono>{p.id} {p.version ?? ''}</Mono>} />
+      {p.contributes.includes('versionStore') && <VersionStoreCard lib={lib} pluginId={pluginId} />}
       {p.hasDiagnose && <DiagnosticsCard pluginId={pluginId} lib={lib} />}
       {arrayProps.map(x => {
         const list = (Array.isArray(valueOf(x)) ? valueOf(x) : (Array.isArray(x.default) ? x.default : [])) as unknown[]

@@ -100,6 +100,10 @@ export function createApiClient(opts: ClientOptions = {}) {
       /** Answers 202 once the scan has started; follow progress through `scan.progress` events or `libraries.get().scan`. */
       rescan: (lib: string, body: In<typeof A.RescanRequest> = {}) => json<unknown>('POST', `${L(lib)}/rescan`, { body }),
       stopScan: (lib: string) => json<void>('POST', `${L(lib)}/rescan/stop`, { body: {} }),
+      /** The version store in use, its status and the last commit that failed. */
+      versionStore: (lib: string) => json<Out<typeof A.VersionStoreInfo>>('GET', `${L(lib)}/version-store`),
+      /** Sync the version store with its server; 409 `conflict` with the reason when it refuses. */
+      syncVersionStore: (lib: string) => json<Out<typeof A.SyncResponse>>('POST', `${L(lib)}/version-store/sync`, { body: {} }),
       /** Show the library root in the file manager (server machine only; `not_local` otherwise). */
       reveal: (lib: string) => json<void>('POST', `${L(lib)}/reveal`, { body: {} }),
       /** `conventions`: also the library's own conventions — default stage, folder defaults, ignore rules (ADR-090). */

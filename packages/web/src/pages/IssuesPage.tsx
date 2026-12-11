@@ -21,7 +21,7 @@ import { openReplaceContent } from '../detail/ReplaceContent'
 import { openRelocate } from './issues/RelocateDialog'
 import { VirtualRows } from './shared/VirtualRows'
 import {
-  BATCH_ACTION, DIALOG_ACTION, ROW_ACTIONS, TYPE_ICON, assetCount, groupIssues, issueName, issueText, levelCounts, otherName, type RowAction
+  BATCH_ACTION, DIALOG_ACTION, ROW_ACTIONS, TYPE_ICON, assetCount, badSlots, conflictKind, groupIssues, issueName, issueText, levelCounts, otherName, recordOf, type RowAction
 } from './issues/model'
 
 /** Every issue row is this tall (web2.css .w2-it__row): rows are virtual within each type (100k assets can have many). */
@@ -114,13 +114,56 @@ export function IssuesPage() {
       case 'keep-dialog': {
         const tagsOf = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
         const copy = (label: string, tags: string[]) => <div><b>{label}</b><span className="w2-tags">{tags.map(x => <span key={x} className="w2-tag w2-tag--sm">{x}</span>)}</span></div>
-        const v = await choose<'keep-conflict' | 'keep-local'>({
+        const kind = conflictKind(i)
+        const file = recordOf(i)
+        if (kind === 'broken') {
+          /* nothing to choose between: the record cannot be read, so the library's own copy is written back */
+          const v = await choose<'keep-local'>({
+            title: t('iss.broken.title'), text: t('iss.broken.text', { file }),
+            choices: [{ label: t('iss.broken.rewrite'), value: 'keep-local', variant: 'primary' }]
+          })
+          if (v) await resolve(i, v, undefined, t('iss.done.rewrite'))
+          return
+        }
+        if (kind === 'slot') {
+          /* relations whose slot names are not relative paths (ADR-048): the relations stay, the names go */
+          const v = await choose<'keep-local'>({
+            title: t('iss.slot.title'), text: t('iss.slot.text', { file, slots: badSlots(i) }),
+            choices: [{ label: t('iss.slot.fix'), value: 'keep-local', variant: 'primary' }]
+          })
+          if (v) await resolve(i, v, undefined, t('iss.done.slotFixed'))
+          return
+        }
+        if (kind === 'merge') {
+          /* both sides of a merge changed the record: keep one side, or merge the two (versioning.md「合并冲突」) */
+          const fields = Array.isArray(i.details.fields) ? i.details.fields.map(String) : []
+          const v = await choose<'keep-local' | 'keep-conflict' | 'merge'>({
+            title: t('iss.merge.title'),
+            text: <>{t('iss.merge.text', { file })}{fields.length > 0 && <> {t('iss.merge.fields', { fields: fields.join(', ') })}</>}</>,
+            body: <div className="w2-pair">{copy(t('iss.merge.localCopy'), tagsOf(i.details.localTags))}{copy(t('iss.merge.theirsCopy'), tagsOf(i.details.conflictTags))}</div>,
+            choices: [
+              { label: t('iss.merge.local'), value: 'keep-local' },
+              { label: t('iss.merge.theirs'), value: 'keep-conflict' },
+              { label: t('iss.merge.both'), value: 'merge', variant: 'primary' }
+            ],
+            wide: true
+          })
+          if (v) await resolve(i, v, undefined, t(v === 'merge' ? 'iss.done.merged' : v === 'keep-local' ? 'iss.done.mergeLocal' : 'iss.done.mergeTheirs'))
+          return
+        }
+        /* a cloud conflict copy: keep either record, or merge the two (no common ancestor, so removals come back) */
+        const v = await choose<'keep-conflict' | 'keep-local' | 'merge'>({
           title: t('iss.keep.title'), text: t('iss.keep.text'),
           /* the two records side by side with their tags (pages.js「保留哪一份记录？」) */
           body: <div className="w2-pair">{copy(t('iss.keep.localCopy'), tagsOf(i.details.localTags))}{copy(t('iss.keep.conflictCopy'), tagsOf(i.details.conflictTags))}</div>,
-          choices: [{ label: t('iss.keep.conflict'), value: 'keep-conflict' }, { label: t('iss.keep.local'), value: 'keep-local', variant: 'primary' }]
+          choices: [
+            { label: t('iss.keep.conflict'), value: 'keep-conflict' },
+            { label: t('iss.keep.local'), value: 'keep-local' },
+            { label: t('iss.merge.both'), value: 'merge', variant: 'primary' }
+          ],
+          wide: true
         })
-        if (v) await resolve(i, v, undefined, t(v === 'keep-local' ? 'iss.done.keepLocal' : 'iss.done.keepConflict'))
+        if (v) await resolve(i, v, undefined, t(v === 'merge' ? 'iss.done.merged' : v === 'keep-local' ? 'iss.done.keepLocal' : 'iss.done.keepConflict'))
         return
       }
       case 'compare':
@@ -144,7 +187,7 @@ export function IssuesPage() {
         if (retry) await resolve(i, 'retry', undefined, t('iss.done.retry'))
         return
       }
-      case 'retry': return resolve(i, 'retry', undefined, t('iss.done.retry'))
+      case 'retry': return resolve(i, 'retry', undefined, t(i.type === 'version-commit-failed' ? 'iss.done.commitRetry' : 'iss.done.retry'))
       case 'install': navigate(`/libraries/${encodeURIComponent(lib)}/settings/plugins?focus=${encodeURIComponent(String(i.details.plugin ?? ''))}`); return
       case 'clear-thumbnail': return resolve(i, 'clear-thumbnail', undefined, t('iss.done.clearThumb'))
       case 'reshot': if (i.assetId) openAssetDetail(navigate, lib, i.assetId, { tab: 'view', fromLabel: t('iss.title') }); return
@@ -212,7 +255,7 @@ export function IssuesPage() {
                     const asset: AssetSummary | undefined = i.assetId ? assets[i.assetId] : undefined
                     return (
                       <div key={i.id} className={i.id === focusId ? 'w2-it__row w2-it__row--focus' : 'w2-it__row'} data-issue={i.id} aria-current={i.id === focusId ? 'true' : undefined}>
-                        <span className="w2-thumb">{asset ? <AssetThumb asset={asset} size={32} fit="cover" /> : <Icon name="file-question" />}</span>
+                        <span className="w2-thumb">{asset ? <AssetThumb asset={asset} size={32} fit="cover" /> : <Icon name={i.type === 'version-commit-failed' ? TYPE_ICON[i.type] : 'file-question'} />}</span>
                         <div className="w2-it__m">
                           {asset ? <button type="button" className="w2-link" onClick={() => openAssetDetail(navigate, lib, asset.id, { fromLabel: t('iss.title') })}>{asset.name}</button> : <b>{issueName(i, assets)}</b>}
                           <span>{issueText(i, assets, inTrash(i))}</span>

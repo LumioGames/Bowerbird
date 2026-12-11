@@ -104,6 +104,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `POST /libraries/{library}/init` | 首次打开已有文件的文件夹时开始扫描；不在文件旁边写任何东西（ADR-067）；进度看 `scan.progress` |
 | `POST /libraries/{library}/rescan/stop` | 停止扫描，下次接着做 |
 | `POST /libraries/{library}/reveal` | 在文件夹中显示资产库根文件夹，只接受本机请求 |
+| `GET /libraries/{library}/version-store` | 版本插件：在用的是哪个（`store`）、同时启用了却没生效的（`unused`）、它的 `status()`（读不出时 `statusError`）、最近一次没能存成版本的提交（`failed`：时间、原因、几个文件等着）、能不能同步（`canSync`）；没有版本插件时 `store` 为 `null`（versioning.md「状态与同步」） |
+| `POST /libraries/{library}/version-store/sync` | 调版本插件的 `sync()`：先把合并窗口里的改动交出去；回答 `pushed`、`pulled`、`conflicts`；没有版本插件或插件不能同步时 501 `unsupported`，插件拒绝时 409 `conflict`，说明是插件的原因；拉下了新版本就扫一遍资产库 |
 | `GET /config`、`PATCH /config` | 读写保存下来的本机配置：监听地址与端口、缓存目录、扫描间隔、并发数、允许的来源、插件的本机设置；读出时附带本机数据目录与是否需要重启（这次运行里改过只在启动时生效的项、且与这次运行用的不同；命令行参数不算） |
 
 **插件**（全局接口，不带前缀）
@@ -426,6 +428,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `resolve` | `ids` 或 `type`、`action`、`params` | 对问题执行一种处理：逐条，或对一类问题全部 | 无 |
 | `changes` | `by`（默认当前的执行者）、`since`、`folder` | 某个执行者最后修改过信息的资产，以及要提交的文件：资产文件与它的元数据文件（ADR-072） | 有 |
 | `rescan` | `path` | 扫描资产库或其中一个文件夹 | 有 |
+| `version-store` | 无 | 版本插件、它的状态、最近一次没能存成版本的原因、能不能同步；有失败时标为出错 | 有 |
+| `sync` | 无 | 同步版本库：调 `POST /version-store/sync`；两边都有新版本时不同步，列出原因与做法，标为出错 | 有 |
 | `rm` | `refs`、`force` | 移入回收站；被引用时需要 `force` | 无 |
 | `untrack` | `refs` | 移出资产库、不动文件（ADR-067） | 无 |
 | `create` | `creator`、`param`、`params`、`input`（`角色=资产`）、`folder`、`delivery`（`auto`/`pick`）、`replace`、`dryRun`、`wait`、`pick`、`discardOthers`；或 `job` | 不给创建方式时列出可用的；给出时发起一次运行（支持 `waiting-pick` 候选挑选、`replace` 覆盖版本与 `dryRun` 预演）；给出 `job` 时查看或挑选那次运行 | 有 |
@@ -468,7 +472,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 **MCP**
 
-- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十六个工具，没有资源与提示词。
+- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十八个工具，没有资源与提示词。
 - Agent 的名字看 `--name` 或 `BOWERBIRD_AGENT`，没有时记 `agent:unnamed`。
 - 每一次调用都像一条命令一样连接资产库，见下一节。
 

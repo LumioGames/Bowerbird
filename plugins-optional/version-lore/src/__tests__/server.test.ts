@@ -160,6 +160,82 @@ describe.skipIf(!SERVER)('managed on a server', () => {
     expect(Date.now() - started).toBeLessThan(10_000)
   }, 30_000)
 
+  it('after a merge revision came from the server, a commit fetches its data once and goes on', async () => {
+    const root = library('merged')
+    const { store } = makeStore(root, { mode: 'managed', server: server!.url })
+    await store.init({ id: 'lib', name: 'merged', root })
+    await store.sync()
+    const mate = path.join(tmp('mate'), 'merged')
+    L(path.dirname(mate), 'clone', '--identity', 'user:bob', `${server!.url}/merged`, mate)
+    write(mate, 'props/b.txt', 'bob')
+    L(mate, 'stage', 'props/b.txt')
+    L(mate, 'commit', 'bob')
+    write(root, 'props/a.txt', 'alice')
+    await store.commit({ paths: ['props/a.txt'] }, meta('user:alice', 'alice'))
+    expect(await store.sync()).toMatchObject({ pushed: 1, pulled: 0 })
+    // the teammate merges (Lore commits the merge by itself when nothing conflicts) and pushes it
+    L(mate, 'sync')
+    L(mate, 'push')
+    // the library folder takes it in the way people do by hand: lore sync in the folder
+    L(root, 'sync')
+    expect(fs.readFileSync(path.join(root, 'props/b.txt'), 'utf8')).toBe('bob')
+    write(root, 'props/chest.png', 'chest v2')
+    expect(await store.commit({ paths: ['props/chest.png', 'props/chest.png.bmeta'] }, meta('user:alice', 'after the merge'))).not.toBeNull()
+    expect(messages(root)[0]).toBe('after the merge')
+    expect((await store.describe()).lastFailure).toBeNull()
+    expect(await store.sync()).toMatchObject({ pushed: 1, pulled: 0, conflicts: [] })
+  }, 60_000)
+
+  it('both changed one record and one image: the record is settled in Lore once the library wrote it again, the image is left to a person', async () => {
+    const record = (tags: string[]) => JSON.stringify({ bb: 1, id: 'boot', tags }, null, 2) + '\n'
+    const image = (fill: number) => new Uint8Array(4096).map((_, i) => (i * 31 + fill) % 256)
+    const root = library('both-changed')
+    write(root, 'props/boot.png', image(0))
+    write(root, 'props/boot.png.bmeta', record(['old']))
+    const { store } = makeStore(root, { mode: 'managed', server: server!.url })
+    await store.init({ id: 'lib', name: 'both-changed', root })
+    await store.sync()
+    const mate = path.join(tmp('mate'), 'both-changed')
+    L(path.dirname(mate), 'clone', '--identity', 'user:bob', `${server!.url}/both-changed`, mate)
+    write(mate, 'props/boot.png', image(1))
+    write(mate, 'props/boot.png.bmeta', record(['old', 'bob']))
+    L(mate, 'stage', 'props/boot.png', 'props/boot.png.bmeta')
+    L(mate, 'commit', 'bob')
+    L(mate, 'push')
+    write(root, 'props/boot.png', image(2))
+    write(root, 'props/boot.png.bmeta', record(['old', 'alice']))
+    await store.commit({ paths: ['props/boot.png', 'props/boot.png.bmeta'] }, meta('user:alice', 'alice'))
+    // merged by hand in the folder, as the sync answer says: both files are left in conflict
+    L(root, 'sync')
+    const recordPath = path.join(root, 'props/boot.png.bmeta')
+    expect(fs.readFileSync(recordPath, 'utf8')).toMatch(/^<{7} /m)
+    expect(fs.existsSync(recordPath + '~mine')).toBe(true)
+    expect(Buffer.from(fs.readFileSync(path.join(root, 'props/boot.png'))).equals(Buffer.from(image(2)))).toBe(true)
+    expect(fs.existsSync(path.join(root, 'props/boot.png~theirs'))).toBe(true)
+
+    // nothing else can be committed meanwhile, and the answer and the status say why
+    write(root, 'props/chest.png', 'chest v2')
+    await expect(store.commit({ paths: ['props/chest.png'] }, meta('user:alice', 'chest'))).rejects.toThrow(/还在冲突里/)
+    expect((await store.describe()).lastFailure).toMatchObject({ error: expect.stringContaining('props/boot.png.bmeta') })
+    expect((await store.status()).message).toMatch(/还在冲突里/)
+
+    // the record written again without conflict markers (the choice made in「完整性」) is settled; the image is not
+    write(root, 'props/boot.png.bmeta', record(['old', 'alice', 'bob']))
+    const err = await store.commit({ paths: ['props/boot.png', 'props/boot.png.bmeta'] }, meta('user:alice', 'record')).catch(e => e as Error)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toMatch(/^合并还没完成：props\/boot\.png 还在冲突里/)
+    for (const side of ['~base', '~mine', '~theirs']) expect(fs.existsSync(recordPath + side)).toBe(false)
+    expect(fs.existsSync(path.join(root, 'props/boot.png~theirs'))).toBe(true)
+
+    // a person keeps this computer's image; the next commit makes the merge, with everything that waited
+    L(root, 'branch', 'merge', 'resolve', 'mine', 'props/boot.png')
+    expect(await store.commit({ paths: ['props/boot.png'] }, meta('user:alice', 'image kept'))).not.toBeNull()
+    expect((await store.describe()).lastFailure).toBeNull()
+    expect(fs.readFileSync(recordPath, 'utf8')).toBe(record(['old', 'alice', 'bob']))
+    expect((await store.history('props/chest.png')).map(v => v.hash)[0]).toBe(sha('chest v2'))
+    expect(await store.sync()).toMatchObject({ pulled: 0, conflicts: [] })
+  }, 60_000)
+
   it('changing the server after the workspace exists does not move it', async () => {
     const root = library('stays')
     const settings: Record<string, unknown> = { mode: 'managed', server: '' }

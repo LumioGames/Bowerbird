@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import type { AssetDetail, CompareMode, VersionView } from '@bowerbird/schema'
 import type { CompareSide } from '@bowerbird/plugin-sdk/web'
 import { cn } from '@bowerbird/plugin-sdk/web'
+import { api } from '../lib/api'
 import { t, useLocale } from '../lib/i18n'
 import { useLibrary, useLibraryId } from '../lib/library'
 import { Icon } from '../components/Icon'
@@ -53,6 +54,25 @@ function useSide(lib: string, key: Key, id: string | null, spec: string | null):
 }
 
 /**
+ * An older image version's own pixel size, read in the browser once its file has loaded. The library keeps technical
+ * information for the current content only, so without this an older version's 宽 / 高 show「—」; the other values
+ * (channels, colour space…) need the server to read the file and stay「—」.
+ */
+function useVersionImageSize(lib: string, s: Side | null): { width: number; height: number } | null {
+  const url = s && !s.current && s.version.hasContent && s.asset.format === 'image' ? api.assets.versionFileUrl(lib, s.asset.id, s.version.hash) : null
+  const [got, setGot] = React.useState<{ url: string; width: number; height: number } | null>(null)
+  React.useEffect(() => {
+    if (!url || typeof Image === 'undefined') return
+    let gone = false
+    const img = new Image()
+    img.onload = () => { if (!gone && img.naturalWidth > 0) setGot({ url, width: img.naturalWidth, height: img.naturalHeight }) }
+    img.src = url
+    return () => { gone = true; img.onload = null }
+  }, [url])
+  return got && got.url === url ? { width: got.width, height: got.height } : null
+}
+
+/**
  * 对比页 `/libraries/:lib/compare?a=&b=&av=&bv=&mode=` (pages.md 对比页): two sides, each an asset or one of its
  * versions, each replaceable (another version / something related / search) and swappable; the modes the format
  * plugin offers for this pair; the shell's wipe divider; the technical information table; 恢复为当前版本… when both
@@ -70,6 +90,7 @@ export function ComparePage() {
   useInspectorTarget({ kind: 'none' }, [])
   const A = useSide(lib, 'a', params.get('a'), params.get('av'))
   const B = useSide(lib, 'b', params.get('b'), params.get('bv'))
+  const sizeA = useVersionImageSize(lib, A.side), sizeB = useVersionImageSize(lib, B.side)
   const [split, setSplit] = React.useState(0.5)
   const [pluginBar, setPluginBar] = React.useState<HTMLElement | null>(null)
   /* 技术信息 starts open, except for a model against an image (the sheet needs the room; compare.js infoMi); the
@@ -138,9 +159,9 @@ export function ComparePage() {
   const setInfo = (f: (v: boolean) => boolean) => setInfoSet(s => (modelImage ? { ...s, mi: f(info) } : { ...s, pair: f(info) }))
   const fvA = reg.formatView(a.asset.format), fvB = reg.formatView(b.asset.format)
   const labels = { ...(fvB?.view.techLabels ?? {}), ...(fvA?.view.techLabels ?? {}) }
-  const techOf = (s: Side): TechSide => ({ tech: s.current ? s.asset.tech : {}, size: s.version.size, n: s.version.n })
+  const techOf = (s: Side, measured: { width: number; height: number } | null): TechSide => ({ tech: s.current ? s.asset.tech : (measured ?? {}), size: s.version.size, n: s.version.n })
   const dm = deltaMode(a.asset.id, b.asset.id, a.asset.format, b.asset.format)
-  const rows = techRows(techOf(a), techOf(b), labels, dm, t('cmp.size'))
+  const rows = techRows(techOf(a, sizeA), techOf(b, sizeB), labels, dm, t('cmp.size'))
   const Compare = resolved.view?.Compare
 
   return (

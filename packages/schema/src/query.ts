@@ -21,7 +21,7 @@ export type TimeRange = z.infer<typeof TimeRange>
 
 export const ISSUE_TYPES = [
   'broken-reference', 'missing-file', 'lfs-pointer', 'duplicate-guid', 'metadata-conflict', 'stale-upstream',
-  'orphan-sidecar', 'pipeline-failed', 'plugin-missing', 'thumbnail-stale', 'duplicate-content'
+  'orphan-sidecar', 'pipeline-failed', 'plugin-missing', 'thumbnail-stale', 'duplicate-content', 'version-commit-failed'
 ] as const
 export const IssueType = z.enum(ISSUE_TYPES)
 export type IssueType = z.infer<typeof IssueType>

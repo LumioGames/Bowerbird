@@ -153,3 +153,4 @@
 | [ADR-116](ADR-116-scene-plugin-and-component-extension-point.md) | 场景拆成常开的内置插件 `bowerbird.scene`，三维底座做成共用包 `@bowerbird/three-kit`；插件可以自定义扩展点、声明只读别的插件的设置；组件扩展点 | 生效（甲） |
 | [ADR-117](ADR-117-scene-viewer-hierarchy-inspector-timeline.md) | 场景查看器改成层级、检查器加停靠在画面下的时间轴，轨道按物体分组、按缩放决定画法；自己写，不嵌 AGPL 的 Theatre.js | 生效（W2 ＋ 时间轴 A） |
 | [ADR-118](ADR-118-actions-hand-content-back-to-the-kernel.md) | 动作可以交回选中资产的新内容，由内核按「替换内容」写（写锁、执行者、版本、通知）；插件不直接写资产库文件 | 生效 |
+| [ADR-119](ADR-119-lore-plugin-cli-offline-or-server.md) | Lore 版本插件经命令行（`--json`）接 Lore，只读与托管两种方式同 Git LFS 插件；托管工作区按设置本机离线建或建在使用者给的服务器上，连不上不退回离线；指纹另算 SHA-256，同批内容相同的删除与新增配成改名 | 生效（提议） |

@@ -2839,12 +2839,12 @@ export class LibraryServiceImpl implements LibraryService {
       }
       const chosen = choice === 'keep-local' ? sides.ours : keepConflict ? sides.theirs : mergeRecords(sides)
       const meta = { ...chosen, id: row.id, modified: { at: nowIso(), by } }
-      await this.trashLoose(conflictPath, by, { kind: 'sidecar', assetId: row.id })
+      // written over, not put in the recycle bin: both sides are in the version tool's history, and the bin travels
+      // with the library — the other person would find in theirs a record they never removed
       const hash = row.missing ? meta.hash : await this.fs.hash(row.path)
       await this.core.writeMeta(row.path, hash === meta.hash ? meta : { ...meta, hash, versions: [...(meta.versions ?? []), { hash, size: row.size, at: nowIso(), by }] }, { missing: !!row.missing, checked: true })
       this.core.integrity.resolve(issue.id)
       await this.core.integrity.refresh([row.id])
-      this.emit('trash.updated', {})
       this.emit('asset.updated', { id: row.id, fields: ['metadata'], by })
       return
     }

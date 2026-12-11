@@ -157,7 +157,7 @@ describe('a record a merge left both sides in (sync-and-integrity.md「合并留
     t.write(rel + '.bmeta', `<<<<<<< ours\n${text(ours)}||||||| original\n${text(m.tags ?? [])}=======\n${text(theirs)}>>>>>>> theirs\n`)
   }
 
-  it('is shown with both sides\' tags, and「合并两份」keeps both; the text with both sides goes to the trash', async () => {
+  it('is shown with both sides\' tags, and「合并两份」keeps both; the text with both sides is written over, not put in the shared recycle bin', async () => {
     const t = await lib()
     const id = await up(t, 'props/boot.png', 'boot', ['定稿'])
     merged(t, 'props/boot.png', ['定稿', '第二个人改过'], ['定稿', 'B又改'])
@@ -170,7 +170,8 @@ describe('a record a merge left both sides in (sync-and-integrity.md「合并留
     await t.svc.resolveIssue(issue.id, { action: 'merge' }, ctx)
     expect(t.sidecar('props/boot.png')).toMatchObject({ id, tags: ['定稿', '第二个人改过', 'B又改'], modified: { by: ctx.actor } })
     expect(t.issues('metadata-conflict')).toEqual([])
-    expect((await t.svc.trashList()).items.map(i => i.name)).toEqual(['boot.png.bmeta'])
+    expect((await t.svc.trashList()).items).toEqual([])
+    expect(t.read('props/boot.png.bmeta')).not.toMatch(/^<{7}/m)
   })
 
   it('or keeps either side', async () => {

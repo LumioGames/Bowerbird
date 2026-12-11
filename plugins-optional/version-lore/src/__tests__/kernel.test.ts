@@ -187,6 +187,8 @@ describe.skipIf(!hasLoreServer())('two people, one server', () => {
     expect(await t.svc.syncVersionStore(ctx)).toMatchObject({ pulled: 0, conflicts: [] })
     L(mate, 'sync')
     expect((JSON.parse(fs.readFileSync(path.join(mate, 'props/boot.png.bmeta'), 'utf8')) as { tags: string[] }).tags).toEqual(['定稿', '第二个人改过', 'B又改'])
+    // the other person's recycle bin has nothing they did not remove themselves
+    expect(fs.existsSync(path.join(mate, '.bowerbird/trash')) ? fs.readdirSync(path.join(mate, '.bowerbird/trash')) : []).toEqual([])
     expect(fs.readFileSync(path.join(mate, 'ui/note.md'), 'utf8')).toBe('while in conflict')
   }, 90_000)
 })

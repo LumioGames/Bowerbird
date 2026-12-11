@@ -98,6 +98,11 @@ export const TIMEOUT = {
   create: 120_000,
   /** Writing one version's content out (fetched from the server when this computer does not have it). */
   read: 30 * 60_000,
+  /**
+   * Fetching the data of revisions that came from the server (`lore status --scan .`), and committing with the network
+   * allowed when that was not enough.
+   */
+  fetch: 10 * 60_000,
   /** `lore sync` and `lore push`. */
   transfer: 60 * 60_000
 } as const

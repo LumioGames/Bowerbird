@@ -216,6 +216,13 @@ export function issuesText(r: IssuesResponse): string {
       lines.push('  说明：磁盘上只有 .bmeta 元数据文件，找不到原文件（可能原文件未提交进仓库或已被删）')
     } else if (i.type === 'missing-file' && i.details?.reason === 'both-gone') {
       lines.push('  说明：原文件和 .bmeta 都已不在磁盘，但索引里仍保留它的关系和记录')
+    } else if (i.type === 'version-commit-failed') {
+      const d = i.details as { store?: string; error?: string; paths?: number }
+      lines.push(`  说明：版本插件「${d.store ?? ''}」没能把改动存成版本：${d.error ?? ''}`, `  ${d.paths ?? 0} 个文件等着，下一次改动时会再交；解决以后用 bb resolve version-commit-failed --action retry 马上再试`)
+    } else if (i.type === 'metadata-conflict' && i.details?.kind === 'merge') {
+      const d = i.details as { localTags?: string[]; conflictTags?: string[]; fields?: string[] }
+      lines.push(`  说明：版本工具合并时把两边都写进了这份 .bmeta（不同的字段：${(d.fields ?? []).join('、') || '无'}）；这台电脑的标签 ${(d.localTags ?? []).join(',') || '无'}，另一边 ${(d.conflictTags ?? []).join(',') || '无'}`,
+        `  处理：bb resolve ${i.id} --action keep-local（留这台电脑的）、keep-conflict（留另一边的）或 merge（合并两份）`)
     }
     if (Object.keys(i.details ?? {}).length) lines.push(`  详情：${clip(JSON.stringify(i.details), 160)}`)
     lines.push(`  标识：${i.id}`)

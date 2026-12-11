@@ -765,6 +765,34 @@ export const CAPABILITIES: Capability[] = [
     }
   },
   {
+    name: 'version-store', title: '版本库状态',
+    summary: '看资产库在用哪个版本插件、它的状态（有没有还没提交的改动、合并冲突、服务器连不连得上）、最近一次没能存成版本的原因，以及能不能同步',
+    args: [],
+    async run(ctx) {
+      const lib = await ctx.library()
+      const v = await ctx.client.libraries.versionStore(lib)
+      if (!v.store) return { text: '没有启用版本插件：只有资产里的版本记录，旧版本的内容看不了', data: v }
+      const lines = [`版本插件：${v.store.displayName}（${v.store.id}）${v.unused.length ? `；同时启用了 ${v.unused.join('、')}，没有生效` : ''}`]
+      if (v.status) lines.push(`状态：${v.status.message ?? (v.status.ready ? '可用' : '还不能用')}${v.status.dirty ? '（有还没提交的改动）' : ''}`)
+      if (v.statusError) lines.push(`状态读不出来：${v.statusError}`)
+      if (v.failed) lines.push(`最近一次没能存成版本（${v.failed.at}）：${v.failed.error}`, `  ${v.failed.paths} 个文件等着；解决以后用 bb resolve version-commit-failed --action retry 再试，下一次改动也会再试`)
+      if (v.canSync) lines.push('可以同步：bb sync')
+      return { text: lines.join('\n'), data: v, failed: !!v.failed }
+    }
+  },
+  {
+    name: 'sync', title: '同步版本',
+    summary: '把版本库和它的服务器同步：只有服务器有新版本时拉下来，只有这台电脑有时推上去；两边都有时什么都不做并说明怎么合并。先把还没提交的改动提交。只有托管在服务器上的版本库能同步',
+    args: [],
+    async run(ctx) {
+      const lib = await ctx.library()
+      const r = await ctx.client.libraries.syncVersionStore(lib)
+      if (r.conflicts.length) return { text: ['没有同步：', ...r.conflicts.map(c => `  ${c}`)].join('\n'), data: r, failed: true }
+      const text = r.pulled || r.pushed ? `已同步：${[r.pulled ? `拉下 ${r.pulled} 个版本` : '', r.pushed ? `推上 ${r.pushed} 个版本` : ''].filter(Boolean).join('，')}` : '已经是最新的，没有要同步的'
+      return { text, data: r }
+    }
+  },
+  {
     name: 'rm', title: '移入回收站', mcp: false,
     summary: '把资产（文件和 .bmeta）移入回收站；被别的资产引用时需要 --force',
     args: [

@@ -29,7 +29,12 @@
     "contributes": {
       "versionStore": {
         "id": "lore",
-        "displayName": "Lore"
+        "displayName": "Lore",
+        "ignore": [
+          "*~base",
+          "*~mine",
+          "*~theirs"
+        ]
       },
       "settings": {
         "type": "object",

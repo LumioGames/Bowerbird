@@ -129,7 +129,7 @@
 | [ADR-092](ADR-092-stage-vs-folder-default-is-a-computed-hint.md) | 阶段和文件夹默认值不同，是按需算出的提示，不是完整性问题 | 生效（提议） |
 | [ADR-093](ADR-093-plain-text-source-and-config-formats.md) | 文档插件把一批着色、配置与表格类的文本文件按纯文本显示 | 生效（提议） |
 | [ADR-094](ADR-094-doc-cell-type-mark.md) | 文档格子用角标写明类型，源码类的开头几行按行显示 | 生效（提议） |
-| [ADR-095](ADR-095-version-store-init-and-optional-commit.md) | 版本存储扩展点补三处：`init` 每次都调用，`commit` 可以不记版本点，覆盖内容之前先交出等着的改动 | 生效（提议） |
+| [ADR-095](ADR-095-version-store-init-and-optional-commit.md) | 版本存储扩展点补三处：`init` 每次都调用，`commit` 可以不记版本点，覆盖内容之前先交出等着的改动 | 生效（提议；`init` 失败只记日志被 ADR-120 取代） |
 | [ADR-096](ADR-096-git-plugin-read-only-or-managed.md) | Git LFS 版本插件有两种方式：默认只读已有仓库，托管仓库要使用者明确选 | 生效 |
 | [ADR-097](ADR-097-git-plugin-implementation-details.md) | Git LFS 版本插件的实现细则，以及可选的自家插件放在 `plugins-optional/` | 生效（提议） |
 | [ADR-098](ADR-098-adr-status-lines-follow-lumio.md) | ADR 的状态行改用 lumio 插件的写法 | 生效 |
@@ -154,3 +154,4 @@
 | [ADR-117](ADR-117-scene-viewer-hierarchy-inspector-timeline.md) | 场景查看器改成层级、检查器加停靠在画面下的时间轴，轨道按物体分组、按缩放决定画法；自己写，不嵌 AGPL 的 Theatre.js | 生效（W2 ＋ 时间轴 A） |
 | [ADR-118](ADR-118-actions-hand-content-back-to-the-kernel.md) | 动作可以交回选中资产的新内容，由内核按「替换内容」写（写锁、执行者、版本、通知）；插件不直接写资产库文件 | 生效 |
 | [ADR-119](ADR-119-lore-plugin-cli-offline-or-server.md) | Lore 版本插件经命令行（`--json`）接 Lore，只读与托管两种方式同 Git LFS 插件；托管工作区按设置本机离线建或建在使用者给的服务器上，连不上不退回离线；指纹另算 SHA-256，同批内容相同的删除与新增配成改名 | 生效（提议） |
+| [ADR-120](ADR-120-version-commits-seen-and-merges-settled.md) | 没交成的提交留着再交，并登记成库级问题「改动没存成版本」；版本库的状态与同步进内核接口、命令行与 MCP；扫描器发现的移动两头都交；合并留下两边的记录可以选一边或合并两份，Lore 插件随后告诉 Lore 已解决 | 生效（提议） |

@@ -17,7 +17,7 @@ import type {
   LibrarySettings, Lineage, LineageQuery, MachineConfig, OnConflict, PickCandidatesRequest, PickCandidatesResponse,
   PipelineStage, PluginInfo, PrecheckResponse, ApplyRequest, ApplyResponse, UntrackResponse, RegisterFields,
   RegisterResponse, RelationInput, RenderTask, RetargetResponse, ReviewStatus, SearchRequest, SearchResponse,
-  SmartView, Stage, SummaryResponse, TagEdit, TagInfo, ThumbVariant, TrashItem, VersionsResponse, ViewGrid,
+  SmartView, Stage, SummaryResponse, TagEdit, TagInfo, ThumbVariant, TrashItem, VersionsResponse, VersionStoreInfo, SyncResponse, ViewGrid,
   Vocabulary, CacheCleanResponse, RelocateCandidates, FormatContribution, RelationTypeContribution,
   IssueResolveResponse, Query, CreatorInput, FolderDefaultsRequest, FolderDefaultsResponse, FolderDifferingQuery,
   StageDifferences
@@ -392,6 +392,10 @@ export interface LibraryService {
   versions(id: Guid): Promise<VersionsResponse>
   versionFile(id: Guid, hash: string): Promise<{ stream: ReadableStream; name: string; mime: string }>
   restoreVersion(id: Guid, hash: string, ctx: CallContext): Promise<{ asset: AssetDetail; version: number; staleDownstream: number }>
+  /** The version store in use, its status and the last commit that failed (versioning.md「状态与同步」). */
+  versionStoreInfo(): Promise<VersionStoreInfo>
+  /** Sync the version store with its server; `conflict` when it refuses (no server, not reachable). */
+  syncVersionStore(ctx: CallContext): Promise<SyncResponse>
   batch(req: BatchRequest, ctx: CallContext): Promise<BatchResponse>
 
   addRelation(id: Guid, rel: RelationInput, ctx: CallContext): Promise<AssetDetail>

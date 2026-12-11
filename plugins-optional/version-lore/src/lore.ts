@@ -13,6 +13,13 @@ export interface LoreResult { code: number; events: LoreEvent[]; stderr: string 
 
 /** Lore's exit codes this plugin acts on. */
 export const NOTHING_STAGED = 40
+/** A commit refused because a merge still holds a conflict (`Unable to commit when <path> is still in conflict`). */
+export const IN_CONFLICT = 43
+/**
+ * Data this computer does not have (`Address not found`). After a merge revision came from the server (`lore sync`),
+ * commands run with `--offline` answer this until something online has fetched that revision's data.
+ */
+export const ADDRESS_NOT_FOUND = 80
 export const UNKNOWN_PATH = 82
 export const NO_REMOTE = 111
 
@@ -91,6 +98,11 @@ export const TIMEOUT = {
   create: 120_000,
   /** Writing one version's content out (fetched from the server when this computer does not have it). */
   read: 30 * 60_000,
+  /**
+   * Fetching the data of revisions that came from the server (`lore status --scan .`), and committing with the network
+   * allowed when that was not enough.
+   */
+  fetch: 10 * 60_000,
   /** `lore sync` and `lore push`. */
   transfer: 60 * 60_000
 } as const

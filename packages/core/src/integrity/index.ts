@@ -56,7 +56,9 @@ export const issueId = {
   orphan: (path: string) => `orphan-sidecar:${path}`,
   pipeline: (asset: string, stage: string) => `pipeline-failed:${asset}:${stage}`,
   plugin: (plugin: string) => `plugin-missing:${plugin}`,
-  pluginAsset: (plugin: string, asset: string) => `plugin-missing:${plugin}:${asset}`
+  pluginAsset: (plugin: string, asset: string) => `plugin-missing:${plugin}:${asset}`,
+  /** One per library: the version store could not save changes (versioning.md「提交失败」). */
+  versionCommit: () => 'version-commit-failed'
 }
 
 export interface IntegrityOptions {

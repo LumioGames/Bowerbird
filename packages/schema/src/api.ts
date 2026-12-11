@@ -4,7 +4,7 @@
  * and the library list are global. Every client (web shell, CLI, MCP) uses these definitions.
  */
 import { z } from 'zod'
-import { CreateDelivery, Guid, Hash, MediaKind, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant } from './primitives.js'
+import { CreateDelivery, Guid, Hash, IsoTime, MediaKind, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant } from './primitives.js'
 import { FolderDefaults, LibrarySettings, TagDef } from './disk.js'
 import { Query, IssueType } from './query.js'
 import {
@@ -288,6 +288,26 @@ export const VersionsResponse = z.object({
   store: z.object({ id: z.string(), displayName: z.string() }).nullable()
 })
 export type VersionsResponse = z.infer<typeof VersionsResponse>
+
+/**
+ * The library's version store as the kernel sees it (versioning.md「状态与同步」): which plugin, its own status, the
+ * last commit that failed (kept until a later one succeeds), and whether it can sync. `status` is null when the
+ * store could not answer; `statusError` says why.
+ */
+export const VersionStoreInfo = z.object({
+  store: z.object({ id: z.string(), displayName: z.string() }).nullable(),
+  /** Other version plugins enabled for the library and not used (only the first one is). */
+  unused: z.array(z.string()),
+  status: z.object({ ready: z.boolean(), dirty: z.boolean(), remoteReachable: z.boolean().optional(), message: z.string().optional() }).nullable(),
+  statusError: z.string().optional(),
+  /** The last commit that failed and has not been made since: when, why, how many paths wait for it. */
+  failed: z.object({ at: IsoTime, error: z.string(), paths: z.number().int() }).nullable(),
+  canSync: z.boolean()
+})
+export type VersionStoreInfo = z.infer<typeof VersionStoreInfo>
+export const SyncResponse = z.object({ pushed: z.number().int(), pulled: z.number().int(), conflicts: z.array(z.string()) })
+export type SyncResponse = z.infer<typeof SyncResponse>
+
 export const RestoreResponse = z.object({ asset: AssetDetail, version: z.number().int(), staleDownstream: z.number().int() })
 
 export const BatchRequest = z.object({
@@ -720,6 +740,8 @@ export const ENDPOINTS = {
   versions: 'GET L/assets/:id/versions',
   versionFile: 'GET L/assets/:id/versions/:hash/file',
   versionRestore: 'POST L/assets/:id/versions/:hash/restore',
+  versionStore: 'GET L/version-store',
+  versionStoreSync: 'POST L/version-store/sync',
   slotFile: 'GET L/assets/:id/slots/:slot',
   bundleFile: 'GET L/assets/:id/bundle/*',
   batch: 'POST L/assets/batch',

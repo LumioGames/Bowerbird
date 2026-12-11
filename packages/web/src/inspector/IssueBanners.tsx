@@ -123,12 +123,19 @@ function OneIssue({ asset, issue }: { asset: AssetDetail; issue: Issue }) {
           {t('fix.identity.text')}
         </Banner>
       )
-    case 'metadata-conflict':
+    case 'metadata-conflict': {
+      /* a cloud-sync copy, a record both sides of a merge changed, a record that cannot be read, or bad slot names */
+      const file = issue.path ?? ''
+      const text = d.kind === 'merge' ? t('fix.conflictMerge.text', { file })
+        : d.kind === 'broken' ? t('fix.conflictBroken.text', { file })
+          : d.kind === 'slot' ? t('fix.conflictSlot.text', { file, slots: Array.isArray(d.slots) ? d.slots.map(String).join(', ') : '' })
+            : t('fix.conflict.text', { file })
       return (
         <Banner tone="danger" icon="git-compare-arrows" title={t('issue.metadata-conflict')} actions={[btn(t('fix.chooseRecord'), toIssues, true)]}>
-          {t('fix.conflict.text', { file: issue.path ?? '' })}
+          {text}
         </Banner>
       )
+    }
     case 'plugin-missing':
       return (
         <Banner tone="warning" icon="puzzle" title={t('issue.plugin-missing')} actions={[btn(t('fix.install'), () => go(libPath(lib, '/settings/plugins')), true)]}>

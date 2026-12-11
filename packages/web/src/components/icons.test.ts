@@ -14,8 +14,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../../../..')
 const pascal = (n: string) => n.split('-').map(s => s[0]!.toUpperCase() + s.slice(1)).join('')
 
-/** Words that are Lucide names but used as data, never as icons: a scene track's `component` field (ADR-115). */
-const NOT_ICONS = new Set(['component'])
+/**
+ * Words that are Lucide names but used as data, never as icons: a scene track's `component` field (ADR-115), the
+ * `merge` choice of a metadata conflict (IssuesPage).
+ */
+const NOT_ICONS = new Set(['component', 'merge'])
 
 function namesIn(dir: string, out = new Set<string>()): Set<string> {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

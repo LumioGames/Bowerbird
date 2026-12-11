@@ -538,6 +538,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return sendStream(reply, Readable.fromWeb(v.stream as import('node:stream/web').ReadableStream), v, flag(q(request).download))
   })
   on('versionRestore', async (request, _r, ctx) => (await lib(request)).restoreVersion(guidParam(request), param(request, 'hash'), ctx))
+  on('versionStore', async request => (await lib(request)).versionStoreInfo())
+  on('versionStoreSync', async (request, _r, ctx) => (await lib(request)).syncVersionStore(ctx))
   on('slotFile', async (request, reply) => {
     const f = await (await lib(request)).slotFile(guidParam(request), param(request, 'slot'))
     if (!f) throw notFound('这个位置名没有对应的资产')

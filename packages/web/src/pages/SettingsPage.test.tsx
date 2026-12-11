@@ -14,6 +14,7 @@ import { PluginRegistryContext, type PluginRegistry } from '../plugins/registry'
 import { setConfirmImpl } from '../overlays/dialogs'
 import { renderRoutes } from './shared/test/harness'
 import { fakeApi, libraryInfo, resetFakeApi } from './shared/test/fake'
+import { toast } from '../overlays/toast'
 import { schemaProps, validateProp } from './settings/plugins'
 
 const config = { host: '127.0.0.1', port: 7420, libraries: [], cacheDirs: {}, scanIntervalMinutes: 10, allowedOrigins: [], plugins: {}, installed: [] }
@@ -37,7 +38,7 @@ beforeEach(() => {
     plugin({ id: 'community.psd', packageName: '@community/psd', displayName: 'PSD 分层', builtin: false, status: 'failed', reason: '这个插件需要更新版本的 Bowerbird（2.x），现在是 1.4', source: 'npm' })
   ] })
 })
-afterEach(() => { cleanup(); resetFakeApi() })
+afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset() })
 
 describe('settings · this machine', () => {
   it('opening to the local network asks first and is a danger action; cancelling changes nothing', async () => {
@@ -208,5 +209,96 @@ describe('settings · plugins', () => {
     fireEvent.click(screen.getByRole('button', { name: '本机' }))
     await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/libraries/lib1/settings/machine'))
     quiet.mockRestore()
+  })
+})
+
+describe('settings · version plugins', () => {
+  const lore = plugin({ id: 'bowerbird.version-lore', packageName: '@bowerbird/plugin-version-lore', displayName: 'Lore', builtin: false, source: 'path', contributes: ['versionStore'], formats: [],
+    settings: { type: 'object', properties: { mode: { type: 'string', title: '方式', enum: ['readonly', 'managed'], scope: 'library' } } } })
+  const git = plugin({ id: 'bowerbird.version-git', packageName: '@bowerbird/plugin-version-git', displayName: 'Git LFS', builtin: false, source: 'path', contributes: ['versionStore'], formats: [], status: 'disabled' })
+  const info = {
+    store: { id: 'bowerbird.version-lore', displayName: 'Lore' }, unused: ['Git LFS'],
+    status: { ready: true, dirty: true, remoteReachable: false, message: '托管工作区：每次改动提交一次，不自动推送。' },
+    failed: { at: '2026-12-10T22:52:28.000Z', error: 'lore commit 失败（80）：Address not found', paths: 3 }, canSync: true
+  }
+
+  it('a version plugin\'s page shows the store: in use, changes not saved, the last failed commit with 再试一次, 同步 and its result', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [lore] })
+    fakeApi.json.mockImplementation(async (method: string) => (method === 'GET' ? info : { pushed: 0, pulled: 2, conflicts: [] }))
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: ['version-commit-failed'], failed: [] })
+    renderRoutes(page, ['/libraries/lib1/settings/bowerbird.version-lore'])
+    await screen.findByText('在用：Lore')
+    expect(fakeApi.json).toHaveBeenCalledWith('GET', '/libraries/lib1/version-store')
+    expect(screen.getByText('托管工作区：每次改动提交一次，不自动推送。')).toBeTruthy()
+    expect(screen.getByText('有改动还没存成版本')).toBeTruthy()
+    expect(screen.getByText('连不上服务器')).toBeTruthy()
+    expect(screen.getByText('同时启用了 Git LFS，没有生效。')).toBeTruthy()
+    expect(screen.getByText(/的改动没存成版本：lore commit 失败（80）：Address not found（3 个文件等着）/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '再试一次' }))
+    await waitFor(() => expect(fakeApi.issues.resolve).toHaveBeenCalledWith('lib1', 'version-commit-failed', { action: 'retry' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'success', title: '改动已存成版本' })))
+    fireEvent.click(screen.getByRole('button', { name: '同步' }))
+    await waitFor(() => expect(fakeApi.json).toHaveBeenCalledWith('POST', '/libraries/lib1/version-store/sync', { body: {} }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'success', title: '已同步：拉下 2 个版本，推上 0 个' })))
+  })
+
+  it('再试一次 that fails again shows the reason and keeps the failure on the card', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [lore] })
+    fakeApi.json.mockResolvedValue(info)
+    fakeApi.issues.resolve.mockResolvedValue({ resolved: [], failed: [{ id: 'version-commit-failed', message: '还是没能存成版本：Address not found' }] })
+    renderRoutes(page, ['/libraries/lib1/settings/bowerbird.version-lore'])
+    fireEvent.click(await screen.findByRole('button', { name: '再试一次' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error', title: '还是没能存成版本：Address not found' })))
+    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'success' }))
+    expect(screen.getByRole('button', { name: '再试一次' })).toBeTruthy()
+  })
+
+  it('a sync that changes nothing on purpose says why (conflicts); a refused one shows the reason', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [lore] })
+    fakeApi.json.mockImplementation(async (method: string) => (method === 'GET' ? { ...info, failed: null } : { pushed: 0, pulled: 0, conflicts: ['这台电脑和服务器各有对方没有的版本'] }))
+    renderRoutes(page, ['/libraries/lib1/settings/bowerbird.version-lore'])
+    fireEvent.click(await screen.findByRole('button', { name: '同步' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'warning', title: '没有同步', description: '这台电脑和服务器各有对方没有的版本' })))
+    fakeApi.json.mockImplementation(async (method: string) => { if (method === 'GET') return { ...info, failed: null }; throw new Error('这个工作区是在这台电脑上离线建的，没有服务器，不能同步。') })
+    fireEvent.click(screen.getByRole('button', { name: '同步' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error', title: '这个工作区是在这台电脑上离线建的，没有服务器，不能同步。' })))
+  })
+
+  it('a version plugin that is not the one in use says which one took its place; no 同步', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [{ ...git, status: 'enabled' }, lore] })
+    fakeApi.json.mockResolvedValue({ ...info, store: { id: 'bowerbird.version-git', displayName: 'Git LFS' }, unused: ['Lore'] })
+    renderRoutes(page, ['/libraries/lib1/settings/bowerbird.version-lore'])
+    await screen.findByText('这个插件没有生效：同时启用了 Git LFS，资产库只用一个版本插件。停用 Git LFS 之后才会用这个。')
+    expect(screen.queryByRole('button', { name: '同步' })).toBeNull()
+  })
+
+  it('turning on a second version plugin asks to switch; yes disables the other first, no changes nothing', async () => {
+    let asked: ConfirmOptions | null = null
+    let answer = false
+    setConfirmImpl(async o => { asked = o; return answer })
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [lore, git] })
+    fakeApi.plugins.disable.mockResolvedValue({ plugins: [] })
+    fakeApi.plugins.enable.mockResolvedValue({ plugins: [] })
+    renderRoutes(page, ['/libraries/lib1/settings/plugins'])
+    fireEvent.click(await screen.findByRole('switch', { name: '启用 Git LFS' }))
+    await waitFor(() => expect(asked).not.toBeNull())
+    expect(asked!.title).toBe('改用 Git LFS 保存版本？')
+    expect(asked!.confirmLabel).toBe('停用 Lore，改用 Git LFS')
+    expect(fakeApi.plugins.disable).not.toHaveBeenCalled()
+    expect(fakeApi.plugins.enable).not.toHaveBeenCalled()
+    answer = true
+    fireEvent.click(screen.getByRole('switch', { name: '启用 Git LFS' }))
+    await waitFor(() => expect(fakeApi.plugins.enable).toHaveBeenCalledWith('bowerbird.version-git', 'lib1'))
+    expect(fakeApi.plugins.disable).toHaveBeenCalledWith('bowerbird.version-lore', 'lib1')
+    expect(fakeApi.plugins.disable.mock.invocationCallOrder[0]).toBeLessThan(fakeApi.plugins.enable.mock.invocationCallOrder[0]!)
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'success', title: '已改用 Git LFS，Lore 已停用' }))
+  })
+
+  it('turning a version plugin off says the old content waits, not that formats lose their views', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [lore] })
+    fakeApi.plugins.disable.mockResolvedValue({ plugins: [] })
+    renderRoutes(page, ['/libraries/lib1/settings/plugins'])
+    fireEvent.click(await screen.findByRole('switch', { name: '启用 Lore' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Lore 已停用：它存的旧版本内容暂时看不了，版本记录还在' })))
   })
 })

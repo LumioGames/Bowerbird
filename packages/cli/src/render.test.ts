@@ -155,8 +155,8 @@ describe('render: arguments', () => {
       .toThrow('插件 bowerbird.model 的网页部分没有加载，出不了图：404')
   })
 
-  it('MCP: bb_render is one of the sixteen tools and answers with the picture', async () => {
-    expect(TOOL_NAMES).toHaveLength(16)
+  it('MCP: bb_render is one of the eighteen tools and answers with the picture', async () => {
+    expect(TOOL_NAMES).toHaveLength(18)
     expect(TOOL_NAMES).toContain('bb_render')
     const mcp = createMcpServer({ baseUrl: 'http://127.0.0.1:9', fetch: fakeFetch(), renderer: async () => ONE_PX, cwd: os.tmpdir() })
     const client = new Client({ name: 'test', version: '1' })

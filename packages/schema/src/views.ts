@@ -25,7 +25,8 @@ export const ISSUE_LEVEL_OF: Readonly<Record<IssueType, IssueLevel>> = {
   'pipeline-failed': 'warning',
   'plugin-missing': 'warning',
   'thumbnail-stale': 'info',
-  'duplicate-content': 'info'
+  'duplicate-content': 'info',
+  'version-commit-failed': 'warning'
 }
 
 /**
@@ -38,13 +39,14 @@ export const ISSUE_ACTIONS = {
   'missing-file': ['relocate', 'confirm-deleted'],
   'lfs-pointer': [],
   'duplicate-guid': ['confirm', 'swap'],
-  'metadata-conflict': ['keep-local', 'keep-conflict'],
+  'metadata-conflict': ['keep-local', 'keep-conflict', 'merge'],
   'stale-upstream': ['acknowledge'],
   'orphan-sidecar': ['relocate', 'trash'],
   'pipeline-failed': ['retry'],
   'plugin-missing': [],
   'thumbnail-stale': ['clear-thumbnail'],
-  'duplicate-content': ['ignore', 'mark-copy']
+  'duplicate-content': ['ignore', 'mark-copy'],
+  'version-commit-failed': ['retry']
 } as const satisfies Record<IssueType, readonly string[]>
 export type IssueAction = (typeof ISSUE_ACTIONS)[IssueType][number]
 

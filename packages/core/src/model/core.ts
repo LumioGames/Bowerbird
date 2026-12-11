@@ -12,6 +12,7 @@ import { CoreError, type CoreLogger, type EventBus, type LibraryPlugins } from '
 import type { IndexStore } from '../index/store.js'
 import { canonicalMetaJson, uniqTags } from '../index/store.js'
 import { issueId, type Integrity } from '../integrity/index.js'
+import { conflictDetails } from '../integrity/merged-record.js'
 import { effectiveDefaults } from '../library/defaults.js'
 import type { LocalLibraryFs } from '../library/fs.js'
 import { Lock } from './lock.js'
@@ -154,7 +155,7 @@ export class LibraryCore {
     if (!disk) return
     if (!disk.ok) {
       const sc = path + SIDECAR_SUFFIX
-      this.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: known?.id ?? null, path, details: { kind: 'broken', conflictPath: sc, error: disk.error } })
+      this.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: known?.id ?? null, path, details: conflictDetails(sc, disk.error, disk.raw) })
       throw new CoreError('conflict', `${baseOf(path)} 的记录文件读不出来，没有覆盖它`, { path: sc })
     }
     if (known && disk.meta.id === known.id && canonicalMetaJson(disk.meta) === known.meta_json) { this.store.setStat(known.id, { metaMtimeMs: st.mtimeMs }); return }

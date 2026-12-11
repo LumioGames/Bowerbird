@@ -64,6 +64,9 @@ const NOTE_FOLDER = { value: 'runtime', given: false, fresh: true, default: { st
 const NOTE_DIFFERS = { value: 'production', given: true, fresh: false, default: { stage: 'runtime', from: 'folder', folder: 'assets' } }
 let server: http.Server
 let baseUrl = ''
+const NO_STORE = { store: null, unused: [], status: null, failed: null, canSync: false }
+let versionStore: Record<string, unknown> = NO_STORE
+let syncAnswer = { pushed: 0, pulled: 0, conflicts: [] as string[] }
 
 function send(res: http.ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -200,6 +203,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   if (route === `GET ${L}/issues`) {
     return send(res, 200, { issues: [{ id: 'iss1', type: 'missing-file', level: 'error', assetId: ID1, details: {}, foundAt: 'x' }], assets: { [ID1]: summary() }, assetCount: 1, total: 1 })
   }
+  if (route === `GET ${L}/version-store`) return send(res, 200, versionStore)
+  if (route === `POST ${L}/version-store/sync`) {
+    if (!versionStore.canSync) return send(res, 409, { error: { code: 'conflict', message: '这个工作区是离线建的，没有服务器可以同步' } })
+    return send(res, 200, syncAnswer)
+  }
   return send(res, 404, { error: { code: 'not_found', message: `fake: no route ${route}` } })
 }
 
@@ -216,7 +224,7 @@ afterAll(async () => {
   await new Promise(r => server.close(r))
   fs.rmSync(root, { recursive: true, force: true })
 })
-beforeEach(() => { seen = []; isLocal = false; summaryImage = null; summaryMissing = 'pending'; bundlePlan = 'normal'; conventions = false; differing = null })
+beforeEach(() => { seen = []; isLocal = false; summaryImage = null; summaryMissing = 'pending'; bundlePlan = 'normal'; conventions = false; differing = null; versionStore = NO_STORE; syncAnswer = { pushed: 0, pulled: 0, conflicts: [] } })
 
 async function connect(actor = 'modeler') {
   const mcp = createMcpServer({ baseUrl, actor })
@@ -501,6 +509,45 @@ describe('bb_create', () => {
   })
 })
 
+describe('bb_version-store / bb_sync (versioning.md「状态与同步」)', () => {
+  it('without a version plugin it says what that means', async () => {
+    const r = await call('bb_version-store')
+    expect(r.text).toBe('没有启用版本插件：只有资产里的版本记录，旧版本的内容看不了')
+    expect(r.isError).toBeFalsy()
+  })
+
+  it('names the store, what is not used, the status, the last failure with how to retry, and that it can sync', async () => {
+    versionStore = {
+      store: { id: 'bowerbird.version-lore', displayName: 'Lore' }, unused: ['Git LFS'],
+      status: { ready: true, dirty: true, message: '合并还没完成：props/boot.png 还在冲突里' },
+      failed: { at: '2026-12-10T08:00:00.000Z', error: 'Unable to commit when props/boot.png is still in conflict', paths: 3 }, canSync: true
+    }
+    const r = await call('bb_version-store')
+    expect(r.text).toBe([
+      '版本插件：Lore（bowerbird.version-lore）；同时启用了 Git LFS，没有生效',
+      '状态：合并还没完成：props/boot.png 还在冲突里（有还没提交的改动）',
+      '最近一次没能存成版本（2026-12-10T08:00:00.000Z）：Unable to commit when props/boot.png is still in conflict',
+      '  3 个文件等着；解决以后用 bb resolve version-commit-failed --action retry 再试，下一次改动也会再试',
+      '可以同步：bb sync'
+    ].join('\n'))
+    expect(r.isError).toBe(true)
+  })
+
+  it('sync says what moved; both sides ahead is a failure with the store\'s reasons; a refusal is the store\'s reason', async () => {
+    versionStore = { ...NO_STORE, store: { id: 'bowerbird.version-lore', displayName: 'Lore' }, canSync: true }
+    syncAnswer = { pushed: 2, pulled: 1, conflicts: [] }
+    expect((await call('bb_sync')).text).toBe('已同步：拉下 1 个版本，推上 2 个版本')
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', url: `/libraries/${LIB}/version-store/sync` })
+    syncAnswer = { pushed: 0, pulled: 0, conflicts: [] }
+    expect((await call('bb_sync')).text).toBe('已经是最新的，没有要同步的')
+    syncAnswer = { pushed: 0, pulled: 0, conflicts: ['服务器和这台电脑都有对方没有的版本，没有同步。'] }
+    const both = await call('bb_sync')
+    expect(both).toMatchObject({ isError: true, text: '没有同步：\n  服务器和这台电脑都有对方没有的版本，没有同步。' })
+    versionStore = NO_STORE
+    expect((await call('bb_sync')).text).toContain('这个工作区是离线建的')
+  })
+})
+
 describe('bb_vocabulary / bb_health', () => {
   it('vocabulary lists tags with counts', async () => {
     const r = await call('bb_vocabulary')
@@ -526,6 +573,18 @@ describe('bb_vocabulary / bb_health', () => {
     expect(out).toContain('git-lfs')
     expect(out).toContain('git lfs pull')
     expect(out).toContain('只有 .bmeta')
+  })
+  it('issuesText says what a failed version commit and a record a merge left both sides in mean, and how to settle them', () => {
+    const out = issuesText({
+      issues: [
+        { id: 'version-commit-failed', type: 'version-commit-failed', level: 'warning', assetId: null, path: null, details: { plugin: 'bowerbird.version-lore', store: 'Lore', error: '合并还没完成：props/boot.png 还在冲突里', paths: 3, at: '2026-12-10T00:00:00Z' }, foundAt: '2026-12-10T00:00:00Z' },
+        { id: `metadata-conflict:${ID1}`, type: 'metadata-conflict', level: 'error', assetId: ID1, path: 'props/chest.glb', details: { kind: 'merge', conflictPath: 'props/chest.glb.bmeta', localTags: ['定稿', '甲'], conflictTags: ['定稿', '乙'], fields: ['tags'], hasBase: true }, foundAt: '2026-12-10T00:00:00Z' }
+      ],
+      assets: { [ID1]: summary() }, assetCount: 1, total: 2
+    } as never)
+    expect(out).toContain('  说明：版本插件「Lore」没能把改动存成版本：合并还没完成：props/boot.png 还在冲突里\n  3 个文件等着，下一次改动时会再交；解决以后用 bb resolve version-commit-failed --action retry 马上再试')
+    expect(out).toContain('  说明：版本工具合并时把两边都写进了这份 .bmeta（不同的字段：tags）；这台电脑的标签 定稿,甲，另一边 定稿,乙')
+    expect(out).toContain(`  处理：bb resolve metadata-conflict:${ID1} --action keep-local（留这台电脑的）、keep-conflict（留另一边的）或 merge（合并两份）`)
   })
   it('newTagsText includes review and stage field hints (ADR-103)', () => {
     const lines = newTagsText([

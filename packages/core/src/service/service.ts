@@ -20,7 +20,7 @@ import {
   type Provenance, type ApplyItem, type ApplyRequest, type ApplyResponse, type ApplyChange, type UntrackResponse,
   type RegisterFields, type RegisterResponse, type Relation, type RelationInput, type RelocateCandidates, type RenderTask,
   type RetargetResponse, type ReviewStatus, type SearchRequest, type SearchResponse, type SmartView, type SummaryResponse,
-  type TagEdit, type TagInfo, type ThumbVariant, type TrashInfo, type TrashItem, type VersionsResponse, type Vocabulary,
+  type TagEdit, type TagInfo, type ThumbVariant, type TrashInfo, type TrashItem, type VersionsResponse, type VersionStoreInfo, type SyncResponse, type Vocabulary,
   type FolderDefaultsRequest, type FolderDefaultsResponse, type FolderDifferingQuery, type Stage, type StageDifferences, type StageNote
 } from '@bowerbird/schema'
 import type { AssetFile, AssetInfo, DynamicParamQuery, FileInput, LibraryReader, ProbeResult, RegisterRequest, SearchDoc } from '@bowerbird/plugin-sdk'
@@ -31,6 +31,7 @@ import {
 } from '../contracts.js'
 import { IndexStore, PARKED_PREFIX, canonicalMetaJson, rowToSummary, uniqTags, type AssetRow } from '../index/store.js'
 import { IDENTITY_FIELD, Integrity, identityOf, issueId } from '../integrity/index.js'
+import { conflictDetails, mergeRecords, recordSides } from '../integrity/merged-record.js'
 import { DefaultsResolver, ancestors, effectiveDefaults } from '../library/defaults.js'
 import { LocalLibraryFs } from '../library/fs.js'
 import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/paths.js'
@@ -61,6 +62,12 @@ const REVIEW_MEANINGS = {
 } as const
 /** Assets listed per group by `GET /folders/differing` when no limit is given. */
 const DIFFERING_LIMIT = 20
+/**
+ * How long reading an asset's versions waits for the commit window to be handed over (versioning.md「内核与版本插件的
+ * 配合」11): a commit is quick, but behind a store's first copy of the whole library or a sync it is not, and the
+ * versions tab must not hang on that.
+ */
+const READ_FLUSH_WAIT_MS = 2_000
 /**
  * SQL for「in this folder or below it」, with its arguments. SQLite counts the prefix: `substr` and `length` work in
  * code points, a JS string length in UTF-16 units, and the two differ for names beyond the BMP (emoji, rare CJK).
@@ -152,6 +159,8 @@ export class LibraryServiceImpl implements LibraryService {
   pipeline: Pipeline | null = null
   private readonly log: CoreLogger
   private readonly committer: VersionCommitter
+  /** The plugin whose version store the committer works for (`applyVersionStore`). */
+  private versionStoreId: string | null = null
   private readonly canvases: CanvasStore
   private readOnly = false
   private indexBuilding = false
@@ -177,7 +186,11 @@ export class LibraryServiceImpl implements LibraryService {
       hasSidecarOnDisk: p => (p.startsWith(PARKED_PREFIX) ? Promise.resolve(false) : this.fs.exists(p + SIDECAR_SUFFIX))
     })
     core = this.core = new LibraryCore(o.id, this.fs, this.store, integrity, o.events, o.log)
-    this.committer = new VersionCommitter(() => this._plugins, o.log)
+    this.committer = new VersionCommitter(() => this._plugins, o.log, undefined, {
+      // shown in「完整性」until a commit succeeds (versioning.md「提交失败」)
+      failed: f => { this.core.integrity.raise({ id: issueId.versionCommit(), type: 'version-commit-failed', assetId: null, details: { ...f } }) },
+      succeeded: () => { this.core.integrity.resolve(issueId.versionCommit()) }
+    })
     this.scanner = new Scanner(this.core, {
       stableMs: o.stableMs,
       ...(o.watchMode ? { watchMode: o.watchMode } : {}),
@@ -229,7 +242,7 @@ export class LibraryServiceImpl implements LibraryService {
     this.readOnly = !!raw && typeof raw.bb === 'number' && raw.bb > FORMAT_VERSION
     this._plugins = await this.o.pluginHost.forLibrary(this.handle)
     this.core.plugins = this._plugins
-    this.applyVersionStore()
+    void this.applyVersionStore()
     this.query = this.o.createQueryEngine({ db: this.o.db, plugins: this._plugins, thumbnailUrl: this.thumbUrl, log: this.log.child('query') })
     this.pipeline = this.o.createPipeline({
       db: this.o.db, library: this.handle, plugins: this._plugins, query: this.query, deps: this.deps, events: this.o.events, log: this.log.child('pipeline')
@@ -359,7 +372,7 @@ export class LibraryServiceImpl implements LibraryService {
     if (!disk) return { row, meta }
     if (!disk.ok) {
       const sc = row.path + SIDECAR_SUFFIX
-      this.core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row.id, path: row.path, details: { kind: 'broken', conflictPath: sc, error: disk.error } })
+      this.core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row.id, path: row.path, details: conflictDetails(sc, disk.error, disk.raw) })
       throw new CoreError('conflict', `${row.name} 的记录文件读不出来，先在完整性里选择保留哪一份`, { path: sc })
     }
     if (disk.meta.id !== row.id) throw new CoreError('conflict', `${row.name} 的记录文件换成了另一个资产的`, { path: row.path, id: disk.meta.id })
@@ -1758,10 +1771,21 @@ export class LibraryServiceImpl implements LibraryService {
     return { center: id, nodes: summaries(this.vd, existing), missing, edges: [...edges.values()], provenance }
   }
 
+  /** Hand the commit window over before reading this path's versions; waits at most READ_FLUSH_WAIT_MS. */
+  private async flushFor(p: string): Promise<void> {
+    if (!this.committer.pending(p)) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([this.committer.flush(), new Promise<void>(r => { timer = setTimeout(r, READ_FLUSH_WAIT_MS) })])
+    clearTimeout(timer)
+  }
+
   async versions(id: Guid): Promise<VersionsResponse> {
     const row = this.row404(id)
     const meta = this.store.meta(row)
     const vs = this._plugins?.versionStore() ?? null
+    // a change still in the commit window (a move a moment ago) is handed over first: until then the store does
+    // not have the content under this path, and every version would read「内容没有保存」
+    if (vs) await this.flushFor(row.path)
     const list = meta.versions ?? []
     const out: VersionsResponse['versions'] = []
     for (let i = 0; i < list.length; i++) {
@@ -1776,10 +1800,61 @@ export class LibraryServiceImpl implements LibraryService {
     return { versions: out, store: vs ? { id: vs.pluginId, displayName: vs.displayName } : null }
   }
 
+  /**
+   * The library's version store as the kernel sees it (versioning.md「状态与同步」): the plugin in use, the ones enabled
+   * and not used, its own status, the last commit that failed, whether it can sync.
+   */
+  async versionStoreInfo(): Promise<VersionStoreInfo> {
+    const vs = this._plugins?.versionStore() ?? null
+    const failed = vs ? this.committer.failure : null
+    if (!vs) return { store: null, unused: [], status: null, failed: null, canSync: false }
+    let status: VersionStoreInfo['status'] = null
+    let statusError: string | undefined
+    try {
+      const st = await this._plugins!.invoke(vs.pluginId, 'versionStore.status', () => vs.store.status())
+      status = { ready: !!st.ready, dirty: !!st.dirty, ...(st.remoteReachable !== undefined ? { remoteReachable: st.remoteReachable } : {}), ...(st.message ? { message: st.message } : {}) }
+    } catch (e) { statusError = e instanceof Error ? e.message : String(e) }
+    return {
+      store: { id: vs.pluginId, displayName: vs.displayName }, unused: [...(vs.conflicts ?? [])], status,
+      ...(statusError ? { statusError } : {}), failed, canSync: typeof vs.store.sync === 'function' && !this.readOnly
+    }
+  }
+
+  /**
+   * Sync the version store with its server, when asked (versioning.md「状态与同步」). What is still in the commit window
+   * is handed over first, so the store can take it in before anything comes from the server.
+   */
+  async syncVersionStore(ctx: CallContext): Promise<SyncResponse> {
+    const vs = this._plugins?.versionStore()
+    if (!vs) throw new CoreError('unsupported', '同步需要版本插件')
+    if (typeof vs.store.sync !== 'function') throw new CoreError('unsupported', `${vs.displayName} 不同步`)
+    if (this.readOnly) throw new CoreError('read_only', '资产库是只读的')
+    await this.committer.flush()
+    let r: SyncResponse
+    try { r = await this._plugins!.invoke(vs.pluginId, 'versionStore.sync', () => vs.store.sync!()) } catch (e) {
+      throw new CoreError('conflict', e instanceof Error ? e.message : String(e))
+    }
+    this.log.info('write', { op: 'version-store.sync', actor: this.actor(ctx), plugin: vs.pluginId, pushed: r.pushed, pulled: r.pulled, conflicts: r.conflicts.length })
+    // what came from the server is taken in like any outside change
+    if (r.pulled) this.scanAfterWrite({ folder: '', recursive: true })
+    return { pushed: r.pushed, pulled: r.pulled, conflicts: [...r.conflicts] }
+  }
+
+  /** The「再试一次」of version-commit-failed: hand over the batch that failed, or set the store up again. */
+  private async retryVersionCommit(): Promise<void> {
+    if (this.committer.waiting) await this.committer.flush()
+    else await this.applyVersionStore()
+    await this.committer.settled()
+    const f = this.committer.failure
+    if (f) throw new CoreError('conflict', `还是没能存成版本：${f.error}`)
+    this.core.integrity.resolve(issueId.versionCommit())
+  }
+
   async versionFile(id: Guid, hash: string): Promise<{ stream: ReadableStream; name: string; mime: string }> {
     const row = this.row404(id)
     const vs = this._plugins?.versionStore()
     if (!vs) throw new CoreError('unsupported', '读取旧版本的内容需要版本插件')
+    await this.flushFor(row.path)
     const points = await this._plugins!.invoke(vs.pluginId, 'versionStore.history', () => vs.store.history(row.path))
     const point = points.find(p => p.hash === hash)
     if (!point) throw new CoreError('not_found', '版本插件里没有这一版的内容', { hash })
@@ -2611,10 +2686,14 @@ export class LibraryServiceImpl implements LibraryService {
         break
       case 'metadata-conflict:keep-local':
       case 'metadata-conflict:keep-conflict':
-        await this.resolveConflict(row, details, r.action === 'keep-conflict', by)
+      case 'metadata-conflict:merge':
+        await this.resolveConflict(row, details, r.action, by)
         break
       case 'stale-upstream:acknowledge':
         await this.doAcknowledge(row.asset_id!, row.rel_to!, by)
+        break
+      case 'version-commit-failed:retry':
+        await this.retryVersionCommit()
         break
       case 'pipeline-failed:retry':
         this.requirePipeline().retry({ assetIds: [row.asset_id!], ...(details.stage ? { stage: details.stage as PipelineStage } : {}) })
@@ -2739,10 +2818,36 @@ export class LibraryServiceImpl implements LibraryService {
     this.emit('asset.updated', { id: b.id, fields: ['path'], by })
   }
 
-  /** metadata-conflict「保留哪一份」: the other copy goes to the trash. */
-  private async resolveConflict(issue: { id: string; asset_id: string | null; path: string | null }, details: Record<string, unknown>, keepConflict: boolean, by: string): Promise<void> {
+  /**
+   * metadata-conflict「保留哪一份」: this computer's, the other one, or both merged (`mergeRecords`); what is not kept
+   * goes to the trash. A record a merge left both sides in (kind `merge`) is read again now: the choice applies to
+   * what is on disk, and the text with both sides goes to the trash.
+   */
+  private async resolveConflict(issue: { id: string; asset_id: string | null; path: string | null }, details: Record<string, unknown>, choice: string, by: string): Promise<void> {
     const conflictPath = String(details.conflictPath ?? '')
     const kind = details.kind
+    const keepConflict = choice === 'keep-conflict'
+    if (choice === 'merge' && kind !== 'merge' && kind !== 'copy') throw new CoreError('validation_failed', '这种冲突没有两份可以合并')
+    if (kind === 'merge') {
+      const row = this.row404(issue.asset_id!)
+      const r = await this.fs.readSidecarAbs(this.fs.absolute(conflictPath))
+      const sides = r && !r.ok ? recordSides(r.raw) : null
+      if (!sides) {
+        // changed since the issue was raised (settled by hand, or merged again): look again rather than guess
+        this.scanAfterWrite({ folder: dirOf(row.path), recursive: false })
+        throw new CoreError('conflict', `${row.name} 的记录文件已经变了，重新看一遍以后再选`, { path: conflictPath })
+      }
+      const chosen = choice === 'keep-local' ? sides.ours : keepConflict ? sides.theirs : mergeRecords(sides)
+      const meta = { ...chosen, id: row.id, modified: { at: nowIso(), by } }
+      // written over, not put in the recycle bin: both sides are in the version tool's history, and the bin travels
+      // with the library — the other person would find in theirs a record they never removed
+      const hash = row.missing ? meta.hash : await this.fs.hash(row.path)
+      await this.core.writeMeta(row.path, hash === meta.hash ? meta : { ...meta, hash, versions: [...(meta.versions ?? []), { hash, size: row.size, at: nowIso(), by }] }, { missing: !!row.missing, checked: true })
+      this.core.integrity.resolve(issue.id)
+      await this.core.integrity.refresh([row.id])
+      this.emit('asset.updated', { id: row.id, fields: ['metadata'], by })
+      return
+    }
     if (kind === 'slot') {
       // ADR-048: keep the relations, drop the slot names that are not relative paths
       if (keepConflict) throw new CoreError('validation_failed', '不合法的位置名不能保留')
@@ -2770,7 +2875,16 @@ export class LibraryServiceImpl implements LibraryService {
       return
     }
     const row = this.row404(issue.asset_id!)
-    if (keepConflict) {
+    if (choice === 'merge') {
+      // a cloud conflict copy: both are whole records, with no common ancestor to tell what was taken out
+      const r = await this.fs.readSidecarAbs(this.fs.absolute(conflictPath))
+      if (!r?.ok) throw new CoreError('validation_failed', '冲突副本读不出来')
+      const { meta: local } = await this.freshRow(row)
+      const merged = { ...mergeRecords({ ours: local, theirs: { ...r.meta, id: row.id }, base: null }), id: row.id, modified: { at: nowIso(), by } }
+      await this.trashLoose(conflictPath, by, { kind: 'sidecar', assetId: row.id })
+      const hash = row.missing ? merged.hash : await this.fs.hash(row.path)
+      await this.core.writeMeta(row.path, hash === merged.hash ? merged : { ...merged, hash, versions: [...(merged.versions ?? []), { hash, size: row.size, at: nowIso(), by }] }, { missing: !!row.missing, checked: true })
+    } else if (keepConflict) {
       const r = await this.fs.readSidecarAbs(this.fs.absolute(conflictPath))
       if (!r?.ok) throw new CoreError('validation_failed', '冲突副本读不出来')
       const local = row.path + SIDECAR_SUFFIX
@@ -3533,15 +3647,22 @@ export class LibraryServiceImpl implements LibraryService {
    * each time: on open, when its plugin is enabled, after its settings change (ADR-095). The call is not awaited
    * here; commits and content replacements wait for it.
    */
-  private applyVersionStore(): void {
+  private applyVersionStore(): Promise<void> {
     const vs = this._plugins?.versionStore() ?? null
     this.fs.setExtraIgnores((vs?.ignore ?? []).map(p => p.replace(/^\/+/, '')).filter(Boolean))
+    // what failed for another store (or none) is not this one's to make up
+    if ((vs?.pluginId ?? null) !== this.versionStoreId) this.committer.reset()
+    this.versionStoreId = vs?.pluginId ?? null
+    let done: Promise<void> = Promise.resolve()
     if (vs && this._plugins && !this.readOnly) {
       const library = { id: this.id, name: this.libName(), root: this.paths.root }
       const init = this._plugins.invoke(vs.pluginId, 'versionStore.init', () => vs.store.init(library))
       // commits and overwrites wait for it: the store may be taking its first copy of the library
       this.committer.track(init)
-      void init.catch(e => this.log.warn('version store init failed', { plugin: vs.pluginId, error: String(e) }))
+      done = init.then(() => this.committer.setUp(true), e => {
+        this.log.warn('version store init failed', { plugin: vs.pluginId, error: String(e) })
+        this.committer.setUp(false, e)
+      })
     }
     const id = 'plugin-missing:version-store'
     if (vs?.conflicts?.length) {
@@ -3553,11 +3674,12 @@ export class LibraryServiceImpl implements LibraryService {
         }
       })
     } else this.core.integrity.resolve(id)
+    return done
   }
 
   private async reloadPlugins(): Promise<void> {
     await this._plugins?.reload().catch(e => this.log.warn('plugin reload failed', { error: String(e) }))
-    this.applyVersionStore()
+    void this.applyVersionStore()
   }
 
   /**

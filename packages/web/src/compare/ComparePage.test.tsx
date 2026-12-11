@@ -113,6 +113,23 @@ describe('compare page', () => {
     expect(document.querySelector('[data-row="size"][data-side="b"]')!.textContent).toContain('+120 KB')
     await screen.findByRole('button', { name: /把 v1 恢复为当前版本…/ })
   })
+
+  it('an older image version: 宽 / 高 are read from its own file, not left as「—」', async () => {
+    const loaded: string[] = []
+    class FakeImage {
+      naturalWidth = 0; naturalHeight = 0; onload: (() => void) | null = null
+      set src(v: string) { loaded.push(v); this.naturalWidth = 512; this.naturalHeight = 256; queueMicrotask(() => this.onload?.()) }
+    }
+    vi.stubGlobal('Image', FakeImage)
+    const vs = [version(1), version(2, { current: true })]
+    fakeApi.assets.versions.mockResolvedValue({ versions: vs, store: { id: 'bowerbird.version-lore', displayName: 'Lore' } })
+    open(`a=${A.id}&b=${A.id}&av=1&bv=2`)
+    await waitFor(() => expect(document.querySelector('[data-row="width"][data-side="a"]')?.textContent).toBe('512'))
+    expect(document.querySelector('[data-row="height"][data-side="a"]')!.textContent).toBe('256')
+    expect(document.querySelector('[data-row="width"][data-side="b"]')!.textContent).toBe('1,024+512 · +100%')
+    expect(loaded).toEqual([`/api/v1/libraries/lib1/assets/${A.id}/versions/${vs[0]!.hash}/file`])
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('compare page: 技术信息 table', () => {

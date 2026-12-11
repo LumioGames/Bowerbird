@@ -7,7 +7,7 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { cleanupTmp, ctx, makeLib, type TestLib } from '../../../../packages/core/src/service/__tests__/harness.js'
 import type { LoreVersionStore } from '../store.js'
-import { cleanup, creators, hasLore, isolateLoreHome, L, makeStore, messages, ownerCommit, sha } from './workspaces.js'
+import { cleanup, creators, hasLore, hasLoreServer, isolateLoreHome, L, makeStore, messages, ownerCommit, sha, startServer, tmp, type TestServer } from './workspaces.js'
 
 const LORE = hasLore()
 let restore: () => void = () => {}
@@ -126,4 +126,69 @@ describe.skipIf(!LORE)('managed: the library folder is the workspace', () => {
     const old = await t.svc.versionFile(id, sha('v1'))
     expect(Buffer.from(await new Response(old.stream).arrayBuffer()).toString()).toBe('v1')
   })
+})
+
+/**
+ * The Lore trial (2026-12-10), end to end through the kernel: two people tag the same asset, one merges in the folder,
+ * the record left with both sides is merged in「完整性」, the plugin tells Lore it is resolved, and the commit that
+ * waited goes through.
+ */
+describe.skipIf(!hasLoreServer())('two people, one server', () => {
+  let server: TestServer | null = null
+  beforeAll(async () => { server = await startServer() }, 30_000)
+  afterAll(async () => { await server?.stop() })
+
+  it('a record both changed: shown with both sides, merged, settled in Lore, and what waited is committed', async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8')) as { bowerbird: { contributes: { versionStore: { ignore: string[] } } } }
+    const holder: { store?: LoreVersionStore } = {}
+    const t = await makeLib({ plugins: { get versionStore() { return holder.store ?? null }, versionIgnore: manifest.bowerbird.contributes.versionStore.ignore } as never })
+    libs.push(t)
+    holder.store = makeStore(t.root, { mode: 'managed', server: `${server!.url}/team` }).store
+    const id = await t.svc.register({ fields: { folder: 'props', tags: ['定稿'] }, file: { name: 'boot.png', data: data('boot') } }, ctx).then(r => r.asset!.id)
+    await t.reopen()
+    await expect.poll(() => fs.existsSync(path.join(t.root, '.lore')) && messages(t.root).length >= 1, { timeout: 15_000 }).toBe(true)
+    await flush(t)
+    expect(await t.svc.syncVersionStore(ctx)).toMatchObject({ pulled: 0, conflicts: [] })
+
+    // the other person tags it too and pushes
+    const mate = path.join(tmp('mate'), 'team')
+    L(path.dirname(mate), 'clone', '--identity', 'user:bob', `${server!.url}/team`, mate)
+    const bobs = JSON.parse(fs.readFileSync(path.join(mate, 'props/boot.png.bmeta'), 'utf8')) as { tags: string[] }
+    fs.writeFileSync(path.join(mate, 'props/boot.png.bmeta'), JSON.stringify({ ...bobs, tags: [...bobs.tags, 'B又改'] }, null, 2) + '\n')
+    L(mate, 'stage', 'props/boot.png.bmeta')
+    L(mate, 'commit', 'bob tags it')
+    L(mate, 'push')
+
+    // here: a tag of our own; both sides now have a version the other has not
+    await t.svc.patch(id, { tags: { add: ['第二个人改过'] } }, ctx)
+    await flush(t)
+    expect((await t.svc.syncVersionStore(ctx)).conflicts[0]).toMatch(/lore sync/)
+    L(t.root, 'sync')
+    await t.scan()
+    const conflict = t.issues('metadata-conflict')[0]!
+    expect(JSON.parse(conflict.details_json)).toMatchObject({ kind: 'merge', localTags: ['定稿', '第二个人改过'], conflictTags: ['定稿', 'B又改'] })
+    // Lore's leftovers next to the record are neither assets nor orphans
+    expect(fs.existsSync(path.join(t.root, 'props/boot.png.bmeta~theirs'))).toBe(true)
+    expect(t.rowByPath('props/boot.png.bmeta~theirs')).toBeUndefined()
+    expect(t.issues('orphan-sidecar')).toEqual([])
+
+    // meanwhile nothing can be committed, and「完整性」says so
+    await upload(t, 'note.md', 'while in conflict')
+    await flush(t)
+    expect(JSON.parse(t.issues('version-commit-failed')[0]!.details_json).error).toMatch(/还在冲突里/)
+
+    // merging the two records settles it: Lore is told, the commit that waited goes through, both tags stay
+    expect(await t.svc.resolveIssue(conflict.id, { action: 'merge' }, ctx)).toMatchObject({ failed: [] })
+    await flush(t)
+    expect(t.issues('version-commit-failed')).toEqual([])
+    expect(t.sidecar('props/boot.png').tags).toEqual(['定稿', '第二个人改过', 'B又改'])
+    expect(fs.existsSync(path.join(t.root, 'props/boot.png.bmeta~theirs'))).toBe(false)
+    expect((await holder.store!.status()).dirty).toBe(false)
+    expect(await t.svc.syncVersionStore(ctx)).toMatchObject({ pulled: 0, conflicts: [] })
+    L(mate, 'sync')
+    expect((JSON.parse(fs.readFileSync(path.join(mate, 'props/boot.png.bmeta'), 'utf8')) as { tags: string[] }).tags).toEqual(['定稿', '第二个人改过', 'B又改'])
+    // the other person's recycle bin has nothing they did not remove themselves
+    expect(fs.existsSync(path.join(mate, '.bowerbird/trash')) ? fs.readdirSync(path.join(mate, '.bowerbird/trash')) : []).toEqual([])
+    expect(fs.readFileSync(path.join(mate, 'ui/note.md'), 'utf8')).toBe('while in conflict')
+  }, 90_000)
 })

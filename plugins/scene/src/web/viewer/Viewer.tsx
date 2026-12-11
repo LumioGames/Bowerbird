@@ -34,6 +34,7 @@ import { drawGizmo, drawSize } from '@bowerbird/three-kit/web/viewer/frame-overl
 import { ensureStyles } from '@bowerbird/three-kit/web/viewer/styles'
 import { describeFailure, NoWebGLError } from '@bowerbird/three-kit/web/failure'
 import { floatPill, IconButton, Seg } from '@bowerbird/three-kit/web/viewer/ui'
+import { FoldGrow, FoldRow, folded, MoreMenu } from '@bowerbird/three-kit/web/viewer/fold'
 import { Icon } from '@bowerbird/three-kit/web/icons'
 import { loadSettings, modelSettings } from '@bowerbird/three-kit/web/settings'
 import { LookdevSection } from '@bowerbird/three-kit/web/viewer/LookdevSection'
@@ -131,6 +132,12 @@ const STORE_TL_HEIGHT = 'scene.timeline.height'
 const STORE_TL_FOLDED = 'scene.timeline.folded'
 /** A change typed in the details is written this long after the last key (the picture follows at once). */
 const SAVE_DELAY = 600
+/**
+ * What a narrow toolbar folds, first to last (scene-plugin.md「查看器」): 转台 and 尺寸 into「⋯」, then 单视图/卷帘/斜切,
+ * 出图 down to its icon, 透视/正交 and 拖动方式 into「⋯」, then the camera and the channel down to their icons; last,
+ * 出图 and 查看选项 into「⋯」too, so nothing is out of reach however narrow the viewer.
+ */
+const TOOLBAR_FOLDS = ['extras', 'split', 'output', 'projection', 'gizmo', 'camera', 'channel', 'end'] as const
 
 /** What is changed here and not in the file (the look apart): kept in the page address. */
 interface ViewChoice { camera: CameraChoice | null; time: number | null; shot: string | null }
@@ -1081,7 +1088,8 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
 
   /* the notes at the top of the picture: beside the gizmo when they fit there, else under it (overlay-layout.ts) */
   const missingNote = missing.length > 0
-  const notes = topNotesBox(size.W, pw, split, notesNeed(tempText ? pillNeed(tempW.text, tempW.buttons) : null, !!(sceneProblem || missingNote || vcolNote)))
+  const otherNotes = !!(sceneProblem || missingNote || vcolNote)
+  const notes = topNotesBox(size.W, size.H, pw, split, notesNeed(tempText ? pillNeed(tempW.text, tempW.buttons) : null, otherNotes), otherNotes, framed ? box : undefined)
   const pillMode = notes.mode
 
   /* nothing is drawn rather than a picture the file does not describe (scenes.md「报错」) */
@@ -1118,11 +1126,11 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       {/* quick look's title bar: which look, from where */}
       {compact && mode === 'quicklook' && lookSource && <div className="pointer-events-none absolute top-2 left-2 max-w-[70%]">{lookSource}</div>}
       {!compact && (tempText || sceneProblem || missingNote || vcolNote) && (
-        // stacked and centred inside the picture, left of the options panel and clear of the gizmo's corner
-        <div data-scene-notes className="pointer-events-none absolute flex flex-col items-center gap-1.5"
+        // stacked inside the picture (centred; the pill as an icon in a corner), left of the options panel, clear of the gizmo
+        <div data-scene-notes className={cn('pointer-events-none absolute flex flex-col gap-1.5', notes.align === 'start' ? 'items-start' : 'items-center')}
           style={{ top: notes.top, left: notes.left, right: notes.right }}>
           {tempText && (
-            // one line when text and buttons fit; else the text wraps (never cut) with the buttons under it; else an icon
+            // one line when text and buttons fit; else the text wraps (never cut) with the buttons under it; else an icon in a corner
             <div ref={tempPillRef} data-scene-temp data-mode={pillMode}
               className={cn('pointer-events-auto relative flex min-h-7 max-w-full items-center gap-1 text-xs', floatPill,
                 pillMode === 'line' && 'py-0.5 pr-1 pl-3',
@@ -1198,68 +1206,113 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} data-scene-viewer className="relative flex size-full flex-col overflow-hidden outline-none">
       {!compact && (
-        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line-hairline px-2">
-          {/* prototype order (model.js): channel menu, then 单视图 / 卷帘 / 多通道斜切 */}
-          <ChannelMenu value={st.ch} caps={caps} onPick={k => set({ ch: channelOnly(k) })}>
-            <button type="button" title={tr('channel')} aria-hidden={split} tabIndex={split ? -1 : 0}
-              className={cn('inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-1 hover:bg-fill-hover', split && 'invisible')}>
-              {channelName(st.ch, caps.vcolSets, tr)}<Icon name="chevron-down" size={12} className="text-ink-2" />
-            </button>
-          </ChannelMenu>
-          <Seg<SplitMode> label={tr('splitMode')} value={st.mode} onChange={setMode}
-            items={[{ value: 'single', icon: 'square', title: tr('single') }, { value: 'wipe', icon: 'square-split-horizontal', title: tr('wipe') }, { value: 'strips', icon: 'columns-3', title: tr('strips') }]} />
-          <i className="mx-1 h-4 w-px bg-line-hairline" />
-          <Seg label={tr('projection')} value={st.ortho ? 'ortho' : 'persp'} onChange={v => setLens({ ortho: v === 'ortho' })}
-            items={[{ value: 'persp', label: tr('persp') }, { value: 'ortho', label: tr('ortho') }]} />
-          <IconButton icon="focus" label={tr('frame')} onClick={() => engineRef.current?.frameAll()} />
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" disabled={!loaded} title={tr('cam.saved')} data-active-camera={shownCamera ?? ''}
-                className={cn('inline-flex h-7 max-w-36 items-center gap-1 rounded-md px-2 text-xs hover:bg-fill-hover disabled:opacity-40',
-                  shownCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
-                <Icon name="video" size={12} className="shrink-0" />
-                <span className="truncate">{cameraLabel}</span>
-                <Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {cameraNames.length === 0 ? (
-                <DropdownMenuItem disabled>{tr('cam.none')}</DropdownMenuItem>
-              ) : cameraNames.map(name => (
-                <DropdownMenuItem key={name} onSelect={() => pickSceneCamera(name)}>
-                  <span className="inline-grid w-4 place-items-center">{shownCamera === name && <Icon name="check" size={14} />}</span>{name}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              {shownCamera && (
-                <DropdownMenuItem onSelect={() => saveCamera(shownCamera)}>
-                  <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: shownCamera })}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={openSaveCamera}>
-                <Icon name="plus" size={14} />{tr('cam.saveCurrent')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <IconButton icon="rotate-3d" label={tr('turntable')} pressed={st.turn} onClick={() => set({ turn: !st.turn })} />
-          <IconButton icon="box" label={tr('dimsTitle')} pressed={st.dims} onClick={() => set({ dims: !st.dims })} />
-          <i className="mx-1 h-4 w-px bg-line-hairline" />
-          <Seg<TransformControlsMode> label={tr('sv.gizmo')} value={transformMode} onChange={setTransformMode}
-            items={[{ value: 'translate', icon: 'move', title: tr('scene.translate') }, { value: 'rotate', icon: 'rotate-ccw', title: tr('scene.rotate') }, { value: 'scale', icon: 'maximize-2', title: tr('scene.scale') }]} />
-          <span className="flex-1" />
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" disabled={!loaded} className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-ink-1 hover:bg-fill-hover disabled:opacity-40">
-                <Icon name="camera" size={12} />{tr('output')}
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => void setThumbnail()}><Icon name="image" size={14} />{tr('setThumb')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setShotOpen(true)}><Icon name="image-plus" size={14} />{tr('saveImage')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
-        </div>
+        <FoldRow levels={TOOLBAR_FOLDS.length} words={`${channelName(st.ch, caps.vcolSets, tr)}|${cameraLabel}|${tr('output')}`}
+          className="flex h-10 shrink-0 items-center gap-1 border-b border-line-hairline px-2">
+          {level => {
+            // a narrow viewer folds these in this order: into the「⋯」menu, or down to an icon (fold.tsx)
+            const f = folded(TOOLBAR_FOLDS, level)
+            const splitChoice = { label: tr('splitMode'), value: st.mode, onChange: (v: string) => setMode(v as SplitMode),
+              items: [{ value: 'single', icon: 'square', title: tr('single') }, { value: 'wipe', icon: 'square-split-horizontal', title: tr('wipe') }, { value: 'strips', icon: 'columns-3', title: tr('strips') }] } as const
+            const projChoice = { label: tr('projection'), value: st.ortho ? 'ortho' : 'persp', onChange: (v: string) => setLens({ ortho: v === 'ortho' }),
+              items: [{ value: 'persp', label: tr('persp') }, { value: 'ortho', label: tr('ortho') }] } as const
+            const gizmoChoice = { label: tr('sv.gizmo'), value: transformMode, onChange: (v: string) => setTransformMode(v as TransformControlsMode),
+              items: [{ value: 'translate', icon: 'move', title: tr('scene.translate') }, { value: 'rotate', icon: 'rotate-ccw', title: tr('scene.rotate') }, { value: 'scale', icon: 'maximize-2', title: tr('scene.scale') }] } as const
+            const channelText = channelName(st.ch, caps.vcolSets, tr)
+            return (
+              <>
+                {/* prototype order (model.js): channel menu, then 单视图 / 卷帘 / 多通道斜切 */}
+                <ChannelMenu value={st.ch} caps={caps} onPick={k => set({ ch: channelOnly(k) })}>
+                  <button type="button" title={f('channel') ? `${tr('channel')} · ${channelText}` : tr('channel')} aria-label={f('channel') ? channelText : undefined}
+                    aria-hidden={split} tabIndex={split ? -1 : 0}
+                    className={cn('inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-ink-1 hover:bg-fill-hover', split && 'invisible')}>
+                    {f('channel') ? <Icon name="layers" size={14} className="text-ink-2" /> : channelText}<Icon name="chevron-down" size={12} className="text-ink-2" />
+                  </button>
+                </ChannelMenu>
+                {!f('split') && (
+                  <>
+                    <Seg<SplitMode> label={splitChoice.label} value={st.mode} onChange={setMode} items={[...splitChoice.items]} />
+                    <i className="mx-1 h-4 w-px shrink-0 bg-line-hairline" />
+                  </>
+                )}
+                {!f('projection') && <Seg label={projChoice.label} value={projChoice.value} onChange={projChoice.onChange} items={[...projChoice.items]} />}
+                <IconButton icon="focus" label={tr('frame')} onClick={() => engineRef.current?.frameAll()} />
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" disabled={!loaded} title={f('camera') ? `${tr('cam.saved')} · ${cameraLabel}` : tr('cam.saved')} aria-label={f('camera') ? cameraLabel : undefined}
+                      data-active-camera={shownCamera ?? ''}
+                      className={cn('inline-flex h-7 max-w-36 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap hover:bg-fill-hover disabled:opacity-40',
+                        shownCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
+                      <Icon name="video" size={12} className="shrink-0" />
+                      {!f('camera') && <span className="truncate">{cameraLabel}</span>}
+                      <Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {cameraNames.length === 0 ? (
+                      <DropdownMenuItem disabled>{tr('cam.none')}</DropdownMenuItem>
+                    ) : cameraNames.map(name => (
+                      <DropdownMenuItem key={name} onSelect={() => pickSceneCamera(name)}>
+                        <span className="inline-grid w-4 place-items-center">{shownCamera === name && <Icon name="check" size={14} />}</span>{name}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    {shownCamera && (
+                      <DropdownMenuItem onSelect={() => saveCamera(shownCamera)}>
+                        <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: shownCamera })}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onSelect={openSaveCamera}>
+                      <Icon name="plus" size={14} />{tr('cam.saveCurrent')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {!f('extras') && (
+                  <>
+                    <IconButton icon="rotate-3d" label={tr('turntable')} pressed={st.turn} onClick={() => set({ turn: !st.turn })} />
+                    <IconButton icon="box" label={tr('dimsTitle')} pressed={st.dims} onClick={() => set({ dims: !st.dims })} />
+                  </>
+                )}
+                <MoreMenu label={tr('viewer.more')}
+                  choices={[...(f('split') ? [splitChoice] : []), ...(f('projection') ? [projChoice] : []), ...(f('gizmo') ? [gizmoChoice] : [])]}
+                  toggles={[
+                    ...(f('extras') ? [
+                      { label: tr('turntable'), icon: 'rotate-3d', on: st.turn, onToggle: () => set({ turn: !st.turn }) },
+                      { label: tr('dimsTitle'), icon: 'box', on: st.dims, onToggle: () => set({ dims: !st.dims }) }
+                    ] as const : []),
+                    ...(f('end') ? [{ label: tr('viewOptions'), icon: 'sliders-horizontal', on: st.panel, onToggle: togglePanel }] as const : [])
+                  ]}
+                  actions={f('end') ? [{ label: tr('output'), items: [
+                    { label: tr('setThumb'), icon: 'image', disabled: !loaded, onSelect: () => void setThumbnail() },
+                    { label: tr('saveImage'), icon: 'image-plus', disabled: !loaded, onSelect: () => setShotOpen(true) }
+                  ] }] : []} />
+                {!f('gizmo') && (
+                  <>
+                    <i className="mx-1 h-4 w-px shrink-0 bg-line-hairline" />
+                    <Seg<TransformControlsMode> label={gizmoChoice.label} value={transformMode} onChange={setTransformMode} items={[...gizmoChoice.items]} />
+                  </>
+                )}
+                <FoldGrow />
+                {!f('end') && (
+                  <>
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" disabled={!loaded} title={f('output') ? tr('output') : undefined} aria-label={f('output') ? tr('output') : undefined}
+                          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap text-ink-1 hover:bg-fill-hover disabled:opacity-40">
+                          <Icon name="camera" size={12} />{!f('output') && tr('output')}
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => void setThumbnail()}><Icon name="image" size={14} />{tr('setThumb')}</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setShotOpen(true)}><Icon name="image-plus" size={14} />{tr('saveImage')}</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
+                  </>
+                )}
+              </>
+            )
+          }}
+        </FoldRow>
       )}
       <SceneWorkspace rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select} onHover={setHovered}
         onEditTransform={rt && !compact ? (p, patch) => editTransform(p, patch) : null} pending={pending} looksReady={looksReady}

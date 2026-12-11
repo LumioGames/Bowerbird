@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page } from '../helpers/test'
 import { idOf, openDetail, startBB, waitReady } from '../helpers/b-server'
-import { browseFolder, cell, decodePng } from '../helpers/b-ui'
+import { browseFolder, cell, decodePng, expectToolbarWhole } from '../helpers/b-ui'
 import type { Bowerbird } from '../helpers/server'
 // @ts-expect-error — the sample generator is plain JS
 import { writeStage } from '../../fixtures/scripts/generate-stage.mjs'
@@ -253,6 +253,55 @@ test('大纲点一行，细节就是那个物体；时间轴上它的轨道也�
   await outliner.locator('[role=treeitem][data-path="镜头/follow"]').click()
   await expect(details.locator('[data-name]')).toHaveText('follow')
   await expect(outliner.locator('[role=treeitem][data-path="walker"]')).toHaveAttribute('aria-selected', 'false')
+})
+
+// scene-plugin.md「查看器」at narrow windows (the info column open): the toolbar folds into「⋯」and down to icons
+// instead of squeezing its words, the temporary pill is an icon in a corner of the small picture, and 细节 shows whole
+// numbers (a vector that does not fit beside its label goes under it).
+test('窄窗口：工具栏收进「⋯」不挤字，临时提示是画面角上的图标，细节里的数整个显示', async ({ page }) => {
+  const route = JSON.parse(fs.readFileSync(path.join(bb.root, 'stage/route.scene.json'), 'utf8')) as { items: Array<{ name: string; position?: number[]; rotation?: number[] }> }
+  const crate = route.items.find(i => i.name === 'crate-a')!
+  crate.position = [-2.141, 0.035, -1.575]
+  crate.rotation = [0, -78.344, 0]
+  fs.writeFileSync(path.join(bb.root, 'stage/far.scene.json'), JSON.stringify(route, null, 2) + '\n')
+  await expect.poll(async () => idOf(bb, 'stage/far.scene.json').then(() => true, () => false), { timeout: 30_000 }).toBe(true)
+  await waitReady(bb)
+  await openDetail(page, bb, 'stage/far.scene.json')
+  await expect(timeline(page)).toBeVisible()
+  await pickCamera(page, 'follow')
+  await pane(page).locator('[data-scene-outliner] [role=treeitem][data-path="crate-a"]').click()
+  const details = pane(page).locator('[data-scene-details]')
+  await expect(details.locator('[data-name]')).toHaveText('crate-a')
+  const temp = pane(page).locator('[data-scene-temp]')
+
+  // 1440: nothing folded, the pill wrapped beside the gizmo as before
+  expect(await expectToolbarWhole(pane(page))).toBe(0)
+  await expect(temp).toHaveAttribute('data-mode', 'wrap')
+
+  for (const size of [{ width: 1100, height: 800 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(size)
+    expect(await expectToolbarWhole(pane(page)), `${size.width}`).toBeGreaterThan(0)
+    // what was folded is in the「⋯」menu: 转台 and 尺寸 first
+    await pane(page).getByRole('button', { name: '更多', exact: true }).click()
+    await expect(page.getByRole('menuitemcheckbox', { name: '转台' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    // the pill: an icon with its two buttons, over at most a fifth of what shows the scene (the 16:9 frame, not its
+    // black bars: at 1024 it goes to the bottom bar)
+    await expect(temp).toHaveAttribute('data-mode', 'icon')
+    await expectTempClear(page)
+    const frame = (await pane(page).locator('[data-stage-box]').boundingBox())!
+    const pill = (await temp.boundingBox())!
+    const across = Math.max(0, Math.min(pill.x + pill.width, frame.x + frame.width) - Math.max(pill.x, frame.x))
+    const down = Math.max(0, Math.min(pill.y + pill.height, frame.y + frame.height) - Math.max(pill.y, frame.y))
+    expect(across * down, `${size.width}`).toBeLessThanOrEqual(0.2 * frame.width * frame.height)
+    // 细节: every number whole
+    for (const field of ['transform.position', 'transform.rotation']) {
+      const inputs = details.locator(`[data-field="${field}"] input`)
+      await expect(inputs).toHaveCount(3)
+      for (const input of await inputs.all()) expect(await input.evaluate((i: HTMLInputElement) => i.scrollWidth <= i.clientWidth + 1), `${field} ${await input.inputValue()}`).toBe(true)
+    }
+    await expect(details.locator('[data-field="transform.rotation"] input').nth(1)).toHaveValue('-78.344')
+  }
 })
 
 // P2-12: the grid's hover preview of a scene starts from its thumbnail's shot (defaults.time, that moment's camera, the

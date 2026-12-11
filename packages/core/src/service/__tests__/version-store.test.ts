@@ -97,8 +97,11 @@ describe('version store init (ADR-095)', () => {
     store.releaseInit()
     await replaced
     expect(t.read('notes/a.md')).toBe('v2')
+    // v1 came in with the first copy; v2 waits in the commit window until the versions are asked for
+    const [v1, v2] = t.sidecar('notes/a.md').versions!
+    expect([await store.has('notes/a.md', v1!.hash), await store.has('notes/a.md', v2!.hash)]).toEqual([true, false])
     const v = await t.svc.versions(id)
-    expect(v.versions.map(x => [x.n, x.hasContent])).toEqual([[1, true], [2, false]])
+    expect(v.versions.map(x => [x.n, x.hasContent])).toEqual([[1, true], [2, true]])
   })
 
   it('restoring waits for the first copy too, so the content it replaces is kept', async () => {
@@ -109,7 +112,12 @@ describe('version store init (ADR-095)', () => {
     await t.svc.replaceContent(id, { name: 'a.md', data: bytes('v2') }, undefined, ctx)
     store.holdInit()
     await t.svc.setPluginLibrarySettings('test.model', { environment: 'night' }, ctx)
-    const v1 = (await t.svc.versions(id)).versions[0]!
+    // the versions tab does not hang behind the first copy: it waits a moment for v2, then answers without it
+    const started = Date.now()
+    const listed = (await t.svc.versions(id)).versions
+    expect(Date.now() - started).toBeLessThan(5_000)
+    expect(listed.map(x => [x.n, x.hasContent])).toEqual([[1, true], [2, false]])
+    const v1 = listed[0]!
     const restored = t.svc.restoreVersion(id, v1.hash, ctx)
     await tick()
     expect(t.read('notes/a.md')).toBe('v2')
@@ -123,12 +131,15 @@ describe('version store init (ADR-095)', () => {
 describe('commits before content is overwritten (ADR-095)', () => {
   it('what waits in the commit window is handed over first', async () => {
     const { t, holder } = await libWithLateStore()
-    holder.store = copyingStore(t.root)
+    const store = holder.store = copyingStore(t.root)
     await t.svc.setPluginLibrarySettings('test.model', { environment: 'studio' }, ctx)
     const id = await up(t, 'notes/a.md', 'v1')
     // within the five-second window: v1 has not been handed to the store yet
     await t.svc.replaceContent(id, { name: 'a.md', data: bytes('v2') }, undefined, ctx)
-    expect((await t.svc.versions(id)).versions.map(x => x.hasContent)).toEqual([true, false])
+    const [v1, v2] = t.sidecar('notes/a.md').versions!
+    expect([await store.has('notes/a.md', v1!.hash), await store.has('notes/a.md', v2!.hash)]).toEqual([true, false])
+    // and reading the versions hands v2 over too
+    expect((await t.svc.versions(id)).versions.map(x => x.hasContent)).toEqual([true, true])
   })
 
   it('a commit already under way is waited for', async () => {
@@ -144,6 +155,7 @@ describe('commits before content is overwritten (ADR-095)', () => {
     expect(t.read('notes/a.md')).toBe('v1')
     store.releaseCommit()
     await Promise.all([timerCommit, replaced])
-    expect((await t.svc.versions(id)).versions.map(x => x.hasContent)).toEqual([true, false])
+    const [v1, v2] = t.sidecar('notes/a.md').versions!
+    expect([await store.has('notes/a.md', v1!.hash), await store.has('notes/a.md', v2!.hash)]).toEqual([true, false])
   })
 })

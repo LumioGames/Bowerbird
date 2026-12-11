@@ -63,6 +63,12 @@ const REVIEW_MEANINGS = {
 /** Assets listed per group by `GET /folders/differing` when no limit is given. */
 const DIFFERING_LIMIT = 20
 /**
+ * How long reading an asset's versions waits for the commit window to be handed over (versioning.md「内核与版本插件的
+ * 配合」11): a commit is quick, but behind a store's first copy of the whole library or a sync it is not, and the
+ * versions tab must not hang on that.
+ */
+const READ_FLUSH_WAIT_MS = 2_000
+/**
  * SQL for「in this folder or below it」, with its arguments. SQLite counts the prefix: `substr` and `length` work in
  * code points, a JS string length in UTF-16 units, and the two differ for names beyond the BMP (emoji, rare CJK).
  */
@@ -1765,13 +1771,21 @@ export class LibraryServiceImpl implements LibraryService {
     return { center: id, nodes: summaries(this.vd, existing), missing, edges: [...edges.values()], provenance }
   }
 
+  /** Hand the commit window over before reading this path's versions; waits at most READ_FLUSH_WAIT_MS. */
+  private async flushFor(p: string): Promise<void> {
+    if (!this.committer.pending(p)) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([this.committer.flush(), new Promise<void>(r => { timer = setTimeout(r, READ_FLUSH_WAIT_MS) })])
+    clearTimeout(timer)
+  }
+
   async versions(id: Guid): Promise<VersionsResponse> {
     const row = this.row404(id)
     const meta = this.store.meta(row)
     const vs = this._plugins?.versionStore() ?? null
     // a change still in the commit window (a move a moment ago) is handed over first: until then the store does
     // not have the content under this path, and every version would read「内容没有保存」
-    if (vs && this.committer.pending(row.path)) await this.committer.flush()
+    if (vs) await this.flushFor(row.path)
     const list = meta.versions ?? []
     const out: VersionsResponse['versions'] = []
     for (let i = 0; i < list.length; i++) {
@@ -1840,7 +1854,7 @@ export class LibraryServiceImpl implements LibraryService {
     const row = this.row404(id)
     const vs = this._plugins?.versionStore()
     if (!vs) throw new CoreError('unsupported', '读取旧版本的内容需要版本插件')
-    if (this.committer.pending(row.path)) await this.committer.flush()
+    await this.flushFor(row.path)
     const points = await this._plugins!.invoke(vs.pluginId, 'versionStore.history', () => vs.store.history(row.path))
     const point = points.find(p => p.hash === hash)
     if (!point) throw new CoreError('not_found', '版本插件里没有这一版的内容', { hash })

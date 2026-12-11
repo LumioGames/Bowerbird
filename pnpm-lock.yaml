@@ -418,6 +418,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/schema
 
+  plugins-optional/version-lore:
+    devDependencies:
+      '@bowerbird/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+
   plugins/audio:
     dependencies:
       '@bowerbird/plugin-sdk':

@@ -67,7 +67,8 @@ bowerbird/
 │   ├── doc/
 │   └── search-keyword/
 ├── plugins-optional/      自家的可选插件：不随主包打包，不自动加载，按路径或包名安装（ADR-097）
-│   └── version-git/       Git LFS 版本插件
+│   ├── version-git/       Git LFS 版本插件
+│   └── version-lore/      Lore 版本插件
 ├── fixtures/              样例资产库与生成脚本；plugins/forge 是只用于测试的创建插件
 ├── tests/                 插件契约测试（contract/）与性能基准（perf/）
 ├── scripts/               仓库级脚本：按构建结果生成第三方组件通知（third-party-notices.mjs）、打包时复制许可文件（copy-legal.mjs）

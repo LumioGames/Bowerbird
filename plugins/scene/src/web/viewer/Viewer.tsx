@@ -1088,7 +1088,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   /* the notes at the top of the picture: beside the gizmo when they fit there, else under it (overlay-layout.ts) */
   const missingNote = missing.length > 0
   const otherNotes = !!(sceneProblem || missingNote || vcolNote)
-  const notes = topNotesBox(size.W, size.H, pw, split, notesNeed(tempText ? pillNeed(tempW.text, tempW.buttons) : null, otherNotes), otherNotes)
+  const notes = topNotesBox(size.W, size.H, pw, split, notesNeed(tempText ? pillNeed(tempW.text, tempW.buttons) : null, otherNotes), otherNotes, framed ? box : undefined)
   const pillMode = notes.mode
 
   /* nothing is drawn rather than a picture the file does not describe (scenes.md「报错」) */

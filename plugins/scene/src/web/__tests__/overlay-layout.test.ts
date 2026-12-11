@@ -4,13 +4,17 @@
  * nothing in the pill cut — one line when it all fits beside the gizmo, else wrapped there, else an icon in a top
  * corner (overlay-layout.ts).
  */
+import { frameRect } from '@bowerbird/three-kit/web/viewer/temp-view'
 import { describe, expect, it } from 'vitest'
 import {
-  GIZMO_SIZE, OVERLAY_EDGE, PILL_GAP, PILL_ICON_W, PILL_LINE_PAD, PILL_MAX_SHARE, PILL_WRAP_PAD, PROBLEM_MIN, gizmoTop, notesNeed, pillNeed, topNotesBox
+  GIZMO_SIZE, OVERLAY_EDGE, PILL_GAP, PILL_ICON_W, PILL_LINE_PAD, PILL_MAX_SHARE, PILL_WRAP_PAD, PROBLEM_MIN, gizmoTop, notesNeed, pillNeed, topNotesBox,
+  type Frame
 } from '../viewer/overlay-layout'
 
 interface Rect { x0: number; y0: number; x1: number; y1: number }
 const overlaps = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+/** How much of the frame `f` the box `r` covers. */
+const covered = (r: Rect, f: Frame) => Math.max(0, Math.min(r.x1, f.x + f.w) - Math.max(r.x0, f.x)) * Math.max(0, Math.min(r.y1, f.y + f.h) - Math.max(r.y0, f.y))
 
 /** The gizmo's box in a picture `width` wide with the panel `pw` wide (Viewer: `right: 8 + pw`). */
 function gizmo(width: number, pw: number, split: boolean): Rect {
@@ -34,8 +38,8 @@ function flexLines(items: readonly number[], avail: number, gap: number): number
  * buttons side by side. Wrapped: the text (16 px a line) over the buttons (24 px a line, `flex-wrap`), as wide as the
  * box. Icon: 28 px, {@link PILL_ICON_W} wide, at the box's start.
  */
-function pill(width: number, height: number, pw: number, split: boolean, text: number, buttons: number[]) {
-  const box = topNotesBox(width, height, pw, split, notesNeed(pillNeed(text, buttons), false))
+function pill(width: number, height: number, pw: number, split: boolean, text: number, buttons: number[], frame?: Frame) {
+  const box = topNotesBox(width, height, pw, split, notesNeed(pillNeed(text, buttons), false), false, frame)
   const boxW = width - box.left - box.right
   if (box.mode === 'line') {
     const w = PILL_LINE_PAD + text + PILL_GAP + buttons.reduce((s, b) => s + b, 0) + PILL_GAP * (buttons.length - 1)
@@ -60,21 +64,34 @@ describe('topNotesBox and the pill in it', () => {
   const widths = [1600, 935, 900, 556, 420, 300, 216, 180, 140, 120, 104]
   const heights = [800, 415, 315, 236, 188, 160]
 
-  it('keeps the notes inside the picture, off the gizmo and over a small part of it, and every line of the pill fits, whatever the size, panel, split and language', () => {
-    for (const width of widths) for (const height of heights) for (const pw of [0, 272]) for (const split of [false, true]) for (const lang of [ZH, EN]) {
+  it('keeps the notes inside the picture, off the gizmo and over a small part of what shows the scene, and every line of the pill fits, whatever the size, panel, split, language and frame', () => {
+    // the whole picture, or framed in a scene's size: wide (bars above and below), square, tall (bars at the sides)
+    for (const aspect of [null, [16, 9], [1, 1], [9, 16]] as const) for (const width of widths) for (const height of heights) for (const pw of [0, 272]) for (const split of [false, true]) for (const lang of [ZH, EN]) {
       if (width - pw < 2 * OVERLAY_EDGE + PILL_ICON_W) continue
-      const p = pill(width, height, pw, split, lang.text, lang.buttons)
-      const at = `${width}×${height}/${pw}/${split}/${lang.text}: ${p.box.mode}`
+      const frame = aspect ? frameRect(width - pw, height, [aspect[0], aspect[1]]) : undefined
+      const shown: Frame = frame ?? { x: 0, y: 0, w: width - pw, h: height }
+      const limit = PILL_MAX_SHARE * shown.w * shown.h
+      const p = pill(width, height, pw, split, lang.text, lang.buttons, frame)
+      const at = `${aspect?.join(':') ?? 'whole'} ${width}×${height}/${pw}/${split}/${lang.text}: ${p.box.mode} at ${p.box.top}`
       const x0 = p.box.align === 'start' ? p.box.left : p.box.left + (p.boxW - p.w) / 2
       const r: Rect = { x0, y0: p.box.top, x1: x0 + p.w, y1: p.box.top + p.height }
       expect(r.x0, at).toBeGreaterThanOrEqual(OVERLAY_EDGE)
       expect(r.x1, at).toBeLessThanOrEqual(width - pw - OVERLAY_EDGE)
+      expect(r.y1, at).toBeLessThanOrEqual(height - OVERLAY_EDGE)
       expect(overlaps(r, gizmo(width, pw, split)), at).toBe(false)
       // nothing cut: every line is no wider than the box, in each mode
       expect(p.fits, at).toBe(true)
-      // a small part of the picture: text and buttons only where they take at most a fifth of it
-      if (p.box.mode !== 'icon') expect(p.w * Math.max(p.height, 28), at).toBeLessThanOrEqual(PILL_MAX_SHARE * (width - pw) * height)
-      else expect(p.box.align, at).toBe('start')
+      if (p.box.mode !== 'icon') {
+        // text and buttons only where they cover at most a fifth of what shows the scene
+        expect(covered({ ...r, y1: r.y0 + Math.max(p.height, 28) }, shown), at).toBeLessThanOrEqual(limit)
+      } else {
+        expect(p.box.align, at).toBe('start')
+        // the icon covers no more than any other corner it could take, and at most a fifth wherever one of them does
+        const under = gizmoTop(split) + GIZMO_SIZE + OVERLAY_EDGE
+        const spots = [under, Math.max(under, height - OVERLAY_EDGE - 28)].map(y => covered({ x0: OVERLAY_EDGE, y0: y, x1: OVERLAY_EDGE + PILL_ICON_W, y1: y + 28 }, shown))
+        const mine = covered(r, shown)
+        expect(mine, at).toBeLessThanOrEqual(Math.max(limit, Math.min(...spots)))
+      }
     }
   })
 
@@ -108,6 +125,19 @@ describe('topNotesBox and the pill in it', () => {
   it('narrower still (a 1024 px window: 140 px): the icon under the gizmo, at the left', () => {
     expect(pill(140, 188, 0, false, ZH.text, ZH.buttons).box).toEqual({ top: 88, left: 8, right: 8, mode: 'icon', align: 'start' })
     expect(pill(140, 188, 0, true, ZH.text, ZH.buttons).box.top).toBe(40 + GIZMO_SIZE + OVERLAY_EDGE)
+  })
+
+  it('a framed scene: the fifth is of the frame, not the black bars — at 1024 the icon goes to the bottom bar, at 1100 and 1440 nothing changes', () => {
+    // 1024: the 16:9 frame is 140 × 79 at y 55; under the gizmo (88–116) the icon would cover 2688 of its 11060 px²
+    const at1024 = frameRect(140, 188, [16, 9])
+    expect(at1024).toEqual({ x: 0, y: 55, w: 140, h: 79 })
+    expect(pill(140, 188, 0, false, ZH.text, ZH.buttons, at1024).box).toEqual({ top: 152, left: 8, right: 8, mode: 'icon', align: 'start' })
+    // 1100: the top left corner beside the gizmo is above the frame (y 57)
+    expect(pill(216, 236, 0, false, ZH.text, ZH.buttons, frameRect(216, 236, [16, 9])).box).toEqual({ top: 8, left: 8, right: 88, mode: 'icon', align: 'start' })
+    // 1440: wrapped beside the gizmo, as unframed
+    expect(pill(556, 415, 0, false, ZH.text, ZH.buttons, frameRect(556, 415, [16, 9])).box.mode).toBe('wrap')
+    // unframed at 1024 the icon stays under the gizmo: it covers a tenth of the whole picture
+    expect(pill(140, 188, 0, false, ZH.text, ZH.buttons).box.top).toBe(88)
   })
 
   it('a short picture: wrapped beside the gizmo would cover too much of it, so an icon', () => {

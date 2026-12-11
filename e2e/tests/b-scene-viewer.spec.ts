@@ -285,12 +285,15 @@ test('窄窗口：工具栏收进「⋯」不挤字，临时提示是画面角�
     await pane(page).getByRole('button', { name: '更多', exact: true }).click()
     await expect(page.getByRole('menuitemcheckbox', { name: '转台' })).toBeVisible()
     await page.keyboard.press('Escape')
-    // the pill: an icon with its two buttons, over a small corner of the picture
+    // the pill: an icon with its two buttons, over at most a fifth of what shows the scene (the 16:9 frame, not its
+    // black bars: at 1024 it goes to the bottom bar)
     await expect(temp).toHaveAttribute('data-mode', 'icon')
     await expectTempClear(page)
-    const picture = (await pane(page).locator('[data-scene-picture]').boundingBox())!
+    const frame = (await pane(page).locator('[data-stage-box]').boundingBox())!
     const pill = (await temp.boundingBox())!
-    expect(pill.width * pill.height, `${size.width}`).toBeLessThanOrEqual(0.2 * picture.width * picture.height)
+    const across = Math.max(0, Math.min(pill.x + pill.width, frame.x + frame.width) - Math.max(pill.x, frame.x))
+    const down = Math.max(0, Math.min(pill.y + pill.height, frame.y + frame.height) - Math.max(pill.y, frame.y))
+    expect(across * down, `${size.width}`).toBeLessThanOrEqual(0.2 * frame.width * frame.height)
     // 细节: every number whole
     for (const field of ['transform.position', 'transform.rotation']) {
       const inputs = details.locator(`[data-field="${field}"] input`)

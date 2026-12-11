@@ -10,7 +10,7 @@
  */
 import * as React from 'react'
 import {
-  cn, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup,
+  cn, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger
 } from '@bowerbird/plugin-sdk/web'
 import { Icon, type IconName } from '../icons'
@@ -104,10 +104,17 @@ export interface MoreChoice {
 }
 /** An on/off button (`IconButton` with `pressed`) as the「⋯」menu shows it. */
 export interface MoreToggle { label: string; icon: IconName; on: boolean; onToggle(): void }
+/** A button's own menu (出图) as the「⋯」menu shows it: its name, then its items. */
+export interface MoreActions {
+  label: string
+  items: ReadonlyArray<{ label: string; icon: IconName; disabled?: boolean; onSelect(): void }>
+}
 
 /** The「⋯」menu with what the toolbar folded into it; nothing when nothing is folded. */
-export function MoreMenu({ label, choices, toggles }: { label: string; choices: readonly MoreChoice[]; toggles: readonly MoreToggle[] }) {
-  if (choices.length === 0 && toggles.length === 0) return null
+export function MoreMenu({ label, choices, toggles, actions = [] }: {
+  label: string; choices: readonly MoreChoice[]; toggles: readonly MoreToggle[]; actions?: readonly MoreActions[]
+}) {
+  if (choices.length === 0 && toggles.length === 0 && actions.length === 0) return null
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -135,6 +142,17 @@ export function MoreMenu({ label, choices, toggles }: { label: string; choices: 
           <DropdownMenuCheckboxItem key={t.label} checked={t.on} onCheckedChange={() => t.onToggle()}>
             <Icon name={t.icon} size={14} />{t.label}
           </DropdownMenuCheckboxItem>
+        ))}
+        {actions.map((a, i) => (
+          <React.Fragment key={a.label}>
+            {(i > 0 || choices.length > 0 || toggles.length > 0) && <DropdownMenuSeparator />}
+            <DropdownMenuLabel>{a.label}</DropdownMenuLabel>
+            {a.items.map(it => (
+              <DropdownMenuItem key={it.label} disabled={it.disabled} onSelect={() => it.onSelect()}>
+                <Icon name={it.icon} size={14} />{it.label}
+              </DropdownMenuItem>
+            ))}
+          </React.Fragment>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

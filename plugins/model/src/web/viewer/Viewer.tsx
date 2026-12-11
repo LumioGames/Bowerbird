@@ -106,9 +106,10 @@ const STORE_PANEL = 'viewer.panel'
 const STORE_SECTIONS = 'viewer.sections'
 /**
  * What a narrow toolbar folds, first to last (builtin-plugins.md「3D 模型」): 转台 and 尺寸 into「⋯」, 出图 down to its
- * icon, 单视图/卷帘/斜切 and 透视/正交 into「⋯」, then the camera and the channel down to their icons.
+ * icon, 单视图/卷帘/斜切 and 透视/正交 into「⋯」, then the camera and the channel down to their icons; last, 出图 and
+ * 查看选项 into「⋯」too, so nothing is out of reach however narrow the viewer.
  */
-const TOOLBAR_FOLDS = ['extras', 'output', 'split', 'projection', 'camera', 'channel'] as const
+const TOOLBAR_FOLDS = ['extras', 'output', 'split', 'projection', 'camera', 'channel', 'end'] as const
 
 /** What is changed here and not in the file (the look apart): kept in the page address. */
 interface ViewChoice { camera: CameraChoice | null; time: number | null; shot: string | null }
@@ -837,24 +838,35 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
                 )}
                 <MoreMenu label={tr('viewer.more')}
                   choices={[...(f('split') ? [splitChoice] : []), ...(f('projection') ? [projChoice] : [])]}
-                  toggles={f('extras') ? [
-                    { label: tr('turntable'), icon: 'rotate-3d', on: st.turn, onToggle: () => set({ turn: !st.turn }) },
-                    { label: tr('dimsTitle'), icon: 'box', on: st.dims, onToggle: () => set({ dims: !st.dims }) }
-                  ] : []} />
+                  toggles={[
+                    ...(f('extras') ? [
+                      { label: tr('turntable'), icon: 'rotate-3d', on: st.turn, onToggle: () => set({ turn: !st.turn }) },
+                      { label: tr('dimsTitle'), icon: 'box', on: st.dims, onToggle: () => set({ dims: !st.dims }) }
+                    ] as const : []),
+                    ...(f('end') ? [{ label: tr('viewOptions'), icon: 'sliders-horizontal', on: st.panel, onToggle: togglePanel }] as const : [])
+                  ]}
+                  actions={f('end') ? [{ label: tr('output'), items: [
+                    { label: tr('setThumb'), icon: 'image', disabled: !loaded, onSelect: () => void setThumbnail() },
+                    { label: tr('saveImage'), icon: 'image-plus', disabled: !loaded, onSelect: () => setShotOpen(true) }
+                  ] }] : []} />
                 <FoldGrow />
-                <DropdownMenu modal={false}>
-                  <DropdownMenuTrigger asChild>
-                    <button type="button" disabled={!loaded} title={f('output') ? tr('output') : undefined} aria-label={f('output') ? tr('output') : undefined}
-                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap text-ink-1 hover:bg-fill-hover disabled:opacity-40">
-                      <Icon name="camera" size={12} />{!f('output') && tr('output')}
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => void setThumbnail()}><Icon name="image" size={14} />{tr('setThumb')}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setShotOpen(true)}><Icon name="image-plus" size={14} />{tr('saveImage')}</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
+                {!f('end') && (
+                  <>
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" disabled={!loaded} title={f('output') ? tr('output') : undefined} aria-label={f('output') ? tr('output') : undefined}
+                          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap text-ink-1 hover:bg-fill-hover disabled:opacity-40">
+                          <Icon name="camera" size={12} />{!f('output') && tr('output')}
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => void setThumbnail()}><Icon name="image" size={14} />{tr('setThumb')}</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setShotOpen(true)}><Icon name="image-plus" size={14} />{tr('saveImage')}</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
+                  </>
+                )}
               </>
             )
           }}

@@ -43,6 +43,7 @@ import { ensureStyles } from '@bowerbird/three-kit/web/viewer/styles'
 import { describeFailure, NoWebGLError } from '@bowerbird/three-kit/web/failure'
 import { useT, type T } from '../i18n'
 import { floatPill, IconButton, Seg } from '@bowerbird/three-kit/web/viewer/ui'
+import { FoldGrow, FoldRow, folded, MoreMenu } from '@bowerbird/three-kit/web/viewer/fold'
 import { Icon } from '@bowerbird/three-kit/web/icons'
 import { loadSettings, modelSettings, PLUGIN_ID } from '@bowerbird/three-kit/web/settings'
 import { LookdevSection } from '@bowerbird/three-kit/web/viewer/LookdevSection'
@@ -103,6 +104,11 @@ function Failure({ error, url, name, onRetry }: { error: unknown; url: string; n
 
 const STORE_PANEL = 'viewer.panel'
 const STORE_SECTIONS = 'viewer.sections'
+/**
+ * What a narrow toolbar folds, first to last (builtin-plugins.md「3D 模型」): 转台 and 尺寸 into「⋯」, 出图 down to its
+ * icon, 单视图/卷帘/斜切 and 透视/正交 into「⋯」, then the camera and the channel down to their icons.
+ */
+const TOOLBAR_FOLDS = ['extras', 'output', 'split', 'projection', 'camera', 'channel'] as const
 
 /** What is changed here and not in the file (the look apart): kept in the page address. */
 interface ViewChoice { camera: CameraChoice | null; time: number | null; shot: string | null }
@@ -765,65 +771,94 @@ export function ModelViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="relative flex size-full flex-col overflow-hidden outline-none">
       {!compact && (
-        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line-hairline px-2">
-          {/* prototype order (model.js): channel menu, then 单视图 / 卷帘 / 多通道斜切 */}
-          <ChannelMenu value={st.ch} caps={caps} onPick={k => set({ ch: channelOnly(k) })}>
-            <button type="button" title={tr('channel')} aria-hidden={split} tabIndex={split ? -1 : 0}
-              className={cn('inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-ink-1 hover:bg-fill-hover', split && 'invisible')}>
-              {channelName(st.ch, caps.vcolSets, tr)}<Icon name="chevron-down" size={12} className="text-ink-2" />
-            </button>
-          </ChannelMenu>
-          <Seg<SplitMode> label={tr('splitMode')} value={st.mode} onChange={setMode}
-            items={[{ value: 'single', icon: 'square', title: tr('single') }, { value: 'wipe', icon: 'square-split-horizontal', title: tr('wipe') }, { value: 'strips', icon: 'columns-3', title: tr('strips') }]} />
-          <i className="mx-1 h-4 w-px bg-line-hairline" />
-          <Seg label={tr('projection')} value={st.ortho ? 'ortho' : 'persp'} onChange={v => setLens({ ortho: v === 'ortho' })}
-            items={[{ value: 'persp', label: tr('persp') }, { value: 'ortho', label: tr('ortho') }]} />
-          <IconButton icon="focus" label={tr('frame')} onClick={() => engineRef.current?.frameAll()} />
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" disabled={!loaded} title={tr('cam.saved')} data-active-camera={shownCamera ?? ''}
-                className={cn('inline-flex h-7 max-w-36 items-center gap-1 rounded-md px-2 text-xs hover:bg-fill-hover disabled:opacity-40',
-                  shownCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
-                <Icon name="video" size={12} className="shrink-0" />
-                <span className="truncate">{cameraLabel}</span>
-                <Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {cameraNames.length === 0 ? (
-                <DropdownMenuItem disabled>{tr('cam.none')}</DropdownMenuItem>
-              ) : cameraNames.map(name => (
-                <DropdownMenuItem key={name} onSelect={() => applyCamera(name)}>
-                  <span className="inline-grid w-4 place-items-center">{shownCamera === name && <Icon name="check" size={14} />}</span>{name}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              {shownCamera && (
-                <DropdownMenuItem onSelect={() => saveCamera(shownCamera)}>
-                  <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: shownCamera })}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={openSaveCamera}>
-                <Icon name="plus" size={14} />{tr('cam.saveCurrent')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <IconButton icon="rotate-3d" label={tr('turntable')} pressed={st.turn} onClick={() => set({ turn: !st.turn })} />
-          <IconButton icon="box" label={tr('dimsTitle')} pressed={st.dims} onClick={() => set({ dims: !st.dims })} />
-          <span className="flex-1" />
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" disabled={!loaded} className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-ink-1 hover:bg-fill-hover disabled:opacity-40">
-                <Icon name="camera" size={12} />{tr('output')}
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => void setThumbnail()}><Icon name="image" size={14} />{tr('setThumb')}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setShotOpen(true)}><Icon name="image-plus" size={14} />{tr('saveImage')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
-        </div>
+        <FoldRow levels={TOOLBAR_FOLDS.length} words={`${channelName(st.ch, caps.vcolSets, tr)}|${cameraLabel}|${tr('output')}`}
+          className="flex h-10 shrink-0 items-center gap-1 border-b border-line-hairline px-2">
+          {level => {
+            // a narrow viewer folds these in this order: into the「⋯」menu, or down to an icon (three-kit fold.tsx)
+            const f = folded(TOOLBAR_FOLDS, level)
+            const splitChoice = { label: tr('splitMode'), value: st.mode, onChange: (v: string) => setMode(v as SplitMode),
+              items: [{ value: 'single', icon: 'square', title: tr('single') }, { value: 'wipe', icon: 'square-split-horizontal', title: tr('wipe') }, { value: 'strips', icon: 'columns-3', title: tr('strips') }] } as const
+            const projChoice = { label: tr('projection'), value: st.ortho ? 'ortho' : 'persp', onChange: (v: string) => setLens({ ortho: v === 'ortho' }),
+              items: [{ value: 'persp', label: tr('persp') }, { value: 'ortho', label: tr('ortho') }] } as const
+            const channelText = channelName(st.ch, caps.vcolSets, tr)
+            return (
+              <>
+                {/* prototype order (model.js): channel menu, then 单视图 / 卷帘 / 多通道斜切 */}
+                <ChannelMenu value={st.ch} caps={caps} onPick={k => set({ ch: channelOnly(k) })}>
+                  <button type="button" title={f('channel') ? `${tr('channel')} · ${channelText}` : tr('channel')} aria-label={f('channel') ? channelText : undefined}
+                    aria-hidden={split} tabIndex={split ? -1 : 0}
+                    className={cn('inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap text-ink-1 hover:bg-fill-hover', split && 'invisible')}>
+                    {f('channel') ? <Icon name="layers" size={14} className="text-ink-2" /> : channelText}<Icon name="chevron-down" size={12} className="text-ink-2" />
+                  </button>
+                </ChannelMenu>
+                {!f('split') && (
+                  <>
+                    <Seg<SplitMode> label={splitChoice.label} value={st.mode} onChange={setMode} items={[...splitChoice.items]} />
+                    <i className="mx-1 h-4 w-px shrink-0 bg-line-hairline" />
+                  </>
+                )}
+                {!f('projection') && <Seg label={projChoice.label} value={projChoice.value} onChange={projChoice.onChange} items={[...projChoice.items]} />}
+                <IconButton icon="focus" label={tr('frame')} onClick={() => engineRef.current?.frameAll()} />
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" disabled={!loaded} title={f('camera') ? `${tr('cam.saved')} · ${cameraLabel}` : tr('cam.saved')} aria-label={f('camera') ? cameraLabel : undefined}
+                      data-active-camera={shownCamera ?? ''}
+                      className={cn('inline-flex h-7 max-w-36 shrink-0 items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap hover:bg-fill-hover disabled:opacity-40',
+                        shownCamera ? 'bg-accent-soft text-accent-ink' : 'text-ink-1')}>
+                      <Icon name="video" size={12} className="shrink-0" />
+                      {!f('camera') && <span className="truncate">{cameraLabel}</span>}
+                      <Icon name="chevron-down" size={12} className="shrink-0 text-ink-2" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {cameraNames.length === 0 ? (
+                      <DropdownMenuItem disabled>{tr('cam.none')}</DropdownMenuItem>
+                    ) : cameraNames.map(name => (
+                      <DropdownMenuItem key={name} onSelect={() => applyCamera(name)}>
+                        <span className="inline-grid w-4 place-items-center">{shownCamera === name && <Icon name="check" size={14} />}</span>{name}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    {shownCamera && (
+                      <DropdownMenuItem onSelect={() => saveCamera(shownCamera)}>
+                        <Icon name="save" size={14} />{tr('cam.updateCurrent', { name: shownCamera })}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onSelect={openSaveCamera}>
+                      <Icon name="plus" size={14} />{tr('cam.saveCurrent')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {!f('extras') && (
+                  <>
+                    <IconButton icon="rotate-3d" label={tr('turntable')} pressed={st.turn} onClick={() => set({ turn: !st.turn })} />
+                    <IconButton icon="box" label={tr('dimsTitle')} pressed={st.dims} onClick={() => set({ dims: !st.dims })} />
+                  </>
+                )}
+                <MoreMenu label={tr('viewer.more')}
+                  choices={[...(f('split') ? [splitChoice] : []), ...(f('projection') ? [projChoice] : [])]}
+                  toggles={f('extras') ? [
+                    { label: tr('turntable'), icon: 'rotate-3d', on: st.turn, onToggle: () => set({ turn: !st.turn }) },
+                    { label: tr('dimsTitle'), icon: 'box', on: st.dims, onToggle: () => set({ dims: !st.dims }) }
+                  ] : []} />
+                <FoldGrow />
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" disabled={!loaded} title={f('output') ? tr('output') : undefined} aria-label={f('output') ? tr('output') : undefined}
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap text-ink-1 hover:bg-fill-hover disabled:opacity-40">
+                      <Icon name="camera" size={12} />{!f('output') && tr('output')}
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => void setThumbnail()}><Icon name="image" size={14} />{tr('setThumb')}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setShotOpen(true)}><Icon name="image-plus" size={14} />{tr('saveImage')}</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <IconButton icon="sliders-horizontal" label={tr('viewOptions')} pressed={st.panel} onClick={togglePanel} />
+              </>
+            )
+          }}
+        </FoldRow>
       )}
       <div ref={viewRef} className={cn('relative min-h-0 flex-1 overflow-hidden', resolved?.doc.background.type === 'transparent' && !framed && 'bbm-checker', liftScale && 'bbm-lift-scale')}
         style={framed ? { background: '#000' } : viewBg}>

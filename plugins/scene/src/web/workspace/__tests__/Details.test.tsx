@@ -11,6 +11,7 @@ import { indexObjects } from '../../../shared/v3/paths'
 import { parseOk, sampleV3 } from '../../../shared/v3/__tests__/helpers'
 import type { SceneObject } from '../../../shared/v3/types'
 import { Details, type DetailsProps } from '../Details'
+import { Vec3Field, vecColumns, vecNeed, vecPlace } from '../fields'
 import { cleanup, fire, render } from './render'
 
 afterEach(cleanup)
@@ -178,5 +179,36 @@ describe('Details', () => {
     expect(s.field('volume.lights.sun.strength')).not.toBeNull()
     s.rerender(<Details {...s.props} path="镜头/follow" object={objectAt('镜头/follow')} lookBase={{ 'lights.sun.strength': 1, 'resolution.height': 368 }} />)
     expect(s.field('volume.lights.sun.strength')).toBeNull()
+  })
+})
+
+/**
+ * A vector's numbers are never cut (scene-plugin.md「细节」): three side by side beside the label while they fit, else
+ * under the label across the row, else one under another. The CSS columns follow the room; where the vector goes is
+ * measured (`vecPlace`): the 细节 column is about 300 px at every window size, 11 px monospace is 6.6 px a character.
+ */
+describe('vectors in 细节', () => {
+  const CH = 6.6
+  it('three short numbers stay beside the label; -2.141 and -78.344 go under it, three across', () => {
+    expect(vecPlace(4, CH, 300)).toBe('beside') // 2.76
+    expect(vecPlace(6, CH, 300)).toBe('under') // -2.141: 3 × (39.6 + 24) + 6 = 196.8 > the 172 beside the label
+    expect(vecNeed(7, CH)).toBeLessThanOrEqual(300 - 24 - 14 - 6) // -78.344 fits three across under the label
+    // a wide 细节 column keeps them beside the label
+    expect(vecPlace(7, CH, 420)).toBe('beside')
+    // nothing laid out (jsdom, hidden): beside, as before
+    expect(vecPlace(9, 0, 0)).toBe('beside')
+  })
+
+  it('the columns: a third each while three fit, else the whole room (one under another), as CSS', () => {
+    const cols = vecColumns(6)
+    expect(cols).toContain('repeat(auto-fill, minmax(clamp(')
+    expect(cols).toContain('(3 * (6ch + 24px) + 6px - 100%) * 1000')
+  })
+
+  it('draws whole values, never an ellipsis', () => {
+    const { container } = render(<Vec3Field value={[-2.141, 0.035, -1.575]} label="位置" mark={{}} />)
+    const boxes = [...container.querySelectorAll('[data-vec3] > span')]
+    expect(boxes.map(b => b.textContent)).toEqual(['X-2.141', 'Y0.035', 'Z-1.575'])
+    expect(container.querySelector('.truncate')).toBeNull()
   })
 })

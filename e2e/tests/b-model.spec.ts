@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '../helpers/test'
 import { startBB, idOf, openDetail } from '../helpers/b-server'
-import { browseFolder, cell, decodePng, pngStats, toast } from '../helpers/b-ui'
+import { browseFolder, cell, decodePng, expectToolbarWhole, pngStats, toast } from '../helpers/b-ui'
 import type { Bowerbird } from '../helpers/server'
 
 /**
@@ -258,6 +258,28 @@ test('截图另存为图片资产：出处方式 render、来源指向模型（�
   expect(a.tech.width).toBe(512)
   await t.getByRole('button', { name: '查看' }).click()
   await expect(page.locator('.w2-dh b')).toHaveText('chest_shot_e2e.png')
+})
+
+// builtin-plugins.md「3D 模型」: at narrow windows (the info column open) the toolbar folds into「⋯」and down to icons
+// instead of squeezing its words; the folded choices still work from the menu.
+test('窄窗口：工具栏收进「⋯」不挤字，收起的选项在菜单里照样能用', async ({ page }) => {
+  await openModel(page, 'props/chest/chest.glb')
+  expect(await expectToolbarWhole(pane(page))).toBe(0)
+  await page.setViewportSize({ width: 1100, height: 800 })
+  expect(await expectToolbarWhole(pane(page))).toBeGreaterThan(0)
+  await page.setViewportSize({ width: 1024, height: 768 })
+  expect(await expectToolbarWhole(pane(page))).toBeGreaterThan(0)
+  await expect(channelBtn(page)).toContainText('完整渲染')
+  // 尺寸 from the menu turns the size overlay on, as its button does
+  await pane(page).getByRole('button', { name: '更多' }).click()
+  await page.getByRole('menuitemcheckbox', { name: /^尺寸/ }).click()
+  await pane(page).getByRole('button', { name: '更多' }).click()
+  await expect(page.getByRole('menuitemcheckbox', { name: /^尺寸/ })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  // wide again: everything back on the bar, 尺寸 pressed
+  await page.setViewportSize({ width: 1440, height: 900 })
+  expect(await expectToolbarWhole(pane(page))).toBe(0)
+  await expect(pane(page).getByRole('button', { name: /^尺寸/ })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('网格悬停约半秒后转台：不到半秒不转，停在上面后画面在动', async ({ page }) => {

@@ -114,3 +114,26 @@ export function diffRatio(a: Buffer, b: Buffer, tol = 8): number {
   }
   return d / n
 }
+
+/**
+ * The 3D viewers' toolbar (three-kit `viewer/fold.tsx`): every button whole on one line and inside the row — what does
+ * not fit is folded into「⋯」or down to its icon, never squeezed or cut. Resolves to the fold level drawn.
+ */
+export async function expectToolbarWhole(scope: Locator): Promise<number> {
+  const row = scope.locator('[data-fold]').first()
+  let level = -1
+  await expect(async () => {
+    const r = await row.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const bad = Array.from(el.querySelectorAll('button')).filter(b => {
+        if ((b as HTMLElement).closest('.invisible')) return false
+        const at = b.getBoundingClientRect()
+        return at.right > box.right + 0.5 || at.left < box.left - 0.5 || b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1
+      }).map(b => b.textContent || b.getAttribute('aria-label'))
+      return { bad, level: Number(el.getAttribute('data-fold')) }
+    })
+    expect(r.bad).toEqual([])
+    level = r.level
+  }).toPass({ timeout: 5000 })
+  return level
+}

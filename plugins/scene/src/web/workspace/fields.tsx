@@ -109,19 +109,79 @@ export function NumInput({ value, label, step = 0.1, onCommit, mark, prefix, pre
 
 const AXES = [['X', '#e5484d'], ['Y', '#30a46c'], ['Z', '#2f6fed']] as const
 
+/** One number's box beside its value: the padding, the axis letter, the gap after it, and a pixel or two of room. */
+const VEC_BOX_EXTRA = 24
+/** The vector's gaps: three boxes, two gaps (`gap-[3px]`). */
+const VEC_GAPS = 2 * 3
+
+/**
+ * The columns of three numbers: three side by side while the longest value fits a third of the room, else one under
+ * another — a value is never cut (`-1.091`, not `-1.0…`). Pure CSS so it follows the room's width: the middle term of
+ * the clamp is far below a third when three fit, and far above the whole room when they do not.
+ */
+export function vecColumns(longest: number): string {
+  const box = `(${longest}ch + ${VEC_BOX_EXTRA}px)`
+  return `repeat(auto-fill, minmax(clamp((100% - ${VEC_GAPS}px) / 3 - 0.5px, (3 * ${box} + ${VEC_GAPS}px - 100%) * 1000, 100%), 1fr))`
+}
+
+/** What three numbers side by side need, `longest` characters each, `ch` pixels a character. */
+export const vecNeed = (longest: number, ch: number): number => 3 * (longest * ch + VEC_BOX_EXTRA) + VEC_GAPS
+
+/**
+ * Where a vector goes in its {@link FieldRow} `row` pixels wide: beside its label while three numbers fit there; else
+ * under it, across the row (one short line more, instead of three when the numbers stack). Unknown widths (0): beside.
+ */
+export function vecPlace(longest: number, ch: number, row: number): 'beside' | 'under' {
+  if (!(row > 0 && ch > 0)) return 'beside'
+  return vecNeed(longest, ch) <= row - ROW_PAD - ROW_LABEL - ROW_KEY - 2 * ROW_GAP ? 'beside' : 'under'
+}
+
+/** One character of the numbers' font (monospace), measured on `el`; 0 where nothing is laid out. */
+function charWidth(el: HTMLElement): number {
+  const probe = document.createElement('span')
+  probe.textContent = '0000000000'
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
+  el.appendChild(probe)
+  const w = probe.getBoundingClientRect().width / 10
+  probe.remove()
+  return w
+}
+
 /** Three numbers (X Y Z); typed in when `onCommit` is given. */
 export function Vec3Field({ value, label, step, onCommit, mark }: {
   value: readonly number[]; label: string; step?: number; onCommit?(v: [number, number, number]): void; mark: Mark
 }) {
+  const longest = Math.max(1, ...AXES.map((_, i) => (value[i] === undefined ? 0 : fmtNum(value[i]!).length)))
+  const ref = React.useRef<HTMLSpanElement>(null)
+  /** The row this vector is in, and a character of its numbers, as laid out. */
+  const [room, setRoom] = React.useState({ row: 0, ch: 0 })
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    const row = el?.closest<HTMLElement>('[data-field]')
+    if (!el || !row) return
+    const measure = () => {
+      const next = { row: row.clientWidth, ch: charWidth(el) }
+      setRoom(r => (r.row === next.row && r.ch === next.ch ? r : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(row)
+    return () => ro.disconnect()
+  }, [])
+  const place = vecPlace(longest, room.ch, room.row)
   return (
-    <span className="grid min-w-0 grid-cols-3 gap-[3px]">
+    // the font of the numbers, so `ch` in the columns is one of their characters; under the label: the label's
+    // column and the control's, on the row's next line (the key mark follows it there)
+    <span ref={ref} data-vec3={place} className={cn('grid min-w-0 gap-[3px] font-mono text-[11px]', place === 'under' && 'col-start-1 col-end-3 mt-0.5')}
+      style={{ gridTemplateColumns: vecColumns(longest) }}>
       {AXES.map(([ax, color], i) => onCommit ? (
         <NumInput key={ax} value={value[i] ?? 0} label={`${label} ${ax}`} step={step} mark={mark} prefix={ax} prefixColor={color}
           onCommit={n => { const next: [number, number, number] = [value[0] ?? 0, value[1] ?? 0, value[2] ?? 0]; next[i] = n; onCommit(next) }} />
       ) : (
         <span key={ax} className={boxClass(mark)} aria-label={`${label} ${ax}`}>
           <span className="shrink-0 text-[9.5px] font-bold" style={{ color }} aria-hidden>{ax}</span>
-          <span className="truncate">{value[i] === undefined ? '' : fmtNum(value[i]!)}</span>
+          <span className="whitespace-nowrap">{value[i] === undefined ? '' : fmtNum(value[i]!)}</span>
         </span>
       ))}
     </span>
@@ -185,6 +245,12 @@ export function KeyMark({ animatable, on }: { animatable: boolean; on: boolean }
     </span>
   )
 }
+
+/** A {@link FieldRow}'s geometry (`px-3`, `grid-cols-[78px_minmax(0,1fr)_14px]`, `gap-x-1.5`), for {@link vecPlace}. */
+const ROW_PAD = 2 * 12
+const ROW_LABEL = 78
+const ROW_KEY = 14
+const ROW_GAP = 6
 
 /** One field: its label, its control, its key mark; `data-field` is `<component>.<field>`. */
 export function FieldRow({ id, label, mark, children, keyMark, note }: {

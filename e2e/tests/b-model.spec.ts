@@ -270,16 +270,19 @@ test('窄窗口：工具栏收进「⋯」不挤字，收起的选项在菜单�
   await page.setViewportSize({ width: 1024, height: 768 })
   expect(await expectToolbarWhole(pane(page))).toBeGreaterThan(0)
   await expect(channelBtn(page)).toContainText('完整渲染')
-  // 尺寸 from the menu turns the size overlay on, as its button does
-  await pane(page).getByRole('button', { name: '更多' }).click()
-  await page.getByRole('menuitemcheckbox', { name: /^尺寸/ }).click()
-  await pane(page).getByRole('button', { name: '更多' }).click()
-  await expect(page.getByRole('menuitemcheckbox', { name: /^尺寸/ })).toHaveAttribute('aria-checked', 'true')
+  // 尺寸 from the menu turns the size overlay off (it is on by default), as its button does; picking closes the menu
+  const dims = page.getByRole('menuitemcheckbox', { name: /^尺寸/ })
+  await pane(page).getByRole('button', { name: '更多', exact: true }).click()
+  await expect(dims).toHaveAttribute('aria-checked', 'true')
+  await dims.click()
+  await expect(dims).toHaveCount(0)
+  await pane(page).getByRole('button', { name: '更多', exact: true }).click()
+  await expect(dims).toHaveAttribute('aria-checked', 'false')
   await page.keyboard.press('Escape')
-  // wide again: everything back on the bar, 尺寸 pressed
+  // wide again: everything back on the bar, 尺寸 not pressed
   await page.setViewportSize({ width: 1440, height: 900 })
   expect(await expectToolbarWhole(pane(page))).toBe(0)
-  await expect(pane(page).getByRole('button', { name: /^尺寸/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(pane(page).getByRole('button', { name: /^尺寸/ })).toHaveAttribute('aria-pressed', 'false')
 })
 
 test('网格悬停约半秒后转台：不到半秒不转，停在上面后画面在动', async ({ page }) => {

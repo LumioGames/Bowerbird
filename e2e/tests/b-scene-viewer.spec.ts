@@ -282,7 +282,7 @@ test('窄窗口：工具栏收进「⋯」不挤字，临时提示是画面角�
     await page.setViewportSize(size)
     expect(await expectToolbarWhole(pane(page)), `${size.width}`).toBeGreaterThan(0)
     // what was folded is in the「⋯」menu: 转台 and 尺寸 first
-    await pane(page).getByRole('button', { name: '更多' }).click()
+    await pane(page).getByRole('button', { name: '更多', exact: true }).click()
     await expect(page.getByRole('menuitemcheckbox', { name: '转台' })).toBeVisible()
     await page.keyboard.press('Escape')
     // the pill: an icon with its two buttons, over a small corner of the picture

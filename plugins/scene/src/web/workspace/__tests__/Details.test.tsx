@@ -11,7 +11,7 @@ import { indexObjects } from '../../../shared/v3/paths'
 import { parseOk, sampleV3 } from '../../../shared/v3/__tests__/helpers'
 import type { SceneObject } from '../../../shared/v3/types'
 import { Details, type DetailsProps } from '../Details'
-import { Vec3Field, vecColumns, vecNeed, vecPlace } from '../fields'
+import { Vec3Field, VEC_BUDGET, vecColumns, vecNeed, vecPlace } from '../fields'
 import { cleanup, fire, render } from './render'
 
 afterEach(cleanup)
@@ -189,20 +189,47 @@ describe('Details', () => {
  */
 describe('vectors in 细节', () => {
   const CH = 6.6
-  it('three short numbers stay beside the label; -2.141 and -78.344 go under it, three across', () => {
-    expect(vecPlace(4, CH, 300)).toBe('beside') // 2.76
-    expect(vecPlace(6, CH, 300)).toBe('under') // -2.141: 3 × (39.6 + 24) + 6 = 196.8 > the 172 beside the label
-    expect(vecNeed(7, CH)).toBeLessThanOrEqual(300 - 24 - 14 - 6) // -78.344 fits three across under the label
+  it('the row width alone places a vector: under the label in the ~300 px 细节 column, three across; beside in a wide one', () => {
+    // seven characters (-78.344): 3 × (46.2 + 24) + 6 = 216.6 > the 172 beside the label
+    expect(VEC_BUDGET).toBe(7)
+    expect(vecPlace(CH, 300)).toBe('under')
+    expect(vecNeed(VEC_BUDGET, CH)).toBeLessThanOrEqual(300 - 24 - 14 - 6) // three across under the label
     // a wide 细节 column keeps them beside the label
-    expect(vecPlace(7, CH, 420)).toBe('beside')
+    expect(vecPlace(CH, 360)).toBe('beside')
     // nothing laid out (jsdom, hidden): beside, as before
-    expect(vecPlace(9, 0, 0)).toBe('beside')
+    expect(vecPlace(0, 0)).toBe('beside')
   })
 
   it('the columns: a third each while three fit, else the whole room (one under another), as CSS', () => {
     const cols = vecColumns(6)
     expect(cols).toContain('repeat(auto-fill, minmax(clamp(')
     expect(cols).toContain('(3 * (6ch + 24px) + 6px - 100%) * 1000')
+  })
+
+  it('a value that moves (playback, scrubbing, dragging) never moves the vector between beside and under', () => {
+    // a 300 px 细节 row and a 6.6 px character, as laid out at every window size
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-field') ? 300 : 0
+    })
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const w = this.textContent === '0000000000' ? 10 * CH : 0
+      return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: 0, width: w, height: 0, toJSON() {} } as DOMRect
+    })
+    try {
+      const at = (v: number[]) => <div data-field="transform.position"><Vec3Field value={v} label="位置" mark={{}} /></div>
+      const r = render(at([2.76, 1.4, 4]))
+      const place = () => r.container.querySelector('[data-vec3]')!.getAttribute('data-vec3')
+      const first = place()
+      for (const v of [[2.764, 1.4, 4], [-78.344, 0, 0], [0, 0, 0], [3, 0, 0.6]]) {
+        act(() => r.rerender(at(v)))
+        expect(place(), v.join(',')).toBe(first)
+      }
+      // seven characters (-78.344) do not fit three across beside a 78 px label in a 300 px row: under it
+      expect(first).toBe('under')
+    } finally {
+      width.mockRestore()
+      box.mockRestore()
+    }
   })
 
   it('draws whole values, never an ellipsis', () => {

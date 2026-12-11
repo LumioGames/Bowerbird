@@ -128,12 +128,19 @@ export function vecColumns(longest: number): string {
 export const vecNeed = (longest: number, ch: number): number => 3 * (longest * ch + VEC_BOX_EXTRA) + VEC_GAPS
 
 /**
- * Where a vector goes in its {@link FieldRow} `row` pixels wide: beside its label while three numbers fit there; else
- * under it, across the row (one short line more, instead of three when the numbers stack). Unknown widths (0): beside.
+ * The characters a vector's number is given room for when placing it (`-78.344`): fixed, not the values shown, which
+ * change every frame while the timeline plays, is scrubbed or the gizmo drags — the place must not follow them.
  */
-export function vecPlace(longest: number, ch: number, row: number): 'beside' | 'under' {
+export const VEC_BUDGET = 7
+
+/**
+ * Where a vector goes in its {@link FieldRow} `row` pixels wide: beside its label while three numbers of
+ * {@link VEC_BUDGET} characters fit there; else under it, across the row (one short line more, instead of three when
+ * the numbers stack). Only the row's width decides, never the values. Unknown widths (0): beside.
+ */
+export function vecPlace(ch: number, row: number): 'beside' | 'under' {
   if (!(row > 0 && ch > 0)) return 'beside'
-  return vecNeed(longest, ch) <= row - ROW_PAD - ROW_LABEL - ROW_KEY - 2 * ROW_GAP ? 'beside' : 'under'
+  return vecNeed(VEC_BUDGET, ch) <= row - ROW_PAD - ROW_LABEL - ROW_KEY - 2 * ROW_GAP ? 'beside' : 'under'
 }
 
 /** One character of the numbers' font (monospace), measured on `el`; 0 where nothing is laid out. */
@@ -169,12 +176,13 @@ export function Vec3Field({ value, label, step, onCommit, mark }: {
     ro.observe(row)
     return () => ro.disconnect()
   }, [])
-  const place = vecPlace(longest, room.ch, room.row)
+  const place = vecPlace(room.ch, room.row)
   return (
     // the font of the numbers, so `ch` in the columns is one of their characters; under the label: the label's
-    // column and the control's, on the row's next line (the key mark follows it there)
+    // column and the control's, on the row's next line (the key mark follows it there). The columns give each number
+    // the budget's room, more only for a value longer than it, so values that move within it never change the layout.
     <span ref={ref} data-vec3={place} className={cn('grid min-w-0 gap-[3px] font-mono text-[11px]', place === 'under' && 'col-start-1 col-end-3 mt-0.5')}
-      style={{ gridTemplateColumns: vecColumns(longest) }}>
+      style={{ gridTemplateColumns: vecColumns(Math.max(VEC_BUDGET, longest)) }}>
       {AXES.map(([ax, color], i) => onCommit ? (
         <NumInput key={ax} value={value[i] ?? 0} label={`${label} ${ax}`} step={step} mark={mark} prefix={ax} prefixColor={color}
           onCommit={n => { const next: [number, number, number] = [value[0] ?? 0, value[1] ?? 0, value[2] ?? 0]; next[i] = n; onCommit(next) }} />

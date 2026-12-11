@@ -71,6 +71,12 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
         }
       }
     },
+    "extensionPoints": [                  // 可选：本插件定义的扩展点，别的插件往里贡献（ADR-116）
+      { "id": "components", "description": "场景物体上的组件类型" }   // id：小写字母、数字、连字符
+    ],
+    "reads": {                            // 可选：声明只读别的插件的资产库设置（ADR-116）
+      "settings": ["bowerbird.model"]     // 插件标识的列表
+    },
     "requires": {
       "tools": []                         // 依赖的外部命令行工具，缺失时给出提示
     },
@@ -87,7 +93,10 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 - `contributes` 里出现哪个键，就表示插件提供了哪类扩展点：
   - 格式写全声明（后缀、优先级、缩略图在哪生成）；
   - 搜索、富化、入库来源、创建、校验、模板、动作、访问控制写成 `[{ "id": … }]`；
-  - 版本存储写 `{ id, displayName, ignore? }`。
+  - 版本存储写 `{ id, displayName, ignore? }`；
+  - 往别的插件定义的扩展点里加东西，键写 `"<定义者标识>:<扩展点>"`，值是对象数组，见下文「插件自定义的扩展点」。
+- `extensionPoints`（可选）：本插件定义的扩展点，每项 `{ id, description? }`，`id` 只用小写字母、数字、连字符。
+- `reads`（可选）：`reads.settings` 是插件标识的列表，声明本插件要只读这些插件的资产库设置；没声明就读不到。
 - 内核只根据清单决定加载什么，不扫描代码。运行时登记的实现只对格式核对清单。
 
 **设置项存放在哪**：每个设置项用 `scope` 标明。`library` 随资产库走，写进资产库设置；`machine` 只在本机，写进本机配置。缺省为 `machine`。访问凭据一类的设置应当声明为 `machine`，不写入资产库。
@@ -120,6 +129,20 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 
 入库来源、动作与创建都能让新资产进库，分工不同：入库来源是常驻运行的；动作是对选中的资产执行操作；创建是使用者发起的一次创建，不需要先选中什么。
 
+### 插件自定义的扩展点
+
+上表是内核固定的扩展点。插件还能定义自己的扩展点，让别的插件往里加东西，像引擎的包往引擎里加组件（ADR-116）。内核只当传话的，不知道这些扩展点是干什么的，也不引用哪个具体插件。
+
+- **定义**：在清单的 `extensionPoints` 里写 `{ id, description? }`；完整的扩展点名是 `<插件标识>:<id>`，例如 `bowerbird.scene:components`。
+- **贡献**：别的插件（也包括定义者自己）在 `contributes` 里用这个完整名做键，值是对象数组。内核不看对象里写了什么，格式由定义者自己规定和校验。键里的插件标识部分必须是合法的插件标识、扩展点部分必须符合 `extensionPoints[].id` 的写法，不符合的键照旧被忽略。
+- **没有依赖**：定义者没启用，或没声明这个扩展点时，别人的贡献不生效，只在调试日志里记一条，不报错，也不影响贡献者自己的启用。所以这不是插件依赖，没有启用顺序，也没有「被依赖的不能停用」。
+- **谁来读**：定义者在服务端用 `ctx.contributions(point)`，在网页用 `shell.contributions(point)`（清单里的贡献）与 `shell.webContributions(point)`（网页模块里的贡献）；两边都按插件标识排序，返回 `{ plugin, items }[]`，含定义者自己的。服务端的每一项还带 `root`：贡献者的插件包文件夹（绝对路径，只读），贡献里写的相对文件路径从这里读，定义者要检查路径落在这个文件夹里面。
+- **声明读别的插件的设置**：另一件通用能力。插件在清单的 `reads.settings` 里列出要读的插件，才能用 `ctx.settingsOf(插件标识)` 或 `shell.settingsOf(库, 插件标识)` 读到那个插件的资产库范围设置（没写的用它清单里的默认值）。读到的是一份冻结的副本，里面的数组和对象也一并冻结，改不了；本机范围的设置（凭据一类）读不到；没声明就抛错。
+- **插件页**：每个插件一行多显示它定义的扩展点、它往别人扩展点里加了什么（「→ bowerbird.scene:components · 2 项」）和「读取：某插件 的设置」。
+- **例：场景的组件 `bowerbird.scene:components`**（格式由场景插件规定，详见 [`scene-plugin.md`](scene-plugin.md)「组件扩展点」）：
+  - 清单里每项是一个组件声明 `{ id, displayName, icon, fields, animatable, requires? }`。`fields` 写 JSON Schema 对象，或贡献者插件文件夹里 schema 文件的相对路径；`animatable` 写能打关键帧的字段名数组、`{ 字段: 类型 }` 或 `"lookdev-path"`。场景文件里写成 `<贡献者标识>:<id>`。服务端照这些声明检查场景文件；网页也读同样的声明，用来检查、命名、画图标，不过网页读不到文件，`fields` 是路径时这个组件的值在网页上不检查，交给服务端检查。
+  - 网页模块里（可选）每项是 `{ type, Inspector?, gizmo? }`，类型 `SceneComponentView` 由场景插件网页端导出（`plugins/scene/src/web/components.ts`）。`type` 写 `<插件标识>:<类型>`，只写类型时算贡献者自己的。`Inspector` 是 React 组件，细节面板用它代替按声明生成的字段，拿到 `{ type, path, values, driven(field), keyAt(field) }`，`values` 是当前时刻的值；这一期只读，它出错时那一栏换成一句提示，别的栏照常。`gizmo(fields)` 按当前时刻的值返回辅助图形：`point`、`line`、`box`、`sphere`、`arrow`、`text`。坐标是带这个组件的物体自己的局部坐标，用场景的坐标系，可以带 `color`（`#RRGGBB`）。场景查看器用自己的 three.js 把它们画在画面上层，选中的物体换高亮色；缩略图和出图不画这些图形。内置的五种组件这两样都不用。
+
 ### 服务端接口
 
 以下用 TypeScript 摘录主要接口，完整定义以 `@bowerbird/plugin-sdk` 的 `server.ts` 为准。
@@ -142,6 +165,10 @@ export interface PluginContext {
   readonly library: LibraryReader        // 只读查询资产、关系、出处
   readonly cache: CacheWriter            // 写入本插件产生的缓存文件
   readonly settings: SettingsReader      // 读取本插件的设置
+  /** 各插件对「本插件定义的扩展点」的贡献，按插件标识排序，含自己的；点名不是自己在 extensionPoints 里声明的就抛错 */
+  contributions(point: string): Array<{ plugin: string; items: unknown[]; root: string }>   // root：贡献者的插件文件夹，只读
+  /** 只读另一个插件的资产库范围设置，没写的用它清单里的默认值，返回冻结对象；没在 reads.settings 里声明就抛错 */
+  settingsOf(pluginId: string): Readonly<Record<string, unknown>>
   readonly log: Logger
   readonly dataDir: string               // 本机的插件数据目录：~/.bowerbird/libraries/<库>/plugins/<插件标识>/（ADR-028）
   readonly tmpDir: string                // 本机的插件临时目录：~/.bowerbird/tmp/<插件标识>/
@@ -339,6 +366,12 @@ export interface ActionContext {
 
 export interface ActionResult {
   assets?: RegisterRequest[]         // 动作产出的新资产，由内核逐个登记
+  replace?: Array<{                  // 所选资产的新内容，由内核逐个按「替换内容」写回
+    id: Guid                         // 必须是这次选中的资产
+    data: Uint8Array | string        // 字符串按 UTF-8 写
+    note?: string                    // 版本记录的说明，不给用动作名
+    ifHash?: string                  // 动作读到的文件内容的哈希（sha256:<hex>），文件已经变了就不写
+  }>
   message?: string                   // 完成时给使用者的一句话
 }
 ```
@@ -346,6 +379,8 @@ export interface ActionResult {
 - 动作的标识对外写成 `<插件标识>:<动作标识>`。
 - `GET /actions?ids=…` 按 `appliesTo` 列出适用于所选资产的动作，`POST /actions/{id}/runs` 执行。
 - 每次执行是队列里一个 `kind` 为 `action` 的任务，产出共用一个批次号（ADR-052、ADR-070）。
+- 动作要改所选资产的内容时不自己写文件，把新内容放进 `replace`：内核逐个走「替换内容」——拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录、发 `asset.updated` 事件（`fields` 含 `content`）、重跑处理流程，GUID 与 `.bmeta` 不变。`id` 不在这次选中的资产里的那一项不写并报错，其余照常写；每一项写没写、为什么没写，追加在任务的消息里，有一项没写成任务就记为失败（可重试）。
+- 动作的新内容是照它读到的文件算出来的，就在那一项带上 `ifHash`：读到的字节的内容哈希，和索引里的写法一样（`sha256:<64 位小写十六进制>`）。内核拿到写锁以后、写之前，从磁盘重新算一次这个文件的哈希；对不上（动作读完以后文件被人改过，扫描器还没看到也算）这一项就不写，任务消息里写「<路径> 在动作读取以后改过了，没有写；重新运行这个动作」，其余照常写。不带 `ifHash` 不检查，后写的为准。`ifHash` 写法不对的那一项也不写。
 - 动作经命令 `bb action` 与 MCP 工具 `bb_action` 出现，不必为插件单独补命令（ADR-071）。
 
 **入库来源**
@@ -480,6 +515,8 @@ export interface WebPlugin {
   ui?: UiContributions
   /** 给模型查看器的 LookDev 预设与部件（ADR-075 §8），见下文 */
   lookdev?: LookdevContribution
+  /** 往别的插件定义的扩展点里加网页侧的东西，键 "<定义者标识>:<扩展点>"（例如组件的检查器面板）；定义者没启用或没声明时忽略 */
+  contributes?: Record<string, unknown[]>
   /** 按校验器标识：把服务端写下的检查项名称与说明按界面语言说出来；没有或返回 null 时显示原文 */
   validators?: Record<string, { label?(check: CheckView, locale: Locale): string | null; message?(check: CheckView, locale: Locale): string | null }>
 }
@@ -554,6 +591,8 @@ export interface UiContributions {
 **外壳的接口**（`ShellApi`）里与此相关的两项：
 - `onAssetChange(handler)`：订阅这个资产库的资产变化，转发外壳已有的事件流——新建（带路径）、更新（带改了哪些字段，文件内容改了是 `content`）、移走；返回取消订阅的函数。查看器用它在 LookDev、着色文件、贴图改了之后重新读。
 - `lookdevContributions()`：启用的网页插件带来的 LookDev，按插件顺序，每项带它来自哪个插件。
+- `contributions(point)`、`webContributions(point)`：别的插件对「某插件定义的扩展点」的贡献，前者来自清单、后者来自网页模块，都是 `Array<{ plugin, items }>`，按插件标识排序；定义者没启用或没声明这个扩展点时是空数组。
+- `settingsOf(lib, pluginId)`：只读另一个插件的资产库范围设置，没写的用清单里的默认值，返回冻结对象；沿用 `api.plugins.librarySettings` 取数。调用的插件没在清单的 `reads.settings` 里声明 `pluginId` 就拒绝。
 - `viewParams`：查看器把自己的状态（选了哪个镜头、哪一刻之类）放在页面网址里的入口，`get(key)` 读、`set({键: 值})` 改（值为 `null` 是删掉这个键），改网址但不新增历史记录。只在有网址的页面上有；渲染页和渲染工作者里是 `null`（快速查看同理），用之前要判空。外壳自己占用的键（`tab`）不能用，`set` 碰到会抛错。
 
 **界面组件**用 React 编写。外壳经 `@bowerbird/plugin-sdk` 向插件提供自己在用的那一套：shadcn/ui 的基础组件（按钮、菜单、对话框、弹出面板、表单、表格等）、Magic UI 的动效，以及主题变量（颜色、间距、圆角、动效时长）；样式用 Tailwind。插件与外壳共用这一套，插件界面与外壳风格一致，键盘操作与焦点管理由基础组件处理。插件的报错、提示与操作结果用外壳的通用提示条显示；插件还拿到外壳的接口（`ShellApi`），用来调接口、打开页面、弹提示条。
@@ -607,7 +646,7 @@ export interface UiContributions {
 
 ## 待解决
 
-- 插件之间是否需要依赖声明（例如对照视图插件依赖模型插件），第一期不支持，后续按需求评估。
+- 插件之间不做硬依赖（ADR-116）：需要联动时，由一方用「插件自定义的扩展点」定义接口、别的插件往里贡献，需要读别的插件的设置时在清单里声明 `reads.settings`；定义者没启用时贡献不生效、不报错。硬依赖（启用顺序、被依赖的不能停用、版本区间、共用 three.js 实例）等到有「三维宿主」这类需求时再评估。
 - 改动通知什么时候发、发给谁，在实现第一个历史插件时确定；通知的结构已定，内核还不发。访问控制的接口已经接上，见上文。
 
 ## 相关

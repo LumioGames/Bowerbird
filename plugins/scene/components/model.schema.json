@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "required": [
+    "file"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "file": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

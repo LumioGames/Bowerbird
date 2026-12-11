@@ -1,14 +1,14 @@
 /**
- * Values of a LookDev that change in place (ADR-113): a scene's keyframed look values reach the runtime as a new
+ * Values of a LookDev that change in place (ADR-113): keyframed look values reach the runtime as a new
  * document of the same shape; `uniformValues` lists every value by its `set` path so only what changed is touched,
  * `{ from }` params follow the light they read, and `sameStructure` says when the runtime must rebuild instead.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { checkLookdev, type LookdevDoc, type Vec3 } from '../../shared/lookdev/format'
-import { buildChain, type StepFiles } from '../lookdev/post'
-import { surfaceMaterial } from '../lookdev/shading'
-import { boundLightValue, changedValues, sameStructure, shadowRegionOf, uniformValues } from '../lookdev/values'
+import { checkLookdev, type LookdevDoc, type Vec3 } from '@bowerbird/three-kit/shared/lookdev/format'
+import { buildChain, type StepFiles } from '@bowerbird/three-kit/web/lookdev/post'
+import { surfaceMaterial } from '@bowerbird/three-kit/web/lookdev/shading'
+import { boundLightValue, changedValues, sameStructure, shadowRegionOf, uniformValues } from '@bowerbird/three-kit/web/lookdev/values'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Raw = Record<string, any>

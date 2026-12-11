@@ -116,6 +116,9 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
                 {(p.formats.length > 0 || p.contributes.length > 0) && (
                   <div className="w2-pl__caps">{(p.formats.length ? p.formats.flatMap(f => f.extensions.map(x => x.slice(1).toUpperCase())) : p.contributes).map(c => <span key={c}>{c}</span>)}</div>
                 )}
+                {p.extensionPoints && p.extensionPoints.length > 0 && <p className="w2-pl__why"><Icon name="puzzle" size={12} />{t('set.p.defines', { points: p.extensionPoints.map(e => `${p.id}:${e.id}`).join(', ') })}</p>}
+                {p.pluginContributions?.map(c => <p key={c.key} className="w2-pl__why"><Icon name="puzzle" size={12} />{t('set.p.contributesTo', { point: c.key, n: c.items.length })}</p>)}
+                {p.readsSettings && p.readsSettings.length > 0 && <p className="w2-pl__why"><Icon name="puzzle" size={12} />{t('set.p.reads', { names: p.readsSettings.map(id => pluginText(id, list.find(x => x.id === id)?.displayName ?? id)).join(', ') })}</p>}
                 {st === 'failed' && p.reason && <p className="w2-pl__why"><Icon name="circle-alert" size={12} />{p.reason}</p>}
                 {st === 'missing' && <p className="w2-pl__why w2-pl__why--warn"><Icon name="puzzle" size={12} />{t('set.p.neededBy', { range: p.required ?? '' })}</p>}
                 {p.missingTools.map(tool => <p key={tool} className="w2-pl__why w2-pl__why--warn"><Icon name="triangle-alert" size={12} />{t('set.p.missingTool', { tool })}</p>)}

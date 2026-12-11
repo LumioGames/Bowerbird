@@ -10,10 +10,10 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { inflateSync } from 'node:zlib'
 import type { FileRef, MatchResult } from '@bowerbird/plugin-sdk'
-import { bytesSource, isGlb, looksLikeGltfJson, openGltf, type ByteSource } from '../shared/gltf.js'
-import { fbxAnimInfo, fbxDefinitions, isAsciiFbx, isBinaryFbx, parseFbx } from '../shared/fbx.js'
-import { uriSlot } from '../shared/slots.js'
-import { FORMAT_ANIMATION, FORMAT_MODEL, formatOf, gltfAnimInfo } from '../shared/anim.js'
+import { bytesSource, isGlb, looksLikeGltfJson, openGltf, type ByteSource } from '@bowerbird/three-kit/shared/gltf'
+import { fbxAnimInfo, fbxDefinitions, isAsciiFbx, isBinaryFbx, parseFbx } from '@bowerbird/three-kit/shared/fbx'
+import { uriSlot } from '@bowerbird/three-kit/shared/slots'
+import { FORMAT_ANIMATION, FORMAT_MODEL, formatOf, gltfAnimInfo } from '@bowerbird/three-kit/shared/anim'
 
 export type ModelFormat = typeof FORMAT_MODEL | typeof FORMAT_ANIMATION
 

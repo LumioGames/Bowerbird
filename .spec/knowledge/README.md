@@ -35,6 +35,7 @@ metadata:
 | [`features/onboarding.md`](features/onboarding.md) | 新手引导——浏览页的五步导览、各页第一次打开时的小手指提示、新类型文件的提示、左下角「?」、按浏览器记住看过什么；改引导或加提示时查 |
 | [`features/builtin-plugins.md`](features/builtin-plugins.md) | 内置插件——图片、视频、音频、3D 模型与动画、文档、关键词搜索各自支持的格式、提取的信息、缩略图、查看器与对比能力，含模型查看器、动画配对与播放、四视图的格子；做某类格式的支持时查 |
 | [`features/scenes.md`](features/scenes.md) | 3D 场景——一份 *.scene.json 装下一整个镜头：成员、镜头、引用 LookDev 再改、时间轴与分镜、打开即所见、出图，及统一的默认预览设定；做场景或改预览时查 |
+| [`features/scene-plugin.md`](features/scene-plugin.md) | 场景插件——场景改成引擎式的物体树挂组件（version 3），单独成内置插件 bowerbird.scene，组件扩展点，层级、检查器与停靠的时间轴；改场景结构、写组件插件或做时间轴时查 |
 | [`features/versioning.md`](features/versioning.md) | 版本管理——内核自带的版本记录、版本存储扩展点的接口、Git LFS 插件的两种方式（只读已有仓库、托管仓库）与 Lore 插件的设计要点、有无插件时界面的差异；做版本相关功能或写版本插件时查 |
 | [`features/generation-pipelines.md`](features/generation-pipelines.md) | 多模态资产生成管线——可选内置生成插件、I/O 路由与动态参数、OpenAI gpt-image-2.6、Gemini Nano Banana 3 与 Tripo3D MCP 规格、候选池与一体化血缘画布；做生成插件或改画布时查 |
 | [`features/engineering.md`](features/engineering.md) | 工程结构——技术选型、代码库的包划分与依赖方向、构建与分发、配置、日志、测试策略与性能基准；搭建工程、加新包或定测试方式时查 |

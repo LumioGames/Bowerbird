@@ -53,7 +53,7 @@ export interface ShellApiInput {
   theme: 'dark' | 'light'
   go: (path: string) => void
   /** The loaded web plugins, read when asked (the value stays the same object while plugins load). */
-  registry: () => Pick<PluginRegistry, 'lookdev'>
+  registry: () => Pick<PluginRegistry, 'lookdev' | 'contributions' | 'webContributions'>
   /** Stand-ins for the overlays (the render page has none). */
   overrides?: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset' | 'viewParams'>>
 }
@@ -99,12 +99,16 @@ export function createShellApi(o: ShellApiInput): ShellApi {
     onJob: (handler: (job: JobInfo) => void) => onLibraryEvent((type, data) => { if (type === 'job.updated') handler(data as JobInfo) }),
     onAssetChange: handler => onLibraryEvent((type, data) => { const c = assetChangeOf(type, data); if (c) handler(c) }),
     viewParams: o.overrides?.viewParams ?? null,
+    contributions: point => o.registry().contributions?.(point) ?? [],
+    webContributions: point => o.registry().webContributions?.(point) ?? [],
+    // The shell itself declares no reads: a plugin gets a working one from `bindShellToPlugin`.
+    settingsOf: (_lib, pluginId) => Promise.reject(new Error(`shell.settingsOf(${pluginId}): only a plugin that lists it in its manifest reads.settings can read another plugin's settings`)),
     lookdevContributions: () => (o.registry().lookdev ?? []).map(x => ({ plugin: x.plugin, contribution: x.contribution }))
   }
 }
 
 /** Build the ShellApi plugins read through `useShell()`. */
-export function useShellApiValue(lib: string, info: LibraryInfo | undefined, theme: 'dark' | 'light', go: (path: string) => void, registry?: Pick<PluginRegistry, 'lookdev'>): ShellApi {
+export function useShellApiValue(lib: string, info: LibraryInfo | undefined, theme: 'dark' | 'light', go: (path: string) => void, registry?: Pick<PluginRegistry, 'lookdev' | 'contributions' | 'webContributions'>): ShellApi {
   // plugins load after the frame mounts: read them through a ref, so the ShellApi object does not change when they arrive
   const reg = React.useRef(registry)
   reg.current = registry

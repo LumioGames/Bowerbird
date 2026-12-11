@@ -428,17 +428,42 @@ vec3 timeSky(vec2 uv, float t) {
       ]
     }, null, 2))
 
+    // a version 2 scene without a look of its own: the second shot's `set` lowers the exposure of the preview look
+    // (studio: post.steps[1] is the exposure step); shot s1 on camera a from 1 to 2, s2 on b from 2 to 4, b the default
+    fs.writeFileSync(path.join(root, 'scenes/shot-set.scene.json'), JSON.stringify({
+      bowerbird: 'scene',
+      version: 2,
+      coordinates: 'gltf',
+      items: [
+        { name: 'floor', file: '../models/floor.glb', position: [0, -0.1, 0] },
+        { name: 'box', file: '../models/box-a.glb', position: [0, 0.5, 0] }
+      ],
+      cameras: {
+        a: { projection: 'persp', position: [0, 2, 6], target: [0, 0.5, 0], fov: 40 },
+        b: { projection: 'persp', position: [6, 2, 0], target: [0, 0.5, 0], fov: 40 }
+      },
+      defaults: { camera: 'b', time: 0 },
+      timeline: {
+        duration: 4,
+        tracks: [],
+        shots: [
+          { name: 's1', camera: 'a', from: 1, to: 2 },
+          { name: 's2', camera: 'b', from: 2, to: 4, set: { 'post.steps[1].ev': -4 } }
+        ]
+      }
+    }, null, 2))
+
     hub = await createHub({ home: path.join(tmp, 'home'), builtinPluginDirs: [pluginsDir!], watch: false })
     libId = (await hub.initLibrary(root, '像素3D测试')).id
     const svc = await hub.library(libId)
     await svc.ready?.()
     const ctx = { actor: 'user:test', isLocal: true }
-    // Wait until all 4 scenes and models are probed
+    // Wait until all 5 scenes and models are probed
     for (let i = 0; i < 300; i++) {
       const found = (await svc.search({ limit: 50 }, ctx)).items
       const scenes = found.filter(a => a.format === 'scene')
       const models = found.filter(a => a.format === 'model')
-      if (scenes.length === 4 && models.length === 7) break
+      if (scenes.length === 5 && models.length === 7) break
       await new Promise(r => setTimeout(r, 100))
     }
     // Wait a moment for probe relations to finish persisting
@@ -690,6 +715,34 @@ vec3 timeSky(vec2 uv, float t) {
     expect(health.code).toBe(0)
     const staleAssets = Object.values(health.json.assets as Record<string, { path: string }>).map(a => a.path)
     expect(staleAssets).toContain('scenes/lakeside.scene.json')
+  }, 120_000)
+
+  it('a version 2 shot set (scene without a look of its own) applies while the shot plays, through any camera, and nowhere else', async () => {
+    const mean = async (args: string[], name: string): Promise<number> => {
+      const file = path.join(tmp, `shot-set-${name}.png`)
+      const r = await cli(['render', 'scenes/shot-set.scene.json', ...args, '--size', '64x48', '--out', file])
+      expect(r.err, name).toBe('')
+      expect(r.code, name).toBe(0)
+      const { data } = await decodeRgba(fs.readFileSync(file))
+      let sum = 0
+      for (let i = 0; i < data.length; i += 4) sum += data[i]! + data[i + 1]! + data[i + 2]!
+      return sum / (data.length / 4) / 3
+    }
+    const p = (k: string, v: string) => ['--param', `${k}=${v}`]
+    // outside every shot the default camera b draws, without the shot's change (version 2 meaning)
+    const outside = await mean(p('time', '0.5'), 'outside')
+    const inside = await mean(p('time', '3'), 'inside')
+    expect(inside).toBeLessThan(outside * 0.5)
+    // camera a asked for: as it is in its own shot, darker during b's shot
+    const aOwn = await mean([...p('time', '1.5'), ...p('camera', 'a')], 'a-own')
+    const aDuring = await mean([...p('time', '3'), ...p('camera', 'a')], 'a-during')
+    expect(aDuring).toBeLessThan(aOwn * 0.5)
+    // no camera (`view`): the same
+    const vOutside = await mean([...p('time', '0.5'), ...p('view', 'front')], 'view-outside')
+    const vDuring = await mean([...p('time', '3'), ...p('view', 'front')], 'view-during')
+    expect(vDuring).toBeLessThan(vOutside * 0.5)
+    // and camera b asked for outside the shot is the default picture
+    expect(await mean([...p('time', '0.5'), ...p('camera', 'b')], 'b-outside')).toBe(outside)
   }, 120_000)
 
   it('⑤ time input on static model (no clips) + deterministic default + frames/fps sequence export', async () => {

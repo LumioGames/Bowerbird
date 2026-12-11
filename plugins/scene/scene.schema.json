@@ -1,0 +1,485 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/LumioGames/Bowerbird/plugins/scene/scene.schema.json",
+  "title": "Bowerbird 3D Scene (*.scene.json), version 3",
+  "description": "A tree of objects that carry components, and a timeline bound to object / component / property. Versions 1 and 2 are still read (and can be upgraded with the bowerbird.scene:upgrade action); their schema is scene.v2.schema.json. Components of other plugins are written as \"<plugin id>:<type>\" and checked against the schema that plugin contributes to bowerbird.scene:components.",
+  "type": "object",
+  "required": [
+    "bowerbird",
+    "version",
+    "objects"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "bowerbird": {
+      "const": "scene"
+    },
+    "version": {
+      "const": 3
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "coordinates": {
+      "enum": [
+        "blender",
+        "gltf",
+        "unity",
+        "babylon",
+        "unreal"
+      ],
+      "default": "gltf"
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "camera": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path of an object that has a camera component."
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0
+        },
+        "range": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/object"
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "required": [
+        "duration"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 240,
+          "default": 30
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/keyTrack"
+              },
+              {
+                "$ref": "#/$defs/clipTrack"
+              }
+            ]
+          }
+        },
+        "shots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shot"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "setValue": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1
+        }
+      ]
+    },
+    "object": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[^/\\s](?:[^/]*[^/\\s])?$",
+          "description": "No \"/\", no leading or trailing space; unique among its siblings. An object is addressed by its path: names from the root joined with \"/\" (a name alone works when only one object has it)."
+        },
+        "position": {
+          "$ref": "#/$defs/vec3"
+        },
+        "rotation": {
+          "$ref": "#/$defs/vec3",
+          "description": "Euler XYZ rotation in degrees, in the scene coordinates."
+        },
+        "scale": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/vec3"
+            }
+          ],
+          "description": "A number, or three numbers; none may be 0."
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "components": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "object",
+              "required": [
+                "file"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "animator": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "clip": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "clipFile": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "speed": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "sample": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "inPlace": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "camera": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "projection": {
+                  "enum": [
+                    "persp",
+                    "ortho"
+                  ]
+                },
+                "fov": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 179
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "near": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "far": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "target": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              }
+            },
+            "light": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "environment",
+                    "hemisphere",
+                    "sun",
+                    "point",
+                    "spot"
+                  ]
+                }
+              }
+            },
+            "volume": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "lookdev": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "set": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 1
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "patternProperties": {
+            "^[a-z][a-z0-9_.-]*:[a-z0-9-]+$": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/object"
+          }
+        }
+      }
+    },
+    "key": {
+      "type": "object",
+      "required": [
+        "t",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "t": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "description": "The value at t. On a volume or light property it may be null (step keys only): from this key on the timeline sets nothing and the look's own value applies."
+        },
+        "interp": {
+          "enum": [
+            "step",
+            "linear",
+            "smooth"
+          ]
+        }
+      }
+    },
+    "keyTrack": {
+      "type": "object",
+      "required": [
+        "object",
+        "property",
+        "keys"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "type": "string",
+          "minLength": 1
+        },
+        "component": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absent: the transform (position, rotation, scale, visible)."
+        },
+        "property": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A volume binds any LookDev path, written as the keys of \"set\"."
+        },
+        "interp": {
+          "enum": [
+            "step",
+            "linear",
+            "smooth"
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "clipTrack": {
+      "type": "object",
+      "required": [
+        "object",
+        "component",
+        "clips"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "type": "string",
+          "minLength": 1
+        },
+        "component": {
+          "const": "animator"
+        },
+        "clips": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "clip",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "clip": {
+                "type": "string",
+                "minLength": 1
+              },
+              "clipFile": {
+                "type": "string",
+                "minLength": 1
+              },
+              "from": {
+                "type": "number",
+                "minimum": 0
+              },
+              "to": {
+                "type": "number",
+                "minimum": 0
+              },
+              "offset": {
+                "type": "number",
+                "minimum": 0
+              },
+              "speed": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "loop": {
+                "type": "boolean"
+              },
+              "sample": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "inPlace": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "shot": {
+      "type": "object",
+      "required": [
+        "name",
+        "camera",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "camera": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path of an object that has a camera component. A change for the shot hangs on that camera as a volume."
+        },
+        "from": {
+          "type": "number",
+          "minimum": 0
+        },
+        "to": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "type": {
+      "enum": [
+        "environment",
+        "hemisphere",
+        "sun",
+        "point",
+        "spot"
+      ]
+    }
+  }
+}

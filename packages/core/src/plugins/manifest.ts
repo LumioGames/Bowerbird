@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS, type PluginManifest } from '@bowerbird/schema'
+import { isNamespacedContributionKey, PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS, type PluginManifest } from '@bowerbird/schema'
 
 /** Version of this kernel (packages/core/package.json, or the bundled `bowerbird` package.json). */
 export const KERNEL_VERSION: string = (() => {
@@ -104,6 +104,11 @@ export function contributedKeys(m: PluginManifest): string[] {
     if (typeof v === 'object') return Object.keys(v as object).length > 0
     return true
   })
+}
+
+/** Keys of `contributes` that add to plugin-defined extension points (`<definer>:<point>`). */
+export function pluginContributionKeys(m: PluginManifest): string[] {
+  return Object.keys(m.contributes).filter(isNamespacedContributionKey).sort()
 }
 
 /** Settings schema properties with their scope (default machine). */

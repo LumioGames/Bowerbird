@@ -7,9 +7,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { CreatorInfo, DiagnosticReport, DynamicParamSchema, MachineConfig, PluginManifest, RelationTypeContribution } from '@bowerbird/schema'
-import type { AssetChange, DynamicParamQuery, FileRef, ServerPlugin } from '@bowerbird/plugin-sdk'
+import type { AssetChange, Contribution, DynamicParamQuery, FileRef, ServerPlugin } from '@bowerbird/plugin-sdk'
 import { CoreError, type CoreLogger, type CreatorEntry, type IdentifyResult, type LibraryHandle, type LibraryPlugins, type LoadedFormat } from '../contracts.js'
+import { isNamespacedContributionKey } from '@bowerbird/schema'
 import { createPluginContext, emptyRegistrations, findOnPath, type Registrations } from './context.js'
+import { settingsProps } from './manifest.js'
 
 export interface KnownPlugin {
   id: string
@@ -112,6 +114,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
       if (this.active.has(k.id)) started.push(k.id)
     }
     this.formatsCache = null
+    this.logIgnoredContributions()
     if (started.length || stopped.length) {
       for (const l of [...this.changeListeners]) {
         try { l({ started, stopped }) } catch (e) { this.log.warn('plugin change listener failed', { error: errorMessage(e) }) }
@@ -154,7 +157,8 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
         plugin = candidate as ServerPlugin
         ctx = createPluginContext({
           pluginId: k.id, pluginVersion: k.version ?? '0.0.0', manifest, library: this.handle, machineConfig: () => this.host.machineConfig(),
-          log: this.host.log.child(`plugin.${k.id}`), regs, subscribers: this.subscribers, onMissingTool: t => this.host.markMissingTool(k.id, t)
+          log: this.host.log.child(`plugin.${k.id}`), regs, subscribers: this.subscribers, onMissingTool: t => this.host.markMissingTool(k.id, t),
+          contributionsOf: point => this.contributions(point), librarySettingsOf: id => this.librarySettingsOf(id)
         })
         const p = plugin, context = ctx
         await this.invoke(k.id, 'activate', async () => { await p.activate(context) })
@@ -186,6 +190,51 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
 
   async deactivateAll(): Promise<void> {
     for (const id of [...this.active.keys()]) await this.deactivate(id)
+  }
+
+  /**
+   * What the active plugins contribute to the plugin-defined point `<definer>:<point>`, sorted by plugin id. Empty when
+   * the definer is not active or does not declare the point (the contributions are ignored, not an error).
+   */
+  contributions(point: string): Contribution[] {
+    if (!this.pointDefined(point)) return []
+    const out: Contribution[] = []
+    for (const a of this.ordered()) {
+      const items = (a.k.manifest?.contributes as Record<string, unknown> | undefined)?.[point]
+      if (Array.isArray(items)) out.push({ plugin: a.k.id, items: [...items], root: a.k.dir })
+    }
+    return out.sort((x, y) => x.plugin < y.plugin ? -1 : x.plugin > y.plugin ? 1 : 0)
+  }
+
+  private pointDefined(point: string): boolean {
+    const at = point.lastIndexOf(':')
+    if (at <= 0) return false
+    const definer = this.active.get(point.slice(0, at))
+    return !!definer?.k.manifest?.extensionPoints?.some(p => p.id === point.slice(at + 1))
+  }
+
+  private logIgnoredContributions(): void {
+    for (const a of this.active.values()) {
+      for (const key of Object.keys(a.k.manifest?.contributes ?? {})) {
+        if (isNamespacedContributionKey(key) && !this.pointDefined(key)) {
+          this.log.debug('contribution to an extension point nobody defines here; ignored', { plugin: a.k.id, point: key })
+        }
+      }
+    }
+  }
+
+  /** Library-scope settings of a plugin (enabled or not) with manifest defaults filled in; machine-scope keys excluded. */
+  librarySettingsOf(pluginId: string): Record<string, unknown> {
+    const manifest = this.host.known().find(k => k.id === pluginId)?.manifest ?? null
+    const props = settingsProps(manifest)
+    const stored = (this.handle.libraryJson()?.settings?.plugins?.[pluginId] ?? {}) as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const [key, p] of Object.entries(props)) {
+      if (p.scope !== 'library') continue
+      const v = stored[key] !== undefined ? stored[key] : p.default
+      if (v !== undefined) out[key] = v
+    }
+    return out
   }
 
   /** Active plugins in discovery order. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PreviewLookError, folderLooks, previewLookFor, thumbnailsSetting } from '../shared/preview-look'
+import { PreviewLookError, folderLooks, previewLookFor, thumbnailsSetting } from '@bowerbird/three-kit/shared/preview-look'
 
 const s = (lookdev: string | null, rows: Array<{ folder: string; lookdev: string }> = []) => ({ lookdev, lookdevByFolder: rows })
 

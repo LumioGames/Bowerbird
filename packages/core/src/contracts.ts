@@ -263,6 +263,11 @@ export interface PipelineDeps {
   register(req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
   /** Replace an existing asset's content with updated provenance/relations, keeping GUID (ADR-106). */
   replaceAsset?(id: Guid, req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
+  /**
+   * 「替换内容」for an action's `replace` entries: the service's `replaceContent` (write lock, version record, event,
+   * pipeline). `opts.ifHash`: written only while the file on disk still has this hash (else a `conflict`).
+   */
+  replaceContent?(id: Guid, file: { name: string; data: Uint8Array }, note: string | undefined, ctx: CallContext, opts?: { ifHash?: string }): Promise<AssetDetail>
 }
 
 /**
@@ -366,7 +371,7 @@ export interface LibraryService {
   untrack(id: Guid, ctx: CallContext): Promise<UntrackResponse>
   patch(id: Guid, patch: AssetPatch, ctx: CallContext): Promise<{ asset: AssetDetail; newTags: RegisterResponse['newTags'] }>
   trash(id: Guid, opts: { force: boolean }, ctx: CallContext): Promise<{ trashId: string; referrers: Guid[] }>
-  replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext): Promise<AssetDetail>
+  replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext, opts?: { ifHash?: string }): Promise<AssetDetail>
   move(id: Guid, to: { folder?: string; name?: string; onConflict?: OnConflict }, ctx: CallContext): Promise<AssetDetail>
   copy(id: Guid, to: { folder?: string }, ctx: CallContext): Promise<CopyResponse>
   review(id: Guid, verdict: { status: ReviewStatus; note?: string; expectHash?: string }, ctx: CallContext): Promise<AssetDetail>

@@ -47,6 +47,17 @@ export interface SettingsReader {
   all(): Record<string, unknown>
 }
 
+/** One plugin's contributions to a plugin-defined extension point (ADR-116); the kernel does not look inside `items`. */
+export interface Contribution {
+  plugin: string
+  items: unknown[]
+  /**
+   * The contributing plugin's package folder (absolute): a relative file path in `items` is read from here, and
+   * only from inside it. Read only — a plugin never writes into another plugin's folder.
+   */
+  readonly root: string
+}
+
 export interface ExecOptions { cwd?: string; timeoutMs?: number; input?: Uint8Array | string; signal?: AbortSignal }
 export interface ExecResult { code: number; stdout: Uint8Array; stderr: string }
 
@@ -66,6 +77,17 @@ export interface PluginContext {
   readonly library: LibraryReader
   readonly cache: CacheWriter
   readonly settings: SettingsReader
+  /**
+   * What the enabled plugins contribute to an extension point this plugin defines (`<own id>:<point id>`, declared in
+   * `extensionPoints`), own contributions included, sorted by plugin id. Throws for a point this plugin did not declare.
+   */
+  contributions(point: string): Contribution[]
+  /**
+   * Read-only library-scope settings of another plugin with its manifest defaults filled in: a copy frozen all the way
+   * down (nested arrays and objects too). Throws unless
+   * the plugin id is listed in this plugin's manifest `reads.settings`. Machine-scope settings are not readable.
+   */
+  settingsOf(pluginId: string): Readonly<Record<string, unknown>>
   readonly log: Logger
   /**
    * A local, rebuildable data directory for this plugin and library, inside the machine data dir
@@ -310,7 +332,27 @@ export interface ActionContext { actor: string; log: Logger; signal: AbortSignal
 export interface ActionResult {
   /** New assets, registered by the kernel one by one. */
   assets?: RegisterRequest[]
+  /**
+   * New content for assets of the selection, committed by the kernel one by one as「替换内容」: under the library's
+   * write lock, by the action's actor, with a version record (`note`, default the action's title), the
+   * `asset.updated` event (`fields` holds `content`) and the pipeline run again — the GUID and the `.bmeta` stay. A
+   * string is written as UTF-8. An id outside the selection is refused for that entry, and so is an entry whose
+   * `ifHash` no longer matches the file; the others still commit. What happened to each entry is in the job's
+   * message. Actions never write into the library folder themselves.
+   */
+  replace?: ActionReplacement[]
   message?: string
+}
+export interface ActionReplacement {
+  id: Guid
+  data: Uint8Array | string
+  note?: string
+  /**
+   * The content hash (`sha256:<hex>`, as the index writes it) of the file as the action read it. Inside the write
+   * lock, before writing, the kernel hashes the file on disk again; when it differs (the file changed after the action
+   * read it), that entry is not written and the job says so. Absent: no check (the last writer wins).
+   */
+  ifHash?: string
 }
 export interface Action {
   id: string

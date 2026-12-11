@@ -504,6 +504,12 @@ export const PluginInfo = z.object({
   required: z.string().optional(),
   /** Extension point keys it contributes (formats, creators, …). */
   contributes: z.array(z.string()),
+  /** Extension points this plugin defines (`<its id>:<point id>` is the contribution key). */
+  extensionPoints: z.array(z.object({ id: z.string(), description: z.string().optional() })).optional(),
+  /** What it adds to plugin-defined extension points: key (`<definer>:<point>`) and the manifest's items, untouched. */
+  pluginContributions: z.array(z.object({ key: z.string(), items: z.array(z.unknown()) })).optional(),
+  /** Plugins whose library settings it declared it reads. */
+  readsSettings: z.array(z.string()).optional(),
   formats: z.array(z.object({ id: z.string(), displayName: z.string(), extensions: z.array(z.string()) })),
   hasWeb: z.boolean(),
   /** Settings JSON Schema (properties carry `scope`). */

@@ -1,7 +1,7 @@
 {
   "name": "@bowerbird/plugin-model",
-  "version": "0.3.0",
-  "description": "GLB, glTF, FBX models, animations and 3D scenes — probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check",
+  "version": "0.4.0",
+  "description": "GLB, glTF, FBX models and animations — probe, browser thumbnails, LookDev viewer, animation playback, compare, turnaround overlay, size check",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -15,11 +15,10 @@
   "type": "module",
   "files": [
     "dist",
-    "lookdev.schema.json",
-    "scene.schema.json"
+    "lookdev.schema.json"
   ],
   "scripts": {
-    "build": "tsc -b && bowerbird-plugin-build && node scripts/copy-hdri.mjs",
+    "build": "tsc -b && three-kit-css-source && bowerbird-plugin-build --css-source node_modules/.cache/three-kit-css && node scripts/copy-hdri.mjs",
     "typecheck": "tsc -b"
   },
   "bowerbird": {
@@ -54,15 +53,6 @@
           "thumbnail": "browser"
         },
         {
-          "id": "scene",
-          "displayName": "3D 场景",
-          "extensions": [
-            ".json"
-          ],
-          "priority": 110,
-          "thumbnail": "browser"
-        },
-        {
           "id": "gltf-buffer",
           "displayName": "glTF 数据",
           "extensions": [
@@ -94,16 +84,30 @@
             "items": {
               "type": "object",
               "properties": {
-                "folder": { "type": "string", "title": "文件夹" },
-                "lookdev": { "type": "string", "title": "LookDev" }
+                "folder": {
+                  "type": "string",
+                  "title": "文件夹"
+                },
+                "lookdev": {
+                  "type": "string",
+                  "title": "LookDev"
+                }
               }
             }
           },
           "thumbnails": {
             "type": "string",
             "title": "缩略图",
-            "enum": ["studio", "preview", "full"],
-            "enumNames": ["内置工作室", "预览设定（不画背景）", "和查看器一样"],
+            "enum": [
+              "studio",
+              "preview",
+              "full"
+            ],
+            "enumNames": [
+              "内置工作室",
+              "预览设定（不画背景）",
+              "和查看器一样"
+            ],
             "scope": "library"
           },
           "thumbnailLookdev": {
@@ -129,7 +133,6 @@
     "l10n": {
       "en": {
         "3D 模型": "3D model",
-        "3D 场景": "3D scene",
         "glTF 数据": "glTF data",
         "渲染像素比上限": "Maximum render pixel ratio",
         "默认 LookDev": "Default LookDev",
@@ -149,7 +152,6 @@
       },
       "ja": {
         "3D 模型": "3D モデル",
-        "3D 场景": "3D シーン",
         "glTF 数据": "glTF データ",
         "渲染像素比上限": "レンダリングのピクセル比の上限",
         "默认 LookDev": "既定の LookDev",
@@ -169,7 +171,6 @@
       },
       "ko": {
         "3D 模型": "3D 모델",
-        "3D 场景": "3D 씬",
         "glTF 数据": "glTF 데이터",
         "渲染像素比上限": "렌더링 픽셀 비율 상한",
         "默认 LookDev": "기본 LookDev",
@@ -190,7 +191,8 @@
     }
   },
   "dependencies": {
-    "@bowerbird/plugin-sdk": "workspace:*"
+    "@bowerbird/plugin-sdk": "workspace:*",
+    "@bowerbird/three-kit": "workspace:*"
   },
   "devDependencies": {
     "@bowerbird/plugin-build": "workspace:*",

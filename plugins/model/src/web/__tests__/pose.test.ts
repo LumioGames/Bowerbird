@@ -11,21 +11,21 @@ import type { AssetDetail, RelationView } from '@bowerbird/schema'
 import type { FileSource, ShellApi } from '@bowerbird/plugin-sdk/web'
 // @ts-expect-error — a plain JS generator shared with the browser tests
 import { animationFbx, animationGlb, puppetGlb, CLIPS, REST_BOUNDS, OTHER_JOINTS } from '../../../../../fixtures/scripts/lib/rig.mjs'
-import { loadModel } from '../three/load'
-import { analyze } from '../three/analyze'
-import { ModelStage } from '../three/stage'
-import { posedBounds } from '../three/bounds'
-import { isArmature } from '../three/armature'
-import { Orbit } from '../three/orbit'
-import { initialState, ViewerEngine } from '../viewer/engine'
-import type { RenderHub } from '../three/hub'
+import { loadModel } from '@bowerbird/three-kit/web/three/load'
+import { analyze } from '@bowerbird/three-kit/web/three/analyze'
+import { ModelStage } from '@bowerbird/three-kit/web/three/stage'
+import { posedBounds } from '@bowerbird/three-kit/web/three/bounds'
+import { isArmature } from '@bowerbird/three-kit/web/three/armature'
+import { Orbit } from '@bowerbird/three-kit/web/three/orbit'
+import { initialState, ViewerEngine } from '@bowerbird/three-kit/web/viewer/engine'
+import type { RenderHub } from '@bowerbird/three-kit/web/three/hub'
 import { GltfBuilder } from '../../__tests__/builders'
-import { frame } from '../thumbnail'
-import { spinCamera } from '../GridCell'
-import { animationsOf, loadShown, pairedModel } from '../anim/partners'
+import { frame } from '@bowerbird/three-kit/web/thumbnail'
+import { spinCamera } from '@bowerbird/three-kit/web/GridCell'
+import { animationsOf, loadShown, pairedModel } from '@bowerbird/three-kit/web/anim/partners'
 import {
   clipFps, clipLoops, clipNotes, FIELDS_NS, frameAt, rulerSteps, stepFrames, transitionAt, transitionPlan, unboundTracks, withClipNote
-} from '../anim/clips'
+} from '@bowerbird/three-kit/web/anim/clips'
 
 function dataUrl(bytes: Uint8Array | string): string {
   return 'data:application/octet-stream;base64,' + Buffer.from(bytes).toString('base64')

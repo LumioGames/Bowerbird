@@ -1,0 +1,204 @@
+/**
+ * The detail panel's fields (scene-plugin.md「查看器」细节): which control a component field gets from its
+ * declaration (`ComponentDecl.fields`, a JSON Schema subset) — a number, three numbers, a colour, a switch, a choice,
+ * a file — and the controls themselves. A value the timeline drives has a blue ground; a look value the scene changed
+ * has a blue line on its left. Phase 1 edits the transform only; every other control shows its value.
+ */
+import * as React from 'react'
+import { cn, Switch } from '@bowerbird/plugin-sdk/web'
+import type { FieldSchema, ValueKind } from '../../shared/v3/components'
+import { useT } from '../i18n'
+import { WsIcon } from './icons'
+import { enumLabel } from './timeline-model'
+
+export type FieldKind = 'number' | 'vec3' | 'color' | 'boolean' | 'enum' | 'file' | 'string' | 'json'
+
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/
+/** String fields that name a file (the built-ins' `file`, `clipFile`, `lookdev`, a light's `hdr`). */
+const FILE_FIELDS = new Set(['file', 'clipFile', 'lookdev', 'hdr'])
+const fileLike = (v: unknown) => typeof v === 'string' && /^[^\s#]+\.[A-Za-z][A-Za-z0-9]{1,7}$/.test(v) && /[/.]/.test(v)
+
+const isVec3 = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number')
+
+/** The control for a value without a schema (or whose schema allows several shapes): from the value itself. */
+export function valueKind(value: unknown, name: string): FieldKind {
+  if (typeof value === 'number') return 'number'
+  if (typeof value === 'boolean') return 'boolean'
+  if (isVec3(value)) return 'vec3'
+  if (typeof value === 'string') return COLOR_RE.test(value) ? 'color' : FILE_FIELDS.has(name) || fileLike(value) ? 'file' : 'string'
+  return 'json'
+}
+
+/** The control a field gets: from its schema, else from what the timeline may bind it as (`hint`), else from its value. */
+export function fieldKind(schema: FieldSchema | undefined, value: unknown, name: string, hint?: ValueKind): FieldKind {
+  if (schema?.enum) return 'enum'
+  switch (schema?.type) {
+    case 'number': case 'integer': return 'number'
+    case 'boolean': return 'boolean'
+    case 'array': {
+      const it = schema.items?.type
+      return (it === 'number' || it === 'integer') && schema.minItems === 3 && schema.maxItems === 3 ? 'vec3' : 'json'
+    }
+    case 'string':
+      if (schema.pattern?.includes('#[0-9a-fA-F]{6}')) return 'color'
+      return FILE_FIELDS.has(name) || fileLike(value) ? 'file' : 'string'
+    case 'object': return 'json'
+  }
+  if (value === undefined && hint) return hint === 'string' ? (FILE_FIELDS.has(name) ? 'file' : 'string') : hint
+  if (value !== undefined) return valueKind(value, name)
+  return hint ?? 'string'
+}
+
+/** A number as a field shows it: at most three decimals, no `-0`. */
+export function fmtNum(v: number): string {
+  if (!Number.isFinite(v)) return String(v)
+  const r = Math.round(v * 1000) / 1000
+  return Object.is(r, -0) ? '0' : String(r)
+}
+
+/** A value written short (the base value beside a changed one, a copied value). */
+export function shortValue(v: unknown): string {
+  if (typeof v === 'number') return fmtNum(v)
+  if (Array.isArray(v) && v.every(n => typeof n === 'number')) return v.map(n => fmtNum(n as number)).join(' ')
+  if (typeof v === 'string') return v
+  if (typeof v === 'boolean') return String(v)
+  return JSON.stringify(v) ?? ''
+}
+
+export interface Mark {
+  /** The timeline drives this value now: blue ground. */
+  driven?: boolean
+  /** A look value the scene changed: a blue line on the left. */
+  overridden?: boolean
+}
+
+export const boxClass = (m: Mark, extra?: string) => cn(
+  'flex h-6 min-w-0 items-center gap-1 rounded-xs px-1.5 font-mono text-[11px] text-ink-1 tabular-nums',
+  m.driven ? 'bg-accent-soft shadow-[inset_0_0_0_1px_var(--accent-ring)]' : 'bg-fill-rest shadow-[inset_0_0_0_1px_var(--line-control)]',
+  m.overridden && (m.driven ? 'shadow-[inset_2px_0_0_var(--accent-fill),inset_0_0_0_1px_var(--accent-ring)]' : 'shadow-[inset_2px_0_0_var(--accent-fill),inset_0_0_0_1px_var(--line-control)]'),
+  extra
+)
+
+/** A number to type in: shows the value, keeps what is typed while focused, commits each number that parses. */
+export function NumInput({ value, label, step = 0.1, onCommit, mark, prefix, prefixColor }: {
+  value: number; label: string; step?: number; onCommit(v: number): void; mark: Mark; prefix?: string; prefixColor?: string
+}) {
+  const [text, setText] = React.useState<string | null>(null)
+  const commit = (s: string) => { const n = Number(s); if (s.trim() !== '' && Number.isFinite(n)) onCommit(n) }
+  return (
+    <label className={boxClass(mark, 'focus-within:shadow-[inset_0_0_0_1px_var(--accent-ring)]')}>
+      {prefix && <span className="shrink-0 text-[9.5px] font-bold" style={{ color: prefixColor }} aria-hidden>{prefix}</span>}
+      <input type="text" inputMode="decimal" aria-label={label} value={text ?? fmtNum(value)}
+        onFocus={e => { setText(fmtNum(value)); e.currentTarget.select() }}
+        onChange={e => { setText(e.target.value); commit(e.target.value) }}
+        onBlur={() => setText(null)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          else if (e.key === 'Escape') { setText(null); e.currentTarget.blur() }
+          else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            const next = Math.round((value + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1)) * 1e6) / 1e6
+            setText(fmtNum(next))
+            onCommit(next)
+          }
+        }}
+        className="h-full w-full min-w-0 bg-transparent font-mono text-[11px] text-ink-1 tabular-nums outline-none" />
+    </label>
+  )
+}
+
+const AXES = [['X', '#e5484d'], ['Y', '#30a46c'], ['Z', '#2f6fed']] as const
+
+/** Three numbers (X Y Z); typed in when `onCommit` is given. */
+export function Vec3Field({ value, label, step, onCommit, mark }: {
+  value: readonly number[]; label: string; step?: number; onCommit?(v: [number, number, number]): void; mark: Mark
+}) {
+  return (
+    <span className="grid min-w-0 grid-cols-3 gap-[3px]">
+      {AXES.map(([ax, color], i) => onCommit ? (
+        <NumInput key={ax} value={value[i] ?? 0} label={`${label} ${ax}`} step={step} mark={mark} prefix={ax} prefixColor={color}
+          onCommit={n => { const next: [number, number, number] = [value[0] ?? 0, value[1] ?? 0, value[2] ?? 0]; next[i] = n; onCommit(next) }} />
+      ) : (
+        <span key={ax} className={boxClass(mark)} aria-label={`${label} ${ax}`}>
+          <span className="shrink-0 text-[9.5px] font-bold" style={{ color }} aria-hidden>{ax}</span>
+          <span className="truncate">{value[i] === undefined ? '' : fmtNum(value[i]!)}</span>
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** A read-only value in the control its kind gets. */
+export function ValueView({ kind, value, schema, label, mark }: { kind: FieldKind; value: unknown; schema?: FieldSchema; label: string; mark: Mark }) {
+  const tr = useT()
+  if (value === undefined) return <span className={boxClass(mark, 'font-sans text-ink-3')}>{tr('ws.notSet')}</span>
+  switch (kind) {
+    case 'number':
+      return <span className={boxClass(mark)} aria-label={label}>{typeof value === 'number' ? fmtNum(value) : shortValue(value)}</span>
+    case 'vec3':
+      return isVec3(value) ? <Vec3Field value={value} label={label} mark={mark} /> : <span className={boxClass(mark)}>{shortValue(value)}</span>
+    case 'color':
+      return (
+        <span className={boxClass(mark)} aria-label={label}>
+          <i className="size-3.5 shrink-0 rounded-[3px] shadow-[inset_0_0_0_1px_var(--line-control)]" style={{ background: String(value) }} />
+          <span className="truncate uppercase">{String(value)}</span>
+        </span>
+      )
+    case 'boolean':
+      return <span className={cn('flex h-6 items-center', mark.driven && 'rounded-xs bg-accent-soft px-1')}><Switch size="sm" checked={value === true} disabled aria-label={label} /></span>
+    case 'enum': {
+      const options = schema?.enum ?? []
+      if (options.length > 0 && options.length <= 3) {
+        return (
+          <span role="radiogroup" aria-label={label} aria-disabled className={cn('inline-flex h-6 w-fit items-center gap-px rounded-md p-0.5 text-[11px]', mark.driven ? 'bg-accent-soft' : 'bg-fill-rest')}>
+            {options.map(o => (
+              <span key={String(o)} role="radio" aria-checked={o === value}
+                className={cn('rounded-[5px] px-2 leading-5', o === value ? 'bg-fill-thumb text-ink-1 shadow-raise' : 'text-ink-2')}>{enumLabel(o, tr)}</span>
+            ))}
+          </span>
+        )
+      }
+      return <span className={boxClass(mark, 'font-sans')} aria-label={label}>{enumLabel(value, tr)}</span>
+    }
+    case 'file':
+      return (
+        <span className={boxClass(mark, 'font-sans')} title={String(value)} aria-label={label}>
+          <WsIcon name="file" size={12} className="shrink-0 text-ink-2" />
+          <span className="truncate" dir="rtl"><bdi>{String(value)}</bdi></span>
+        </span>
+      )
+    case 'string':
+      return <span className={boxClass(mark, 'font-sans')} aria-label={label}><span className="truncate">{String(value)}</span></span>
+    case 'json':
+      return <pre className={cn('min-w-0 overflow-x-auto rounded-xs px-1.5 py-1 font-mono text-[10.5px] leading-4 text-ink-1', mark.driven ? 'bg-accent-soft' : 'bg-fill-rest')}>{JSON.stringify(value, null, 2)}</pre>
+  }
+}
+
+/** The keyframe mark right of an animatable field: filled when a key sits at this moment. */
+export function KeyMark({ animatable, on }: { animatable: boolean; on: boolean }) {
+  const tr = useT()
+  if (!animatable) return <span />
+  return (
+    <span data-key={on ? 'on' : 'off'} role="img" aria-label={tr(on ? 'ws.keyHere' : 'ws.keyNone')} title={tr(on ? 'ws.keyHere' : 'ws.keyNone')}
+      className={cn('grid place-items-center', on ? 'text-accent-fill' : 'text-ink-3')}>
+      <WsIcon name={on ? 'key' : 'key-hollow'} size={11} />
+    </span>
+  )
+}
+
+/** One field: its label, its control, its key mark; `data-field` is `<component>.<field>`. */
+export function FieldRow({ id, label, mark, children, keyMark, note }: {
+  id: string; label: string; mark: Mark; children: React.ReactNode; keyMark?: React.ReactNode; note?: React.ReactNode
+}) {
+  const tr = useT()
+  return (
+    <div data-field={id} data-driven={mark.driven || undefined} data-overridden={mark.overridden || undefined}
+      className="grid min-h-[26px] grid-cols-[78px_minmax(0,1fr)_14px] items-center gap-x-1.5 px-3 py-[2px] text-xs">
+      {/* the label whole (it wraps rather than cut: 「分辨率 · 高」, 'Resolution · Height') */}
+      <span data-label className="break-words text-ink-2 leading-[14px]" title={mark.driven ? `${label} · ${tr('ws.driven')}` : label}>{label}</span>
+      {children}
+      {keyMark ?? <span />}
+      {note && <span className="col-start-2 col-end-4 truncate text-[10.5px] text-ink-3">{note}</span>}
+    </div>
+  )
+}

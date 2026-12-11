@@ -15,10 +15,10 @@ import { GltfBuilder, asciiFbx, binaryFbx } from './builders.js'
 import { animationFbx, animationGlb, puppetGlb, rigFiles, OTHER_JOINTS } from '../../../../fixtures/scripts/lib/rig.mjs'
 import {
   animationBadge, animationOfBadge, badgeSeconds, formatOf, gltfAnimInfo, nameCoverage, pickModel, prefixScore, snapFps
-} from '../shared/anim.js'
-import { fbxAnimInfo, fbxDefinitions, parseFbx } from '../shared/fbx.js'
+} from '@bowerbird/three-kit/shared/anim'
+import { fbxAnimInfo, fbxDefinitions, parseFbx } from '@bowerbird/three-kit/shared/fbx'
 import { fbxVerdictFromDefinitions } from '../server/match.js'
-import { readGltfContainer } from '../shared/gltf.js'
+import { readGltfContainer } from '@bowerbird/three-kit/shared/gltf'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-anim-test-'))
 const write = (name: string, data: Uint8Array | string) => { const p = path.join(dir, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); return p }

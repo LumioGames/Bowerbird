@@ -6,11 +6,11 @@ import { assetFileFor, createTestContext, fileRefFor } from '@bowerbird/plugin-s
 import type { AssetFile, FormatHandler, Validator } from '@bowerbird/plugin-sdk'
 import plugin, { checkSize } from '../server.js'
 import { GltfBuilder, asciiFbx, png, pngHeader, sampleBinaryFbx } from './builders.js'
-import { readGltfContainer, gltfInfo, boundsSize } from '../shared/gltf.js'
-import { compareSize, sizeMessage, sizeMatches } from '../shared/size.js'
-import { embeddedImageSlot, slotCandidates, uriSlot, fbxSlot } from '../shared/slots.js'
-import { imageSize } from '../shared/image-size.js'
-import { fbxInfo, parseFbx, parseAsciiFbx } from '../shared/fbx.js'
+import { readGltfContainer, gltfInfo, boundsSize } from '@bowerbird/three-kit/shared/gltf'
+import { compareSize, sizeMessage, sizeMatches } from '@bowerbird/three-kit/shared/size'
+import { embeddedImageSlot, slotCandidates, uriSlot, fbxSlot } from '@bowerbird/three-kit/shared/slots'
+import { imageSize } from '@bowerbird/three-kit/shared/image-size'
+import { fbxInfo, parseFbx, parseAsciiFbx } from '@bowerbird/three-kit/shared/fbx'
 import { inflateSync } from 'node:zlib'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-model-test-'))

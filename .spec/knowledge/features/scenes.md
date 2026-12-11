@@ -10,7 +10,7 @@ metadata:
 
 一份 `*.scene.json` 就是一个能直接打开的镜头，像 Unity 的 Scene：摆哪些模型、用哪套画面、从哪个镜头看、随时间怎么动，都写在这一个文件里。双击就看到它该有的样子，`bb render` 不给参数就按它出图。同一处还定了「默认预览设定」：不管在缩略图、空格预览、查看器、对比页还是 `bb render` 里看一个模型，用的是同一份画面设定，哪里故意不同都写明。
 
-取舍见 [ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)（场景）与 [ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)（默认预览）。场景的第一版（成员、命名镜头、按成员匹配着色规则）见 [ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md) 与 [`builtin-plugins.md`](builtin-plugins.md)「3D 模型」。
+取舍见 [ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)（场景）与 [ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)（默认预览）。场景的第一版（成员、命名镜头、按成员匹配着色规则）见 [ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md) 与 [`builtin-plugins.md`](builtin-plugins.md)「3D 场景」。
 
 ## 背景 / 目标
 
@@ -106,7 +106,7 @@ metadata:
 - `version: 1` 的文件照常读，含义不变，不需要迁移；里面出现新字段时报错，并说「这是 version 2 的字段，把 version 改成 2」。
 - 网页保存时：原来是 1、这次没加新字段，仍写 1；加了新字段就写 2。
 - 没升级的 Bowerbird 读到 2 会报「不支持的版本」，不会读一半。
-- JSON Schema 仍是 `plugins/model/scene.schema.json`，两个版本都描述。
+- JSON Schema：version 3 是 `plugins/scene/scene.schema.json`，version 1、2 是 `plugins/scene/scene.v2.schema.json`。version 3（物体挂组件）见 [`scene-plugin.md`](scene-plugin.md)；1、2 照读，读进来先转成 version 3。
 
 ### 画面设定 `lookdev`
 
@@ -188,7 +188,7 @@ metadata:
 - 每段一个动作片段：`clip`（片段名、显示名或序号，查找规则同成员的 `clip`）、可选 `clipFile`、`from`、`to`（`from` 小于 `to`，都在 0 到 `duration` 之间）。
 - 片段里的时间 = `offset` + (时刻 − `from`) × `speed`；`loop: true`（默认）循环，`false` 停在片段两头。
 - `sample`：每秒换几次姿势（例如 12），两次之间姿势不变。不写时每帧都换。
-- `inPlace: true`：原地做。去掉片段里最靠近根、带位移轨道的那根骨头的水平漂移（片段开头到结尾的水平位移，按时间均匀扣掉，在它父节点的空间里算），上下起伏和左右晃动保留。这样走路片段可以配上成员的 `position` 关键帧走路线，不会走双份。片段里没有带位移的骨头，或最靠近根的有两根，报错。
+- `inPlace: true`：原地做。去掉片段里最靠近根、带位移轨道的那根骨头的水平漂移（片段开头到结尾的位移里、在模型里是水平的那部分（模型 y 朝上），按时间均匀扣掉；量在模型里量，扣在它父节点的空间里扣，所以父节点转过或缩放过——比如 Tripo 绑的骨骼里胯骨挂在转过的 BoneRoot 下——也扣得干净），上下起伏和左右晃动保留。这样走路片段可以配上成员的 `position` 关键帧走路线，不会走双份。片段里没有带位移的骨头，或最靠近根的有两根，报错。
 - 各段不能重叠（这一期不做过渡混合）。两段之间、第一段之前、最后一段之后，成员摆静止姿态。
 - 一个成员有动作轨道时不能再写 `clip`，二选一。
 
@@ -337,7 +337,8 @@ LookDev 里太阳（以及点光、聚光）的 `shadow` 除了 `true` / `false`
 
 ## 相关
 
-- [`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`docs/lookdev.md`](../../../docs/lookdev.md)、[`docs/usage.md`](../../../docs/usage.md)「出图」
+- version 3（物体挂组件）、场景插件 `bowerbird.scene`、新查看器与时间轴：[`scene-plugin.md`](scene-plugin.md)
+- [`builtin-plugins.md`](builtin-plugins.md)「3D 场景」「3D 模型」、[`docs/lookdev.md`](../../../docs/lookdev.md)、[`docs/usage.md`](../../../docs/usage.md)「出图」
 - [`api-and-agent.md`](api-and-agent.md)（`bb render`、MCP）、[`web-shell.md`](web-shell.md)（详情页、空格预览）、[`plugin-system.md`](plugin-system.md)（`ProbeResult.relations`、`renderInputs`）
-- 代码：`plugins/model/src/shared/scene/format.ts`、`plugins/model/src/web/three/scene-load.ts`、`plugins/model/src/web/render.ts`、`plugins/model/src/web/lookdev/runtime.ts`、`plugins/model/src/web/thumbnail.ts`、`plugins/model/src/server/scene.ts`
+- 代码：`plugins/scene/src/shared/scene/format.ts`（version 1、2）、`plugins/scene/src/shared/v3/`、`plugins/scene/src/shared/read.ts`、`plugins/scene/src/web/runtime/`、`plugins/scene/src/web/render.ts`、`plugins/scene/src/web/thumbnail.ts`、`plugins/scene/src/server/scene.ts`、`packages/three-kit/src/web/lookdev/runtime.ts`
 - ADR：[ADR-075](../../decisions/ADR-075-library-looks-and-custom-shaders.md)、[ADR-088](../../decisions/ADR-088-animations-pair-with-models-through-uses.md)、[ADR-109](../../decisions/ADR-109-scene-cameras-and-lookdev-primitives.md)、[ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)

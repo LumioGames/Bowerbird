@@ -1,0 +1,72 @@
+/**
+ * parseAgentParams: what `bb render --param` may ask of a model source (modeling-plugin.md「给 Agent 的」), one right
+ * and one wrong value for each; parseBuildParams: `bb build` takes only `p.<name>`.
+ */
+import { describe, expect, it } from 'vitest'
+import { parseAgentParams, parseBuildParams } from '../params'
+
+describe('parseAgentParams', () => {
+  it('nothing given: the sheet in the preview look, the whole model, no replay, no pick, the source\'s own values', () => {
+    expect(parseAgentParams({})).toEqual({ view: 'sheet', shading: 'preview', part: null, step: null, pick: null, params: {} })
+  })
+
+  it('view: sheet, front, side, back, top, persp; anything else names the values', () => {
+    for (const v of ['sheet', 'front', 'side', 'back', 'top', 'persp']) expect(parseAgentParams({ view: v }).view).toBe(v)
+    expect(() => parseAgentParams({ view: 'iso' })).toThrow('参数 view 只能是 sheet、front、side、back、top、persp，实际是 iso')
+    expect(() => parseAgentParams({ view: 3 })).toThrow('参数 view 只能是')
+  })
+
+  it('shading: preview, solid, wire, id; anything else names the values', () => {
+    for (const v of ['preview', 'solid', 'wire', 'id']) expect(parseAgentParams({ shading: v }).shading).toBe(v)
+    expect(() => parseAgentParams({ shading: 'flat' })).toThrow('参数 shading 只能是 preview、solid、wire、id，实际是 flat')
+  })
+
+  it('part: a full name, with a view; alone it is a perspective close-up; empty or with the sheet is wrong', () => {
+    expect(parseAgentParams({ part: 'lid.band', view: 'front' })).toMatchObject({ part: 'lid.band', view: 'front' })
+    expect(parseAgentParams({ part: 'seat' })).toMatchObject({ part: 'seat', view: 'persp' })
+    expect(() => parseAgentParams({ part: '' })).toThrow('参数 part 要写部件的全名')
+    expect(() => parseAgentParams({ part: 'seat', view: 'sheet' })).toThrow('参数 part 不能和 view=sheet 一起给')
+  })
+
+  it('step: a whole number from 0, as a number or as text; anything else says steps count from 0', () => {
+    expect(parseAgentParams({ step: 3 }).step).toBe(3)
+    expect(parseAgentParams({ step: '0' }).step).toBe(0)
+    for (const bad of [-1, 1.5, 'two', '', true]) expect(() => parseAgentParams({ step: bad }), String(bad)).toThrow('参数 step 要写不小于 0 的整数')
+  })
+
+  it('pick: x,y with a single view (text or a pair of numbers); not two numbers, without a view or on the sheet is wrong', () => {
+    expect(parseAgentParams({ pick: '512,300', view: 'front' })).toMatchObject({ pick: { x: 512, y: 300 }, view: 'front' })
+    expect(parseAgentParams({ pick: [10.5, 20], view: 'persp' }).pick).toEqual({ x: 10.5, y: 20 })
+    expect(() => parseAgentParams({ pick: '512', view: 'front' })).toThrow('参数 pick 要写成 x,y')
+    expect(() => parseAgentParams({ pick: '-1,4', view: 'front' })).toThrow('参数 pick 要写成 x,y')
+    expect(() => parseAgentParams({ pick: '512,512' })).toThrow('参数 pick 要和 view 一起给')
+    expect(() => parseAgentParams({ pick: '512,512', view: 'sheet' })).toThrow('参数 pick 要和 view 一起给')
+  })
+
+  it('p.<name>: a number for that parameter, as a number or as text; not a number, or no name, is wrong', () => {
+    expect(parseAgentParams({ 'p.height': 0.5, 'p.seat': '0.3' }).params).toEqual({ height: 0.5, seat: 0.3 })
+    expect(() => parseAgentParams({ 'p.height': 'tall' })).toThrow('参数 p.height 要写一个数，实际是 tall')
+    expect(() => parseAgentParams({ 'p.': 1 })).toThrow('参数 p. 后面要写源里声明的参数名')
+  })
+
+  it('overlay is not there yet', () => {
+    expect(() => parseAgentParams({ overlay: 'reference' })).toThrow('overlay 还没有')
+  })
+
+  it('a parameter it does not know names itself and the ones it takes', () => {
+    expect(() => parseAgentParams({ zoom: 2 })).toThrow('不认识参数 zoom：能给的有 view、shading、part、step、pick、p.<参数名>')
+    expect(() => parseAgentParams({ frames: 24 })).toThrow('不认识参数 frames')
+  })
+})
+
+describe('parseBuildParams', () => {
+  it('takes p.<name> as numbers', () => {
+    expect(parseBuildParams({ 'p.height': '0.5' })).toEqual({ height: 0.5 })
+    expect(parseBuildParams({})).toEqual({})
+  })
+
+  it('refuses what is for renders, and anything else', () => {
+    expect(() => parseBuildParams({ view: 'front' })).toThrow('bb build 只认 p.<参数名>，不认 view')
+    expect(() => parseBuildParams({ 'p.height': 'x' })).toThrow('参数 p.height 要写一个数')
+  })
+})

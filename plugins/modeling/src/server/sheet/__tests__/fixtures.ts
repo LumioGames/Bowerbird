@@ -64,16 +64,25 @@ export function library(assets: AssetDetail[], paths: Record<string, string> = {
   }
 }
 
-export function job(): JobContext & { registered: RegisterRequest[]; messages: string[] } {
+/** A job that keeps what it was asked to register or replace; `replaceAssetId` as `--replace` gives it. */
+export function job(opts: { replaceAssetId?: string; canReplace?: boolean } = {}): JobContext & {
+  registered: RegisterRequest[]; replaced: Array<{ id: string; output: RegisterRequest }>; messages: string[]
+} {
   const registered: RegisterRequest[] = []
+  const replaced: Array<{ id: string; output: RegisterRequest }> = []
   const messages: string[] = []
   return {
     id: 'job-1',
     registered,
+    replaced,
     messages,
     signal: new AbortController().signal,
+    ...(opts.replaceAssetId ? { replaceAssetId: opts.replaceAssetId } : {}),
     progress: (_v, m) => { if (m) messages.push(m) },
-    register: async out => { registered.push(out); return { id: guid(999), name: out.name ?? '', path: out.name ?? '' } as AssetInfo }
+    register: async out => { registered.push(out); return { id: guid(999), name: out.name ?? '', path: out.name ?? '' } as AssetInfo },
+    ...(opts.canReplace === false ? {} : {
+      replaceAsset: async (id: string, output: RegisterRequest) => { replaced.push({ id, output }); return { id, name: '', path: '' } as AssetInfo }
+    })
   }
 }
 

@@ -97,7 +97,12 @@
         "ID 图所属的设计对象没有写目标尺寸": "The design object this ID map belongs to has no target size",
         "这张图没有标四视图的格子": "This picture has no turnaround grid marked",
         "{name} 没有部件清单：在它的 bowerbird-modeling.parts 里写上每种颜色是哪个部件": "{name} has no parts list: say which colour is which part in its bowerbird-modeling.parts",
-        "{name} 的部件清单有问题：{problems}": "The parts list of {name} has problems: {problems}"
+        "{name} 的部件清单有问题：{problems}": "The parts list of {name} has problems: {problems}",
+        "只能替换模型源：{path} 不是": "Only a model source can be replaced: {path} is not one",
+        "{folder} 里已经有 {file}：换一个名字（参数 name），或用 --replace 替换它": "{folder} already has {file}: choose another name (parameter name), or replace it with --replace",
+        "当前内核版本不支持替换已有资产": "This version of the kernel cannot replace an existing asset",
+        "试运行：会替换 {path}，{count} 个部件": "Dry run: would replace {path}, {count} parts",
+        "已替换 {path}：{count} 个部件": "Replaced {path}: {count} parts"
       },
       "ja": {
         "建模": "モデリング",
@@ -117,7 +122,12 @@
         "ID 图所属的设计对象没有写目标尺寸": "この ID マップが属するデザインオブジェクトに目標サイズがありません",
         "这张图没有标四视图的格子": "この画像には四面図のマス目が指定されていません",
         "{name} 没有部件清单：在它的 bowerbird-modeling.parts 里写上每种颜色是哪个部件": "{name} にパーツリストがありません：bowerbird-modeling.parts に各色がどのパーツかを書いてください",
-        "{name} 的部件清单有问题：{problems}": "{name} のパーツリストに問題があります：{problems}"
+        "{name} 的部件清单有问题：{problems}": "{name} のパーツリストに問題があります：{problems}",
+        "只能替换模型源：{path} 不是": "置き換えられるのはモデルソースだけです：{path} はモデルソースではありません",
+        "{folder} 里已经有 {file}：换一个名字（参数 name），或用 --replace 替换它": "{folder} にはすでに {file} があります：別の名前にする（パラメーター name）か、--replace で置き換えてください",
+        "当前内核版本不支持替换已有资产": "このバージョンのカーネルは既存のアセットを置き換えられません",
+        "试运行：会替换 {path}，{count} 个部件": "試行：{path} を置き換えます（パーツ {count} 個）",
+        "已替换 {path}：{count} 个部件": "{path} を置き換えました：パーツ {count} 個"
       },
       "ko": {
         "建模": "모델링",
@@ -137,7 +147,12 @@
         "ID 图所属的设计对象没有写目标尺寸": "이 ID 맵이 속한 디자인 오브젝트에 목표 크기가 없음",
         "这张图没有标四视图的格子": "이 이미지에는 4면도 칸이 지정되어 있지 않음",
         "{name} 没有部件清单：在它的 bowerbird-modeling.parts 里写上每种颜色是哪个部件": "{name}에 부품 목록이 없음: bowerbird-modeling.parts에 각 색이 어떤 부품인지 적어 주세요",
-        "{name} 的部件清单有问题：{problems}": "{name}의 부품 목록에 문제가 있음: {problems}"
+        "{name} 的部件清单有问题：{problems}": "{name}의 부품 목록에 문제가 있음: {problems}",
+        "只能替换模型源：{path} 不是": "모델 소스만 교체할 수 있음: {path}은(는) 모델 소스가 아님",
+        "{folder} 里已经有 {file}：换一个名字（参数 name），或用 --replace 替换它": "{folder}에 이미 {file}이(가) 있음: 다른 이름을 쓰거나(매개변수 name) --replace로 교체해 주세요",
+        "当前内核版本不支持替换已有资产": "현재 커널 버전은 기존 자산을 교체할 수 없음",
+        "试运行：会替换 {path}，{count} 个部件": "시험 실행: {path}을(를) 교체할 예정, 부품 {count}개",
+        "已替换 {path}：{count} 个部件": "{path} 교체됨: 부품 {count}개"
       }
     }
   },

@@ -5,12 +5,13 @@
  * (ADR-122): it never runs it; the sandbox does, like any other source.
  */
 import fs from 'node:fs/promises'
-import type { Creator, PluginContext } from '@bowerbird/plugin-sdk'
+import type { Creator, PluginContext, RegisterRequest } from '@bowerbird/plugin-sdk'
 import { readPartsList, type PartEntry } from '../../shared/parts.js'
 import { measureSheet } from '../../shared/sheet-measure.js'
 import { partBoxes } from '../../shared/to-meters.js'
 import type { SheetViewKey } from '../../shared/views.js'
 import { decodePicture, gridOf, VIEW_NAME } from './read.js'
+import { TURNAROUND_ROLE } from './validator.js'
 
 export const BLOCKOUT = 'blockout'
 export const ID_MAP_ROLE = 'id-map'
@@ -153,6 +154,26 @@ export function writeBlockout(input: { name: string; idMapPath: string; target: 
 /* ───────────── the creator ───────────── */
 
 const stem = (name: string): string => name.replace(/\.[^.]*$/, '') || name
+const baseOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+type IdMapDetail = NonNullable<Awaited<ReturnType<PluginContext['library']['get']>>>
+
+/**
+ * What the source points at (S3b): the ID map (role `id-map`), the turnaround the ID map was made from when it has one
+ * with a grid (role `turnaround`, found as the check's outline rule finds it), and the design object it belongs to.
+ * Both source relations are written here: once an output names a source relation of its own, the kernel no longer
+ * adds the run's inputs as source relations (`registerFromPlugin`, `isMakingRelation`).
+ */
+async function relationsOf(ctx: Pick<PluginContext, 'library'>, idMap: IdMapDetail, design: string): Promise<NonNullable<RegisterRequest['relations']>> {
+  const out: NonNullable<RegisterRequest['relations']> = [{ type: 'source', to: idMap.id, role: ID_MAP_ROLE }]
+  const rel = idMap.relations.outgoing.find(r => r.type === 'source' && r.role === TURNAROUND_ROLE)
+  if (rel) {
+    const sheet = await ctx.library.get(rel.to)
+    if (sheet?.views) out.push({ type: 'source', to: sheet.id, role: TURNAROUND_ROLE })
+  }
+  out.push({ type: 'belongs', to: design })
+  return out
+}
 const dirOf = (path: string): string => { const i = path.lastIndexOf('/'); return i < 0 ? '' : path.slice(0, i) }
 
 export function blockoutCreator(ctx: Pick<PluginContext, 'library'>): Creator {
@@ -200,17 +221,34 @@ export function blockoutCreator(ctx: Pick<PluginContext, 'library'>): Creator {
       }
 
       const text = writeBlockout({ name, idMapPath: idMap.path, target: size, parts: list.parts, boxes })
+      const data = new TextEncoder().encode(text)
+      const relations = await relationsOf(ctx, idMap, size.from)
+
+      // --replace: that model source's content is replaced (same file name, one more version record).
+      if (job.replaceAssetId) {
+        const target = await ctx.library.get(job.replaceAssetId)
+        if (!target || target.format !== 'model-source') throw new Error(`只能替换模型源：${target?.path ?? job.replaceAssetId} 不是`)
+        if (!job.replaceAsset) throw new Error('当前内核版本不支持替换已有资产')
+        if (request.dryRun) {
+          job.progress(1, `试运行：会替换 ${target.path}，${made.length} 个部件`)
+          return
+        }
+        await job.replaceAsset(target.id, { file: { kind: 'bytes', data, name: baseOf(target.path) }, relations })
+        job.progress(1, `已替换 ${target.path}：${made.length} 个部件`)
+        return
+      }
+
       const fileName = `${name}.model.ts`
       const folder = request.folder ?? dirOf(idMap.path)
+      // A blockout never writes over a source that is already there (someone may have worked on it since).
+      if (await ctx.library.getByPath(folder ? `${folder}/${fileName}` : fileName)) {
+        throw new Error(`${folder || '根目录'} 里已经有 ${fileName}：换一个名字（参数 name），或用 --replace 替换它`)
+      }
       if (request.dryRun) {
         job.progress(1, `试运行：会在 ${folder || '根目录'} 生成 ${fileName}，${made.length} 个部件`)
         return
       }
-      await job.register({
-        file: { kind: 'bytes', data: new TextEncoder().encode(text), name: fileName },
-        folder,
-        relations: [{ type: 'belongs', to: size.from }]
-      })
+      await job.register({ file: { kind: 'bytes', data, name: fileName }, folder, relations })
       job.progress(1, `已生成 ${fileName}：${made.length} 个部件`)
     }
   }

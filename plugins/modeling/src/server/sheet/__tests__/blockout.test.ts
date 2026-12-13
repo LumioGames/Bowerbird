@@ -161,7 +161,7 @@ describe('blockout creator', () => {
     expect(out.file.kind).toBe('bytes')
     expect(out.file.kind === 'bytes' && out.file.name).toBe('chest.model.ts')
     expect(out.folder).toBe('props/chest')
-    expect(out.relations).toEqual([{ type: 'belongs', to: DESIGN }])
+    expect(out.relations).toEqual([{ type: 'source', to: ID, role: 'id-map' }, { type: 'belongs', to: DESIGN }])
     const text = new TextDecoder().decode(out.file.kind === 'bytes' ? out.file.data : new Uint8Array())
     expect(Object.keys(partBounds(runSource('props/chest/chest.model.ts', text))).sort()).toEqual(['body', 'lid.knob', 'lid.top'])
   })
@@ -197,6 +197,101 @@ describe('blockout creator', () => {
   it('fails when the picture has no turnaround grid', async () => {
     const c = await setup(idMap({ views: null }))
     await expect(c.run(request(), job())).rejects.toThrow('这张图没有标四视图的格子')
+  })
+
+  describe('the source points at the ID map and at the turnaround it was made from (S3b)', () => {
+    const SHEET = guid(3)
+    const turnaround = (views: typeof GRID | null) => detail({ id: SHEET, path: 'props/chest/chest_turnaround.png', views })
+    const withTurnaround = (views: typeof GRID | null) => idMap({
+      relations: { outgoing: [{ type: 'source', from: ID, to: SHEET, role: 'turnaround' }], incoming: [] } as unknown as AssetDetail['relations']
+    })
+    const run = async (map: AssetDetail, others: AssetDetail[]) => {
+      const file = files.write(`id-${Math.random().toString(36).slice(2)}.png`, await png(sheet()))
+      const j = job()
+      await blockoutCreator({ library: library([map, design, ...others], { [ID]: file }) }).run(request(), j)
+      return j.registered[0]!.relations
+    }
+
+    it('the ID map has a turnaround with a grid: both source relations, then belongs', async () => {
+      expect(await run(withTurnaround(GRID), [turnaround(GRID)])).toEqual([
+        { type: 'source', to: ID, role: 'id-map' },
+        { type: 'source', to: SHEET, role: 'turnaround' },
+        { type: 'belongs', to: DESIGN }
+      ])
+    })
+
+    it('no turnaround relation: the ID map and belongs', async () => {
+      expect(await run(idMap(), [])).toEqual([{ type: 'source', to: ID, role: 'id-map' }, { type: 'belongs', to: DESIGN }])
+    })
+
+    it('the turnaround has no grid: no relation to it', async () => {
+      expect(await run(withTurnaround(null), [turnaround(null)])).toEqual([{ type: 'source', to: ID, role: 'id-map' }, { type: 'belongs', to: DESIGN }])
+    })
+  })
+
+  describe('--replace and a source of that name already there (S3b)', () => {
+    const OLD = guid(4)
+    const old = (format = 'model-source') => detail({ id: OLD, path: 'work/old_chest.model.ts', format })
+    const setupWith = async (others: AssetDetail[]) => {
+      const file = files.write(`id-${Math.random().toString(36).slice(2)}.png`, await png(sheet()))
+      return blockoutCreator({ library: library([idMap(), design, ...others], { [ID]: file }) })
+    }
+
+    it('--replace a model source: replaceAsset with the text and the relations, the file name kept; nothing registered', async () => {
+      const c = await setupWith([old()])
+      const j = job({ replaceAssetId: OLD })
+      await c.run(request(), j)
+      expect(j.registered).toEqual([])
+      expect(j.replaced).toHaveLength(1)
+      const { id, output } = j.replaced[0]!
+      expect(id).toBe(OLD)
+      expect(output.file.kind === 'bytes' && output.file.name).toBe('old_chest.model.ts')
+      expect(output.relations).toEqual([{ type: 'source', to: ID, role: 'id-map' }, { type: 'belongs', to: DESIGN }])
+      const text = new TextDecoder().decode(output.file.kind === 'bytes' ? output.file.data : new Uint8Array())
+      expect(Object.keys(partBounds(runSource('work/old_chest.model.ts', text))).sort()).toEqual(['body', 'lid.knob', 'lid.top'])
+    })
+
+    it('--replace something that is not a model source fails, nothing written', async () => {
+      const c = await setupWith([old('image')])
+      const j = job({ replaceAssetId: OLD })
+      await expect(c.run(request(), j)).rejects.toThrow('只能替换模型源：work/old_chest.model.ts 不是')
+      expect(j.registered).toEqual([])
+      expect(j.replaced).toEqual([])
+    })
+
+    it('--replace when the kernel cannot replace: fails and says so', async () => {
+      const c = await setupWith([old()])
+      const j = job({ replaceAssetId: OLD, canReplace: false })
+      await expect(c.run(request(), j)).rejects.toThrow('当前内核版本不支持替换已有资产')
+      expect(j.registered).toEqual([])
+    })
+
+    it('<name>.model.ts is already in the folder and no --replace: fails, nothing registered', async () => {
+      const there = detail({ id: guid(5), path: 'props/chest/chest.model.ts', format: 'model-source' })
+      const c = await setupWith([there])
+      const j = job()
+      await expect(c.run(request(), j)).rejects.toThrow('props/chest 里已经有 chest.model.ts：换一个名字（参数 name），或用 --replace 替换它')
+      expect(j.registered).toEqual([])
+    })
+
+    it('the same in the library root says 根目录', async () => {
+      const there = detail({ id: guid(5), path: 'chest.model.ts', format: 'model-source' })
+      const c = await setupWith([there])
+      await expect(c.run(request({ folder: '' }), job())).rejects.toThrow('根目录 里已经有 chest.model.ts：换一个名字（参数 name），或用 --replace 替换它')
+    })
+
+    it('a dry run neither registers nor replaces', async () => {
+      const c = await setupWith([old()])
+      const plain = job()
+      await c.run(request({ dryRun: true }), plain)
+      const replacing = job({ replaceAssetId: OLD })
+      await c.run(request({ dryRun: true }), replacing)
+      for (const j of [plain, replacing]) {
+        expect(j.registered).toEqual([])
+        expect(j.replaced).toEqual([])
+      }
+      expect(replacing.messages.at(-1)).toBe('试运行：会替换 work/old_chest.model.ts，3 个部件')
+    })
   })
 
   it('fails when not one part could be measured in full', async () => {

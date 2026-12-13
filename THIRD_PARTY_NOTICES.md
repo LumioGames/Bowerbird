@@ -34,7 +34,7 @@ Bowerbird 的许可（[LICENSE](LICENSE)：PolyForm Shield 1.0.0 加 LumioGames 
 | [sucrase](https://www.npmjs.com/package/sucrase) | 建模插件的沙箱 Worker（`bowerbird` 包 `plugins/modeling/dist/sandbox-worker.js`） | 3.35.1 | MIT，Copyright (c) 2012-2018 various contributors (see AUTHORS) |
 | [tailwind-merge](https://www.npmjs.com/package/tailwind-merge) | 网页外壳（`bowerbird` 包 `web/`）；插件开发包的网页模块（`@bowerbird/plugin-sdk` 包 `dist/web.js`） | 3.7.1 | MIT，Copyright (c) 2021 Dany Castillo |
 | [tailwindcss](https://www.npmjs.com/package/tailwindcss) | 网页外壳与各插件网页模块的样式 | 4.3.5 | MIT，Copyright (c) Tailwind Labs, Inc. |
-| [three](https://www.npmjs.com/package/three) | 3D 模型插件的网页模块（`bowerbird` 包 `plugins/model/dist/web.js`）；3D 场景插件的网页模块（`bowerbird` 包 `plugins/scene/dist/web.js`） | 0.180.0 | MIT，Copyright © 2010-2025 three.js authors |
+| [three](https://www.npmjs.com/package/three) | 3D 模型插件的网页模块（`bowerbird` 包 `plugins/model/dist/web.js`）；3D 场景插件的网页模块（`bowerbird` 包 `plugins/scene/dist/web.js`）；建模插件的网页模块（`bowerbird` 包 `plugins/modeling/dist/web.js`） | 0.180.0 | MIT，Copyright © 2010-2025 three.js authors |
 | [ts-interface-checker](https://www.npmjs.com/package/ts-interface-checker) | 建模插件的沙箱 Worker（`bowerbird` 包 `plugins/modeling/dist/sandbox-worker.js`） | 0.1.13 | Apache-2.0，作者 Dmitry S, Grist Labs |
 | [tslib](https://www.npmjs.com/package/tslib) | 网页外壳（`bowerbird` 包 `web/`）；插件开发包的网页模块（`@bowerbird/plugin-sdk` 包 `dist/web.js`） | 2.9.1 | 0BSD，Copyright (c) Microsoft Corporation. |
 | [tw-animate-css](https://www.npmjs.com/package/tw-animate-css) | 网页外壳与各插件网页模块的样式 | 1.4.0 | MIT，Copyright (c) 2025 Wombosvideo |

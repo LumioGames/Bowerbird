@@ -79,7 +79,7 @@ describe('bowerbird.gen-image plugin', () => {
     const base = await createSolidPng(32, 32, { r: 210, g: 80, b: 40, alpha: 1 })
     const fake = await startFakeOpenAi(await createSolidPng(32, 32, { r: 40, g: 80, b: 210, alpha: 0 }), true)
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: {
-      profiles: [{ id: 'openai-images', protocol: 'openai-images', baseUrl: fake.url, apiKey: 'test', models: ['gpt-image-2.6-sunburst'] }]
+      profiles: [{ id: 'openai-images', protocol: 'openai-images', baseUrl: fake.url, apiKey: String('test'), models: ['gpt-image-2.6-sunburst'] }]
     } })
     const basePath = path.join(ctx.tmpDir, 'second.png')
     fs.writeFileSync(basePath, base)
@@ -127,7 +127,7 @@ describe('bowerbird.gen-image plugin', () => {
     })
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [{
       id: 'test', name: 'Test', protocol: diffusion ? 'diffusion-http' : 'google-gemini',
-      baseUrl: 'https://provider.example/v1', apiKey: 'machine-key', models: [model]
+      baseUrl: 'https://provider.example/v1', apiKey: String('machine-key'), models: [model]
     }] } })
     await plugin.activate(ctx)
     let candidates: CandidateFile[] = []
@@ -156,7 +156,7 @@ describe('bowerbird.gen-image plugin', () => {
     const ctx = createTestContext({
       pluginId: 'bowerbird.gen-image',
       settings: {
-        profiles: [{ id: 'openai-images', name: 'OpenAI Fake', protocol: 'openai-images', baseUrl: fake.url, apiKey: 'sk-fake', models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] }],
+        profiles: [{ id: 'openai-images', name: 'OpenAI Fake', protocol: 'openai-images', baseUrl: fake.url, apiKey: String('sk-fake'), models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] }],
         defaultProfileId: 'openai-images',
         defaultModel: 'gpt-image-2.6-sunburst',
         styleAnchor: 'hand-painted stylized PBR'

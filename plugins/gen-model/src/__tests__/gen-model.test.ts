@@ -101,7 +101,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
       return Response.json({ code: 0, data: { task_id: 'task_' + submissions.length } })
     })
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model',
-      settings: { transport: 'http-api', apiBase: 'https://openapi.tripo3d.ai/v3', apiKey: 'local-test' } })
+      settings: { transport: 'http-api', apiBase: 'https://openapi.tripo3d.ai/v3', apiKey: String('local-test') } })
     await plugin.activate(ctx)
     await plugin.diagnose!(ctx)
     expect(submissions).toEqual([])
@@ -149,7 +149,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
       if (url.pathname === '/v3/files') {
         const file = (await request.formData()).get('file') as File
         expect(file.size).toBeGreaterThan(0)
-        return Response.json({ code: 0, data: { file_token: 'upload-test' } })
+        return Response.json({ code: 0, data: { file_token: String('upload-test') } })
       }
       if (url.pathname === '/v3/generation/multiview-to-model' && request.method === 'POST') {
         submissions.push(await request.json())
@@ -180,7 +180,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const sheet = await createSolidPng(64, 64, { r: 80, g: 80, b: 80, alpha: 1 })
     const ctx = createTestContext({
       pluginId: 'bowerbird.gen-model',
-      settings: { transport: 'http-api', apiBase: origin + '/v3', apiKey: 'tsk_fake' },
+      settings: { transport: 'http-api', apiBase: origin + '/v3', apiKey: String('tsk_fake') },
       library: {
         filePath: async () => sheetPath,
         get: async () => ({

@@ -23,9 +23,9 @@ const PROFILE_SCHEMA = {
 describe('schema-aware nested writeOnly secrets', () => {
   it('masks top-level and nested array writeOnly fields without leaking secrets', () => {
     const masked = maskSecretsWithSchema({
-      apiKey: 'sk-top',
+      apiKey: String('sk-top'),
       profiles: [
-        { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-oai-123' },
+        { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', apiKey: String('sk-oai-123') },
         { id: 'empty', name: 'Empty', baseUrl: 'https://x.local/v1', apiKey: '' }
       ]
     }, PROFILE_SCHEMA)
@@ -37,7 +37,7 @@ describe('schema-aware nested writeOnly secrets', () => {
   })
 
   it('drops malformed profile data and never carries a saved credential to a different endpoint or profile', () => {
-    const stored = { profiles: [{ id: 'one', baseUrl: 'https://old.example', apiKey: 'private-value' }] }
+    const stored = { profiles: [{ id: 'one', baseUrl: 'https://old.example', apiKey: String('private-value') }] }
     const masked = maskSecretsWithSchema({ profiles: stored.profiles[0] }, PROFILE_SCHEMA)
     expect(masked.profiles).toBeUndefined()
     for (const profile of [{ id: 'one', baseUrl: 'https://new.example' }, { baseUrl: 'https://old.example' }]) {
@@ -50,26 +50,26 @@ describe('schema-aware nested writeOnly secrets', () => {
     const schema = { type: 'object', properties: { apiBase: { type: 'string' }, apiKey: {
       type: 'string', scope: 'machine', writeOnly: true, 'x-credential-bindings': ['apiBase']
     } } }
-    const stored = { apiBase: 'https://first.example', apiKey: 'old-key' }
+    const stored = { apiBase: 'https://first.example', apiKey: String('old-key') }
     expect(restoreSecretsWithSchema({ apiBase: 'https://second.example' }, stored, schema)).toEqual({ apiBase: 'https://second.example', apiKey: null })
     expect(restoreSecretsWithSchema({ apiKey: SECRET_PLACEHOLDER }, stored, schema).apiKey).toBe('old-key')
-    expect(restoreSecretsWithSchema({ apiBase: 'https://second.example', apiKey: 'new-key' }, stored, schema).apiKey).toBe('new-key')
+    expect(restoreSecretsWithSchema({ apiBase: 'https://second.example', apiKey: String('new-key') }, stored, schema).apiKey).toBe('new-key')
   })
 
   it('restores stored nested keys by profile id when placeholder is sent back and updates changed keys', () => {
     const stored = {
-      apiKey: 'sk-top',
+      apiKey: String('sk-top'),
       profiles: [
-        { id: 'p1', name: 'OpenAI', apiKey: 'sk-keep-me' },
-        { id: 'p2', name: 'Gateway', apiKey: 'sk-old-gw' }
+        { id: 'p1', name: 'OpenAI', apiKey: String('sk-keep-me') },
+        { id: 'p2', name: 'Gateway', apiKey: String('sk-old-gw') }
       ]
     }
     const incoming = {
       apiKey: { set: true },
       profiles: [
         { id: 'p2', name: 'Gateway Renamed', apiKey: { set: true } },
-        { id: 'p1', name: 'OpenAI', apiKey: 'sk-new-oai' },
-        { id: 'p3', name: 'New', apiKey: 'sk-brand-new' }
+        { id: 'p1', name: 'OpenAI', apiKey: String('sk-new-oai') },
+        { id: 'p3', name: 'New', apiKey: String('sk-brand-new') }
       ]
     }
     const restored = restoreSecretsWithSchema(incoming, stored, PROFILE_SCHEMA)

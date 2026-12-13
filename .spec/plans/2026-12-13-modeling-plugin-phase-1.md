@@ -118,11 +118,12 @@ status: pending
 | 2 | E2 `editor` 编辑器 | `plugins/modeling/src/web/editor/**`、`e2e/tests/m-modeling-editor.spec.ts` |
 | 3 | S3a `wave-2-fix` 审核波次 2 后补的（主 loop 直接做，或派一个子 Agent；和 D1、M1 同时做） | `plugins/modeling/src/web/agent/**`、`plugins/modeling/src/web/scene/stage.ts` 和 `__tests__/stage.test.tsx`、`packages/cli/src/{program.ts,render.test.ts,cli.test.ts}`、`packages/mcp/src/capabilities.ts`、`e2e/tests/m-modeling-render.spec.ts` |
 | 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
+| 3 | S3b `sheet-server-fix` 审核 D1 后补的（主 loop 直接做；D1 合入之后） | `plugins/modeling/src/server/sheet/{blockout.ts,__tests__/blockout.test.ts,__tests__/l10n.test.ts}`、`plugins/modeling/package.json` |
 | 3 | M1 `base-mesh` 导入底模 | `packages/modeling-kernel/src/**`（`analyze/**` 除外；波次 1 的内核各卡都已合入，这一波只有 M1 动内核）、`fixtures/imported.model.ts` |
 | 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
 | 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md`、`README.md`、`docs/usage.md` |
 
-依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；S3a 与 D1、M1 文件不重叠、同一波；S3a → D2（D2 改的是 S3a 改过的 `web/agent/**`，D2 的参考图也画在 S3a 改过底色的正交视图上）；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
+依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；S3a 与 D1、M1 文件不重叠、同一波；D1 → S3b → D2（D2 的 e2e 要粗模的源带着到四视图的来源关系）；S3a → D2（D2 改的是 S3a 改过的 `web/agent/**`，D2 的参考图也画在 S3a 改过底色的正交视图上）；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
 
 对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
 
@@ -863,7 +864,7 @@ export function pathFromSourceUrl(text: string): string {
    - `agent/render.ts` 把 `{ at: req.pick, hit: picked?.hit ?? null, edge: picked?.edge ?? null }` 直接交给 `buildReport`，删掉事后改报告的那几行（`report.lines.splice(…)`、`report.data.pick = null`）。`agent.pickNoAt` 没人用了，中英文都删。
    - 测试：`buildReport` 的单测加「给了 pick、没点到」的中英文两行和这时 `data` 的键顺序；「点到了」的用例改用新的输入。
 3. **命令行 `--param` 的值里可以有逗号**。现在 `--param pick=512,512` 报「参数要写成 名=值：512」：`packages/cli/src/program.ts` 的 `collect` 把每个可重复的选项都按逗号拆开，R1 的 e2e 只好改用 `--params '{"pick":"512,512"}'`。设计文档写的就是 `--param pick=512,512`，改命令行：
-   - `packages/mcp/src/capabilities.ts`：`ArgSpec` 加一项 `pairs?: boolean`，注释写「每一项是 名=值；命令行上逗号后面跟着 名= 才算下一项，所以值里可以有逗号」。`name: 'param'` 的参数都加 `pairs: true`（现在是四处，以 `grep -n "name: 'param'" packages/mcp/src/capabilities.ts` 找到的为准）。MCP 收到的是数组，行为不变。
+   - `packages/mcp/src/capabilities.ts`：`ArgSpec` 加一项 `pairs?: boolean`，注释写「每一项是 名=值；命令行上逗号后面跟着 名= 才算下一项，所以值里可以有逗号」。`name: 'param'` 的参数都加 `pairs: true`（一共五处：`add`、`render`、`build`、`create`、`action`）。MCP 收到的是数组，行为不变。
    - `packages/cli/src/program.ts`：加 `collectPairs`，用 `v.split(/,(?=[^,=]+=)/)` 拆，其余和 `collect` 相同；`optionOf` 里 `kind` 是 `strings` 且 `a.pairs` 为真时用它，帮助文字的括号换成「（可重复；一次给几项用逗号隔开，值里可以有逗号）」。别的可重复选项不动。
    - 测试（`packages/cli/src/render.test.ts`，照「bb render passes size and params」那一条，用假的 renderer 看交到的 `params`）：`--param view=front,pick=512,512` 交到的是 `{ view: 'front', pick: '512,512' }`；`--param frames=3,fps=6` 仍是 `{ frames: 3, fps: 6 }`；`--param a=1 --param b` 仍报「参数要写成 名=值：b」。再确认一个不是「名=值」的可重复选项照旧按逗号拆（`cli.test.ts` 里已有这样的用例就指出是哪一条，没有就加一条）。
    - `e2e/tests/m-modeling-render.spec.ts` 里点选那一条改回 `--param view=front --param pick=512,512`，删掉解释为什么用 JSON 的那段注释。
@@ -881,6 +882,8 @@ export function pathFromSourceUrl(text: string): string {
 ## D1 `sheet-server`：部件清单、一致性校验、起粗模
 
 **目标**（设计文档「设计稿」，ADR-124）：服务端这一半。
+
+**审核后定的**（D1 合入为 `48795f3`）：`appliesTo` 看 `asset.hasViews`（资产摘要里没有 `views`）；顶视图里的深按图形的中线对齐；部件清单多查两样内核造不出来的名字（同一个名字出现在两个分组下、一个部件同时又是分组），都照做出来的认。粗模的关系、`--replace`、同名已存在三处另见 S3b。翻译的检查放在插件自己的 `server/sheet/__tests__/l10n.test.ts`，和 `plugins-optional/` 下的插件做法相同，认。
 
 1. `plugins/modeling/src/shared/`（纯函数，服务端和网页端共用，不引 node、不引 DOM、不引 three-kit 的网页部分）：
    - `parts.ts`：`export interface PartEntry { color: string; name: string; material?: string; note?: string }`；`readPartsList(fields: unknown): { parts: PartEntry[]; problems: string[] }`，读 `fields['bowerbird-modeling'].parts`：`color` 必须是 `#RRGGBB`，`name` 必须是合法的部件全名（小写字母、数字、下划线，点号分层），颜色和名字都不能重复；不合格的进 `problems`（中文句子），不抛错。没有这个字段时两个都是空。
@@ -904,6 +907,28 @@ export function pathFromSourceUrl(text: string): string {
 **接口**：Consumes 创建方式与校验的服务端接口（`packages/plugin-sdk/src/server.ts` 的 `Creator`、`Validator`、`JobContext`）、K1 的内核（测试里跑生成的源）。Produces `PartEntry`、`readPartsList`、`SheetViewKey`、`VIEW_BASIS`、`gridCells`、`measureSheet`、`SheetMeasure`、`Rect`、`partBoxes`（D2 用）。
 
 **规模**：大。
+
+---
+
+## S3b `sheet-server-fix`：审核 D1 后补的
+
+调度方读 D1 合入后的代码（`48795f3`）时定下的三处，都在 `server/sheet/blockout.ts`。主 loop 直接做，在 D2 之前合入。
+
+1. **粗模的源同时指着四视图**。设计文档说源以来源关系指着四视图（角色 `turnaround`）和 ID 图（角色 `id-map`），对照和参考图靠这两条；D1 卡只写了到 ID 图的那一条，是调度方写漏了。`job.register` 的 `relations` 改成：
+   - `{ type: 'source', to: <ID 图的 id>, role: 'id-map' }`；
+   - ID 图自己有一条角色是 `turnaround` 的来源关系、对方带格子信息（`views`）时，再加 `{ type: 'source', to: <那张四视图的 id>, role: 'turnaround' }`（找法同 `validator.ts` 的 `outlineRule`）；
+   - `{ type: 'belongs', to: size.from }`。
+   - 到 ID 图的那一条要自己写：内核只在产出没有自己写来源或参考关系时才把输入加成来源关系（`packages/core/src/service/service.ts` 的 `registerFromPlugin`，`isMakingRelation`），这里写了到四视图的那一条，输入就不会自动加了。两种情况都自己写，写法一致。
+2. **认 `--replace`**。现在给了 `--replace <资产>`（`job.replaceAssetId`）会被悄悄忽略，照样新登记一份。改成：给了就替换那份源的内容，`job.replaceAsset(job.replaceAssetId, { file, relations })`，文件名不变，多一条版本记录；要替换的资产不是模型源（`format` 不是 `model-source`）时失败，句子「只能替换模型源：{path} 不是」。`job.replaceAsset` 不存在时失败并照说。
+3. **同名的源已经在**。没给 `--replace`、目标文件夹里已经有 `<名字>.model.ts`（`ctx.library.getByPath`）时不登记，失败，句子「{folder} 里已经有 {file}：换一个名字（参数 name），或用 --replace 替换它」（根目录写「根目录」）。粗模不覆盖别人改过的源。
+
+新句子进清单的 `l10n`（en、ja、ko）和 `l10n.test.ts` 的 `JOB_TEXT`。
+
+**测试**（`blockout.test.ts`，照现有的假 `job`）：ID 图带、不带到四视图的来源关系两种情况下交给 `register` 的 `relations` 逐项相等；对方没有格子信息时不加那一条；给了 `replaceAssetId` 时调的是 `replaceAsset`、没调 `register`，目标不是模型源时失败；同名已存在时失败且没调 `register`；试运行（`dryRun`）时两样都不调。
+
+**接口**：Consumes D1。Produces 粗模的源上的两条来源关系（D2 的 `loadReference` 和 e2e 用）。
+
+**规模**：小。
 
 ---
 
@@ -956,6 +981,8 @@ export function pathFromSourceUrl(text: string): string {
 - 编辑器里可以直接用的：`editor/state.ts` 的 `createEditorStore`、`EditorState`；`editor/Viewer.tsx` 的 `visibleParts`、`highlightOf`。测试钩子：根 `[data-model-editor][data-run=ok|error|running][data-dirty]`，横条 `[data-banner=stale|conflict|no-model]`，视口 `[data-model-viewport][data-view][data-shading]`，里面有 `[data-veil]`、`[data-hover-name]`。
 - `agent/render.ts` 导出成品的角色 `PRODUCT_ROLE`、默认尺寸 `SHEET_SIZE`（1536×1024）和 `VIEW_SIZE`（1024×1024）。
 - 编辑器的正交视图没有平移，面板的宽度是固定的（这一期不做）。
+- 粗模的源带两条来源关系：到 ID 图（角色 `id-map`）和到 ID 图指着的那张四视图（角色 `turnaround`）（S3b）。所以第 6 条的样例里，ID 图的 `.bmeta` 要带到设计对象的归属关系，和到那张四视图的来源关系（角色 `turnaround`）；e2e 里核对粗模的源两条来源关系都有。
+- 部件清单里的名字要是内核造得出来的：一个名字在一个模型里只能用一次（`lid.band` 和 `base.band` 不能同时有），一个部件下面不能再有部件（有了 `lid.band` 就不能再有部件 `lid`）。样例的三个部件照这个起名。
 
 **测试**：单测（web）：`compareParts` 对「模型和图完全一致」「某个部件高了一成」「源里多一个部件」「图里多一个部件」四种情况的数（`render` 用假的）；`buildReport` 新增的行（中英文）。e2e（`e2e/tests/m-modeling-reference.spec.ts`，用 `startModeling()`）：`bb create bowerbird.modeling:blockout --input id-map=modeling/sheet/<ID 图> --wait` 起粗模，生成的源在资产库里、带到 ID 图的来源关系；对它 `bb render --json` 的 `summary.data.compare.parts` 里每个部件每个视图的 `iou` 不低于 0.9；`bb render --param view=front --param overlay=reference` 出图成功；编辑器里打开「参考」能看到叠着的图（视口上多一个 `data-reference="turnaround"`）。
 
@@ -980,6 +1007,8 @@ export function pathFromSourceUrl(text: string): string {
     - `bb render` 的参数：`step` 从 0 起，报告的回放行把界面上的步骤数也写出来；只给 `part` 时出这一件的斜视特写；`pick` 点到空处时报告里照说；没给尺寸时拼图 1536×1024、单张 1024×1024；正交视图用固定的底色。设计文档「给 Agent 的」调度方已经改过，Z1 对着代码核一遍。
     - 没有默认导出模型的源：缩略图和摘要图是写着文件名的占位图，不运行。
     - `api-and-agent.md`：`--param` 的值里可以有逗号，逗号后面跟着「名=」才算下一项（S3a）。
+  - 波次 3 定下来、要照实写的：部件清单里名字的两条限制（一个名字只能用一次、部件下面不能再有部件）；粗模的源带到 ID 图和到四视图的两条来源关系，同名的源已经在时不覆盖，`--replace` 替换已有的源；校验的容差按图形的高算。设计文档里这几处调度方已经改过，Z1 对着代码核一遍。
+  - 「待解决」再加（波次 3）：部件清单、格子信息或容差设置改了以后，`sheet-consistency` 不会自己重跑，要等图片内容变了或手动重新校验。
   - 「待解决」再加（波次 2）：编辑器的正交视图不能平移，面板的宽度不能拖；打开时没有默认导出模型的源，加上默认导出以后要等扫描器重读才开始运行，那时没保存的改动会丢；控制台有一条「Multiple instances of Three.js being imported」（建模插件的网页模块里自己带了一份 three）；报错的句子跟页面的语言、报告跟外壳的语言，两者不一致时会各说各的；缩略图和摘要图各运行一次源，没有缓存。
   - 「待解决」再加：参数的形状写错（该给位置的地方给了普通对象之类）时，报的是 JavaScript 自己的句子，有行号、没有改法，因为源只去掉类型、不做类型检查；报错的列号不准，行号准；在文件顶层直接调建模操作，错误码是 `thrown`，句子是内核的；源面板里报错的句子会盖住下面一两行（纯文本框撑不开行距）；穿插检查会漏掉「大三角形中间深深插进对方、三个角都不深、也没穿过对方的面」这一种。
   - ADR-125 第 6 条要的确认：作者已于 2026-12-13 确认内核可以搬进公开仓库（只限内核），在文档「相关」里记一句。搬进来的代码按仓库的许可发布，不另加许可文件。

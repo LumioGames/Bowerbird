@@ -328,7 +328,7 @@ export function Viewer({ asset, source, mode = 'detail' }: ViewerProps) {
         </Banner>
       )}
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-60 shrink-0 flex-col border-r border-line-hairline bg-surface-panel">
+        <aside className="flex w-56 shrink-0 flex-col border-r border-line-hairline bg-surface-panel">
           <div className="flex min-h-0 flex-1 basis-0 flex-col">
             <Outliner model={model} selected={st.selected} hidden={st.hidden} solo={st.solo}
               onSelect={p => { store?.select(p); setPicked(null) }} onToggleHidden={p => store?.toggleHidden(p)} onSolo={p => store?.setSolo(p)} />
@@ -338,7 +338,7 @@ export function Viewer({ asset, source, mode = 'detail' }: ViewerProps) {
           </div>
         </aside>
         <main className="relative min-h-0 min-w-0 flex-1">{viewport}</main>
-        <aside className="flex w-72 shrink-0 flex-col border-l border-line-hairline bg-surface-panel">
+        <aside className="flex w-64 shrink-0 flex-col border-l border-line-hairline bg-surface-panel">
           <Properties part={part} site={part ? partSite : null} paramsSpec={paramsSpec} values={st.paramValues} dirty={dirtyParams}
             canWriteBack={n => !readOnly && writable.has(n)} onParam={(n, v) => store?.setParam(n, v)} onWriteBack={n => store?.writeBack(n)}
             onResetParams={() => store?.resetParams()} onGoToSite={goToSite} />

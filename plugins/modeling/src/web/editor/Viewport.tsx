@@ -64,7 +64,11 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
   const boxRef = React.useRef<HTMLDivElement>(null)
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
   const stageRef = React.useRef<ModelStage | null>(null)
-  const [ready, setReady] = React.useState(false)
+  /** The stage drawn on now: what it is told follows each new one (state, so a new stage is never missed). */
+  const [stage, setStage] = React.useState<ModelStage | null>(null)
+  const shellRef = React.useRef(shell)
+  shellRef.current = shell
+  const libraryId = shell.library.id
   const [broken, setBroken] = React.useState(false)
   const [hover, setHover] = React.useState<Hover | null>(null)
   /** CSS size and the canvas pixels per CSS pixel. */
@@ -74,19 +78,19 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
   const latest = React.useRef({ model, view, onPick, onView })
   latest.current = { model, view, onPick, onView }
 
-  /* the stage: made once for this source; disposed with the view */
+  /* the stage: made once for this source (the shell object may change, its library does not); disposed with the view */
   React.useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     let live = true
     let made: ModelStage | null = null
-    createModelStage(canvas, { shell, libraryId: shell.library.id, path }).then(stage => {
-      if (!live) { stage.dispose(); return }
-      made = stage
-      stageRef.current = stage
+    createModelStage(canvas, { shell: shellRef.current, libraryId, path }).then(next => {
+      if (!live) { next.dispose(); return }
+      made = next
+      stageRef.current = next
       const { w, h, ratio } = size.current
-      stage.resize(w * ratio, h * ratio)
-      setReady(true)
+      next.resize(Math.round(w * ratio), Math.round(h * ratio))
+      setStage(next)
     }).catch(e => {
       if (!live) return
       console.warn('[bowerbird.modeling] the viewport cannot draw', e)
@@ -95,16 +99,16 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
     return () => {
       live = false
       made?.dispose()
-      stageRef.current = null
-      setReady(false)
+      if (stageRef.current === made) stageRef.current = null
+      setStage(null)
     }
-  }, [shell, path])
+  }, [libraryId, path])
 
-  React.useEffect(() => { stageRef.current?.setShading(shading) }, [ready, shading])
-  React.useEffect(() => { stageRef.current?.setModel(model) }, [ready, model])
-  React.useEffect(() => { stageRef.current?.setVisible(visible) }, [ready, visible, model])
-  React.useEffect(() => { stageRef.current?.setHighlight(highlight) }, [ready, highlight, model])
-  React.useEffect(() => { stageRef.current?.view(view, orbit.current ?? undefined) }, [ready, view])
+  React.useEffect(() => { stage?.setShading(shading) }, [stage, shading])
+  React.useEffect(() => { stage?.setModel(model) }, [stage, model])
+  React.useEffect(() => { stage?.setVisible(visible) }, [stage, visible, model])
+  React.useEffect(() => { stage?.setHighlight(highlight) }, [stage, highlight, model])
+  React.useEffect(() => { stage?.view(view, orbit.current ?? undefined) }, [stage, view])
 
   /* the size, in canvas pixels */
   React.useEffect(() => {
@@ -146,15 +150,15 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
   /** Cancels the hover pick waiting for the next frame. */
   const hoverFrame = React.useRef<(() => void) | null>(null)
   const describe = (e: { clientX: number; clientY: number; altKey: boolean }) => {
-    const stage = stageRef.current
-    if (!stage || !boxRef.current) return
+    const st = stageRef.current
+    if (!st || !boxRef.current) return
     const p = at(e)
     const names = (list: readonly string[]) => (list.length ? list.join(tr('editor.sep')) : tr('editor.unnamed'))
     if (e.altKey) {
-      const edge = stage.pickEdge(p.px, p.py)
+      const edge = st.pickEdge(p.px, p.py)
       setHover(edge ? { x: p.x, y: p.y, text: tr('editor.edge', { names: names(edge.names) }) } : null)
     } else {
-      const hit = stage.pick(p.px, p.py)
+      const hit = st.pick(p.px, p.py)
       setHover(hit && hit.face >= 0 ? { x: p.x, y: p.y, text: tr('editor.face', { names: names(hit.faceNames) }) } : null)
     }
   }
@@ -187,10 +191,10 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
     drag.current = null
     e.currentTarget.releasePointerCapture?.(e.pointerId)
     if (d.moved) return
-    const stage = stageRef.current
-    if (!stage) return
+    const st = stageRef.current
+    if (!st) return
     const p = at(e)
-    latest.current.onPick(stage.pick(p.px, p.py))
+    latest.current.onPick(st.pick(p.px, p.py))
   }
 
   React.useEffect(() => () => { hoverFrame.current?.() }, [])
@@ -218,15 +222,16 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
 
   return (
     <section data-model-viewport data-view={view} data-shading={shading} aria-label={tr('editor.viewport')} className="flex h-full min-h-0 min-w-0 flex-col bg-surface-canvas">
-      <div className="flex h-9 shrink-0 items-center gap-2 overflow-x-auto border-b border-line-hairline px-2 [scrollbar-width:none]">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-hairline px-2 py-1">
         <Seg<ViewKey> size="sm" label={tr('editor.views')} value={view} onChange={chooseView}
           items={VIEWS.map(v => ({ value: v, label: tr(`editor.view.${v}`), title: tr(`editor.view.${v}`) }))} />
         <Seg<Shading> size="sm" label={tr('editor.shadings')} value={shading} onChange={onShading}
           items={SHADINGS.map(s => ({ value: s, label: tr(`editor.shading.${s}`), title: tr(`editor.shading.${s}`) }))} />
-        <span className="flex-1" />
-        {status && <span data-status className="shrink-0 text-[11px] text-ink-3">{status}</span>}
-        <span aria-hidden title={tr('editor.viewHint')} className="grid size-5 shrink-0 cursor-help place-items-center rounded-full text-[11px] text-ink-3 hover:text-ink-1">?</span>
-        {tools}
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {status && <span data-status className="text-[11px] text-ink-3">{status}</span>}
+          <span aria-hidden title={tr('editor.viewHint')} className="grid size-5 cursor-help place-items-center rounded-full text-[11px] text-ink-3 hover:text-ink-1">?</span>
+          {tools}
+        </span>
       </div>
       <div ref={boxRef} aria-label={tr('editor.viewHint')} role="application"
         className="relative min-h-0 flex-1 touch-none overflow-hidden select-none"

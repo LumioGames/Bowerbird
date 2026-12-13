@@ -61,6 +61,7 @@ vi.mock('../../scene', async orig => ({
 
 const { Viewer } = await import('../Viewer')
 const { runSource } = await import('../../sandbox/run')
+const { createModelStage } = await import('../../scene')
 
 /* ───────────── the library ───────────── */
 
@@ -294,6 +295,21 @@ describe('the editor', () => {
     await v.until(() => expect(v.api.relations.acknowledge).toHaveBeenCalledWith('lib', 'glb1', 'src1'))
     expect(v.lib.glb!.data).not.toBeNull()
     await v.until(() => expect(v.container.querySelector('[data-banner="stale"]')).toBeNull())
+  })
+
+  it('a new shell object for the same library keeps the stage, and the stage keeps the model', async () => {
+    const v = await open()
+    const made = vi.mocked(createModelStage).mock.calls.length
+    const model = stage.model
+    expect(model).not.toBeNull()
+    v.rerender(
+      <ShellContext.Provider value={{ ...v.shell }}>
+        <Viewer asset={v.asset} source={source(v.lib)} />
+      </ShellContext.Provider>
+    )
+    await v.until(() => expect(v.root().dataset.run).toBe('ok'))
+    expect(vi.mocked(createModelStage).mock.calls.length).toBe(made)
+    expect(stage.model).toBe(model)
   })
 
   it('a past version is read-only', async () => {

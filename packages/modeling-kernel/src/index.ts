@@ -1,31 +1,33 @@
 /**
- * What a model source gets from `import { … } from 'bowerbird:modeling'`. Stand-ins until the kernel is moved in
- * (card K1, ADR-125): the names are all here so the sandbox's worker bundles, and every one of them throws.
+ * What a model source gets from `import { … } from 'bowerbird:modeling'` (ADR-125): the two definitions and the
+ * modelling operations moved in from LGAsset's kernel. Only names a source can use live here; running a source is
+ * `run/run-model.ts`.
  */
 import type { ParamsSpec } from './contract.js'
+import * as define from './api/define.js'
+import { assemblyOps } from './assembly/index.js'
+import { geomOps } from './geom/index.js'
+import { modelOps } from './model/index.js'
 
-/** A stand-in operation: calling it throws until the kernel is moved in. */
-function notYet(): (...args: unknown[]) => never {
-  return () => { throw new Error('建模内核还没搬进来') }
-}
-
+/** 定义一个模型，模型源的默认导出；params 可以不写。 */
 export function defineModel(def: { name: string; params?: ParamsSpec; build(p: Record<string, number>): unknown }): unknown {
-  throw new Error('建模内核还没搬进来')
+  return define.defineModel(def)
 }
 
+/** 定义一种材质：名字就是成品里的材质名；colorMap、normalMap 是相对这份源的路径。 */
 export function defineMaterial(name: string, values?: { color?: string; roughness?: number; metallic?: number; colorMap?: string; normalMap?: string }): unknown {
-  throw new Error('建模内核还没搬进来')
+  return define.defineMaterial(name, values)
 }
 
 // 截面和路径
-export const rect = notYet(), circle = notYet(), polygon = notYet(), poly = notYet(), station = notYet(), line = notYet()
+export const { rect, circle, polygon, poly, station, line } = geomOps
 // 实体
-export const box = notYet(), cylinder = notYet(), extrude = notYet(), revolve = notYet(), dome = notYet(), loft = notYet(), sweep = notYet()
+export const { box, cylinder, extrude, revolve, dome, loft, sweep } = geomOps
 // 布尔
-export const subtract = notYet(), union = notYet(), intersect = notYet()
+export const { subtract, union, intersect } = geomOps
 // 改面改边、控制笼
-export const extrudeFaces = notYet(), inset = notYet(), bevel = notYet(), loopCut = notYet(), cage = notYet(), pull = notYet(), crease = notYet(), subdivide = notYet()
+export const { extrudeFaces, inset, bevel, loopCut, cage, pull, crease, subdivide } = modelOps
 // 摆放
-export const face = notYet(), bbox = notYet(), local = notYet(), at = notYet(), copy = notYet(), mirror = notYet(), grid = notYet(), ring = notYet(), along = notYet()
+export const { face, bbox, local, at, copy, mirror, grid, ring, along } = geomOps
 // 装配与材质
-export const assembly = notYet(), joint = notYet(), material = notYet()
+export const { assembly, joint, material } = assemblyOps

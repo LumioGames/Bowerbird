@@ -1,0 +1,255 @@
+/**
+ * The editor's viewport (modeling-plugin.md「编辑器」视口): the model on V1's stage (`createModelStage`, the preview
+ * look of the source's folder), and the row over it — perspective, front, side, back, top; solid, wireframe, preview,
+ * part ID. Dragging turns the view around the model (from an orthographic view it goes to perspective), the wheel
+ * zooms, a double click goes back to the default framing. A click picks a part (or nothing); hovering names the face
+ * under the pointer, or with Alt held the edge near it. A failed run keeps the last good picture under a veil with the
+ * error's sentence. Sizes and pick coordinates handed to the stage are canvas pixels (CSS pixels × the pixel ratio).
+ */
+import * as React from 'react'
+import type { BuiltModel } from '@bowerbird/modeling-kernel/contract'
+import type { ShellApi } from '@bowerbird/plugin-sdk/web'
+import { pixelRatio } from '@bowerbird/three-kit/web/three/hub'
+import { Seg } from '@bowerbird/three-kit/web/viewer/ui'
+import { createModelStage, type ModelStage, type PickHit, type Shading, type ViewKey } from '../scene'
+import { defaultOrbit, frameOf, type Orbit } from '../scene/framing'
+import { useT } from '../i18n'
+
+export const VIEWS: readonly ViewKey[] = ['persp', 'front', 'side', 'back', 'top']
+export const SHADINGS: readonly Shading[] = ['solid', 'wire', 'preview', 'id']
+
+/** Where an orthographic view looks from, as an orbit's angles (scene/framing.ts: yaw 0 from +Z, π/2 from +X). */
+const FROM: Record<Exclude<ViewKey, 'persp'>, { yaw: number; pitch: number }> = {
+  front: { yaw: 0, pitch: 0 }, side: { yaw: Math.PI / 2, pitch: 0 }, back: { yaw: Math.PI, pitch: 0 }, top: { yaw: 0, pitch: Math.PI / 2 }
+}
+/** Radians a CSS pixel of drag turns the view. */
+const TURN = 0.008
+/** A press that moves less than this (CSS pixels) is a click. */
+const CLICK_SLOP = 4
+const PITCH_MAX = Math.PI / 2 - 1e-3
+
+/** The next frame (a timer where there are no frames). */
+const nextFrame = (fn: () => void): (() => void) => {
+  if (typeof requestAnimationFrame === 'function') { const id = requestAnimationFrame(fn); return () => cancelAnimationFrame(id) }
+  const id = setTimeout(fn, 16)
+  return () => clearTimeout(id)
+}
+
+export interface ViewportProps {
+  shell: ShellApi
+  /** The source's library path: the preview look is the one of its folder. */
+  path: string
+  model: BuiltModel | null
+  view: ViewKey
+  shading: Shading
+  onView(view: ViewKey): void
+  onShading(shading: Shading): void
+  /** Part full names to show; null: all. */
+  visible: ReadonlySet<string> | null
+  highlight: { part?: string; faces?: readonly number[] } | null
+  onPick(hit: PickHit | null): void
+  /** The failed run's sentence: the picture is veiled. */
+  error: string | null
+  /** Words in the corner: running, saving… */
+  status: string | null
+  /** Things put on the right of the row (the source panel's switch). */
+  tools?: React.ReactNode
+}
+
+interface Drag { id: number; x: number; y: number; moved: boolean; start: Orbit }
+interface Hover { x: number; y: number; text: string }
+
+export function Viewport({ shell, path, model, view, shading, onView, onShading, visible, highlight, onPick, error, status, tools }: ViewportProps) {
+  const tr = useT()
+  const boxRef = React.useRef<HTMLDivElement>(null)
+  const canvasRef = React.useRef<HTMLCanvasElement>(null)
+  const stageRef = React.useRef<ModelStage | null>(null)
+  const [ready, setReady] = React.useState(false)
+  const [broken, setBroken] = React.useState(false)
+  const [hover, setHover] = React.useState<Hover | null>(null)
+  /** CSS size and the canvas pixels per CSS pixel. */
+  const size = React.useRef({ w: 1, h: 1, ratio: 1 })
+  const orbit = React.useRef<Orbit | null>(null)
+  const drag = React.useRef<Drag | null>(null)
+  const latest = React.useRef({ model, view, onPick, onView })
+  latest.current = { model, view, onPick, onView }
+
+  /* the stage: made once for this source; disposed with the view */
+  React.useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    let live = true
+    let made: ModelStage | null = null
+    createModelStage(canvas, { shell, libraryId: shell.library.id, path }).then(stage => {
+      if (!live) { stage.dispose(); return }
+      made = stage
+      stageRef.current = stage
+      const { w, h, ratio } = size.current
+      stage.resize(w * ratio, h * ratio)
+      setReady(true)
+    }).catch(e => {
+      if (!live) return
+      console.warn('[bowerbird.modeling] the viewport cannot draw', e)
+      setBroken(true)
+    })
+    return () => {
+      live = false
+      made?.dispose()
+      stageRef.current = null
+      setReady(false)
+    }
+  }, [shell, path])
+
+  React.useEffect(() => { stageRef.current?.setShading(shading) }, [ready, shading])
+  React.useEffect(() => { stageRef.current?.setModel(model) }, [ready, model])
+  React.useEffect(() => { stageRef.current?.setVisible(visible) }, [ready, visible, model])
+  React.useEffect(() => { stageRef.current?.setHighlight(highlight) }, [ready, highlight, model])
+  React.useEffect(() => { stageRef.current?.view(view, orbit.current ?? undefined) }, [ready, view])
+
+  /* the size, in canvas pixels */
+  React.useEffect(() => {
+    const el = boxRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(([e]) => {
+      const { width, height } = e!.contentRect
+      const ratio = pixelRatio()
+      size.current = { w: Math.max(1, width), h: Math.max(1, height), ratio }
+      stageRef.current?.resize(Math.round(width * ratio), Math.round(height * ratio))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  /** Where the turning starts: the default framing's, from the view being looked through. */
+  const startOrbit = (): Orbit => {
+    if (orbit.current) return orbit.current
+    const { w, h } = size.current
+    const base = defaultOrbit(frameOf(latest.current.model?.bounds), w / h)
+    const v = latest.current.view
+    return v === 'persp' ? base : { ...FROM[v], distance: base.distance }
+  }
+
+  const look = (key: ViewKey, o: Orbit | null) => {
+    orbit.current = o
+    stageRef.current?.view(key, o ?? undefined)
+  }
+
+  /** A pointer position in canvas pixels, and in CSS pixels within the box. */
+  const at = (e: { clientX: number; clientY: number }) => {
+    const r = boxRef.current!.getBoundingClientRect()
+    const x = e.clientX - r.left, y = e.clientY - r.top
+    const { w, h, ratio } = size.current
+    const sx = (Math.round(w * ratio)) / w, sy = (Math.round(h * ratio)) / h
+    return { x, y, px: x * sx, py: y * sy }
+  }
+
+  /** Cancels the hover pick waiting for the next frame. */
+  const hoverFrame = React.useRef<(() => void) | null>(null)
+  const describe = (e: { clientX: number; clientY: number; altKey: boolean }) => {
+    const stage = stageRef.current
+    if (!stage || !boxRef.current) return
+    const p = at(e)
+    const names = (list: readonly string[]) => (list.length ? list.join(tr('editor.sep')) : tr('editor.unnamed'))
+    if (e.altKey) {
+      const edge = stage.pickEdge(p.px, p.py)
+      setHover(edge ? { x: p.x, y: p.y, text: tr('editor.edge', { names: names(edge.names) }) } : null)
+    } else {
+      const hit = stage.pick(p.px, p.py)
+      setHover(hit && hit.face >= 0 ? { x: p.x, y: p.y, text: tr('editor.face', { names: names(hit.faceNames) }) } : null)
+    }
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !stageRef.current) return
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, start: startOrbit() }
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (d && d.id === e.pointerId) {
+      const dx = e.clientX - d.x, dy = e.clientY - d.y
+      if (!d.moved && Math.hypot(dx, dy) < CLICK_SLOP) return
+      if (!d.moved) { d.moved = true; setHover(null) }
+      const o = { yaw: d.start.yaw - dx * TURN, pitch: Math.max(-PITCH_MAX, Math.min(PITCH_MAX, d.start.pitch + dy * TURN)), distance: d.start.distance }
+      if (latest.current.view !== 'persp') latest.current.onView('persp')
+      look('persp', o)
+      return
+    }
+    const ev = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey }
+    hoverFrame.current?.()
+    hoverFrame.current = nextFrame(() => { hoverFrame.current = null; describe(ev) })
+  }
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    drag.current = null
+    e.currentTarget.releasePointerCapture?.(e.pointerId)
+    if (d.moved) return
+    const stage = stageRef.current
+    if (!stage) return
+    const p = at(e)
+    latest.current.onPick(stage.pick(p.px, p.py))
+  }
+
+  React.useEffect(() => () => { hoverFrame.current?.() }, [])
+
+  /* the wheel zooms (a listener of its own: React's wheel listener cannot hold the page still) */
+  React.useEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (!stageRef.current) return
+      e.preventDefault()
+      const o = startOrbit()
+      const k = Math.exp(Math.max(-200, Math.min(200, e.deltaY)) * 0.0015)
+      look(latest.current.view, { ...o, distance: o.distance * k })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const chooseView = (v: ViewKey) => {
+    if (v === view) { look(v, null); return }
+    orbit.current = null
+    onView(v)
+  }
+
+  return (
+    <section data-model-viewport data-view={view} data-shading={shading} aria-label={tr('editor.viewport')} className="flex h-full min-h-0 min-w-0 flex-col bg-surface-canvas">
+      <div className="flex h-9 shrink-0 items-center gap-2 overflow-x-auto border-b border-line-hairline px-2 [scrollbar-width:none]">
+        <Seg<ViewKey> size="sm" label={tr('editor.views')} value={view} onChange={chooseView}
+          items={VIEWS.map(v => ({ value: v, label: tr(`editor.view.${v}`), title: tr(`editor.view.${v}`) }))} />
+        <Seg<Shading> size="sm" label={tr('editor.shadings')} value={shading} onChange={onShading}
+          items={SHADINGS.map(s => ({ value: s, label: tr(`editor.shading.${s}`), title: tr(`editor.shading.${s}`) }))} />
+        <span className="flex-1" />
+        {status && <span data-status className="shrink-0 text-[11px] text-ink-3">{status}</span>}
+        <span aria-hidden title={tr('editor.viewHint')} className="grid size-5 shrink-0 cursor-help place-items-center rounded-full text-[11px] text-ink-3 hover:text-ink-1">?</span>
+        {tools}
+      </div>
+      <div ref={boxRef} aria-label={tr('editor.viewHint')} role="application"
+        className="relative min-h-0 flex-1 touch-none overflow-hidden select-none"
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = null }}
+        onPointerLeave={() => setHover(null)}
+        onDoubleClick={() => look(latest.current.view, null)}>
+        <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
+        {broken && (
+          <p data-viewport-broken className="absolute inset-x-6 top-1/2 -translate-y-1/2 text-center text-xs text-ink-3">{tr('editor.noWebgl')}</p>
+        )}
+        {error !== null && (
+          <div data-veil className="pointer-events-none absolute inset-0 flex items-end justify-center bg-surface-canvas/55 p-4">
+            <div role="alert" className="flex max-w-[min(100%,40rem)] flex-col gap-0.5 rounded-md bg-surface-raised px-3 py-2 text-xs shadow-raise">
+              <span className="break-words whitespace-pre-wrap text-danger-ink">{error}</span>
+              {model && <span className="text-[11px] text-ink-3">{tr('editor.lastGood')}</span>}
+            </div>
+          </div>
+        )}
+        {hover && (
+          <span data-hover-name className="pointer-events-none absolute z-[1] max-w-64 truncate rounded-xs bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] text-ink-1 shadow-raise"
+            style={{ left: hover.x + 12, top: hover.y + 14 }}>{hover.text}</span>
+        )}
+      </div>
+    </section>
+  )
+}

@@ -20,10 +20,10 @@ export interface ReportInput {
   asset: AssetDetail
   outcome: Extract<RunOutcome, { ok: true }>
   /**
-   * What lies under the picked pixel, and the named edge within 6 pixels of it. `at`: the pixel, for the line (the
-   * plan's signature has none; without it the line does not say where).
+   * The picked pixel (`at`), what lies under it and the named edge within 6 pixels of it. null: no pick was asked for
+   * (data has no `pick`); `hit` null: asked, and no part is under that pixel (one line says so, `data.pick` is null).
    */
-  pick: { hit: PickHit; edge: EdgeHit | null; at?: { x: number; y: number } } | null
+  pick: { at: { x: number; y: number }; hit: PickHit | null; edge: EdgeHit | null } | null
   /** The step the run was replayed to (`StepRecord.index`, from 0); null: the whole run. */
   step: number | null
   locale: Locale
@@ -101,20 +101,26 @@ export function buildReport(input: ReportInput): RenderSummary {
   }
 
   if (pick) {
-    const { hit, edge, at } = pick
-    const site = hit.step >= 0 ? outcome.steps.find(s => s.index === hit.step)?.site ?? null : null
-    data.pick = { part: hit.part, face: [...hit.faceNames], edges: [...(edge?.names ?? [])], site, step: hit.step >= 0 ? hit.step : null }
-    const values = {
-      part: hit.part,
-      face: hit.faceNames.length ? hit.faceNames.join(sep) : tr('agent.pickUnnamed'),
-      site: site ? siteText(site) : tr('agent.pickNoSite')
+    const { at, hit, edge } = pick
+    if (hit) {
+      const site = hit.step >= 0 ? outcome.steps.find(s => s.index === hit.step)?.site ?? null : null
+      data.pick = { part: hit.part, face: [...hit.faceNames], edges: [...(edge?.names ?? [])], site, step: hit.step >= 0 ? hit.step : null }
+      lines.push(tr('agent.pick', {
+        x: at.x, y: at.y,
+        part: hit.part,
+        face: hit.faceNames.length ? hit.faceNames.join(sep) : tr('agent.pickUnnamed'),
+        site: site ? siteText(site) : tr('agent.pickNoSite')
+      }))
+      if (edge) lines.push(tr('agent.pickEdge', { edge: edge.names.length ? edge.names.join(sep) : tr('agent.pickEdgeUnnamed') }))
+    } else {
+      data.pick = null
+      lines.push(tr('agent.pickNone', { x: at.x, y: at.y }))
     }
-    lines.push(at ? tr('agent.pick', { ...values, x: at.x, y: at.y }) : tr('agent.pickNoAt', values))
-    if (edge) lines.push(tr('agent.pickEdge', { edge: edge.names.length ? edge.names.join(sep) : tr('agent.pickEdgeUnnamed') }))
   }
 
   data.ms = { run: outcome.ms }
-  if (step !== null) lines.push(tr('agent.replay', { n: step + 1 }))
+  // `step` as given (from 0, as StepRecord.index), and the editor's step (from 1)
+  if (step !== null) lines.push(tr('agent.replay', { step, n: step + 1 }))
   warnings.push(...outcome.warnings)
   return { lines, data, warnings }
 }

@@ -2,7 +2,7 @@
  * renderStream / render / build of a model source (R1 items 2 and 5): the source run in the sandbox (faked), one
  * picture drawn by the 3D view (faked) — the sheet or one view — handed to the sink, and the report; the build's GLB.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileSource, RenderSink, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { writeGlb } from '@bowerbird/modeling-kernel/glb/write'
 import { runSource } from '../../sandbox/run'
@@ -69,11 +69,21 @@ describe('renderStream', () => {
     expect(report.lines.slice(-2)).toEqual([`(512, 300) 是 seat 的 top，${SOURCE}:8`, '旁边的边：front|top'])
   })
 
-  it('a pick on nothing: data.pick is null and a line says so', async () => {
+  it('a pick on nothing: data.pick is null and a line says so, before the replay line', async () => {
     pick.mockReturnValue(null)
+    pickEdge.mockReturnValue({ part: 'seat', edge: 0, names: ['front|top'] })
     const report = await renderSourceStream(asset(), source, opts({ view: 'top', pick: [3, 4] }), sink().s)
     expect(report.data.pick).toBeNull()
     expect(report.lines.at(-1)).toBe('(3, 4) 上没有部件')
+    expect(Object.keys(report.data)).toEqual(['model', 'size', 'parts', 'steps', 'checks', 'pick', 'ms'])
+    const replayed = await renderSourceStream(asset(), source, opts({ view: 'top', pick: [3, 4], step: 1 }), sink().s)
+    expect(replayed.lines.slice(-2)).toEqual(['(3, 4) 上没有部件', '回放到 step=1（界面上的第 2 步），没有做悬空和穿插检查'])
+  })
+
+  it('no pick asked: no pick in data, nothing picked', async () => {
+    const report = await renderSourceStream(asset(), source, opts({ view: 'front' }), sink().s)
+    expect('pick' in report.data).toBe(false)
+    expect(pick).not.toHaveBeenCalled()
   })
 
   it('part: only that part; alone, a perspective close-up without rulers', async () => {
@@ -89,7 +99,7 @@ describe('renderStream', () => {
     expect(sheet).toHaveBeenCalledWith(furniture(), expect.objectContaining({ shading: 'id', width: 800, height: 600 }))
     expect(calls[0]).toEqual(['plan', { frames: 1, width: 800, height: 600, fps: null }])
     expect(report.data.checks).toBeNull()
-    expect(report.lines.at(-1)).toBe('回放到第 3 步，没有做悬空和穿插检查')
+    expect(report.lines.at(-1)).toBe('回放到 step=2（界面上的第 3 步），没有做悬空和穿插检查')
   })
 
   it('a run that fails: <file>:<line>:<column> <sentence>, nothing planned or drawn', async () => {
@@ -128,9 +138,11 @@ describe('render', () => {
 })
 
 describe('build', () => {
-  it('runs with p.*, writes the GLB as <name>.glb with the role model-source, and the report', async () => {
-    const got = await buildSource(asset(), source, { params: { 'p.height': '0.5' }, shell })
-    expect(run).toHaveBeenCalledWith(shell, asset(), TEXT, { params: { height: 0.5 } })
+  afterEach(() => { document.documentElement.lang = '' })
+
+  it('runs with the source\'s own values, writes the GLB as <name>.glb with the role model-source, and the report', async () => {
+    const got = await buildSource(asset(), source, { params: {}, shell })
+    expect(run).toHaveBeenCalledWith(shell, asset(), TEXT, { params: {} })
     expect(got.outputs).toHaveLength(1)
     const out = got.outputs[0]!
     expect(out.name).toBe('stool.glb')
@@ -141,13 +153,24 @@ describe('build', () => {
     expect(got.summary.data.checks).toEqual({ floating: ['lamp'], intersecting: [['peg', 'seat']] })
   })
 
-  it('a run that fails says where; what writeGlb throws goes up as it is; render parameters are refused', async () => {
+  it('a run that fails says where; what writeGlb throws goes up as it is', async () => {
     run.mockResolvedValue({ ok: false, error: { code: 'thrown', message: 'boom', site: { file: SOURCE, line: 2, column: 1 }, step: null }, steps: [], ms: 1 })
     await expect(buildSource(asset(), source, { params: {}, shell })).rejects.toThrow(`${SOURCE}:2:1 boom`)
     const broken = furniture()
     run.mockResolvedValue(ok({ ...broken, nodes: broken.nodes.map((n, i) => (i === 1 ? { ...n, material: 7 } : n)) }))
     await expect(buildSource(asset(), source, { params: {}, shell })).rejects.toThrow('模型 stool 的部件 seat 用的材质是第 7 个，可模型只有 1 个材质')
-    await expect(buildSource(asset(), source, { params: { view: 'front' }, shell })).rejects.toThrow('bb build 只认 p.<参数名>')
+  })
+
+  it('any parameter, p.* too, is refused before anything runs, naming the ones given (ADR-129); in the page\'s language', async () => {
+    const zh = (names: string) => `bb build 不接受参数（给了 ${names}）：成品按源里写的默认值生成。要换数值，改源里 params 的 default 再生成；只想看一眼效果，用 bb render --param p.<参数名>=<值>`
+    await expect(buildSource(asset(), source, { params: { 'p.height': 0.5 }, shell })).rejects.toThrow(new Error(zh('p.height')))
+    await expect(buildSource(asset(), source, { params: { view: 'front' }, shell })).rejects.toThrow(new Error(zh('view')))
+    await expect(buildSource(asset(), source, { params: { 'p.height': 0.5, view: 'front' }, shell })).rejects.toThrow(new Error(zh('p.height、view')))
+    document.documentElement.lang = 'en'
+    await expect(buildSource(asset(), source, { params: { 'p.height': 0.5, view: 'front' }, shell })).rejects.toThrow(new Error(
+      'bb build takes no parameters (got p.height, view): the product is built with the defaults written in the source. To change a value, change its default in the source\'s params and build again; to only look at it, use bb render --param p.<parameter name>=<value>'
+    ))
+    expect(run).not.toHaveBeenCalled()
   })
 
   it('names the GLB after the source', async () => {

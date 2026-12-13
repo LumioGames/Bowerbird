@@ -3,7 +3,7 @@
  * `view`, `shading`, `part`, `step`, `pick`, `p.<name>`. `overlay` is for a later card (D2): asked for now, it is
  * refused. A value comes as the command line parsed it — a number when it reads as one (`step=3`), text otherwise
  * (`pick=512,512`) — or as JSON from MCP. A parameter it does not know, or a value that does not fit, is an error whose
- * sentence names the parameter and what it may be; nothing is guessed. `bb build` takes only `p.<name>`.
+ * sentence names the parameter and what it may be; nothing is guessed. `bb build` takes none (ADR-129).
  */
 import { t } from '../i18n'
 import type { Shading, ViewKey } from '../scene'
@@ -103,13 +103,11 @@ export function parseAgentParams(params: Record<string, unknown>): AgentRequest 
   return out
 }
 
-/** The parameter values `bb build` runs the source with (`p.<name>`); anything else is refused. */
-export function parseBuildParams(params: Record<string, unknown>): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const [key, value] of Object.entries(params)) {
-    if (!key.startsWith(PARAM_PREFIX)) throw new Error(t('agent.param.build', { name: key }))
-    const [name, n] = paramValue(key, value)
-    out[name] = n
-  }
-  return out
+/**
+ * `bb build` takes no parameters (ADR-129): the product is the source run to the end with the defaults it declares,
+ * the same as the editor's save makes. Anything given, `p.<name>` too, is refused, naming what was given in its order.
+ */
+export function parseBuildParams(params: Record<string, unknown>): void {
+  const names = Object.keys(params)
+  if (names.length) throw new Error(t('agent.param.build', { names: names.join(t('agent.sep')) }))
 }

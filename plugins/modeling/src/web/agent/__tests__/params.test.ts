@@ -1,6 +1,6 @@
 /**
  * parseAgentParams: what `bb render --param` may ask of a model source (modeling-plugin.md「给 Agent 的」), one right
- * and one wrong value for each; parseBuildParams: `bb build` takes only `p.<name>`.
+ * and one wrong value for each; parseBuildParams: `bb build` takes none (ADR-129).
  */
 import { describe, expect, it } from 'vitest'
 import { parseAgentParams, parseBuildParams } from '../params'
@@ -60,13 +60,21 @@ describe('parseAgentParams', () => {
 })
 
 describe('parseBuildParams', () => {
-  it('takes p.<name> as numbers', () => {
-    expect(parseBuildParams({ 'p.height': '0.5' })).toEqual({ height: 0.5 })
-    expect(parseBuildParams({})).toEqual({})
+  /** The sentence `bb build` refuses parameters with, naming the ones given (ADR-129). */
+  const refused = (names: string) =>
+    `bb build 不接受参数（给了 ${names}）：成品按源里写的默认值生成。要换数值，改源里 params 的 default 再生成；只想看一眼效果，用 bb render --param p.<参数名>=<值>`
+  const message = (params: Record<string, unknown>): string | null => {
+    try { parseBuildParams(params); return null } catch (e) { return (e as Error).message }
+  }
+
+  it('nothing given: nothing to refuse', () => {
+    expect(() => parseBuildParams({})).not.toThrow()
   })
 
-  it('refuses what is for renders, and anything else', () => {
-    expect(() => parseBuildParams({ view: 'front' })).toThrow('bb build 只认 p.<参数名>，不认 view')
-    expect(() => parseBuildParams({ 'p.height': 'x' })).toThrow('参数 p.height 要写一个数')
+  it('anything given is refused, p.<name> too, naming what was given in the order given (ADR-129)', () => {
+    expect(message({ 'p.height': 0.5 })).toBe(refused('p.height'))
+    expect(message({ view: 'front' })).toBe(refused('view'))
+    expect(message({ 'p.height': 0.5, view: 'front' })).toBe(refused('p.height、view'))
+    expect(message({ view: 'front', 'p.height': 0.5 })).toBe(refused('view、p.height'))
   })
 })

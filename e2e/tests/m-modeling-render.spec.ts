@@ -13,13 +13,15 @@ import { startModeling } from '../helpers/m-modeling'
 /**
  * modeling-plugin.md「给 Agent 的」(ADR-123) and the grid thumbnail of a model source (ADR-114), on the modeling sample
  * (helpers/m-modeling.ts), through the real command against a real server, in a headless browser:
- *   - bb render: the sheet at 1536 × 1024 in the preview look, the report's parts, nothing in the library written; one
- *     view with a pick says which part is under the pixel; p.* are the run's values; shading=id is flat colours;
- *     step replays; a parameter it does not know is refused;
+ *   - bb render: the sheet at 1536 × 1024 in the preview look, the four orthographic views on one ground, the report's
+ *     parts, nothing in the library written; one view with a pick (pick=512,512 on the command line) says which part
+ *     is under the pixel; p.* are the run's values; shading=id is flat colours; step replays; a parameter it does not
+ *     know is refused;
  *   - escape.model.ts: the run's sentence with its line, all three ways out stopped; pointed at a server of the test's
  *     own, nothing reaches it from the command's browser either (ADR-127), for render and build;
  *   - thumbnails: the stool gets one; runaway and escape end failed, are not tried again, and nothing stays processing;
- *   - bb build three times: registered with its source relation (role model-source), unchanged, replaced.
+ *   - bb build with a parameter is refused (ADR-129); three times without: registered with its source relation (role
+ *     model-source), unchanged, replaced.
  */
 const STOOL = 'modeling/stool.model.ts'
 const ESCAPE = 'modeling/escape.model.ts'
@@ -109,6 +111,14 @@ function colours(file: string): Set<string> {
   return seen
 }
 
+/** The colour (r, g, b) of the pixel at (x, y). */
+function pixelAt(px: ReturnType<typeof decodePng>, x: number, y: number): [number, number, number] {
+  const i = (y * px.width + x) * px.channels
+  return [px.data[i]!, px.data[i + 1]!, px.data[i + 2]!]
+}
+
+const near = (a: readonly number[], b: readonly number[], tolerance = 2) => a.every((v, k) => Math.abs(v - b[k]!) <= tolerance)
+
 /** Some pixel with the warm colour of the oak material (red well above blue): the preview look drew the stool. */
 function oakSeen(file: string): boolean {
   const px = decodePng(fs.readFileSync(file))
@@ -156,13 +166,19 @@ test('render, no parameters: the sheet at 1536 × 1024 in the preview look; the 
   expect(json.summary.lines[0]).toBe('总尺寸：宽 0.3200 × 高 0.4500 × 深 0.3200 米')
   expect(json.summary.data.checks).toEqual({ floating: [], intersecting: [] })
   expect(listing()).toEqual(before)
+
+  // the orthographic views draw the look without its background, all on the same ground: at (470, 100) inside each
+  // 512 × 512 cell there is no stool, ruler or title; the perspective view keeps the look's background there
+  const px = decodePng(fs.readFileSync(file))
+  const cells = { front: [0, 0], side: [512, 0], back: [0, 512], top: [512, 512], persp: [1024, 0] } as const
+  const at = Object.fromEntries(Object.entries(cells).map(([k, [x, y]]) => [k, pixelAt(px, x + 470, y + 100)])) as Record<keyof typeof cells, [number, number, number]>
+  for (const k of ['side', 'back', 'top'] as const) expect(near(at[k], at.front), `${k} ${at[k]} against front ${at.front}`).toBe(true)
+  expect(near(at.persp, at.front), `persp ${at.persp} against front ${at.front}`).toBe(false)
 })
 
 test('render view=front with a pick: one view at 1024 × 1024, and the report says which part is under the pixel and where in the source', async () => {
   test.setTimeout(300_000)
-  // given as JSON: the command line splits a --param value at its commas (it is a list option), so pick=512,512
-  // there would arrive as pick=512 and a stray 512
-  const { json, file } = await renderJson([STOOL, '--param', 'view=front', '--params', '{"pick":"512,512"}'], 'stool-front-pick.png')
+  const { json, file } = await renderJson([STOOL, '--param', 'view=front', '--param', 'pick=512,512'], 'stool-front-pick.png')
   expect(size(file)).toEqual({ width: 1024, height: 1024 })
   const pick = json.summary.data.pick as { part: string; site: { file: string; line: number } | null }
   expect(pick.part).toBeTruthy()
@@ -182,12 +198,12 @@ test('render shading=id view=front: two flat colours besides the background, one
   expect(colours(file).size).toBe(2)
 })
 
-test('render step=2: replayed up to step 3, only the seat so far, no checks', async () => {
+test('render step=2: replayed up to step=2 (step 3 in the editor), only the seat so far, no checks', async () => {
   test.setTimeout(300_000)
   const { json } = await renderJson([STOOL, '--param', 'step=2', '--param', 'view=persp'], 'stool-step2.png')
   expect((json.summary.data.parts as Array<{ path: string }>).map(p => p.path)).toEqual(['seat'])
   expect(json.summary.data.checks).toBeNull()
-  expect(json.summary.lines.at(-1)).toBe('回放到第 3 步，没有做悬空和穿插检查')
+  expect(json.summary.lines.at(-1)).toBe('回放到 step=2（界面上的第 3 步），没有做悬空和穿插检查')
 })
 
 test('render refuses a parameter or value it does not know, saying what it may be', async () => {
@@ -267,6 +283,14 @@ test('thumbnails: the stool gets one with its size and parts; runaway and escape
   }
   const escape = await bb.api.assets.get(bb.lib, failing[1]!)
   expect(escape.stages.find(s => s.stage === 'thumbnail')?.error ?? '').toMatch(/^modeling\/escape\.model\.ts:\d+:\d+ XMLHttpRequest 拦住了/)
+})
+
+test('build with a parameter: refused (ADR-129), exit 1, the sentence names it, no GLB in the library', async () => {
+  test.setTimeout(300_000)
+  const r = await bbRun('build', [STOOL, '--param', 'p.height=0.5'])
+  expect(r.code).toBe(1)
+  expect(r.err).toContain('bb build 不接受参数（给了 p.height）')
+  expect(fs.existsSync(path.join(bb.root, GLB)), `${GLB} in the library`).toBe(false)
 })
 
 test('build three times: registered with its source relation (role model-source); unchanged; after an edit, replaced with one more version', async () => {

@@ -5,7 +5,9 @@
  *
  * - `preview` is three-kit's stage with the library's preview look (a LookDev), as the model viewer and thumbnails draw
  *   it; the look is built again for every model (it binds the meshes it shades), and until it is ready the last
- *   preview picture stays (or, before the first one, `solid` stands in).
+ *   preview picture stays (or, before the first one, `solid` stands in). The look's background is made for a
+ *   perspective camera, so the orthographic views (front, side, back, top) leave it out and stand on `BACKGROUND`, as
+ *   `solid` and `wire` do; the model is lit by the look all the same.
  * - `solid`, `wire` and `id` draw this plugin's own copy of the holders: grey under one light that follows the camera;
  *   the edges, seen through; flat part colours into a target without multisampling, copied to the screen texel by
  *   texel, so every pixel is a part's colour or transparent.
@@ -33,7 +35,7 @@ import { idColorsFor } from './palette'
 import { EDGE_RADIUS, Picker, type EdgeHit, type PickHit } from './pick'
 import type { ModelStage, Shading } from './types'
 
-/** The background of `solid` and `wire` (and of the sheet). */
+/** The background of `solid` and `wire`, of `preview` on the orthographic views (and of the sheet). */
 export const BACKGROUND = '#2a2c31'
 const HIGHLIGHT = '#ffa31a'
 const HIGHLIGHT_FACES = '#ffd34d'
@@ -385,7 +387,8 @@ export class Viewport implements ModelStage {
     }
     const cam = this.camera()
     this.hub.draw(null, w, h, r => this.render(r, built, cam, mode, w, h))
-    this.present(this.hub.canvas, w, h)
+    // the look drew no background on an orthographic view: it stands on the solid view's ground
+    this.present(this.hub.canvas, w, h, mode === 'preview' && this.key !== 'persp' ? BACKGROUND : null)
     this.previewShown = mode === 'preview' ? `${w}x${h}` : null
   }
 
@@ -397,11 +400,14 @@ export class Viewport implements ModelStage {
       if (mode === 'preview' && this.kit) {
         const { stage, look } = this.kit
         stage.vis = { hiddenMeshes: new Set(built.parts.filter(p => !shown.has(p.path)).map(p => p.kitObject.uuid)), hiddenMaterials: NO_MATERIALS, solo: null }
-        stage.setDisplay({ ground: this.key === 'persp' })
+        const persp = this.key === 'persp'
+        stage.setDisplay({ ground: persp })
         cam.layers.set(0)
         r.toneMapping = THREE.ACESFilmicToneMapping
         r.toneMappingExposure = 1
-        stage.render(r, cam, [{ channel: 'full', look }], { kind: 'none' }, w, h)
+        // the look's background is made for a perspective camera: the orthographic views leave it out (`present`
+        // puts BACKGROUND under them); the model is lit by the look either way
+        stage.render(r, cam, [{ channel: 'full', look, ...(persp ? {} : { transparent: true }) }], { kind: 'none' }, w, h)
       } else {
         r.toneMapping = THREE.NoToneMapping
         r.autoClear = false
@@ -470,14 +476,18 @@ export class Viewport implements ModelStage {
     this.sun.target.updateMatrixWorld()
   }
 
-  /** The hub's last `w × h` picture into the caller's canvas (null: clear it). */
-  private present(from: HTMLCanvasElement | null, w: number, h: number): void {
+  /** The hub's last `w × h` picture into the caller's canvas (null: clear it), over `background` when given. */
+  private present(from: HTMLCanvasElement | null, w: number, h: number, background: string | null = null): void {
     const c = this.canvas
     if (c.width !== w) c.width = w
     if (c.height !== h) c.height = h
     const ctx = c.getContext('2d') as Ctx2D | null
     if (!ctx) return
     ctx.clearRect(0, 0, w, h)
+    if (background) {
+      ctx.fillStyle = background
+      ctx.fillRect(0, 0, w, h)
+    }
     if (from) ctx.drawImage(from, 0, from.height - h, w, h, 0, 0, w, h)
   }
 }

@@ -58,9 +58,16 @@ function packageDirs(bundle) {
 
 const LICENSE_NAMES = /^(licen[cs]e|copying)(\.(md|txt|markdown))?$/i
 
-/** A notice line such as `Copyright (c) 2021 Name` — not a sentence of the license body that mentions copyright. */
+/** A template's blanks, such as the unfilled `Copyright {yyyy} {name of copyright owner}` of the Apache-2.0 appendix. */
+const TEMPLATE_BLANK = /[{[]\s*(yyyy|name of copyright owner)\s*[}\]]/i
+
+/**
+ * A notice line such as `Copyright (c) 2021 Name` — not a sentence of the license body that mentions copyright, and
+ * not a template's line left unfilled (then the package's author is named instead).
+ */
 function isCopyrightLine(l) {
   if (/^copyright\s+(notice|license|holders?|owners?|and|statement)\b/i.test(l)) return false
+  if (TEMPLATE_BLANK.test(l)) return false
   return /^copyright\b/i.test(l) || /^(\(c\)|©)\s*\d{4}/i.test(l)
 }
 

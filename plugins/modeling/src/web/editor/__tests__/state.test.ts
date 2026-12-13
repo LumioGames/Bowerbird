@@ -22,6 +22,13 @@ const SOURCE = [
   ''
 ].join('\n')
 
+/** A source with no default model (a material library): `readSourceInfo(...).hasDefaultModel` is false. */
+const NO_MODEL = [
+  "import { defineMaterial } from 'bowerbird:modeling'",
+  "export const oak = defineMaterial({ name: 'oak', color: '#a0522d' })",
+  ''
+].join('\n')
+
 const model = (name: string): BuiltModel => ({ name, params: {}, nodes: [], materials: [], images: [], bounds: { min: [0, 0, 0], max: [1, 1, 1] } }) as unknown as BuiltModel
 const step = (index: number, line: number): StepRecord => ({ index, op: 'box', label: `box(${index})`, site: { file: 'm/stool.model.ts', line, column: 5 }, parts: ['leg'] })
 const SPEC = { height: { default: 0.45, min: 0.3, max: 0.6 }, seat: { default: 0.32, min: 0.2, max: 0.5 } }
@@ -372,13 +379,84 @@ describe('editor state', () => {
   it('a source with no default model is never run; saving writes no product', async () => {
     const f = fakes(() => ok())
     store = createEditorStore(f.deps, { hasModel: false })
-    store.load(SOURCE)
-    store.edit(SOURCE + ' ')
+    store.load(NO_MODEL)
+    store.edit(NO_MODEL + ' ')
     vi.advanceTimersByTime(EDIT_DELAY_MS)
     await store.save()
     expect(f.calls).toHaveLength(0)
-    expect(f.saved).toEqual([SOURCE + ' '])
+    expect(f.saved).toEqual([NO_MODEL + ' '])
     expect(f.deps.writeProduct).not.toHaveBeenCalled()
+    expect(store.getState().notice).toMatchObject({ kind: 'saved' })
+  })
+
+  it('a source opened with no default model that gets one: the save that adds it makes the product', async () => {
+    const f = fakes(() => ok())
+    store = createEditorStore(f.deps, { hasModel: false })
+    store.load(NO_MODEL)
+    store.edit(SOURCE)
+    await store.save()
+    expect(f.saved).toEqual([SOURCE])
+    expect(f.calls.map(c => c.text)).toEqual([SOURCE])
+    expect(f.products).toHaveLength(1)
+    expect(store.getState().notice).toMatchObject({ kind: 'product', outcome: 'registered' })
+  })
+
+  describe('products are made one at a time, in the order of the saves', () => {
+    const A = SOURCE + '// a\n'
+    const B = SOURCE + '// b\n'
+
+    /** Runs of A and B answer when the test releases them (a release also answers a later call at once). */
+    function gated() {
+      const released = new Map<string, RunOutcome>()
+      const f = fakes(t => (t === SOURCE ? ok('start') : released.get(t)))
+      f.deps.writeProduct.mockImplementation(async (m: BuiltModel): Promise<ProductWritten> => { f.products.push(m); return { outcome: 'registered', path: `m/${m.name}.glb` } })
+      const release = (t: string, o: RunOutcome) => { released.set(t, o); for (const c of f.calls) if (c.text === t) c.resolve(o) }
+      return { f, release }
+    }
+
+    it('saved again while the first product is under way: the first, no longer the saved text, writes nothing; the second does', async () => {
+      const { f, release } = gated()
+      store = createEditorStore(f.deps)
+      const notices: unknown[] = []
+      store.subscribe(() => { const n = store!.getState().notice; if (n && n !== notices.at(-1)) notices.push(n) })
+      store.load(SOURCE)
+      await settle()
+      store.edit(A)
+      const saveA = store.save()                 // A has not run yet: its product needs a run of its own, which waits
+      await settle()
+      store.edit(B)
+      const saveB = store.save()
+      await settle()
+      release(B, ok('b'))                        // the second save's run answers first…
+      await settle()
+      expect(store.getState().building).toBe(true)
+      release(A, ok('a'))                        // …the first's after it
+      await Promise.all([saveA, saveB])
+      await settle()
+      expect(f.saved).toEqual([A, B])
+      expect(f.products.map(m => m.name)).toEqual(['b'])
+      expect(notices).toEqual([expect.objectContaining({ kind: 'product', path: 'm/b.glb' })])
+      expect(store.getState().building).toBe(false)
+    })
+
+    it('rebuild while a product is under way waits for it, then makes its own', async () => {
+      const { f, release } = gated()
+      store = createEditorStore(f.deps)
+      store.load(SOURCE)
+      await settle()
+      store.edit(A)
+      const saveA = store.save()
+      await settle()
+      const rebuilt = store.rebuild()
+      await settle()
+      expect(f.calls.filter(c => c.text === A)).toHaveLength(1)   // not side by side
+      release(A, ok('a'))
+      await Promise.all([saveA, rebuilt])
+      await settle()
+      expect(f.calls.filter(c => c.text === A)).toHaveLength(2)
+      expect(f.products.map(m => m.name)).toEqual(['a', 'a'])
+      expect(store.getState().building).toBe(false)
+    })
   })
 
   describe('the source changed elsewhere', () => {

@@ -9,7 +9,9 @@
  * - Saving writes the source, then — when a run of the saved text to the end, with its own defaults, is good — the
  *   product from that run's model (the latest run when it is that one, else a run of its own that is not shown). A
  *   failed run leaves the product as it was; a product that cannot be written leaves the source saved. Either way a
- *   notice says so.
+ *   notice says so. Products are made one at a time, in the order of the saves; one whose text is no longer the saved
+ *   text by its turn (or by the end of its run) writes nothing and says nothing. Whether there is a product at all is
+ *   read from the text being saved.
  * - The source changed elsewhere: read again when nothing here is unsaved; otherwise a prompt (`conflict`), nothing
  *   overwritten. The change this editor saved itself is not a change.
  *
@@ -44,7 +46,8 @@ export interface EditorDeps {
 export interface EditorOptions {
   /** A past version, or a view with no source panel: nothing is edited or saved (a change on disk is still read). */
   readonly readOnly?: boolean
-  /** false: the source has no default model (`tech.hasModel`): it is never run and makes no product. */
+  /** false: the source has no default model (`tech.hasModel`): it is not run while edited. Whether a save makes a
+   *  product is read from the text being saved. */
   readonly hasModel?: boolean
 }
 
@@ -209,25 +212,34 @@ export function createEditorStore(deps: EditorDeps, opts: EditorOptions = {}): E
     try { return await call(text, { signal: ac.signal }) } finally { side.delete(ac) }
   }
 
-  /** The product of the saved `text`: written when its run is good; a notice either way. */
-  const build = async (text: string): Promise<void> => {
-    if (!hasModel || disposed) return
-    set({ building: true })
+  /** The product of the saved `text`: written when its run is good; a notice either way. Skipped, silently, once `text`
+   *  is no longer the saved text (a later save's product is on its way and is the one written). */
+  const makeProduct = async (text: string): Promise<void> => {
+    if (disposed || text !== state.savedText) return
+    const outcome = await productRun(text)
+    if (disposed || text !== state.savedText) return
+    if (!outcome.ok) { say({ kind: 'product-untouched', message: outcome.error.message }); return }
+    let written: ProductWritten
     try {
-      const outcome = await productRun(text)
-      if (disposed) return
-      if (!outcome.ok) { say({ kind: 'product-untouched', message: outcome.error.message }); return }
-      let written: ProductWritten
-      try {
-        written = await deps.writeProduct(outcome.model)
-      } catch (e) {
-        say({ kind: 'product-failed', message: errorText(e) })
-        return
-      }
-      say({ kind: 'product', outcome: written.outcome, path: written.path })
-    } finally {
-      set({ building: false })
+      written = await deps.writeProduct(outcome.model)
+    } catch (e) {
+      say({ kind: 'product-failed', message: errorText(e) })
+      return
     }
+    say({ kind: 'product', outcome: written.outcome, path: written.path })
+  }
+
+  /** Products are made one at a time, in the order asked: two saves in a row never write side by side, so the product
+   *  on disk is never an older text's while its relation says it is the source's current one. */
+  let products: Promise<void> = Promise.resolve()
+  let queued = 0
+  const build = (text: string): Promise<void> => {
+    if (disposed) return Promise.resolve()
+    queued++
+    set({ building: true })
+    const mine = products.then(() => makeProduct(text)).finally(() => { if (--queued === 0) set({ building: false }) })
+    products = mine.catch(() => {})
+    return mine
   }
 
   const store: EditorStore = {
@@ -300,12 +312,13 @@ export function createEditorStore(deps: EditorDeps, opts: EditorOptions = {}): E
         savingText = null
       }
       set({ saving: false, savedText: text, conflict: null })
-      if (!hasModel) { say({ kind: 'saved' }); return }
+      // The text being saved says whether there is a product, not what the asset said when the editor opened: the save
+      // that adds `export default defineModel(…)` makes it.
+      if (!readSourceInfo(text).hasDefaultModel) { say({ kind: 'saved' }); return }
       await build(text)
     },
 
     async rebuild() {
-      if (state.building) return
       await build(state.savedText)
     },
 

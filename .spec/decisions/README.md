@@ -163,3 +163,4 @@
 | [ADR-126](ADR-126-modeling-sandbox-page-served-by-plugin-route.md) | 模型源的沙箱页面由建模插件自己的地址提供，内容安全策略（含 `sandbox allow-scripts`）写在响应头里；写在外壳页面里的框架会继承外壳的策略，跑不起来；外壳的策略不改 | 生效（提议） |
 | [ADR-127](ADR-127-sandbox-network-block-enforced-and-self-checked.md) | 沙箱的断网在命令行里也要生效：`bb render`、`bb build` 的浏览器不再关掉页面的内容安全策略；Worker 运行源之前先自检断网，没生效就以 `sandbox-unsafe` 报错、不运行 | 生效（提议） |
 | [ADR-128](ADR-128-model-source-imports-are-source-relations.md) | 模型源对它引用的文件（别的源、贴图、底模）记成来源关系加角色，按路径精确配，不是引用关系；被引用的文件改了，引用它的源标「上游已更新」，成品不标落后 | 生效（提议） |
+| [ADR-129](ADR-129-product-is-determined-by-source-alone.md) | 成品只由源的内容决定：按源里写的默认参数运行到底；编辑器保存时不取屏幕上的回放和试的参数，`bb build` 对模型源不接受参数 | 生效（提议） |

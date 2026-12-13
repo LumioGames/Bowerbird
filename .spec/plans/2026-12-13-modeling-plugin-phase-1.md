@@ -85,6 +85,14 @@ status: in_progress
 - 该给位置的地方给了 `{ x: 1, y: 1, z: 0 }` 这样的普通对象：报 `thrown`，句子是 JavaScript 自己的「Cannot read properties of undefined」。LGAsset 里也是这样，那边靠类型检查挡在前面；这里的源只去掉类型。列进了 Z1 的「待解决」。
 - 测试机上的三组浏览器测试，结果写在 S1b 卡末尾。
 
+波次 2 合入以后调度方自己跑过的（分支在 `b2b461e`，2026-12-13）：
+
+- 每波合入后的那一组单测：86 个文件、1167 条全过。
+- 测试机（node 24.22.1，重新安装和构建）上五组浏览器测试共 33 条全过：`m-modeling-render` 10 条、`m-modeling-editor` 5 条、`m-modeling-sandbox` 3 条、`b-scene-render` 6 条、`b-preview-look` 9 条。逃逸那一条在 `0e8c0ac` 上没过，原因是断言写宽了（编辑器把样例源的文本显示在页面上，文本里本来就有「没拦住」三个字），不是沙箱漏了；`b2b461e` 改窄以后，「只数请求的服务器一次都没收到」那两步也跑到了。
+- 调度方另用一次性的脚本在测试机上实际出图并读过：不带参数的拼图（1536×1024，四个正交视图同比例、带标尺和总尺寸，斜视图在右；连出两次逐字节相同）、`view=front` 加点选（十字画在点上，报告说出部件、面名和源里的行）、点到空处、`shading=id`、`part=leg` 的特写、回放到 `step=2`；编辑器的实体、线框、预览、部件 ID 四种显示；浏览页的缩略图（源和它的成品画得一样，逃逸样例显示「处理失败」）。
+- 读图和试命令查出来的三处，都进了 S3a：拼图里四个正交视图的底色深浅不一，背视图几乎是黑的；`--param pick=512,512` 报「参数要写成 名=值：512」；`bb build --param p.height=0.6` 真的按 0.6 写了成品，再不带参数生成一次又被换回 0.45。
+- S2b：测试机上跑 `stage.mjs` 以后，发布包的 `plugins/modeling/dist/hdri/` 里有六张环境图，和模型插件的逐字节相同。
+
 ## 波次总览
 
 实现一律用 Opus 5.5（作者 2026-12-13 定）。
@@ -108,12 +116,13 @@ status: in_progress
 | 2 | S2b `build-hdri` R1 实跑时查出的（主 loop 直接做；合入后 R1 从新的顶端接着做） | `plugins/modeling/scripts/copy-hdri.mjs`、`plugins/modeling/package.json` |
 | 2 | R1 `agent` 出图、报告、缩略图、生成成品 | `plugins/modeling/src/web/agent/**`、`e2e/tests/m-modeling-render.spec.ts` |
 | 2 | E2 `editor` 编辑器 | `plugins/modeling/src/web/editor/**`、`e2e/tests/m-modeling-editor.spec.ts` |
+| 3 | S3a `wave-2-fix` 审核波次 2 后补的（主 loop 直接做，或派一个子 Agent；和 D1、M1 同时做） | `plugins/modeling/src/web/agent/**`、`plugins/modeling/src/web/scene/stage.ts` 和 `__tests__/stage.test.tsx`、`packages/cli/src/{program.ts,render.test.ts,cli.test.ts}`、`packages/mcp/src/capabilities.ts`、`e2e/tests/m-modeling-render.spec.ts` |
 | 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
-| 3 | M1 `base-mesh` 导入底模 | `packages/modeling-kernel/src/{import,api}/**`、`src/index.ts`、`src/static/**`、`src/glb/**`、`fixtures/imported.model.ts` |
+| 3 | M1 `base-mesh` 导入底模 | `packages/modeling-kernel/src/**`（`analyze/**` 除外；波次 1 的内核各卡都已合入，这一波只有 M1 动内核）、`fixtures/imported.model.ts` |
 | 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
 | 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md`、`README.md`、`docs/usage.md` |
 
-依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
+依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；S3a 与 D1、M1 文件不重叠、同一波；S3a → D2（D2 改的是 S3a 改过的 `web/agent/**`，D2 的参考图也画在 S3a 改过底色的正交视图上）；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
 
 对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
 
@@ -780,6 +789,8 @@ export function pathFromSourceUrl(text: string): string {
 
 **目标**：`plugins/modeling/src/web/agent/view.ts` 导出 `agentView`，就是格式的出图那一半：`renderStream`、`render`、`renderThumbnail`、`renderSummary`、`build`、`techLabels`、`techRows`、`formatBadge`、`intro`（各自的签名在 `packages/plugin-sdk/src/web/types.ts` 的 `FormatView`）。
 
+**审核后改的**（以 S3a 为准）：第 3 条 `pick` 的形状和「没点到」的写法；第 5 条的「认 `p.*`」作废，`bb build` 对模型源不接受参数（ADR-129）；回放那一行两个数都写；e2e 里点选那一条用 `--param pick=512,512`。`step` 从 0 起；只给 `part` 不给 `view` 时出这一件的斜视特写、不带标尺，`part` 和 `view=sheet` 一起给报错：这两处卡里没写，照做出来的认。
+
 1. `params.ts`：`parseAgentParams(params: Record<string, unknown>): AgentRequest`，不认识的参数、取值不对的一律抛错，句子说出参数名和可取的值。认设计文档「给 Agent 的」表里的 `view`、`shading`、`part`、`step`、`pick`、`p.<参数名>`（`overlay` 留给 D2：这一卡收到它时报「overlay 还没有」）。`pick` 没同时给 `view`，或 `view` 是 `sheet` 时报错。
 2. `renderStream(asset, source, options, sink)`：取源的文本，`runSource`（`params` 来自 `p.*`，`untilStep` 来自 `step`）。出错时抛出 `<文件>:<行>:<列> <句子>`（没有位置时只有句子），由命令报成 `render_failed`。成功时 `sink.plan({ frames: 1, … })`，画一张：`view=sheet` 用 `renderSheet`，其余用 `renderView`（正交视图带标尺；`part` 对应 `only`；`pick` 对应 `cross`），`sink.frame`，返回报告。`renderView`、`renderSheet` 都带 `path: asset.path`（S2a），预览外观按源所在的文件夹取。没给尺寸（`options.sizeGiven` 为假）时拼图 1536×1024，单张 1024×1024。`render` 走同一条路返回那张图。
 3. `report.ts`：`buildReport(input: { asset: AssetDetail; outcome: Extract<RunOutcome, { ok: true }>; pick: { hit: PickHit; edge: EdgeHit | null } | null; step: number | null; locale: Locale }): RenderSummary`。`step` 是回放到的那一步（没回放是 `null`）。目标尺寸取 `asset.targetSize`。
@@ -815,6 +826,8 @@ export function pathFromSourceUrl(text: string): string {
 
 **目标**：`plugins/modeling/src/web/editor/Viewer.tsx`（默认导出给 `index.tsx` 的 `Viewer`）和它的状态。布局、行为照设计文档「编辑器」一节，参考图除外（归 D2）。
 
+**审核后定的**：第 5 条的「最近一次运行」指「已保存的文本、源里写的默认参数、运行到底」的那一次；屏幕上那一次不是这样的（试过参数、回放到中间、还在跑）就另跑一次（ADR-129）。同时来的几次保存和「重新生成」排队，只写最新保存的那份文本的成品（`cf4ec24`）。状态和动作比下面列的多（`steps`、`saving`、`building`、`conflict`、`notice`；`load`、`toggleHidden`、`setSolo`、`resetParams`、`resolveConflict`、`dispose`），照做出来的认。
+
 1. `state.ts`：一个不依赖 React 的状态机，便于单测。状态：`text`（面板里的文本）、`savedText`、`outcome`（最近一次运行）、`lastGood`（最近一次成功的）、`step`、`selected`、`hidden`、`solo`、`paramValues`、`running`。动作：`edit(text)`（500 毫秒后运行）、`setParam(name, value)`（立即运行，带 `params`）、`writeBack(name)`（`setParamDefault`；成功就换掉 `text` 并清掉那个参数的改动）、`goToStep(n | null)`（带 `untilStep` 运行）、`select(path)`、`save()`、`rebuild()`、`externalChange(text)`。后发的运行让先发的作废（用 `AbortSignal`）。运行、保存、写成品这三样从外面传进来（`deps: { run, saveSource, writeProduct }`），单测里换成假的。
 2. 布局：中间视口（`createModelStage(canvas, { shell, libraryId, path: asset.path })`，预览外观按源所在的文件夹取，S2a；顶上一排：透视、正、侧、背、顶；实体、线框、预览、部件 ID），左上 `Outliner`，左下 `StepList`，右 `Properties`，下 `SourcePanel`（可收起，收起状态记在 `shell.storage`）。`mode` 是 `quicklook`、`compare`、`review` 时只有视口和视图切换。
 3. 联动：视口里点部件（`ModelStage.pick`）→ 选中、大纲展开到它、源面板滚到 `steps[hit.step].site` 那一行；指到面上显示面名，按住 Alt 指到边上显示边名（`pickEdge`）；点 `StepList` 的一步 → 回放到那一步，这一步新做的面高亮（`faces[].step === n`）；点源面板的行号 → 跳到 `site.line` 等于它的那一步。
@@ -832,6 +845,36 @@ export function pathFromSourceUrl(text: string): string {
 **接口**：Consumes `runSource`（X1）、`createModelStage`、`PickHit`、`EdgeHit`（V1，带 S2a 的 `path`）、四个面板（T1）、`writeGlb`（K2）、`writeProducts`（B1）、`setParamDefault`（K3）、`partStats`（A1）。Produces `Viewer`；`state.ts` 的状态和动作（D2 加参考图时用）。
 
 **规模**：大。
+
+---
+
+## S3a `wave-2-fix`：审核波次 2 后补的
+
+调度方审核波次 2（分支在 `b2b461e`）时定下的五处。前两处是调度方的卡写错或写漏了，第三处是命令行原有的限制，后两处是调度方实际出图、试命令时看到的。主 loop 直接做，或派一个子 Agent（Opus 5.5）。文件集和 D1、M1 不重叠，可以同时做；要在 D2 之前合入。
+
+1. **`bb build` 对模型源不接受参数**（ADR-129）。R1 卡第 5 条的「认 `p.*`」作废：成品只由源决定，按源里写的默认值运行到底，编辑器保存和 `bb build` 生成的是同一份。
+   - `agent/render.ts` 的 `buildSource`：`options.params` 里有任何一项就抛错，不运行；没有就不带参数运行（`runWith(shell, asset, source, {}, null, options.signal)`）。`agent/params.ts` 的 `parseBuildParams` 改成只做这个判断（返回 `void`），或者删掉、判断直接写在 `buildSource` 里，由实现方定。
+   - 句子替换 `agent/i18n.ts` 的 `agent.param.build`。中文：「bb build 不接受参数（给了 {names}）：成品按源里写的默认值生成。要换数值，改源里 params 的 default 再生成；只想看一眼效果，用 bb render --param p.<参数名>=<值>」。英文：「bb build takes no parameters (got {names}): the product is built with the defaults written in the source. To change a value, change its default in the source's params and build again; to only look at it, use bb render --param p.<parameter name>=<value>」。`{names}` 是给了的参数名，按给的顺序连起来（中文用顿号，英文用逗号加空格）。
+   - 测试：单测对空的 `params` 不抛，对 `{ 'p.height': 0.5 }`、`{ view: 'front' }`、两样都给，各抛这句话且 `names` 对。e2e 在「build 三连」前面加一条：`build modeling/stool.model.ts --param p.height=0.5` 退出码 1，报的句子里有「bb build 不接受参数（给了 p.height）」，资产库里没有出现 `modeling/stool.glb`。
+2. **点选的报告**。R1 卡第 3 条的签名写不出「(x, y) 是 …」这一行（`PickHit` 里没有像素），R1 加了可选的 `at`，没点到时由 `render.ts` 事后改报告。改成一处说清：`report.ts` 的 `buildReport` 的输入 `pick` 是 `{ at: { x: number; y: number }; hit: PickHit | null; edge: EdgeHit | null } | null`。`null` 是没给 `pick`；`hit` 是 `null` 是给了、那个像素上没有部件。
+   - `hit` 不是 `null`：那一行和 `data.pick` 照现在的。
+   - `hit` 是 `null`：一行「(x, y) 上没有部件」（现有的 `agent.pickNone`），`data.pick` 是 `null`。没给 `pick` 时 `data` 里没有 `pick` 这个键。
+   - 这一行的位置不变（部件各行之后、回放那一行之前）；`data` 的键顺序是 `model, size, target?, parts, steps, checks, pick?, ms`，没点到时也一样。
+   - `agent/render.ts` 把 `{ at: req.pick, hit: picked?.hit ?? null, edge: picked?.edge ?? null }` 直接交给 `buildReport`，删掉事后改报告的那几行（`report.lines.splice(…)`、`report.data.pick = null`）。`agent.pickNoAt` 没人用了，中英文都删。
+   - 测试：`buildReport` 的单测加「给了 pick、没点到」的中英文两行和这时 `data` 的键顺序；「点到了」的用例改用新的输入。
+3. **命令行 `--param` 的值里可以有逗号**。现在 `--param pick=512,512` 报「参数要写成 名=值：512」：`packages/cli/src/program.ts` 的 `collect` 把每个可重复的选项都按逗号拆开，R1 的 e2e 只好改用 `--params '{"pick":"512,512"}'`。设计文档写的就是 `--param pick=512,512`，改命令行：
+   - `packages/mcp/src/capabilities.ts`：`ArgSpec` 加一项 `pairs?: boolean`，注释写「每一项是 名=值；命令行上逗号后面跟着 名= 才算下一项，所以值里可以有逗号」。`name: 'param'` 的参数都加 `pairs: true`（现在是四处，以 `grep -n "name: 'param'" packages/mcp/src/capabilities.ts` 找到的为准）。MCP 收到的是数组，行为不变。
+   - `packages/cli/src/program.ts`：加 `collectPairs`，用 `v.split(/,(?=[^,=]+=)/)` 拆，其余和 `collect` 相同；`optionOf` 里 `kind` 是 `strings` 且 `a.pairs` 为真时用它，帮助文字的括号换成「（可重复；一次给几项用逗号隔开，值里可以有逗号）」。别的可重复选项不动。
+   - 测试（`packages/cli/src/render.test.ts`，照「bb render passes size and params」那一条，用假的 renderer 看交到的 `params`）：`--param view=front,pick=512,512` 交到的是 `{ view: 'front', pick: '512,512' }`；`--param frames=3,fps=6` 仍是 `{ frames: 3, fps: 6 }`；`--param a=1 --param b` 仍报「参数要写成 名=值：b」。再确认一个不是「名=值」的可重复选项照旧按逗号拆（`cli.test.ts` 里已有这样的用例就指出是哪一条，没有就加一条）。
+   - `e2e/tests/m-modeling-render.spec.ts` 里点选那一条改回 `--param view=front --param pick=512,512`，删掉解释为什么用 JSON 的那段注释。
+4. **回放那一行两个数都写**。`step` 参数从 0 起，和 `StepRecord.index`、`data-step`、`data.pick.step` 一致，不改；界面上的步骤从 1 起。`agent.replay` 改成：中文「回放到 step={step}（界面上的第 {n} 步），没有做悬空和穿插检查」，英文「Replayed up to step={step} (step {n} in the editor): no floating or intersection checks were made」。`{step}` 是给的数，`{n}` 是它加 1。单测和 e2e 里对这一行的断言跟着改。
+5. **正交视图在「预览」显示方式下不画外观的背景**。现在拼图里四个正交视图的底色深浅不一，背视图几乎是黑的：外观的背景是按透视镜头做的，正交镜头下不成样子。改 `plugins/modeling/src/web/scene/stage.ts`：视图是正、侧、背、顶（`this.key !== 'persp'`）且显示方式是预览时，不画外观的背景（`KitStage` 的 `StagePass.transparent` 就是这个开关），底色用和实体、线框相同的 `BACKGROUND`；模型照旧按外观打光。斜视图不变。编辑器里的正交视图跟着变。
+   - 测试：e2e 第一条（不带参数的拼图）加：四个正交格子（各 512×512）里各取格内的 (470, 100) 这一点（凳子样例在这一点上没有模型、标尺和标题），四个点的颜色相同（各通道相差不超过 2）；斜视图那一格的同一点和它们不同。`stage.test.tsx` 里对预览那一遍交给 `KitStage` 的参数有断言的话，补上这一项。
+   - 做完在浏览器里实际出一张拼图看一眼，四个正交视图的底色一样、模型的明暗和原来相同。
+
+**接口**：Consumes R1、V1、B1 的现状。Produces `buildReport` 新的 `pick` 输入（D2 在它上面加 `compare`）；`ArgSpec.pairs`。
+
+**规模**：小到中。主 loop 自己做时，收口照每波合入后的那一组命令，加上测试机上的 `m-modeling-render`、`m-modeling-editor`（由调度方跑）。
 
 ---
 
@@ -879,6 +922,13 @@ export function pathFromSourceUrl(text: string): string {
 4. `static/read-source.ts`：`files` 认 `importGlb('…', '…')` 的第二个参数（K3 已经留了，这里补测试）。`glb/write.ts`：导入来的贴图照 `images` 写（K2 已支持，这里补一条从读到写的往返测试）。
 5. 样例：`packages/modeling-kernel/fixtures/imported.model.ts`（引 `./base.glb`）；`base.glb` 不提交，测试里用 `writeGlb` 现写。
 
+**开工前要知道的**（调度方对着波次 1、2 合入后的代码核过）：
+
+- `runModel`（`src/run/run-model.ts`）现在把 `warnings` 写死成空数组，`files` 只交给了 `toBuilt`（贴图在 `build` 跑完以后才取）。`importGlb` 在 `build` 里就要用这次运行的 `files` 和调用它的那份源的路径，第 3 条的两句提醒也要从 `build` 里带出来：这些由本卡接上（做法自定，可以仿照 `core/life.ts` 的 `withSites`、`core/scope.ts` 的 `runInScope` 加一层只在这次运行里有效的范围）。两次运行之间不留状态：同一个 Worker 里先跑带底模的源、再跑不带 `files` 的同一份源，第二次报 `missing-file`，这一条要有测试。所以文件集放宽到内核的 `src/**`（`analyze/**` 除外）。
+- `BuiltMesh` 里一块面是一个多边形（凳子的座面是 50 块）。导入的网格每个三角形一块面、名字都是 `mesh`，`triFace` 就是 0、1、2……，报告里的面数等于三角形数。`step` 填 `importGlb` 那一步的序号。
+- 从 GLB 里读出来的贴图没有资产库路径，`BuiltImage.path` 写成「<底模的路径>#<图片在 GLB 里的下标>」。
+- 取输入的那一边不用改：`plugins/modeling/src/web/sandbox/collect.ts` 已经按 `readSourceInfo` 的 `files` 把数据文件读好交给运行；服务端已经把它们记成来源关系、角色「数据文件」（ADR-128）。`buildReport` 已经把 `outcome.warnings` 放进报告的 `warnings`。
+
 **测试**：读回 `writeGlb` 写出的模型，节点、网格、材质对得上；`scaleTo({ height: 1 })` 后包围盒高是 1；一个主体加两个碎片，`dropLoose` 后只剩主体；对导入的部件 `bevel` 报那句话；带压缩扩展的 GLB 报错；`imported.model.ts` 带着 `files` 能跑通，不带时报 `missing-file`。
 
 **接口**：Consumes K1 的内核内部结构、K2 的 `writeGlb`、K3。Produces `importGlb`、`scaleTo`、`dropLoose`、`rename`。
@@ -898,6 +948,15 @@ export function pathFromSourceUrl(text: string): string {
 5. 校验 `sheet-consistency` 的显示名和句子：在 `src/web/index.tsx` 的 `defineWebPlugin` 里加 `validators`，文案进 `reference/i18n.ts`，并把它接进 `src/web/i18n.ts`。
 6. 样例：`fixtures/scripts/lib/modeling.mjs` 加一个设计对象文档（front matter 带 `size:`）、一张程序画的四视图和一张带清单的 ID 图（三个部件；图片的生成照 `fixtures/scripts/lib/images.mjs`；格子和清单写进各自的 `.bmeta`），都放 `modeling/sheet/`。
 
+**开工前要知道的**（波次 2 和 S3a 合入后的现状）：
+
+- `overlay` 的入口在 `agent/params.ts` 的那个 `switch` 里，现在收到它报「overlay 还没有」。`bb build` 不接受任何参数（ADR-129），`overlay` 只是 `bb render` 的。
+- `buildReport` 的 `pick` 输入是 `{ at, hit, edge } | null`（S3a）；`data` 的键顺序是 `model, size, target?, parts, steps, checks, pick?, ms`，`compare` 加在 `ms` 之前。
+- 正交视图在预览显示方式下不画外观的背景（S3a），参考图就叠在这个固定的底色上。
+- 编辑器里可以直接用的：`editor/state.ts` 的 `createEditorStore`、`EditorState`；`editor/Viewer.tsx` 的 `visibleParts`、`highlightOf`。测试钩子：根 `[data-model-editor][data-run=ok|error|running][data-dirty]`，横条 `[data-banner=stale|conflict|no-model]`，视口 `[data-model-viewport][data-view][data-shading]`，里面有 `[data-veil]`、`[data-hover-name]`。
+- `agent/render.ts` 导出成品的角色 `PRODUCT_ROLE`、默认尺寸 `SHEET_SIZE`（1536×1024）和 `VIEW_SIZE`（1024×1024）。
+- 编辑器的正交视图没有平移，面板的宽度是固定的（这一期不做）。
+
 **测试**：单测（web）：`compareParts` 对「模型和图完全一致」「某个部件高了一成」「源里多一个部件」「图里多一个部件」四种情况的数（`render` 用假的）；`buildReport` 新增的行（中英文）。e2e（`e2e/tests/m-modeling-reference.spec.ts`，用 `startModeling()`）：`bb create bowerbird.modeling:blockout --input id-map=modeling/sheet/<ID 图> --wait` 起粗模，生成的源在资产库里、带到 ID 图的来源关系；对它 `bb render --json` 的 `summary.data.compare.parts` 里每个部件每个视图的 `iou` 不低于 0.9；`bb render --param view=front --param overlay=reference` 出图成功；编辑器里打开「参考」能看到叠着的图（视口上多一个 `data-reference="turnaround"`）。
 
 **接口**：Consumes D1 的 `shared/**`、V1、R1、E2。Produces 无（末端）。
@@ -916,6 +975,12 @@ export function pathFromSourceUrl(text: string): string {
     - 成品：WebP 贴图用 `EXT_texture_webp` 并列为必需扩展（不认它的软件打不开这样的成品）；颜色换算到线性以后保留 6 位小数；网格和图片不写名字，节点名是部件名，材质名是源里的材质名；没有三角形的部件写成不带网格的节点。
     - 缩略图和摘要图：用源生成的 GLB 交给模型插件那一套画，和成品一致；带标尺的拼图只在 `bb render` 里出。部件 ID 图不带标尺、标题、格线和背景。
     - 检查的口径：整个在别的部件里面的算穿插、不算悬空；原地复制的算穿插；开口的网格没有「里面」；没有三角形的部件不参加判定；回放时不做这两项检查。
+  - 波次 2 定下来、要照实写的：
+    - 成品只由源决定（ADR-129）：按源里写的默认参数运行到底；编辑器保存后生成成品时，屏幕上那一次运行不是这样的就另跑一次；同时来的几次保存排队，只写最新保存的那份文本的成品；`bb build` 对模型源不接受参数。设计文档里这几处调度方已经改过，Z1 对着代码核一遍。
+    - `bb render` 的参数：`step` 从 0 起，报告的回放行把界面上的步骤数也写出来；只给 `part` 时出这一件的斜视特写；`pick` 点到空处时报告里照说；没给尺寸时拼图 1536×1024、单张 1024×1024；正交视图用固定的底色。设计文档「给 Agent 的」调度方已经改过，Z1 对着代码核一遍。
+    - 没有默认导出模型的源：缩略图和摘要图是写着文件名的占位图，不运行。
+    - `api-and-agent.md`：`--param` 的值里可以有逗号，逗号后面跟着「名=」才算下一项（S3a）。
+  - 「待解决」再加（波次 2）：编辑器的正交视图不能平移，面板的宽度不能拖；打开时没有默认导出模型的源，加上默认导出以后要等扫描器重读才开始运行，那时没保存的改动会丢；控制台有一条「Multiple instances of Three.js being imported」（建模插件的网页模块里自己带了一份 three）；报错的句子跟页面的语言、报告跟外壳的语言，两者不一致时会各说各的；缩略图和摘要图各运行一次源，没有缓存。
   - 「待解决」再加：参数的形状写错（该给位置的地方给了普通对象之类）时，报的是 JavaScript 自己的句子，有行号、没有改法，因为源只去掉类型、不做类型检查；报错的列号不准，行号准；在文件顶层直接调建模操作，错误码是 `thrown`，句子是内核的；源面板里报错的句子会盖住下面一两行（纯文本框撑不开行距）；穿插检查会漏掉「大三角形中间深深插进对方、三个角都不深、也没穿过对方的面」这一种。
   - ADR-125 第 6 条要的确认：作者已于 2026-12-13 确认内核可以搬进公开仓库（只限内核），在文档「相关」里记一句。搬进来的代码按仓库的许可发布，不另加许可文件。
 - `plugin-system.md`：信任模型那一条照 ADR-122 第 5 条改；网页接口加 `FormatView.build`；内置插件的清单加建模（可选）。

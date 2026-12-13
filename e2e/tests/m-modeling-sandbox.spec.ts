@@ -63,7 +63,7 @@ test('escape: XMLHttpRequest, importScripts and self.parent.document are all sto
     await expect(said).toBeVisible({ timeout: 60_000 })
     await expect(said).toContainText('importScripts 拦住了')
     await expect(said).toContainText('读 self.parent.document 拦住了')
-    await expect(page.locator('body')).not.toContainText('没拦住')
+    await expect(said).not.toContainText('没拦住')
 
     await page.waitForTimeout(1000)
     expect(probe.count(), 'requests from the sandbox that reached the counting server').toBe(0)

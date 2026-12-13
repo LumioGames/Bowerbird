@@ -3,6 +3,7 @@
  * missing, and — when this computer has a browser and the shell is built — one real run over the real kernel, server
  * and built shell, with a tiny test plugin whose `render` paints a solid colour (no dependency on the model plugin).
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,15 +12,16 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createHub, type Hub } from '@bowerbird/core'
+import { createApiClient } from '@bowerbird/schema'
 import { startServer, type RunningServer } from '@bowerbird/server'
 import type { Browser } from 'playwright-core'
 import {
-  createMcpServer, framesJsonPath, parseSize, pngSize, renderFileName, sequenceFilePaths, TOOL_NAMES, type RenderRequest, type Renderer, type StreamFrameInfo,
-  type StreamResult, type StreamSink
+  createMcpServer, framesJsonPath, parseSize, pngSize, renderFileName, sequenceFilePaths, TOOL_NAMES, type BuildRequest, type BuiltFiles, type RenderRequest, type Renderer,
+  type StreamFrameInfo, type StreamResult, type StreamSink
 } from '@bowerbird/mcp'
 import { run, type CliIO } from './program.js'
 import { locateAssets } from './locate.js'
-import { createBrowserRenderer, findBrowser, NO_BROWSER, outcomeResult, playwrightBrowsers, renderPageUrl } from './render.js'
+import { buildPageUrl, createBrowserRenderer, findBrowser, NO_BROWSER, outcomeResult, playwrightBrowsers, renderPageUrl } from './render.js'
 
 /* ───────────── a tiny PNG reader (first pixel of a solid image) ───────────── */
 
@@ -155,8 +157,8 @@ describe('render: arguments', () => {
       .toThrow('插件 bowerbird.model 的网页部分没有加载，出不了图：404')
   })
 
-  it('MCP: bb_render is one of the eighteen tools and answers with the picture', async () => {
-    expect(TOOL_NAMES).toHaveLength(18)
+  it('MCP: bb_render is one of the nineteen tools and answers with the picture', async () => {
+    expect(TOOL_NAMES).toHaveLength(19)
     expect(TOOL_NAMES).toContain('bb_render')
     const mcp = createMcpServer({ baseUrl: 'http://127.0.0.1:9', fetch: fakeFetch(), renderer: async () => ONE_PX, cwd: os.tmpdir() })
     const client = new Client({ name: 'test', version: '1' })
@@ -657,5 +659,390 @@ export default { formats: {
     const plain = await cli(['render', 'note.plain', '--size', '8'])
     expect(plain.code).toBe(1)
     expect(plain.err).toBe('错误：unsupported: 插件 test.swatch 不支持出图（格式 plain）')
+  }, 120_000)
+})
+
+/* ───────────── bb build / bb_build (ADR-123) ───────────── */
+
+const STOOL = '0192f3a4-7c1e-7b52-9d06-4e8a51c0d301'
+const CHAIR = '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3c1'
+const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0])
+const BUILD_SUMMARY = { lines: ['模型 stool：3 个部件'], data: { parts: 3 }, warnings: ['材质 wood 只给了名字'] }
+
+interface FakeAsset { id: string; path: string; hash: string; format?: string; plugin?: string | null; outgoing: Array<{ type: string; to: string; role?: string }>; provenance?: unknown }
+const SOURCE: FakeAsset = { id: STOOL, path: 'props/stool.model.ts', hash: 'sha256:src', format: 'model-source', plugin: 'bowerbird.modeling', outgoing: [{ type: 'belongs', to: CHAIR }] }
+const sha = (b: Uint8Array) => `sha256:${createHash('sha256').update(b).digest('hex')}`
+
+/** The HTTP API over assets in memory, as far as `bb build` uses it; every request is recorded with its actor. */
+function buildApi(list: FakeAsset[]) {
+  const all = new Map(list.map(a => [a.id, structuredClone(a)]))
+  const calls: Array<{ call: string; body?: unknown; actor: string | null }> = []
+  let n = 0
+  const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
+  const nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+  const detail = (a: FakeAsset) => ({
+    id: a.id, name: nameOf(a.path), path: a.path, format: a.format ?? 'model', plugin: a.plugin === undefined ? 'bowerbird.model' : a.plugin, hash: a.hash,
+    provenance: a.provenance ?? null, versions: [], relations: { outgoing: a.outgoing.map(r => ({ ...r, from: a.id })), incoming: [] }
+  })
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } })
+  const bytes = async (form: FormData) => new Uint8Array(await (form.get('file') as Blob).arrayBuffer())
+  const fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input))
+    const p = url.pathname.replace(/^\/api\/v1\/libraries\/lib/, '')
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ call: `${init.method ?? 'GET'} ${p}`, ...(body ? { body } : {}), actor: new Headers(init.headers).get('x-bowerbird-actor') })
+    if (url.pathname === '/api/v1/libraries') return json({ libraries: [{ id: 'lib', name: '星落', root: '/nowhere', state: 'ready', isLocal: false }], defaultId: 'lib' })
+    if (p === '') return json({ id: 'lib', name: '星落', root: '/nowhere', isLocal: false })
+    if (p === '/rescan') return json({ started: true }, 202)
+    if (p === '/search') return json({ items: [...all.values()].filter(a => dir(a.path) === body.filter.folder).map(a => ({ id: a.id, path: a.path, name: nameOf(a.path) })), total: 0, cursor: null })
+    if (p === '/assets/apply') {
+      const it = body.items[0]
+      const a = all.get(it.id)!
+      a.outgoing = [...a.outgoing.filter(r => !(it.relations.remove ?? []).some((x: { type: string; to: string }) => x.type === r.type && x.to === r.to)), ...(it.relations.add ?? [])]
+      return json({ results: [{ index: 0, id: a.id, path: a.path, changed: true, changes: [] }], dryRun: false, newTags: [] })
+    }
+    if (p === '/assets' && init.method === 'POST') {
+      const form = init.body as FormData
+      const meta = JSON.parse(String(form.get('meta')))
+      const a: FakeAsset = { id: `0192f3a4-7c1e-7b52-9d06-00000000f00${++n}`, path: meta.folder ? `${meta.folder}/${meta.name}` : meta.name, hash: sha(await bytes(form)), outgoing: meta.relations, provenance: meta.provenance }
+      all.set(a.id, a)
+      return json({ asset: detail(a), skipped: false, newTags: [] })
+    }
+    const m = /^\/assets\/([^/]+)(\/.*)?$/.exec(p)
+    const a = m ? all.get(decodeURIComponent(m[1]!)) : undefined
+    if (a && m![2] === '/content') { a.hash = sha(await bytes(init.body as FormData)); return json(detail(a)) }
+    if (a && (m![2] === '/relations/acknowledge' || !m![2])) return json(detail(a))
+    return json({ error: { code: 'not_found', message: '找不到' } }, 404)
+  }) as typeof fetch
+  const at = (p: string) => [...all.values()].find(a => a.path === p)
+  return { fetch, all, calls, at }
+}
+
+/** A renderer that builds: hands back `files` and the summary, recording each request and the API calls made before it. */
+function builds(files: BuiltFiles['files'], o: { summary?: BuiltFiles['summary']; api?: { calls: Array<{ call: string }> } } = {}) {
+  const asked: BuildRequest[] = []
+  const callsBefore: string[][] = []
+  const renderer: Renderer = Object.assign(async (): Promise<Uint8Array> => { throw new Error('nothing is drawn') }, {
+    build: async (req: BuildRequest): Promise<BuiltFiles> => {
+      asked.push(req)
+      callsBefore.push((o.api?.calls ?? []).map(c => c.call))
+      return { files, summary: o.summary === undefined ? BUILD_SUMMARY : o.summary }
+    }
+  })
+  return { renderer, asked, callsBefore }
+}
+
+const glbFile = (data: Uint8Array = GLB) => ({ name: 'stool.glb', role: 'model-source', data })
+
+describe('build: the capability', () => {
+  it('scans the source’s folder, builds with the params and the actor, registers the product next to the source; the summary first, then the file', async () => {
+    const api = buildApi([SOURCE])
+    const b = builds([glbFile()], { api })
+    const r = await bb(['build', 'props/stool.model.ts', '--param', 'p.legs=4', '--params', '{"p.width":0.4}'], {
+      renderer: b.renderer, fetch: api.fetch, env: { BOWERBIRD_URL: 'http://127.0.0.1:9', BOWERBIRD_ACTOR: 'agent:builder' }
+    })
+    expect(r.err).toBe('')
+    expect(r.code).toBe(0)
+    expect(r.out).toBe('模型 stool：3 个部件\n提醒：材质 wood 只给了名字\n已登记 props/stool.glb')
+    expect(b.asked).toEqual([{ baseUrl: 'http://127.0.0.1:9', library: 'lib', id: STOOL, params: { 'p.width': 0.4, 'p.legs': 4 }, actorHeader: 'agent:builder' }])
+    // the scan of the source's path comes before the build
+    expect(api.calls.find(c => c.call === 'POST /rescan')).toMatchObject({ body: { path: 'props/stool.model.ts' } })
+    expect(b.callsBefore[0]).toContain('POST /rescan')
+    const product = api.at('props/stool.glb')!
+    expect(product.outgoing).toEqual([{ type: 'source', to: STOOL, role: 'model-source' }, { type: 'belongs', to: CHAIR }])
+    expect(product.provenance).toEqual({ method: 'bowerbird.modeling/build' })
+    expect(product.hash).toBe(sha(GLB))
+    // every write is the command's actor
+    expect(api.calls.filter(c => c.call.startsWith('POST')).every(c => c.actor === 'agent:builder')).toBe(true)
+  })
+
+  it('one line per file: 已登记, 已替换, 没变, 没写 …：同名的文件不是这份源生成的; a refusal fails the command; --json gives id, name, params, summary, products', async () => {
+    const parts = new TextEncoder().encode('{"parts":3}')
+    const lib = () => buildApi([
+      SOURCE,
+      { id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3a1', path: 'props/stool.glb', hash: sha(GLB), outgoing: [{ type: 'source', to: STOOL }, { type: 'belongs', to: CHAIR }] },
+      { id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3a2', path: 'props/stool.parts.json', hash: 'sha256:old', outgoing: [{ type: 'source', to: STOOL }, { type: 'belongs', to: CHAIR }] },
+      { id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3a3', path: 'props/stool.png', hash: 'sha256:png', outgoing: [] }
+    ])
+    const files = [glbFile(), { name: 'stool.parts.json', data: parts }, { name: 'stool.png', data: ONE_PX }, { name: 'stool.lod1.glb', role: 'model-source', data: GLB }]
+    const api = lib()
+    const r = await bb(['build', STOOL], { renderer: builds(files).renderer, fetch: api.fetch })
+    expect(r.code).toBe(1)
+    expect(r.out).toBe([
+      '模型 stool：3 个部件', '提醒：材质 wood 只给了名字',
+      '没变 props/stool.glb', '已替换 props/stool.parts.json', '没写 props/stool.png：同名的文件不是这份源生成的', '已登记 props/stool.lod1.glb'
+    ].join('\n'))
+    expect(api.at('props/stool.png')!.hash).toBe('sha256:png')
+
+    const j = await bb(['build', STOOL, '--param', 'p.legs=3', '--json'], { renderer: builds(files).renderer, fetch: lib().fetch })
+    expect(j.code).toBe(1)
+    expect(j.json).toEqual({
+      id: STOOL, name: 'stool.model.ts', params: { 'p.legs': 3 }, summary: BUILD_SUMMARY,
+      products: [
+        { name: 'stool.glb', path: 'props/stool.glb', id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3a1', outcome: 'unchanged' },
+        { name: 'stool.parts.json', path: 'props/stool.parts.json', id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3a2', outcome: 'replaced' },
+        { name: 'stool.png', path: 'props/stool.png', outcome: 'refused', reason: 'not-a-product' },
+        { name: 'stool.lod1.glb', path: 'props/stool.lod1.glb', id: expect.any(String), outcome: 'registered' }
+      ]
+    })
+    // without a summary only the file lines
+    const quiet = await bb(['build', STOOL], { renderer: builds([glbFile()], { summary: null }).renderer, fetch: lib().fetch })
+    expect(quiet.code).toBe(0)
+    expect(quiet.out).toBe('没变 props/stool.glb')
+  })
+
+  it('no browser to build with: unavailable, nothing scanned; none on this computer: the sentence of render', async () => {
+    const api = buildApi([SOURCE])
+    const r = await bb(['build', STOOL], { renderer: async () => ONE_PX, fetch: api.fetch })
+    expect(r.code).toBe(1)
+    expect(r.err).toBe('错误：unavailable: 这里不能生成成品：没有接上这台电脑的浏览器')
+    expect(api.calls.map(c => c.call)).not.toContain('POST /rescan')
+
+    const html = (async () => new Response('<!doctype html><script type="module" src="/assets/i.js"></script>', { headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch
+    const none = createBrowserRenderer({ env: {}, fetch: html, find: () => findBrowser({ env: {}, platform: 'linux', homedir: '/home/u', isFile: () => false, list: () => [] }) })
+    const n = await bb(['build', STOOL], { renderer: none, fetch: buildApi([SOURCE]).fetch })
+    expect(n.code).toBe(1)
+    expect(n.err).toBe('错误：unavailable: 这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定')
+  })
+
+  it('a file no plugin has recognised (the command opened the library itself): unsupported, as render says it; the plugin’s own sentence as build_failed', async () => {
+    const page = (outcome: unknown) => createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: fakeBrowser(async () => outcome).launch })
+    const unknown = await bb(['build', STOOL], { renderer: page({ ok: false, code: 'unsupported', message: '', format: 'unknown' }), fetch: buildApi([SOURCE]).fetch })
+    expect(unknown.err).toBe('错误：unsupported: 没有插件能给这种格式生成成品（格式 unknown）')
+    const thrown = await bb(['build', STOOL], { renderer: page({ ok: false, code: 'build_failed', message: 'props/stool.model.ts:12:5 没有叫 top 的面', plugin: 'bowerbird.modeling' }), fetch: buildApi([SOURCE]).fetch })
+    expect(thrown.code).toBe(1)
+    expect(thrown.err).toBe('错误：build_failed: props/stool.model.ts:12:5 没有叫 top 的面')
+  })
+
+  it('MCP: bb_build takes ref and params, answers the same text, and is an error when a file was refused', async () => {
+    expect(TOOL_NAMES).toContain('bb_build')
+    const call = async (api: ReturnType<typeof buildApi>, files: BuiltFiles['files'], args: Record<string, unknown>) => {
+      const b = builds(files)
+      const mcp = createMcpServer({ baseUrl: 'http://127.0.0.1:9', fetch: api.fetch, renderer: b.renderer, cwd: os.tmpdir(), actor: 'modeler' })
+      const client = new Client({ name: 'test', version: '1' })
+      const [x, y] = InMemoryTransport.createLinkedPair()
+      await Promise.all([mcp.connect(x), client.connect(y)])
+      const tool = (await client.listTools()).tools.find(t => t.name === 'bb_build')!
+      const res = await client.callTool({ name: 'bb_build', arguments: args }) as { isError?: boolean; content: Array<{ type: string; text?: string }> }
+      await client.close()
+      return { tool, res, asked: b.asked }
+    }
+    const ok = await call(buildApi([SOURCE]), [glbFile()], { ref: STOOL, params: { 'p.legs': 4 } })
+    expect(Object.keys(ok.tool.inputSchema.properties ?? {})).toEqual(['ref', 'params'])
+    expect(ok.tool.description).toContain('不删任何东西')
+    expect(ok.res.isError).toBeFalsy()
+    expect(ok.res.content).toEqual([{ type: 'text', text: '模型 stool：3 个部件\n提醒：材质 wood 只给了名字\n已登记 props/stool.glb' }])
+    expect(ok.asked[0]).toMatchObject({ params: { 'p.legs': 4 }, actorHeader: 'agent:modeler' })
+    const taken = buildApi([SOURCE, { id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d3a3', path: 'props/stool.glb', hash: 'sha256:x', outgoing: [] }])
+    const refused = await call(taken, [glbFile()], { ref: STOOL })
+    expect(refused.res.isError).toBe(true)
+    expect(refused.res.content).toEqual([{ type: 'text', text: '模型 stool：3 个部件\n提醒：材质 wood 只给了名字\n没写 props/stool.glb：同名的文件不是这份源生成的' }])
+  })
+})
+
+/* ───────────── build in one browser page (a fake one through the launch seam) ───────────── */
+
+const BREQ: BuildRequest = { baseUrl: 'http://127.0.0.1:9', library: 'lib', id: 'a', params: { 'p.legs': 4 } }
+const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
+/** The fake browser of the render tests, whose contexts also take routes. */
+function withRoutes(fb: ReturnType<typeof fakeBrowser>) {
+  const routes: Array<{ match: (u: URL) => boolean; handler: (route: unknown) => Promise<void> }> = []
+  const launch = async (exe: string, args: string[]): Promise<Browser> => {
+    const b = await fb.launch(exe, args) as unknown as { newContext: (o: unknown) => Promise<object> }
+    const newContext = b.newContext.bind(b)
+    b.newContext = async (o: unknown) => Object.assign(await newContext(o), { route: async (match: (u: URL) => boolean, handler: (route: unknown) => Promise<void>) => { routes.push({ match, handler }) } })
+    return b as unknown as Browser
+  }
+  return { ...fb, launch, routes }
+}
+
+describe('build: the files in one browser page', () => {
+  it('one browser, one page at mode=build: the files in order with their names, roles and bytes, then the summary', async () => {
+    const fb = fakeBrowser(async send => {
+      await send({ kind: 'file', index: 0, name: 'stool.glb', role: 'model-source', data: b64(GLB) })
+      await send({ kind: 'file', index: 1, name: 'stool.parts.json', data: b64(new TextEncoder().encode('{}')) })
+      await send({ kind: 'done', summary: SUMMARY })
+      return { ok: true, streamed: true }
+    })
+    const res = await createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: fb.launch }).build!(BREQ)
+    expect(res).toEqual({ files: [{ name: 'stool.glb', role: 'model-source', data: GLB }, { name: 'stool.parts.json', data: new TextEncoder().encode('{}') }], summary: SUMMARY })
+    expect(fb.state.launches).toHaveLength(1)
+    expect(fb.state.pages).toBe(1)
+    expect(fb.state.bindings).toEqual(['__bowerbirdFrame'])
+    expect(fb.state.closed).toBe(1)
+    expect(fb.state.viewport).toEqual({ width: 1024, height: 1024 })
+    expect(fb.state.urls).toEqual([buildPageUrl(BREQ)])
+    const u = new URL(fb.state.urls[0]!)
+    expect(u.pathname).toBe('/render')
+    expect(Object.fromEntries(u.searchParams)).toEqual({ library: 'lib', id: 'a', width: '1024', height: '1024', sized: '0', mode: 'build', params: '{"p.legs":4}' })
+    expect(new URL(buildPageUrl({ ...BREQ, params: {} })).searchParams.has('params')).toBe(false)
+  })
+
+  it('the page reads the library as the one who asked: its API requests carry the actor of the command', async () => {
+    const fb = withRoutes(fakeBrowser(async send => { await send({ kind: 'file', index: 0, name: 'stool.glb', data: b64(GLB) }); await send({ kind: 'done', summary: null }); return { ok: true, streamed: true } }))
+    await createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: fb.launch }).build!({ ...BREQ, actorHeader: 'agent:modeler' })
+    expect(fb.routes).toHaveLength(1)
+    const { match, handler } = fb.routes[0]!
+    expect(match(new URL('http://127.0.0.1:9/api/v1/libraries/lib/assets/a'))).toBe(true)
+    expect(match(new URL('http://127.0.0.1:9/assets/index.js'))).toBe(false)
+    expect(match(new URL('http://elsewhere:9/api/v1/libraries'))).toBe(false)
+    let sent: unknown = null
+    await handler({ request: () => ({ headers: () => ({ accept: '*/*', 'x-bowerbird-actor': 'user:unnamed' }) }), continue: async (o: unknown) => { sent = o } })
+    expect(sent).toEqual({ headers: { accept: '*/*', 'x-bowerbird-actor': 'agent:modeler' } })
+    // without an actor the page is left as it is
+    const plain = withRoutes(fakeBrowser(async send => { await send({ kind: 'file', index: 0, name: 'stool.glb', data: b64(GLB) }); await send({ kind: 'done', summary: null }); return { ok: true, streamed: true } }))
+    await createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: plain.launch }).build!(BREQ)
+    expect(plain.routes).toEqual([])
+  })
+
+  it('what the page answers instead of files: unsupported, the plugin’s sentence, a wrong name, nothing at all', async () => {
+    const fails = (outcome: unknown) => createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: fakeBrowser(async () => outcome).launch }).build!(BREQ)
+    await expect(fails({ ok: false, code: 'unsupported', message: '', format: 'model', plugin: 'bowerbird.model' })).rejects.toMatchObject({ code: 'unsupported', message: '插件 bowerbird.model 不支持生成成品（格式 model）' })
+    await expect(fails({ ok: false, code: 'unsupported', message: '', format: 'model-source', plugin: 'bowerbird.modeling', failed: [{ id: 'bowerbird.modeling', reason: '404' }] }))
+      .rejects.toMatchObject({ code: 'unsupported', message: '插件 bowerbird.modeling 的网页部分没有加载，生成不了成品：404' })
+    await expect(fails({ ok: false, code: 'build_failed', message: 'props/stool.model.ts:3:1 语法错误', plugin: 'bowerbird.modeling' })).rejects.toMatchObject({ code: 'build_failed', message: 'props/stool.model.ts:3:1 语法错误' })
+    await expect(fails({ ok: false, code: 'build_failed', message: '', name: 'parts/leg.glb', plugin: 'bowerbird.modeling' }))
+      .rejects.toMatchObject({ code: 'build_failed', message: '插件 bowerbird.modeling 给出的文件名「parts/leg.glb」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..' })
+    await expect(fails({ ok: false, code: 'build_failed', message: '', plugin: 'bowerbird.modeling' })).rejects.toMatchObject({ code: 'build_failed', message: '插件 bowerbird.modeling 没有给出成品' })
+    await expect(fails({ ok: false, code: 'not_found', message: '没有这个资产' })).rejects.toMatchObject({ code: 'not_found', message: '没有这个资产' })
+    await expect(fails({ ok: true, streamed: true })).rejects.toMatchObject({ code: 'build_failed', message: '出图页没有交回成品' })
+  })
+
+  it('files out of order or incomplete, and a page that draws instead, stop the build', async () => {
+    const run = (script: (send: Send) => Promise<unknown>) => createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: fakeBrowser(script).launch }).build!(BREQ)
+    await expect(run(async send => { await send({ kind: 'file', index: 1, name: 'stool.glb', data: b64(GLB) }); return { ok: true, streamed: true } }))
+      .rejects.toThrow('出图页交回的文件序号不对：该是第 1 个，来的是第 2 个')
+    await expect(run(async send => { await send({ kind: 'file', index: 0, name: 'stool.glb' }); return { ok: true, streamed: true } }))
+      .rejects.toThrow('出图页交回的第 1 个文件不完整：要有 name 和 data')
+    // a server whose render page predates mode=build draws a picture instead
+    await expect(run(async send => { await send({ kind: 'plan', frames: 1, width: 2, height: 1, fps: null }); return { ok: true, streamed: true } }))
+      .rejects.toMatchObject({ code: 'build_failed', message: '这个服务的出图页还不会生成成品（更新 Bowerbird 后重启服务）' })
+  })
+
+  it('times out: T until the first file, then T between files, saying how many came', async () => {
+    const never = () => new Promise<never>(() => {})
+    const before = fakeBrowser(never)
+    await expect(createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: before.launch, timeoutMs: 200 }).build!(BREQ)).rejects.toMatchObject({ code: 'build_failed', message: '出图页没有交回成品：超时（0.2 秒）' })
+    expect(before.state.closed).toBe(1)
+    const stalls = fakeBrowser(async send => { await send({ kind: 'file', index: 0, name: 'stool.glb', data: b64(GLB) }); return never() })
+    await expect(createBrowserRenderer({ env: { BOWERBIRD_RENDER_TIMEOUT: '0.2' }, fetch: HTML, find: FOUND, launch: stalls.launch }).build!(BREQ))
+      .rejects.toMatchObject({ code: 'build_failed', message: '出图页交回 1 个文件后没有收尾：超时（0.2 秒）' })
+    expect(stalls.state.closed).toBe(1)
+  })
+
+  it('a server without the built shell: unavailable, saying why', async () => {
+    const noShell = (async () => new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch
+    await expect(createBrowserRenderer({ env: {}, fetch: noShell, find: () => { throw new Error('not reached') } }).build!(BREQ))
+      .rejects.toMatchObject({ code: 'unavailable', message: '这个 Bowerbird 服务没有托管构建好的网页外壳，生成不了成品（先运行 pnpm build，再重启服务）' })
+  })
+})
+
+/* ───────────── one real build (skipped without a browser or a built shell) ───────────── */
+
+describe.skipIf(!real)('build: a real run in a headless browser', () => {
+  let tmp: string
+  let root: string
+  let hub: Hub
+  let server: RunningServer
+  let lib: string
+
+  beforeAll(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-build-real-'))
+    // a tiny plugin: `.recipe` files hold lines of text; build writes them in capitals to <name>.out.txt
+    const plugin = path.join(tmp, 'plugins', 'recipe')
+    fs.mkdirSync(plugin, { recursive: true })
+    fs.writeFileSync(path.join(plugin, 'package.json'), JSON.stringify({
+      name: 'bowerbird-test-recipe', version: '1.0.0', type: 'module',
+      bowerbird: {
+        id: 'test.recipe', displayName: 'Recipe', apiVersion: 1, server: './server.js', web: './web.js',
+        contributes: { formats: [{ id: 'recipe', displayName: 'Recipe', extensions: ['.recipe'], priority: 100, thumbnail: 'none' }, { id: 'plain', displayName: 'Plain', extensions: ['.plain'], priority: 100, thumbnail: 'none' }] }
+      }
+    }))
+    fs.writeFileSync(path.join(plugin, 'server.js'), `export default { activate(ctx) {
+      ctx.register.format({ id: 'recipe', match: async f => (f.ext === '.recipe' ? { format: 'recipe' } : null) })
+      ctx.register.format({ id: 'plain', match: async f => (f.ext === '.plain' ? { format: 'plain' } : null) })
+    } }\n`)
+    fs.writeFileSync(path.join(plugin, 'web.js'), `const Viewer = () => null
+export default { formats: {
+  plain: { Viewer },
+  recipe: { Viewer, async build(asset, source, o) {
+    const text = new TextDecoder().decode(await source.fetch())
+    if (o.params.fail) throw new Error(asset.name + '：第 1 行不是配方')
+    if (!o.shell || o.shell.library.id === '') throw new Error('no shell')
+    const stem = asset.name.replace(/\\.recipe$/, '')
+    return {
+      outputs: [{ name: stem + '.out.txt', role: 'recipe', data: new Blob([text.toUpperCase()], { type: 'text/plain' }) }],
+      summary: { lines: ['配方 ' + stem + '：' + text.trim().split('\\n').length + ' 行'], data: {}, warnings: [] }
+    }
+  } }
+} }\n`)
+    root = path.join(tmp, 'lib')
+    fs.mkdirSync(root, { recursive: true })
+    fs.writeFileSync(path.join(root, 'soup.recipe'), 'salt\nwater\n')
+    fs.writeFileSync(path.join(root, 'taken.recipe'), 'bread\n')
+    fs.writeFileSync(path.join(root, 'taken.out.txt'), 'by hand\n')
+    fs.writeFileSync(path.join(root, 'note.plain'), 'hello\n')
+    hub = await createHub({ home: path.join(tmp, 'home'), builtinPluginDirs: [path.join(tmp, 'plugins')], watch: false })
+    lib = (await hub.initLibrary(root, '成品')).id
+    const svc = await hub.library(lib)
+    await svc.ready?.()
+    const ctx = { actor: 'user:test', isLocal: true }
+    for (let i = 0; i < 300; i++) {
+      const found = (await svc.search({ limit: 10 }, ctx)).items
+      if (found.filter(s => s.format === 'recipe').length === 2 && found.some(s => s.format === 'plain') && found.some(s => s.path === 'taken.out.txt')) break
+      await new Promise(r => setTimeout(r, 100))
+    }
+    server = await startServer({ hub, host: '127.0.0.1', port: 0, defaultLibrary: lib, webDir: webDir!, print: () => undefined })
+  }, 120_000)
+  afterAll(async () => {
+    await server?.close()
+    await hub?.close()
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const cli = (args: string[]) => bb(args, { env: { BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: 'agent:builder', ...(process.env.BOWERBIRD_BROWSER ? { BOWERBIRD_BROWSER: process.env.BOWERBIRD_BROWSER } : {}) }, fetch: globalThis.fetch.bind(globalThis), cwd: tmp })
+  const find = async (p: string) => {
+    const api = createApiClient({ baseUrl: server.url, actor: 'user:test' })
+    const hit = (await api.search(lib, { filter: { folder: '', folderExact: true }, limit: 100 })).items.find(a => a.path === p)!
+    return api.assets.get(lib, hit.id)
+  }
+
+  it('registers the product next to the source as the one who asked; the same build again is unchanged; after an edit it is replaced and acknowledged', async () => {
+    const r = await cli(['build', 'soup.recipe'])
+    expect(r.err).toBe('')
+    expect(r.code).toBe(0)
+    expect(r.out).toBe('配方 soup：2 行\n已登记 soup.out.txt')
+    expect(fs.readFileSync(path.join(root, 'soup.out.txt'), 'utf8')).toBe('SALT\nWATER\n')
+    const soup = await find('soup.recipe')
+    const product = await find('soup.out.txt')
+    expect(product.relations.outgoing).toEqual([expect.objectContaining({ type: 'source', to: soup.id, role: 'recipe', stale: false })])
+    expect(product.provenance).toMatchObject({ method: 'test.recipe/build', by: 'agent:builder' })
+    expect(product.createdBy).toBe('agent:builder')
+
+    const again = await cli(['build', 'soup.recipe'])
+    expect(again.out).toBe('配方 soup：2 行\n没变 soup.out.txt')
+
+    fs.writeFileSync(path.join(root, 'soup.recipe'), 'salt\nwater\nbeans\n')
+    const edited = await cli(['build', 'soup.recipe', '--json'])
+    expect(edited.err).toBe('')
+    expect(edited.json).toMatchObject({ name: 'soup.recipe', summary: { lines: ['配方 soup：3 行'] }, products: [{ name: 'soup.out.txt', path: 'soup.out.txt', id: product.id, outcome: 'replaced' }] })
+    expect(fs.readFileSync(path.join(root, 'soup.out.txt'), 'utf8')).toBe('SALT\nWATER\nBEANS\n')
+    expect((await find('soup.out.txt')).relations.outgoing[0]).toMatchObject({ to: soup.id, stale: false })
+  }, 120_000)
+
+  it('a file of that name the source did not make is left alone and the command fails', async () => {
+    const r = await cli(['build', 'taken.recipe'])
+    expect(r.code).toBe(1)
+    expect(r.out).toBe('配方 taken：1 行\n没写 taken.out.txt：同名的文件不是这份源生成的')
+    expect(fs.readFileSync(path.join(root, 'taken.out.txt'), 'utf8')).toBe('by hand\n')
+  }, 120_000)
+
+  it('what build throws comes back as its message; a format without build is unsupported', async () => {
+    const failed = await cli(['build', 'soup.recipe', '--param', 'fail=true'])
+    expect(failed.code).toBe(1)
+    expect(failed.err).toBe('错误：build_failed: soup.recipe：第 1 行不是配方')
+    const plain = await cli(['build', 'note.plain'])
+    expect(plain.code).toBe(1)
+    expect(plain.err).toBe('错误：unsupported: 插件 test.recipe 不支持生成成品（格式 plain）')
   }, 120_000)
 })

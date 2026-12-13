@@ -1,8 +1,8 @@
 import type { ApiClient, AssetDetail, LibraryInfo, PluginInfo } from '@bowerbird/schema'
 import { BowerbirdApiError } from '@bowerbird/schema'
-import type { RenderFrameInfo, RenderOptions, RenderSink, RenderSummary, ShellApi } from '@bowerbird/plugin-sdk/web'
+import type { BuildOptions, RenderFrameInfo, RenderOptions, RenderSink, RenderSummary, ShellApi } from '@bowerbird/plugin-sdk/web'
 import { api as shellApiClient } from '../lib/api'
-import { createFileSource, loadRegistry, loadWebPlugin, type PluginLoader } from '../plugins/registry'
+import { createFileSource, loadRegistry, loadWebPlugin, type PluginLoader, type PluginRegistry } from '../plugins/registry'
 import { createShellApi } from '../plugins/shell-api'
 import { setPluginTexts } from '../plugins/text'
 
@@ -15,6 +15,9 @@ import { setPluginTexts } from '../plugins/text'
  * once the controller has stored it, so the next frame waits. The outcome is on `window.__bowerbirdRender`. No shell
  * chrome and no words of its own: the command says what went wrong (from `code`), passing on the plugin's or the
  * server's own sentence (`message`).
+ *
+ * `mode=build` (`bb build`, ADR-123): the format view's `build` instead of drawing; each file it made goes through
+ * `__bowerbirdFrame` as a `file` message, then `done` with its summary. The page writes nothing: the command does.
  */
 export interface RenderQuery {
   library: string
@@ -24,12 +27,16 @@ export interface RenderQuery {
   /** `sized=1`: the caller gave the size (`--size`); `sized=0`: its default, the plugin may use the asset's own. */
   sized: boolean
   params: Record<string, unknown>
+  /** `mode=build`: run the format view's `build` (`bb build`, ADR-123); absent: draw. */
+  mode?: 'build'
 }
 
 /** One message to the controlling process; frames carry the PNG as base64 and their 0-based index. */
 export type FrameMessage =
   | { kind: 'plan'; frames: number; width: number; height: number; fps: number | null }
   | { kind: 'frame'; index: number; png: string; info: RenderFrameInfo }
+  /** `mode=build`: one file the build made, in order (0-based `index`); `data` is its content as base64. */
+  | { kind: 'file'; index: number; name: string; role?: string; data: string }
   | { kind: 'done'; summary: RenderSummary | null }
 
 export type RenderOutcome =
@@ -40,11 +47,17 @@ export type RenderOutcome =
   | { ok: true; pngs: string[]; type: string; bytes: number }
   | {
     ok: false
-    /** validation_failed: bad page address; not_found / …: the API's code; unsupported: no format view or no way to render this request; render_failed: the plugin threw or gave no picture. */
+    /**
+     * validation_failed: bad page address; not_found / …: the API's code; unsupported: no format view or no way to
+     * render (or build) this request; render_failed: the plugin threw or gave no picture; build_failed: the plugin's
+     * build threw, gave no file, or gave a `name` that is not a bare file name.
+     */
     code: string
     message: string
     format?: string
     plugin?: string
+    /** build_failed: the output name that is not a bare file name (empty, or with `/`, `\` or `..`). */
+    name?: string
     /** Plugins whose web module did not load (the format's own may be among them). */
     failed?: Array<{ id: string; reason: string }>
   }
@@ -70,13 +83,15 @@ export function parseRenderQuery(search: string): RenderQuery | { error: string 
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > MAX_EDGE || height > MAX_EDGE) return { error: 'width, height' }
   const sizedRaw = sp.get('sized')
   if (sizedRaw !== null && sizedRaw !== '0' && sizedRaw !== '1') return { error: 'sized' }
+  const mode = sp.get('mode')
+  if (mode !== null && mode !== 'build') return { error: 'mode' }
   let params: Record<string, unknown> = {}
   const raw = sp.get('params')
   if (raw) {
     try { params = JSON.parse(raw) as Record<string, unknown> } catch { return { error: 'params' } }
     if (!params || typeof params !== 'object' || Array.isArray(params)) return { error: 'params' }
   }
-  return { library, id, width, height, sized: sizedRaw !== '0', params }
+  return { library, id, width, height, sized: sizedRaw !== '0', ...(mode ? { mode } : {}), params }
 }
 
 /** A sequence is asked for when any of `frames`, `range`, `shot` has a value; what the value means is the plugin's. */
@@ -134,11 +149,11 @@ const noShell: Partial<Pick<ShellApi, 'toast' | 'confirm' | 'pickAsset'>> = {
 /** A frame that is no picture: the command says the plugin gave none (the page has no words of its own). */
 class NoPicture extends Error {}
 
-/**
- * Render what the page address asks for, frame by frame to `deps.send` (default: `window.__bowerbirdFrame`); every
- * failure comes back as an outcome, never as a thrown error.
- */
-export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellApiClient, loader: loadWebPlugin }): Promise<RenderOutcome> {
+type Failure = Extract<RenderOutcome, { ok: false }>
+interface Loaded { info: LibraryInfo; asset: AssetDetail; registry: PluginRegistry }
+
+/** The library, the asset and the web plugins of the library, loaded; an API error is the outcome. */
+async function load(q: RenderQuery, deps: RenderDeps): Promise<Loaded | Failure> {
   let info: LibraryInfo
   let plugins: PluginInfo[]
   let asset: AssetDetail
@@ -153,6 +168,24 @@ export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellA
   }
   setPluginTexts(plugins)
   const registry = await loadRegistry(plugins, deps.loader)
+  return { info, asset, registry }
+}
+
+/** What the plugin threw, as its own sentence. */
+function thrownMessage(e: unknown): string {
+  const o = (e ?? {}) as { message?: unknown }
+  return typeof o.message === 'string' ? o.message : typeof e === 'string' ? e : String(e)
+}
+
+/**
+ * Render what the page address asks for, frame by frame to `deps.send` (default: `window.__bowerbirdFrame`); every
+ * failure comes back as an outcome, never as a thrown error. `mode=build` builds instead (`runBuild`).
+ */
+export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellApiClient, loader: loadWebPlugin }): Promise<RenderOutcome> {
+  const loaded = await load(q, deps)
+  if ('ok' in loaded) return loaded
+  if (q.mode === 'build') return runBuild(q, deps, loaded)
+  const { info, asset, registry } = loaded
   const found = registry.formatView(asset.format)
   const failed = registry.failed?.length ? { failed: registry.failed } : {}
   const plugin = found?.pluginId ?? asset.plugin ?? undefined
@@ -204,13 +237,50 @@ export async function runRender(q: RenderQuery, deps: RenderDeps = { api: shellA
     await send({ kind: 'done', summary })
   } catch (e) {
     if (e instanceof NoPicture) return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
-    const o = (e ?? {}) as { message?: unknown }
-    const message = typeof o.message === 'string' ? o.message : typeof e === 'string' ? e : String(e)
-    return { ok: false, code: 'render_failed', message, format: asset.format, plugin: found.pluginId }
+    return { ok: false, code: 'render_failed', message: thrownMessage(e), format: asset.format, plugin: found.pluginId }
   }
   if (channel) return { ok: true, streamed: true }
   if (!kept.length) return { ok: false, code: 'render_failed', message: '', format: asset.format, plugin: found.pluginId }
   return sequence ? { ok: true, pngs: kept, type: type || 'image/png', bytes } : { ok: true, png: kept[0]!, type: type || 'image/png', bytes }
+}
+
+/** A name the command can write next to the asset: a file name only, never another folder. */
+const isBareName = (name: unknown): name is string => typeof name === 'string' && name !== '' && !/[\\/]/.test(name) && !name.includes('..')
+
+/**
+ * `mode=build`: the format view's `build`, its files one by one to `deps.send` (default: `window.__bowerbirdFrame`),
+ * then `done` with its summary. Every name is checked before the first file goes: a wrong one sends nothing.
+ */
+async function runBuild(q: RenderQuery, deps: RenderDeps, { info, asset, registry }: Loaded): Promise<RenderOutcome> {
+  const found = registry.formatView(asset.format)
+  const failed = registry.failed?.length ? { failed: registry.failed } : {}
+  const plugin = found?.pluginId ?? asset.plugin ?? undefined
+  const view = found?.view
+  if (!found || !view?.build) return { ok: false, code: 'unsupported', message: '', format: asset.format, ...(plugin ? { plugin } : {}), ...failed }
+  const said = { format: asset.format, plugin: found.pluginId }
+  // the files go only through the channel: without one (an older controller) there is nowhere to hand them
+  const send = deps.send ?? window.__bowerbirdFrame
+  if (!send) return { ok: false, code: 'build_failed', message: '', ...said }
+  const shell = createShellApi({ lib: q.library, info, theme: 'dark', go: () => {}, registry: () => registry, overrides: noShell })
+  const source = (deps.source ?? createFileSource)(q.library, asset)
+  const options: BuildOptions = { params: q.params, shell }
+  try {
+    const got = await view.build(asset, source, options)
+    const outputs: unknown = got?.outputs
+    if (!Array.isArray(outputs) || outputs.length === 0) return { ok: false, code: 'build_failed', message: '', ...said }
+    for (const o of outputs as Array<{ name?: unknown; data?: unknown }>) {
+      if (!isBareName(o?.name)) return { ok: false, code: 'build_failed', message: '', name: String(o?.name ?? ''), ...said }
+      if (!(o.data instanceof Blob)) return { ok: false, code: 'build_failed', message: '', ...said }
+    }
+    for (const [index, o] of (outputs as Array<{ name: string; data: Blob; role?: unknown }>).entries()) {
+      const role = typeof o.role === 'string' && o.role ? { role: o.role } : {}
+      await send({ kind: 'file', index, name: o.name, ...role, data: base64Of(await bytesOf(o.data)) })
+    }
+    await send({ kind: 'done', summary: got.summary ?? null })
+  } catch (e) {
+    return { ok: false, code: 'build_failed', message: thrownMessage(e), ...said }
+  }
+  return { ok: true, streamed: true }
 }
 
 /** Start the render the page address asks for, once, and publish its outcome for the controlling process. */

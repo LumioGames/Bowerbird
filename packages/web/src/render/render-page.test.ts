@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AssetDetail, LibraryInfo, PluginInfo } from '@bowerbird/schema'
 import { BowerbirdApiError } from '@bowerbird/schema'
-import type { AssetChangeEvent, FormatView, LookdevContribution, RenderOptions, RenderSink } from '@bowerbird/plugin-sdk/web'
+import type { AssetChangeEvent, BuildOptions, BuildResult, FormatView, LookdevContribution, RenderOptions, RenderSink } from '@bowerbird/plugin-sdk/web'
 import { emitLibraryEvent } from '../lib/events'
 import { mergeRegistry, type LoadedWebPlugin } from '../plugins/registry'
 import { assetChangeOf, createShellApi } from '../plugins/shell-api'
@@ -274,5 +274,100 @@ describe('render page (bb render, ADR-077)', () => {
     const p = startRenderFromLocation('?library=lib&id=a&width=8&height=8&sized=0', deps({ Viewer, render: async () => new Blob([ONE_PX], { type: 'image/png' }) }))
     expect(await p).toEqual({ ok: true, streamed: true })
     expect(c.msgs.map(m => m.kind)).toEqual(['plan', 'frame', 'done'])
+  })
+
+  describe('mode=build (bb build, ADR-123)', () => {
+    const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0])
+    const SUMMARY = { lines: ['模型 stool：3 个部件'], data: { parts: 3 }, warnings: ['材质 wood 只给了名字'] }
+    /** A format view whose build hands back `outputs` (or throws), recording what it was asked with. */
+    const builder = (outputs: () => unknown, o: { render?: boolean } = {}) => {
+      const asked: BuildOptions[] = []
+      const view: FormatView = {
+        Viewer,
+        ...(o.render ? { render: async () => new Blob([ONE_PX], { type: 'image/png' }) } : {}),
+        build: async (_a, _s, opts) => { asked.push(opts); return { outputs: outputs(), summary: SUMMARY } as BuildResult }
+      }
+      return { view, asked }
+    }
+
+    it('reads mode=build from the page address; another mode is refused; without it the query is as before', () => {
+      expect(parseRenderQuery('?library=lib&id=a&width=1024&height=1024&sized=0&mode=build&params=%7B%22p.legs%22%3A4%7D'))
+        .toEqual({ library: 'lib', id: 'a', width: 1024, height: 1024, sized: false, mode: 'build', params: { 'p.legs': 4 } })
+      expect(parseRenderQuery('?library=lib&id=a&width=8&height=8&mode=bake')).toEqual({ error: 'mode' })
+      expect(parseRenderQuery('?library=lib&id=a&width=8&height=8')).not.toHaveProperty('mode')
+    })
+
+    it('calls the format view’s build with the params and the shell, sends each file with its index, name, role and base64 data, then done with the summary', async () => {
+      const c = controller()
+      const b = builder(() => [
+        { name: 'stool.glb', data: new Blob([GLB], { type: 'model/gltf-binary' }), role: 'model-source' },
+        { name: 'stool.parts.json', data: new Blob(['{}'], { type: 'application/json' }) }
+      ])
+      const out = await runRender(q({ mode: 'build', params: { 'p.legs': 4 } }), { ...deps(b.view), send: c.send })
+      expect(out).toEqual({ ok: true, streamed: true })
+      expect(c.msgs).toEqual([
+        { kind: 'file', index: 0, name: 'stool.glb', role: 'model-source', data: b64(GLB) },
+        { kind: 'file', index: 1, name: 'stool.parts.json', data: btoa('{}') },
+        { kind: 'done', summary: SUMMARY }
+      ])
+      expect(b.asked).toHaveLength(1)
+      expect(b.asked[0]!.params).toEqual({ 'p.legs': 4 })
+      expect(b.asked[0]!.shell!.library.id).toBe('lib')
+    })
+
+    it('a format without build is unsupported, even when it renders; a plugin that did not load is named', async () => {
+      const renders = deps({ Viewer, render: async () => new Blob([ONE_PX], { type: 'image/png' }) })
+      expect(await runRender(q({ mode: 'build' }), { ...renders, send: controller().send })).toEqual({ ok: false, code: 'unsupported', message: '', format: 'model', plugin: 'bowerbird.model' })
+      expect(renders.calls).toEqual([])
+      const out = await runRender(q({ mode: 'build' }), { ...deps(builder(() => []).view, { failLoad: true }), send: controller().send })
+      expect(out).toMatchObject({ ok: false, code: 'unsupported', failed: [{ id: 'bowerbird.model', reason: '404 web.js' }] })
+    })
+
+    it('a name with /, \\ or .., or an empty one, is build_failed naming it; nothing is sent', async () => {
+      for (const name of ['parts/leg.glb', 'parts\\leg.glb', '..', '../stool.glb', '']) {
+        const c = controller()
+        const b = builder(() => [{ name: 'stool.glb', data: new Blob([GLB]) }, { name, data: new Blob([GLB]) }])
+        expect(await runRender(q({ mode: 'build' }), { ...deps(b.view), send: c.send })).toEqual({ ok: false, code: 'build_failed', message: '', name, format: 'model', plugin: 'bowerbird.model' })
+        expect(c.msgs).toEqual([])
+      }
+    })
+
+    it('what build throws comes back as its own sentence; no files, or a file that is no Blob, is build_failed without words', async () => {
+      const thrown: FormatView = { Viewer, build: async () => { throw new Error('props/stool.model.ts:12:5 bevel(seat, \'top\', 0.004)：没有叫 top 的面') } }
+      const c = controller()
+      expect(await runRender(q({ mode: 'build' }), { ...deps(thrown), send: c.send })).toEqual({
+        ok: false, code: 'build_failed', message: 'props/stool.model.ts:12:5 bevel(seat, \'top\', 0.004)：没有叫 top 的面', format: 'model', plugin: 'bowerbird.model'
+      })
+      expect(c.msgs).toEqual([])
+      for (const outputs of [[], null, [{ name: 'stool.glb', data: 'not a blob' }]]) {
+        const sent = controller()
+        expect(await runRender(q({ mode: 'build' }), { ...deps(builder(() => outputs).view), send: sent.send })).toEqual({ ok: false, code: 'build_failed', message: '', format: 'model', plugin: 'bowerbird.model' })
+        expect(sent.msgs).toEqual([])
+      }
+    })
+
+    it('without the frame channel the files cannot be handed over: build_failed, build not called', async () => {
+      const b = builder(() => [{ name: 'stool.glb', data: new Blob([GLB]) }])
+      expect(await runRender(q({ mode: 'build' }), deps(b.view))).toEqual({ ok: false, code: 'build_failed', message: '', format: 'model', plugin: 'bowerbird.model' })
+      expect(b.asked).toEqual([])
+    })
+
+    it('without mode the page renders as before, even when the format can build', async () => {
+      const c = controller()
+      const b = builder(() => [{ name: 'stool.glb', data: new Blob([GLB]) }], { render: true })
+      const d = deps(b.view)
+      expect(await runRender(q(), { ...d, send: c.send })).toEqual({ ok: true, streamed: true })
+      expect(c.msgs.map(m => m.kind)).toEqual(['plan', 'frame', 'done'])
+      expect(d.calls).toHaveLength(1)
+      expect(b.asked).toEqual([])
+    })
+
+    it('the page builds through window.__bowerbirdFrame from its address', async () => {
+      const c = controller()
+      window.__bowerbirdFrame = c.send
+      const b = builder(() => [{ name: 'stool.glb', data: new Blob([GLB]) }])
+      expect(await startRenderFromLocation('?library=lib&id=a&width=1024&height=1024&sized=0&mode=build', deps(b.view))).toEqual({ ok: true, streamed: true })
+      expect(c.msgs.map(m => m.kind)).toEqual(['file', 'done'])
+    })
   })
 })

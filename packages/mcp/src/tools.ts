@@ -29,7 +29,7 @@ export interface McpOptions {
   fetch?: typeof fetch
   /** Where relative local paths start (default the process's working directory). */
   cwd?: string
-  /** Renders `bb_render` pictures in a browser on this computer (supplied by the command line, ADR-077). */
+  /** Renders `bb_render` pictures and runs `bb_build` in a browser on this computer (supplied by the command line, ADR-077, ADR-123). */
   renderer?: Renderer
 }
 

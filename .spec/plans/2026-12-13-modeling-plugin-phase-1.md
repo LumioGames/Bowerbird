@@ -93,6 +93,24 @@ status: pending
 - 读图和试命令查出来的三处，都进了 S3a：拼图里四个正交视图的底色深浅不一，背视图几乎是黑的；`--param pick=512,512` 报「参数要写成 名=值：512」；`bb build --param p.height=0.6` 真的按 0.6 写了成品，再不带参数生成一次又被换回 0.45。
 - S2b：测试机上跑 `stage.mjs` 以后，发布包的 `plugins/modeling/dist/hdri/` 里有六张环境图，和模型插件的逐字节相同。
 
+波次 3 合入以后调度方自己跑过的（分支在 `c708686`，2026-12-13）：
+
+- 每波合入后的那一组单测，加上 `packages/pipeline-kit`：98 个文件、1311 条全过。
+- 测试机（重新安装和构建）上五组浏览器测试 34 条里 33 条过。没过的是 `m-modeling-sandbox` 的「运行超时后页面仍能响应」，连跑三次都不过。原因：建模插件有了创建方式 `blockout` 以后，外壳把详情页的「关系」标签换成「画布」（外壳的规则是资产库里有任何创建方式就这样），用例还在找「关系」。页面本身没有问题：在测试机的副本上把用例改成两个名字都认，这一组 3 条全过。修法见 S3c。
+- 调度方用一次性的脚本在测试机上通过真实的服务和命令跑过，结果都读了：
+  - **一致性校验**：登记一张带格子、指着四视图、归属设计对象的 ID 图，三条尺寸规则通过；写上部件清单以后结果不变（校验不重跑，下面单列）；换成侧视图画高 10 像素的图，`sheet-height` 和 `sheet-id-outline` 报警告，数字对，清单的两条规则也出现了；换回原图，六条全过。
+  - **起粗模**：`bb create bowerbird.modeling:blockout --input id-map=<ID 图> --wait`。试运行只报告；正式运行生成的源三个方盒的尺寸和位置都对，带到 ID 图、到四视图的两条来源关系和到设计对象的归属关系；再跑一次报「已经有 … 换一个名字…」，exit 1；`--param name=` 另起一份；`--replace` 替换成功；`--replace` 指向文档时报「只能替换模型源」。
+  - 对粗模 `bb render`：报告里总尺寸和目标尺寸逐轴差 0，拼图和 ID 图的轮廓一致；`bb build` 登记了成品，成品上内核自带的「尺寸与设计对象」检查通过。
+  - **导入底模**：把生成的凳子成品再导入、清碎片、缩放到 0.9 米，对；取出部件换材质、改名、复制、摆放，对；样例库里带动画的角色（11 个部件、8912 个面）导入并缩放到 1.8 米，材质的颜色都带过来了，报告里有「带动画，成品里没有」，一次约 0.9 秒；按面名的操作报卡里那句话并带行号；编辑器里打开导入的角色，大纲、步骤、预览都正常。
+- 这一轮查出来要改的：
+  - 导入的装配体和它的部件可以两头用，有三种写法结果不对却不报错（整件和取出的部件都用、`at` 一个部件没接返回值又交回整件、先留着部件再缩放整件）。进了 M1b，决定记在 ADR-130。
+  - 样例库的 `props/chest/chest.glb` 贴图在 GLB 外面，导入直接报错。进了 M1b（改成提醒）。
+  - M1 的样例 `imported.model.ts` 被样例生成脚本原样放进了样例库，旁边没有 `base.glb`，在库里一直是「处理失败」。进了 S4a。
+  - 「运行超时后页面仍能响应」那条用例。进了 S3c。
+- 查出来、这一期不在插件里解决、要用户定的两处（都在 Z1 的「待解决」里）：
+  - 启用建模插件以后，详情页的「关系」标签变成「画布」，画布右边是生图的参数面板，对只装了建模插件的库没有用处。规则在外壳里（`packages/core` 算 `hasCreators`，`packages/web/src/detail/DetailPage.tsx` 用它）。
+  - 校验只在登记、内容变化、归属关系变化、插件启停时重跑。先上传图、后标格子、再写清单，校验结果一直是旧的。要改的是内核里改元数据的那一处，第一期约定不动内核。
+
 ## 波次总览
 
 实现一律用 Opus 5.5（作者 2026-12-13 定）。
@@ -120,10 +138,13 @@ status: pending
 | 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
 | 3 | S3b `sheet-server-fix` 审核 D1 后补的（主 loop 直接做；D1 合入之后） | `plugins/modeling/src/server/sheet/{blockout.ts,__tests__/blockout.test.ts,__tests__/l10n.test.ts}`、`plugins/modeling/package.json` |
 | 3 | M1 `base-mesh` 导入底模 | `packages/modeling-kernel/src/**`（`analyze/**` 除外；波次 1 的内核各卡都已合入，这一波只有 M1 动内核）、`fixtures/imported.model.ts` |
+| 3 | S3c `sandbox-spec-fix` 审核波次 3 后补的（主 loop 直接做，开波次 4 之前） | `e2e/tests/m-modeling-sandbox.spec.ts` |
 | 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
+| 4 | M1b `base-mesh-fix` 审核 M1 后补的（派一个子 Agent，和 D2 同时做） | `packages/modeling-kernel/src/**`（`analyze/**`、`contract.ts`、`contract-util.ts` 除外） |
+| 4 | S4a `sample-import` 样例库里的底模（主 loop 直接做；D2、M1b 都合入之后） | `fixtures/scripts/lib/modeling.mjs`、`packages/modeling-kernel/fixtures/imported.model.ts`、`e2e/tests/m-modeling-import.spec.ts` |
 | 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md`、`README.md`、`docs/usage.md` |
 
-依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；S3a 与 D1、M1 文件不重叠、同一波；D1 → S3b → D2（D2 的 e2e 要粗模的源带着到四视图的来源关系）；S3a → D2（D2 改的是 S3a 改过的 `web/agent/**`，D2 的参考图也画在 S3a 改过底色的正交视图上）；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
+依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；S3a 与 D1、M1 文件不重叠、同一波；D1 → S3b → D2（D2 的 e2e 要粗模的源带着到四视图的来源关系）；S3c → D2、M1b（开波次 4 之前集成分支上的浏览器测试要是全过的）；M1 → M1b；M1b 与 D2 文件不重叠、同一波；D2、M1b → S4a（S4a 改的是 D2 改过的样例生成脚本，用例跑的是 M1b 之后的内核）；S4a → Z1；S3a → D2（D2 改的是 S3a 改过的 `web/agent/**`，D2 的参考图也画在 S3a 改过底色的正交视图上）；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
 
 对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
 
@@ -883,7 +904,7 @@ export function pathFromSourceUrl(text: string): string {
 
 **目标**（设计文档「设计稿」，ADR-124）：服务端这一半。
 
-**审核后定的**（D1 合入为 `48795f3`）：`appliesTo` 看 `asset.hasViews`（资产摘要里没有 `views`）；顶视图里的深按图形的中线对齐；部件清单多查两样内核造不出来的名字（同一个名字出现在两个分组下、一个部件同时又是分组），都照做出来的认。粗模的关系、`--replace`、同名已存在三处另见 S3b。翻译的检查放在插件自己的 `server/sheet/__tests__/l10n.test.ts`，和 `plugins-optional/` 下的插件做法相同，认。
+**审核后定的**（D1 合入为 `48795f3`）：`appliesTo` 看 `asset.hasViews`（资产摘要里没有 `views`）；顶视图里的深按图形的中线对齐；部件清单多查两样内核造不出来的名字（同一个名字出现在两个分组下、一个部件同时又是分组），都照做出来的认。粗模的关系、`--replace`、同名已存在三处另见 S3b。交回时又报的三处也认：生成的源里模型名和变量名换成合法的写法（保留字、内核自己的名字、不合规的模型名）；设置 `sheetTolerancePercent` 加了说明和 `minimum: 0`；格子里的空格先换成空字符串再交给 `gridCells`。翻译的检查放在插件自己的 `server/sheet/__tests__/l10n.test.ts`，和 `plugins-optional/` 下的插件做法相同，认。
 
 1. `plugins/modeling/src/shared/`（纯函数，服务端和网页端共用，不引 node、不引 DOM、不引 three-kit 的网页部分）：
    - `parts.ts`：`export interface PartEntry { color: string; name: string; material?: string; note?: string }`；`readPartsList(fields: unknown): { parts: PartEntry[]; problems: string[] }`，读 `fields['bowerbird-modeling'].parts`：`color` 必须是 `#RRGGBB`，`name` 必须是合法的部件全名（小写字母、数字、下划线，点号分层），颜色和名字都不能重复；不合格的进 `problems`（中文句子），不抛错。没有这个字段时两个都是空。
@@ -947,6 +968,12 @@ export function pathFromSourceUrl(text: string): string {
 4. `static/read-source.ts`：`files` 认 `importGlb('…', '…')` 的第二个参数（K3 已经留了，这里补测试）。`glb/write.ts`：导入来的贴图照 `images` 写（K2 已支持，这里补一条从读到写的往返测试）。
 5. 样例：`packages/modeling-kernel/fixtures/imported.model.ts`（引 `./base.glb`）；`base.glb` 不提交，测试里用 `writeGlb` 现写。
 
+**审核后定的**（M1 合入为 `c708686`）：
+
+- 认：布尔和套控制笼对导入的网格也报「导入的网格没有面的名字，第一期只能整件操作」（导入的网格不一定封闭）；节点名变部件名的规则（大写换小写，小写英文、数字、下划线以外的字符换成 `_`；一个字母或数字都不剩的叫 `node_<节点的下标>`，不是字母开头的前面加 `node_`；重名从 `_2` 起；一个节点里有几种材质的按材质分成 `<节点名>_1`、`_2`……）；面数可能比 GLB 里的三角形少（面积为 0 的、合点以后有两个角重合的不要）；整件操作以后面算那一步造的（内核原来的规则）。
+- 不认、要改：装配体不用掉它的部件带来的三种不报错的错结果；贴图在 GLB 外面就不让导入。见 M1b 和 ADR-130。
+- 样例 `imported.model.ts` 在样例库里跑不起来，见 S4a。
+
 **开工前要知道的**（调度方对着波次 1、2 合入后的代码核过）：
 
 - `runModel`（`src/run/run-model.ts`）现在把 `warnings` 写死成空数组，`files` 只交给了 `toBuilt`（贴图在 `build` 跑完以后才取）。`importGlb` 在 `build` 里就要用这次运行的 `files` 和调用它的那份源的路径，第 3 条的两句提醒也要从 `build` 里带出来：这些由本卡接上（做法自定，可以仿照 `core/life.ts` 的 `withSites`、`core/scope.ts` 的 `runInScope` 加一层只在这次运行里有效的范围）。两次运行之间不留状态：同一个 Worker 里先跑带底模的源、再跑不带 `files` 的同一份源，第二次报 `missing-file`，这一条要有测试。所以文件集放宽到内核的 `src/**`（`analyze/**` 除外）。
@@ -959,6 +986,46 @@ export function pathFromSourceUrl(text: string): string {
 **接口**：Consumes K1 的内核内部结构、K2 的 `writeGlb`、K3。Produces `importGlb`、`scaleTo`、`dropLoose`、`rename`。
 
 **规模**：大。
+
+---
+
+## S3c `sandbox-spec-fix`：详情页的第二个标签改了名字
+
+D1 给插件加了创建方式以后，外壳把详情页的「关系」标签换成「画布」。`e2e/tests/m-modeling-sandbox.spec.ts` 的「运行超时后页面仍能响应」还在点「关系」，在测试机上连跑三次都超时（调度方核过：页面是活的，只是找不到这个标签）。
+
+改法：这条用例要证明的只是页面还能响应，改成点「版本」标签（`detailTabs(page).getByRole('tab', { name: /^版本/ })`），它在有没有创建方式时都在。别的不动。
+
+**验收**：`pnpm --filter @bowerbird/e2e typecheck` 通过；调度方在测试机上跑 `m-modeling-sandbox` 三条全过。
+
+**规模**：小。
+
+---
+
+## M1b `base-mesh-fix`：审核 M1 后补的
+
+调度方用真实的命令试导入底模时查出来的两处，决定记在 ADR-130。只动内核。
+
+1. **整件用和拆开用只能选一种**。现在这三种写法都不报错，结果却不对（调度方实际跑过）：
+   - `const base = importGlb('base', './stool.glb'); const top = rename(base.parts[0], 'top'); return assembly('k', [base, top])`：`seat` 的几何出现两份。
+   - `const base = importGlb(…); at(base.parts[0], local(base.parts[0], { y: 1 })); return assembly('k', [base])`：部件没动。
+   - `let base = importGlb(…); const [seat] = base.parts; base = scaleTo(base, { height: 0.9 }); return assembly('k', [base, rename(seat, 'old_seat')])`：多出一个缩放前的部件。
+
+   改成：
+   - **拆开**：一个还能单独用的部件被会用掉输入的操作拿走（`at`、`mirror`、`rename`、`scaleTo`、`dropLoose`、`assembly` 等，以 `core/life.ts` 的 `opConsumesInputs` 为准），装着它的装配体就算拆开了，不能再整件用。之后把这个装配体交给任何操作、或从 `build` 里交回它，报 `CODE-010`，位置是用它的那一行。句子：`problem`「{装配体} 已经拆开了：它的部件 {部件} 在 {位置} 被 {操作} 单独用了，{装配体} 不能再整件用」，`fix`「整件的操作（scaleTo、dropLoose、at、mirror、rename）放在拆开之前做；拆开以后要用哪些部件，用 assembly 重新装起来」。别的部件照常能单独用。部件在里层的装配体里时，它外面每一层都算拆开。
+   - **整件用掉**：装配体被会用掉输入的操作用掉，它里面还能单独用的部件跟着用掉（里层的装配体和它的部件也一样）。留着的旧部件再用报 `CODE-010`：`problem`「{部件} 是 {装配体} 的部件，{装配体} 在 {位置} 被 {操作} 整件用掉了，{部件} 跟着用掉了」，`fix`「从 {操作} 返回的新物体的 parts 里取这个部件；要留一份不变的，先 copy(部件, 「新名字」)」。
+   - **不算拆开**：`material`、`joint`（就地声明，整件看得到）、`bbox`、`local`、`face`、`copy`（原件还在装配体里；复制出的那一份是新物体）。
+   - 对所有「里面的部件还能单独用」的装配体都成立，不只是 `importGlb` 交回的：现在 `scaleTo`、`dropLoose`（`api/import.ts` 的 `scaleObject`、`dropObject`）和 `mirror`（`geom/place.ts` 的 `mirrorOne`）交回的装配体，里面的部件都是新的、能单独用的；别的整件操作以代码为准。用 `assembly` 装起来的不变：它的部件在装的那一步就用掉了，取出来用本来就报 `CODE-010`。
+   - 做法自定。要留意：`rename` 一个装配体时 `parts` 是原来那一组；部件和装配体之间现在没有「谁装着谁」的记录。
+2. **贴图带不过来不拦导入**。`import/glb-read.ts` 现在遇到图片在 GLB 外面的文件里、或图片不是 PNG/JPEG/WebP，直接报 `IMPORT-001`。样例库的 `props/chest/chest.glb` 就是前一种，导不进来。改成：这张贴图不要，材质保留底色、粗糙度、金属度；`importGlb` 往这次运行的提醒里各记一句（同一个底模同一张图只记一次，和骨骼、动画那两句一样走 `core/run-context.ts`）：
+   - 「底模 {路径} 的贴图 {uri} 不在 GLB 里，没有带过来」
+   - 「底模 {路径} 的第 {下标} 张图片不是 PNG、JPEG 或 WebP，没有带过来」
+   - 网格数据（buffer）在 GLB 外面的仍然报 `IMPORT-001`；`data:` 地址解不出来的、图片既没有 `bufferView` 也没有 `uri` 的，也照旧报错。
+
+**测试**（先写，看着它们失败）：上面三种写法各报 `CODE-010`，句子里有装配体名、部件名和操作名，位置对；从 `build` 里直接交回拆开了的装配体也报；`imported.model.ts` 照旧跑通；`material(base.parts[1], 材质)` 以后交回整件，成品里那个部件是新材质；`copy(base.parts[0], 'spare')` 和整件一起装，得到三个部件、不报错；先后取出两个部件再装起来，不报错；对一个用 `assembly` 装的装配体 `mirror` 以后取出一个部件、再用镜像后的整件，报 `CODE-010`；装配体套装配体，`scaleTo` 以后从里层取一个部件，外层不能再用。贴图：图片是外部文件的 GLB 能导入，那种材质没有贴图，`warnings` 里正好一句；图片类型不认的同样；buffer 在外面的照旧 `IMPORT-001`。现有的内核单测全过，bench 那 7 条照跑。
+
+**接口**：Consumes M1。Produces 无新接口；`contract.ts` 不动。
+
+**规模**：大（走测试先行）。
 
 ---
 
@@ -982,6 +1049,11 @@ export function pathFromSourceUrl(text: string): string {
 - `agent/render.ts` 导出成品的角色 `PRODUCT_ROLE`、默认尺寸 `SHEET_SIZE`（1536×1024）和 `VIEW_SIZE`（1024×1024）。
 - 编辑器的正交视图没有平移，面板的宽度是固定的（这一期不做）。
 - 粗模的源带两条来源关系：到 ID 图（角色 `id-map`）和到 ID 图指着的那张四视图（角色 `turnaround`）（S3b）。所以第 6 条的样例里，ID 图的 `.bmeta` 要带到设计对象的归属关系，和到那张四视图的来源关系（角色 `turnaround`）；e2e 里核对粗模的源两条来源关系都有。
+- 调度方在测试机上跑过整条线（波次 3 审核），D2 可以直接依赖的：`bb create bowerbird.modeling:blockout --input id-map=<ID 图的路径> --wait` 成功时输出里有「已生成 <名字>.model.ts：N 个部件」，同名的源已经在时 exit 1。清单里的 `lid.board` 在生成的源里是装配体 `lid` 里叫 `board` 的部件，报告和 `summary.data.parts` 里的名字是带点号的全名 `lid.board`，逐件对照按全名和清单配。
+- 粗模的方盒互相穿插是常事，报告里会有「互相穿插」的提醒；e2e 不把提醒当失败。
+- 插件有了创建方式以后，这个样例库里详情页的第二个标签叫「画布」，不叫「关系」；e2e 不要去找「关系」标签。
+- 校验只在登记、内容变化、归属关系变化时重算，改清单、改格子都不重算。样例里各张图的 `.bmeta` 要在第一次扫描之前就把格子、清单、关系写全；e2e 不断言「改了清单以后校验结果跟着变」。
+- 校验页现在显示的是规则的标识（`sheet-depth` 这样的）。第 5 条做完以后，e2e 里核对 ID 图的校验页上有中文的规则名、没有 `sheet-` 开头的字样。
 - 部件清单里的名字要是内核造得出来的：一个名字在一个模型里只能用一次（`lid.band` 和 `base.band` 不能同时有），一个部件下面不能再有部件（有了 `lid.band` 就不能再有部件 `lid`）。样例的三个部件照这个起名。
 
 **测试**：单测（web）：`compareParts` 对「模型和图完全一致」「某个部件高了一成」「源里多一个部件」「图里多一个部件」四种情况的数（`render` 用假的）；`buildReport` 新增的行（中英文）。e2e（`e2e/tests/m-modeling-reference.spec.ts`，用 `startModeling()`）：`bb create bowerbird.modeling:blockout --input id-map=modeling/sheet/<ID 图> --wait` 起粗模，生成的源在资产库里、带到 ID 图的来源关系；对它 `bb render --json` 的 `summary.data.compare.parts` 里每个部件每个视图的 `iou` 不低于 0.9；`bb render --param view=front --param overlay=reference` 出图成功；编辑器里打开「参考」能看到叠着的图（视口上多一个 `data-reference="turnaround"`）。
@@ -989,6 +1061,27 @@ export function pathFromSourceUrl(text: string): string {
 **接口**：Consumes D1 的 `shared/**`、V1、R1、E2。Produces 无（末端）。
 
 **规模**：大。
+
+---
+
+## S4a `sample-import`：样例库里的底模
+
+M1 的样例 `packages/modeling-kernel/fixtures/imported.model.ts` 引 `./base.glb`。样例生成脚本把内核 `fixtures/` 下的每份 `*.model.ts` 原样放进样例库的 `modeling/`，旁边没有 `base.glb`，所以它在样例库里一直是「处理失败」。D2、M1b 都合入以后做。
+
+1. `fixtures/scripts/lib/modeling.mjs`：`modelingFiles()` 多交回一个 `modeling/base.glb`，由这个文件里的一个函数现写（纯 JavaScript 拼 GLB 的字节，不依赖构建，同样的输入逐字节相同）。内容照 `imported.model.ts` 开头的说明：两个带网格的节点，先 `Body`（一个方盒，网格里另带一小块和它不相连的碎片）后 `Handle`（一个小方盒），各带法线，材质各一种（有名字、底色、粗糙度、金属度），不带贴图、骨骼、动画。文件头的注释跟着改。
+2. `packages/modeling-kernel/fixtures/imported.model.ts`：只改开头的注释（样例库里的 `base.glb` 由样例生成脚本写，内核的单测仍用 `writeGlb` 现写）。
+3. `e2e/tests/m-modeling-import.spec.ts`（新，用 `startModeling()`）：
+   - `bb render modeling/imported.model.ts --json`：exit 0，`summary.data.parts` 的名字是 `body`、`grip`、`grip_left`，总尺寸的高是 0.9（误差 1e-4 以内）。
+   - `--param p.height=1.2`：高是 1.2。
+   - `bb build modeling/imported.model.ts`：输出里有「已登记 modeling/imported.glb」；成品有到源的来源关系（角色 `model-source`）；源有到 `modeling/base.glb` 的来源关系（角色「数据文件」）。
+   - 编辑器里打开这份源：`[data-model-editor]` 的 `data-run` 是 `ok`，大纲里有 `body`、`grip`、`grip_left`。
+4. 现有的建模浏览器测试里，凡是数样例库里资产个数、失败个数的，跟着改。
+
+**验收**：`npx vitest run --project node --project web fixtures packages/modeling-kernel` 通过；`pnpm --filter @bowerbird/e2e typecheck` 通过；调度方在测试机上跑 `m-modeling-import` 和原来那五组。
+
+**接口**：Consumes D2 改过的样例生成脚本、M1b。Produces 无。
+
+**规模**：小。
 
 ---
 
@@ -1008,6 +1101,8 @@ export function pathFromSourceUrl(text: string): string {
     - 没有默认导出模型的源：缩略图和摘要图是写着文件名的占位图，不运行。
     - `api-and-agent.md`：`--param` 的值里可以有逗号，逗号后面跟着「名=」才算下一项（S3a）。
   - 波次 3 定下来、要照实写的：部件清单里名字的两条限制（一个名字只能用一次、部件下面不能再有部件）；粗模的源带到 ID 图和到四视图的两条来源关系，同名的源已经在时不覆盖，`--replace` 替换已有的源；校验的容差按图形的高算。设计文档里这几处调度方已经改过，Z1 对着代码核一遍。
+  - 波次 3 审核后定下来、要照实写的：导入底模时部件名的规则；导入的网格每个三角形一块面、只叫 `mesh`，按面名边名的操作、布尔、套控制笼都不能用；整件用和拆开用只能选一种（ADR-130）；带不过来的贴图只提醒；GLB 里不读的东西（顶点色、第二套 UV、贴图变换、透明、自发光、遮蔽、`KHR_materials_*`、相机、灯光、变形目标）；底模没写法线时按平面着色。`api-and-agent.md` 里写上起粗模的命令 `bb create bowerbird.modeling:blockout --input id-map=<ID 图> [--param name=<名字>] [--replace <源>] [--dry-run] --wait`。设计文档「导入底模」调度方已经改过，Z1 对着代码核一遍。
+  - 「待解决」再加（波次 3 审核）：启用建模插件以后详情页的「关系」标签变成「画布」，画布右边是生图的参数面板（外壳的规则是有任何创建方式就显示画布）；粗模的方盒互相穿插时报告会照提醒；底模的节点树里一个节点挂在两个父节点下时会读成两份（调度方读代码看到的）；先 `rename` 后 `dropLoose` 时，没动的面会算成 `dropLoose` 那一步造的，20 万个三角形的底模从运行到成品约 1.6 秒（这两条是 M1 自己报的，调度方没有另测）。「画布」那一条和校验不重跑那一条调度方已经写进设计文档，其余由 Z1 写。
   - 「待解决」再加（波次 3）：部件清单、格子信息或容差设置改了以后，`sheet-consistency` 不会自己重跑，要等图片内容变了或手动重新校验。
   - 「待解决」再加（波次 2）：编辑器的正交视图不能平移，面板的宽度不能拖；打开时没有默认导出模型的源，加上默认导出以后要等扫描器重读才开始运行，那时没保存的改动会丢；控制台有一条「Multiple instances of Three.js being imported」（建模插件的网页模块里自己带了一份 three）；报错的句子跟页面的语言、报告跟外壳的语言，两者不一致时会各说各的；缩略图和摘要图各运行一次源，没有缓存。
   - 「待解决」再加：参数的形状写错（该给位置的地方给了普通对象之类）时，报的是 JavaScript 自己的句子，有行号、没有改法，因为源只去掉类型、不做类型检查；报错的列号不准，行号准；在文件顶层直接调建模操作，错误码是 `thrown`，句子是内核的；源面板里报错的句子会盖住下面一两行（纯文本框撑不开行距）；穿插检查会漏掉「大三角形中间深深插进对方、三个角都不深、也没穿过对方的面」这一种。

@@ -276,9 +276,18 @@ Agent 做一轮：改源，运行，看结果。
 
 ### 导入底模
 
-- 源里导入一个 GLB，把它读成一组部件：每个带网格的节点一个部件，名字取节点名（重名时加序号），材质原样带过来。
-- 第一期能对底模做的是整件的操作：摆放、缩放到目标尺寸、镜像、删掉悬空的碎片、给部件改名、指定材质。
+- 源里用 `importGlb(名字, 路径)` 导入一个 GLB，交回一个装配体：每个带网格的节点一个部件，材质原样带过来。路径相对这份源，底模要在资产库里。
+- 部件名取节点名：大写换小写，小写英文、数字、下划线以外的字符换成 `_`；换完一个字母或数字都不剩的叫 `node_<节点的下标>`；重名的从 `_2` 起加序号；一个节点里有几种材质时按材质分成 `<节点名>_1`、`_2`……
+- 第一期能对底模做的是整件的操作：摆放（`at`）、复制（`copy`）、镜像（`mirror`）、等比缩放到目标尺寸（`scaleTo`）、删掉悬空的碎片（`dropLoose`）、改名（`rename`）、指定材质（`material`）。这几个操作对内核自己造的物体也能用。
+- 导入的网格每个三角形是一块面，面只叫 `mesh`，边没有名字。按面名、边名的操作（倒角、挤出、内插、环切）、布尔和套控制笼对它都报错，句子里说明第一期只能整件操作。
+- 整件用和拆开用只能选一种（ADR-130）：
+  - 从装配体的 `parts` 里取一个部件去摆放、改名之类，装配体就算拆开了，不能再整件用，要的部件用 `assembly` 重新装起来。
+  - 对装配体做了整件的操作，原来取出来留着的部件就不能再用，要从操作交回的新装配体里取。
+  - 指定材质是就地改，不算拆开；复制出来的是一份新的，原件还在装配体里。
+  - 两头都用的写法一律报错，不会悄悄得到两份几何或没动的部件。
 - 底模带骨骼或动画时，第一期只取网格，骨骼、蒙皮和动画不带到成品里，报告里提醒。
+- 底模的贴图带不过来时（图片放在 GLB 外面的文件里，或不是 PNG、JPEG、WebP），导入照常，那种材质不带贴图，报告里提醒。网格数据放在 GLB 外面的、用了 Draco 或 meshopt 压缩的，报错。
+- 从 GLB 里读的只有节点树、网格（位置、法线、第一套 UV）和材质（名字、底色、粗糙度、金属度、底色贴图、法线贴图）。顶点色、第二套 UV、透明、自发光、相机、灯光、变形目标都不读。
 - 局部修形（套控制笼推拉、按关键点加半径的移动和抹平、贴合参考图的轮廓）是下一期。
 
 ### 导出
@@ -330,6 +339,8 @@ GLB 是和 Blender 互通的格式，要别的格式时在 Blender 里转。转 
 - 去掉类型标注用哪个库。
 - 源面板用什么编辑组件（带行号和高亮）。
 - 内核在 Worker 里跑多快、一轮总共多久，没量过。
+- 启用建模插件以后，详情页的「关系」标签会变成「画布」：外壳的规则是资产库里有任何创建方式就显示创作画布，起粗模是一个创建方式。画布上能看到四视图、ID 图、源之间的关系，但右边是生图的参数面板，对只装了建模插件的资产库没有用处。要看原来的关系图，点画布右上角的「传统关系图」。
+- 一致性校验只在图片登记、内容变化、归属关系变化时重算。先上传图、后标格子、再写部件清单，校验结果不会跟着变。
 - 被引用的源或贴图改了以后，成品不会标成落后，标「上游已更新」的是引用它的那份源；重新生成成品也不会自动确认这一条（ADR-128）。
 - 内核的已知缺口：布尔有次数和面数上限，共面或相接的输入直接报错；LGAsset 的待办清单里另有 39 条。移植时逐条定取舍。
 - LGAsset 的对照代码里侧视图是左右翻过的（正面朝画面右），Bowerbird 的四视图不翻。移植时统一到 Bowerbird 的机位。
@@ -338,6 +349,6 @@ GLB 是和 Blender 互通的格式，要别的格式时在 Blender 里转。转 
 
 ## 相关
 
-- 决策：[ADR-121](../../decisions/ADR-121-model-source-is-code-glb-is-product.md)（源与成品、只导出 GLB）、[ADR-122](../../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)（TypeScript 与沙箱）、[ADR-123](../../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)（给 Agent 的两条命令）、[ADR-124](../../decisions/ADR-124-parts-list-on-id-image.md)（部件清单）、[ADR-125](../../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)（内核移植、编辑器重做、可选内置）、[ADR-126](../../decisions/ADR-126-modeling-sandbox-page-served-by-plugin-route.md)（沙箱页面怎么来）、[ADR-127](../../decisions/ADR-127-sandbox-network-block-enforced-and-self-checked.md)（断网在命令行里也生效、运行前自检）、[ADR-128](../../decisions/ADR-128-model-source-imports-are-source-relations.md)（引用的文件记成来源关系）、[ADR-129](../../decisions/ADR-129-product-is-determined-by-source-alone.md)（成品只由源决定，生成成品不接受参数）。
+- 决策：[ADR-121](../../decisions/ADR-121-model-source-is-code-glb-is-product.md)（源与成品、只导出 GLB）、[ADR-122](../../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)（TypeScript 与沙箱）、[ADR-123](../../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)（给 Agent 的两条命令）、[ADR-130](../../decisions/ADR-130-imported-whole-or-parts-and-lost-textures-warn.md)（导入的底模整件用还是拆开用、带不过来的贴图）、[ADR-124](../../decisions/ADR-124-parts-list-on-id-image.md)（部件清单）、[ADR-125](../../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)（内核移植、编辑器重做、可选内置）、[ADR-126](../../decisions/ADR-126-modeling-sandbox-page-served-by-plugin-route.md)（沙箱页面怎么来）、[ADR-127](../../decisions/ADR-127-sandbox-network-block-enforced-and-self-checked.md)（断网在命令行里也生效、运行前自检）、[ADR-128](../../decisions/ADR-128-model-source-imports-are-source-relations.md)（引用的文件记成来源关系）、[ADR-129](../../decisions/ADR-129-product-is-determined-by-source-alone.md)（成品只由源决定，生成成品不接受参数）。
 - 相关的既有决策：[ADR-012](../../decisions/ADR-012-plugins-installed-per-machine.md)、[ADR-043](../../decisions/ADR-043-html-sandbox-opaque-origin.md)、[ADR-076](../../decisions/ADR-076-shader-files-run-in-webgl.md)、[ADR-077](../../decisions/ADR-077-bb-render-with-local-headless-browser.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)。
 - 文档：[`builtin-plugins.md`](builtin-plugins.md)（四视图的格子、目标尺寸、模型查看器）、[`plugin-system.md`](plugin-system.md)（扩展点、信任模型）、[`api-and-agent.md`](api-and-agent.md)（`bb render`、命令表）、[`sync-and-integrity.md`](sync-and-integrity.md)（替换内容、上游已更新）、[`generation-pipelines.md`](generation-pipelines.md)（生图与 Tripo 生成）、[`scene-plugin.md`](scene-plugin.md)（同样做在查看器里的编辑界面）。

@@ -25,6 +25,7 @@ import { at, bbox, box, copy, face, mirror } from "../../geom/index.js";
 import { bevel, extrudeFaces, inset } from "../../model/index.js";
 import { assembly, joint, material } from "../../assembly/index.js";
 import { defineMaterial } from "../../api/define.js";
+import { sourceUrlPath } from "../../static/source-url.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FILE = path.basename(fileURLToPath(import.meta.url));
@@ -259,6 +260,23 @@ function runSequence(): void {
     for (const step of SEQUENCE) step(v);
   });
 }
+
+describe("路径里带空白的源", () => {
+  it("源在调用栈里的名字是 prefix + sourceUrlPath(路径)：这一步的记录里 site.file 是原来的路径，行号对", () => {
+    const file = "道具/凳子 (1).model.ts";
+    const sites = { prefix: "bbsrc:///", lineOffset: 2 };
+    // 和沙箱一样用 new Function 起一份源：它自己在正文前加 2 行，所以正文第 3 行在栈里是第 5 行
+    const source = new Function("box", "// 一\n// 二\nreturn box(\"seat\", 1, 1, 1);\n//# sourceURL=" + sites.prefix + sourceUrlPath(file)) as (b: typeof box) => Solid;
+    const run = withSites(sites, () => recordTrace(() => runInScope(makeScope(), () => source(box))));
+    assert.equal(run.trace.error, null, String(run.trace.error?.error));
+    const step = run.trace.steps[0]!;
+    assert.equal(step.op, "box");
+    assert.ok(step.site !== null, "这一步没有调用处");
+    assert.equal(step.site.file, file);
+    assert.equal(step.site.line, 3);
+    assert.ok(step.site.column > 0);
+  });
+});
 
 describe("只看前 N 步", () => {
   it("每一步之后，跟踪给的面数等于只执行前 N 步时还能用的物体的面数", () => {

@@ -343,6 +343,9 @@ test("调用栈：只认文件名以 prefix 开头的帧，去掉 prefix 得路�
   const spidermonkey = ["box@blob:null/3c1a:880:16", "seatPart@bbsrc:///a.model.ts:14:20", "@bbsrc:///a.model.ts:5:1"].join("\n");
   assert.deepEqual(stackFrames(spidermonkey, sites).map((f) => [f.fn, f.line]), [["seatPart", 12], [null, 3]]);
   assert.equal(siteFromStack(v8, null), null);
+  // 名字照 sourceUrlPath 编过码（路径里有空白时 V8 只认这样的）：解回资产库里的路径
+  const encoded = "    at Object.build (bbsrc:///%E9%81%93%E5%85%B7/%E5%87%B3%E5%AD%90%20%281%29.model.ts:9:11)";
+  assert.deepEqual(siteFromStack(encoded, sites), { file: "道具/凳子 (1).model.ts", line: 7, column: 11 });
   assert.equal(siteFromStack("Error\n    at <anonymous>", sites), null);
   // 行号减了 lineOffset 不到 1 的（new Function 自己加的那两行）不算源
   assert.equal(siteFromStack("    at f (bbsrc:///a.model.ts:2:1)", sites), null);

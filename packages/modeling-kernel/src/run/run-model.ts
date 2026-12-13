@@ -25,7 +25,7 @@ export function runModel(
     files: Readonly<Record<string, Uint8Array>>
     params?: Readonly<Record<string, number>>
     untilStep?: number
-    sites: { prefix: string; lineOffset: number }         // 调用栈里以 prefix 开头的文件名就是源；去掉 prefix 得路径，行号减 lineOffset
+    sites: { prefix: string; lineOffset: number }         // 调用栈里以 prefix 开头的文件名就是源；去掉 prefix、用 pathFromSourceUrl 解回去得路径，行号减 lineOffset
   }
 ): Ok | Failed {
   return withSites(opts.sites, () => run(entryDefault, opts))

@@ -7,9 +7,12 @@
  * sources are refused with a `LinkError` that says which file and line asked for it.
  *
  * Each source's code ends with `//# sourceURL=bbsrc:///<path>`, so a stack trace names it as `bbsrc:///<path>:<line>`,
- * two lines below the line of the source (the two lines `new Function` puts in front of the body).
+ * two lines below the line of the source (the two lines `new Function` puts in front of the body). The path is written
+ * percent-encoded (`sourceUrlPath`: V8 drops a sourceURL with any whitespace in it) and decoded when a frame is read
+ * (`pathFromSourceUrl`), the same pair the kernel's stack reading uses.
  */
 import { resolveSourcePath } from '@bowerbird/modeling-kernel/static/read-source'
+import { pathFromSourceUrl, sourceUrlPath } from '@bowerbird/modeling-kernel/static/source-url'
 import type { SourceSite } from '@bowerbird/modeling-kernel/contract'
 
 /** What a source's file name starts with in a stack trace. */
@@ -32,13 +35,13 @@ export class LinkError extends Error {
   }
 }
 
-/** The place in a source of a stack frame's text, when the frame is one of the sources (`bbsrc:///<path>:<line>:<col>`). */
+/** The place in a source of a stack frame's text, when the frame is one of the sources (`bbsrc:///<encoded path>:<line>:<col>`). */
 function siteInFrame(frame: string): SourceSite | null {
   const at = frame.indexOf(SOURCE_URL_PREFIX)
   if (at < 0) return null
   const m = /^(.+):(\d+):(\d+)\)?\s*$/.exec(frame.slice(at + SOURCE_URL_PREFIX.length))
   if (!m) return null
-  return { file: m[1]!, line: Number(m[2]) - LINE_OFFSET, column: Number(m[3]) }
+  return { file: pathFromSourceUrl(m[1]!), line: Number(m[2]) - LINE_OFFSET, column: Number(m[3]) }
 }
 
 /** The innermost place in a source on an error's stack; null when no frame is a source's. */
@@ -92,7 +95,7 @@ export function evaluateEntry(sources: Record<string, string>, entry: string, bu
     }
     let fn: ModuleFunction
     try {
-      fn = new Function('require', 'module', 'exports', sources[path] + '\n//# sourceURL=' + SOURCE_URL_PREFIX + path) as ModuleFunction
+      fn = new Function('require', 'module', 'exports', sources[path] + '\n//# sourceURL=' + SOURCE_URL_PREFIX + sourceUrlPath(path)) as ModuleFunction
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e)
       throw new LinkError('syntax', `${path} 有语法错误（${reason}）：改好再运行。`, null)

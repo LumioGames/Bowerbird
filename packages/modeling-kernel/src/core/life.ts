@@ -6,6 +6,7 @@ import type { FrameData, ObjectBase, ObjectDecl, ObjectLife, ObjectName, OpName,
 import { ModelingError, formatSite } from "./error.js";
 import { IDENTITY_FRAME } from "./math.js";
 import { scopeNames } from "./scope.js";
+import { pathFromSourceUrl } from "../static/source-url.js";
 
 // 物体名、部件名、模型名：小写英文字母开头，后面是小写英文、数字、下划线。
 // 允许数字是因为 at 的副本叫 `<物体名>_<序号>`。
@@ -127,8 +128,9 @@ export function consume(objs: ObjectBase | readonly ObjectBase[], record: OpReco
 
 // ===================== 调用位置 =====================
 
-// 哪些栈帧是源：文件名以 prefix 开头的那些（去掉 prefix 得资产库里的路径），行号减 lineOffset 得源里的行号。
-// 沙箱里每份源带 `//# sourceURL=bbsrc:///<路径>`，prefix 是 "bbsrc:///"，lineOffset 是 new Function 自己加的 2 行。
+// 哪些栈帧是源：文件名以 prefix 开头的那些（去掉 prefix、用 pathFromSourceUrl 解回去得资产库里的路径），行号减 lineOffset 得源里的行号。
+// 沙箱里每份源带 `//# sourceURL=bbsrc:///<编过码的路径>`（static/source-url.ts：路径里有空白时 V8 不认），
+// prefix 是 "bbsrc:///"，lineOffset 是 new Function 自己加的 2 行。
 export interface SiteConfig {
   readonly prefix: string;
   readonly lineOffset: number;
@@ -182,7 +184,7 @@ export function stackFrames(stack: string, config: SiteConfig | null = sites): S
     if (m === null || m[1] === "") continue;
     const lineNo = Number(m[2]) - config.lineOffset;
     if (lineNo < 1) continue;
-    out.push({ fn: frameName(line.slice(0, at)), file: m[1]!, line: lineNo, column: Number(m[3]) });
+    out.push({ fn: frameName(line.slice(0, at)), file: pathFromSourceUrl(m[1]!), line: lineNo, column: Number(m[3]) });
   }
   return out;
 }

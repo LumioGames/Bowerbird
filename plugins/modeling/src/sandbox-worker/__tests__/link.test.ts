@@ -137,6 +137,14 @@ describe('evaluateEntry: linking the sources of one run', () => {
     expect(siteOf(e)).toEqual({ file: 'furniture/stool.model.ts', line: 3, column: 7 })
   })
 
+  it('a source whose path has a space and brackets still has its file and line (S1b)', () => {
+    const path = '道具/凳子 (1).model.ts'
+    const sources = compiled({ [path]: "const a: number = 1\nconst b: number = 2\nthrow new Error('boom ' + (a + b))\n" })
+    const e = thrown(() => evaluateEntry(sources, path, BUILTINS)) as Error
+    expect(e.message).toBe('boom 3')
+    expect(siteOf(e)).toMatchObject({ file: path, line: 3 })
+  })
+
   it('the stack of an error in a source another one imported names the inner source first', () => {
     const sources = compiled({
       'a.model.ts': "import { boom } from './b.model.ts'\n\nexport default boom()\n",

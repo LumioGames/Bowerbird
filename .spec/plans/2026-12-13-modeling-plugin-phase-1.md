@@ -105,6 +105,7 @@ status: in_progress
 | 1 | T1 `panels` 大纲、步骤、属性、源四个面板 | `plugins/modeling/src/web/panels/**` |
 | 1 | S1b `wave-1-fix` 波次 1 的八张卡合入后补的（主 loop 直接做，或派一个子 Agent） | `packages/cli/src/{render.ts,render.test.ts}`、`plugins/modeling/src/sandbox-worker/**`、`packages/modeling-kernel/src/static/{source-url.ts,__tests__/source-url.test.ts}`、`packages/modeling-kernel/src/core/life.ts` 和它的测试、`packages/modeling-kernel/src/run/run-model.ts`（只改一行注释）、`packages/web/src/i18n/*/shell.ts` |
 | 2 | S2a `wave-2-prep` 审核波次 1 后补的（主 loop 直接做，或派一个子 Agent；合入后再派 R1、E2） | `plugins/modeling/src/web/scene/{look.ts,render.ts,stage.ts}` 和 `__tests__/{look.test.ts,stage.test.tsx}`、`plugins/modeling/src/server/{source.ts,settings.ts}` 和它们的测试、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`scripts/third-party-notices.mjs`、`THIRD_PARTY_NOTICES.md` |
+| 2 | S2b `build-hdri` R1 实跑时查出的（主 loop 直接做；合入后 R1 从新的顶端接着做） | `plugins/modeling/scripts/copy-hdri.mjs`、`plugins/modeling/package.json` |
 | 2 | R1 `agent` 出图、报告、缩略图、生成成品 | `plugins/modeling/src/web/agent/**`、`e2e/tests/m-modeling-render.spec.ts` |
 | 2 | E2 `editor` 编辑器 | `plugins/modeling/src/web/editor/**`、`e2e/tests/m-modeling-editor.spec.ts` |
 | 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
@@ -112,7 +113,7 @@ status: in_progress
 | 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
 | 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md`、`README.md`、`docs/usage.md` |
 
-依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
+依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；S2b → R1（没有它，预览外观画不出来）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
 
 对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
 
@@ -122,7 +123,7 @@ status: in_progress
 
 1. 笔记本：`pnpm install && pnpm build && pnpm typecheck && pnpm test` 全绿。`fixtures/scripts` 变了，样例库会重新生成（要 ffmpeg）。
    - 另跑 `node scripts/third-party-notices.mjs --check`（声明和实际打进去的包一致）。
-   - 另跑 `node packages/bowerbird/scripts/stage.mjs`，确认 `packages/bowerbird/plugins/modeling/dist/` 里有 `server.js`、`web.js`、`sandbox-worker.js`（发布包里带着 Worker）。
+   - 另跑 `node packages/bowerbird/scripts/stage.mjs`，确认 `packages/bowerbird/plugins/modeling/dist/` 里有 `server.js`、`web.js`、`sandbox-worker.js`（发布包里带着 Worker）和 `hdri/studio.hdr`（带着内置的环境图，S2b）。
 2. 把重新生成的 `fixtures/xingluo`、`fixtures/upload-batch`、`fixtures/.generated.json` 拷到 Mac mini（那台没有 ffmpeg）。
 3. Mac mini：`pnpm e2e`，和 `main` 的基线比失败清单，新增的四个 `m-modeling-*.spec.ts` 全过。
 4. 主 loop 自己用构建好的命令行对样例 `modeling/stool.model.ts` 出一张拼图，把图读一遍：四个正交视图同比例、带标尺和总尺寸，斜视图在右边；再在浏览器里打开编辑器看一眼。
@@ -758,6 +759,23 @@ export function pathFromSourceUrl(text: string): string {
 
 ---
 
+## S2b `build-hdri`：构建时带上内置的环境图
+
+**现状**（R1 在浏览器里实跑缩略图时查出的，调度方核过）：预览外观要用内置的环境图。`@bowerbird/three-kit` 的 `builtinHdrUrl` 到运行它的那个插件的网页模块旁边找 `hdri/<名字>.hdr`（`packages/three-kit/src/web/lookdev/catalog.ts`）。模型插件和场景插件的 `build` 末尾都有一步 `node scripts/copy-hdri.mjs`，把 `plugins/model/assets/hdri` 里的六张拷到自己的 `dist/hdri/`。建模插件的 `build`（S0 卡定的）漏了这一步，`dist/hdri` 不存在，`/api/v1/plugins/bowerbird.modeling/hdri/studio.hdr` 是 404：缩略图、`bb render` 默认的预览显示、编辑器的「预览」都画不出来。V1 实看时是自己打包、自己提供环境图的，所以没碰到。
+
+**改法**（主 loop 在集成分支上直接做，只动两个文件）：
+
+- 新文件 `plugins/modeling/scripts/copy-hdri.mjs`：照 `plugins/scene/scripts/copy-hdri.mjs` 写（从 `../model/assets/hdri` 拷每个 `.hdr` 到 `dist/hdri/`），文件头的说明改成建模插件的。
+- `plugins/modeling/package.json`：`build` 末尾加 ` && node scripts/copy-hdri.mjs`。
+
+**验收**：`pnpm --filter @bowerbird/plugin-modeling build` 之后 `plugins/modeling/dist/hdri/` 里有六个 `.hdr`，文件名和 `plugins/model/assets/hdri` 里的一样；`node packages/bowerbird/scripts/stage.mjs` 之后 `packages/bowerbird/plugins/modeling/dist/hdri/studio.hdr` 存在；`node scripts/third-party-notices.mjs --check` 不用重新生成就通过（这六张是 CC0，声明文件照场景插件的先例只列模型插件那一份）；`npx vitest run --project node packages/cli/src/package.test.ts` 通过。防回归靠 R1 的 e2e（凳子有缩略图）：环境图取不到时那一条会失败。
+
+**代价**：发布包里多一份环境图，约 8.5 MB（模型、场景、建模三个插件各带一份）。三份合成一份要改 three-kit 找环境图的办法，三个插件一起动，不在这一期。
+
+**规模**：小。
+
+---
+
 ## R1 `agent`：出图、报告、缩略图、生成成品
 
 **目标**：`plugins/modeling/src/web/agent/view.ts` 导出 `agentView`，就是格式的出图那一半：`renderStream`、`render`、`renderThumbnail`、`renderSummary`、`build`、`techLabels`、`techRows`、`formatBadge`、`intro`（各自的签名在 `packages/plugin-sdk/src/web/types.ts` 的 `FormatView`）。
@@ -906,6 +924,7 @@ export function pathFromSourceUrl(text: string): string {
 - `library-format.md`：写明资产库里可以有模型源，以及它生成的成品的来源关系。
 - `builtin-plugins.md`：加「建模」一节，指到 `modeling-plugin.md`；图片一节提一句 ID 图的部件清单字段。
 - `sync-and-integrity.md`：「上游已更新」的处理方式里加「重新生成成品」。
+- `engineering.md`：构建一节写明建模插件的构建多两步（打 Worker 的包、拷内置环境图），发布包因此多约 8.5 MB 的环境图。
 - `.spec/AGENTS.md`：内置插件的个数和包的清单。
 - `/lumio:lint` 通过。
 

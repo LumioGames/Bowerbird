@@ -50,6 +50,19 @@ describe('createModelStage', () => {
     stage.dispose()
   })
 
+  it('path: the preview look is the one for the folder the source is in (S2a, ADR-114)', async () => {
+    const looks = { lookdev: 'builtin:night', lookdevByFolder: [{ folder: 'props', lookdev: 'builtin:sunset' }] }
+    const withLooks = { ...shell(), settingsOf: async () => looks } as unknown as ShellApi
+    type Opened = { opts: { lookId: Promise<string>; path?: string } }
+    const inProps = await createModelStage(target(), { shell: withLooks, libraryId: 'lib', path: 'props/stool.model.ts' })
+    expect(await (inProps as unknown as Opened).opts.lookId).toBe('builtin:sunset')
+    expect((inProps as unknown as Opened).opts.path).toBe('props/stool.model.ts')
+    const noPath = await createModelStage(target(), { shell: withLooks, libraryId: 'lib' })
+    expect(await (noPath as unknown as Opened).opts.lookId).toBe('builtin:night')
+    inProps.dispose()
+    noPath.dispose()
+  })
+
   it('hidden parts are not picked; a group or null shows them again', async () => {
     const stage = await createModelStage(target(), { shell: shell(), libraryId: 'lib' })
     stage.setShading('wire')

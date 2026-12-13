@@ -1,8 +1,8 @@
 /**
  * The preview look (V1): the model viewer's own preview settings (ADR-114), read the way three-kit's thumbnails read
  * them — the model plugin's library settings (this plugin's manifest declares `reads.settings: bowerbird.model`), then
- * `previewLookFor`. A model source is drawn without its path here, so the library's look applies (the root folder's
- * row of `lookdevByFolder`, else `lookdev`, else the built-in studio).
+ * `previewLookFor`, with the source's own path: the row of `lookdevByFolder` for the folder the source is in, else
+ * `lookdev`, else the built-in studio — the same order as for the GLB next to it (S2a). Without a path, the library's.
  */
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
 import { LookSettingsError } from '@bowerbird/three-kit/web/failure'
@@ -21,10 +21,11 @@ export function shellFor(shell: ShellApi, libraryId: string): ShellApi {
 }
 
 /**
- * The id of the preview look for library `libraryId`. Settings that cannot be read are a `LookSettingsError` (as for
- * thumbnails: never taken for「none set」); a folder listed twice is three-kit's `PreviewLookError`.
+ * The id of the preview look for the source at `path` in library `libraryId` (no path: the library's). Settings that
+ * cannot be read are a `LookSettingsError` (as for thumbnails: never taken for「none set」); a folder listed twice is
+ * three-kit's `PreviewLookError`.
  */
-export async function previewLookId(shell: ShellApi, libraryId: string): Promise<string> {
+export async function previewLookId(shell: ShellApi, libraryId: string, path = ''): Promise<string> {
   let values: Readonly<Record<string, unknown>>
   try {
     values = await shell.settingsOf(libraryId, PLUGIN_ID)
@@ -36,5 +37,5 @@ export async function previewLookId(shell: ShellApi, libraryId: string): Promise
       throw new LookSettingsError('read', (e as Error)?.message ?? String(e))
     }
   }
-  return previewLookFor('', { lookdev: libraryLookSetting(values), lookdevByFolder: folderLooks(values) }).id
+  return previewLookFor(path, { lookdev: libraryLookSetting(values), lookdevByFolder: folderLooks(values) }).id
 }

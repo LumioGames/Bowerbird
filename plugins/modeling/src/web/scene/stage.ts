@@ -72,6 +72,8 @@ export interface ViewportOptions {
   lookId: Promise<string>
   /** Redraw by itself once a frame after a change (the interactive stage); off: only `flush` draws. */
   live: boolean
+  /** The source's path in the library, handed to the look (no path: the library root). */
+  path?: string
 }
 
 interface Overlay { part: string; objects: THREE.Object3D[]; own: THREE.BufferGeometry[] }
@@ -283,7 +285,7 @@ export class Viewport implements ModelStage {
       try {
         const resolved = await lookdevStore.get(this.opts.shell, id)
         if (built !== this.built || this.disposed) { stage.dispose(); return }
-        look = await LookdevScene.create(this.hub, stage, resolved, { name: built.model.name, path: '', tags: [] }, this.opts.shell.lookdevContributions?.() ?? [])
+        look = await LookdevScene.create(this.hub, stage, resolved, { name: built.model.name, path: this.opts.path ?? '', tags: [] }, this.opts.shell.lookdevContributions?.() ?? [])
       } catch (e) {
         stage.dispose()
         throw e

@@ -34,36 +34,38 @@ function words(shell: ShellApi): (key: Key, params?: Record<string, string | num
 
 /**
  * The stage the editor draws in: `canvas` shows the model, redrawn once a frame after a change. The preview look is
- * the library's (`libraryId`); settings that cannot be read leave the built-in studio.
+ * the one for the folder the source at `path` is in (no path: the library's); settings that cannot be read leave the
+ * built-in studio.
  */
-export async function createModelStage(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { shell: ShellApi; libraryId: string }): Promise<ModelStage> {
+export async function createModelStage(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { shell: ShellApi; libraryId: string; path?: string }): Promise<ModelStage> {
   const hub = requireHub()
   const shell = shellFor(opts.shell, opts.libraryId)
   lookdevStore.attach(shell)
-  const lookId = previewLookId(shell, opts.libraryId).catch(e => {
+  const lookId = previewLookId(shell, opts.libraryId, opts.path).catch(e => {
     console.warn('[bowerbird.modeling] preview look settings could not be read; the built-in studio is used', e)
     return STUDIO
   })
-  return new Viewport(canvas as TargetCanvas, hub, { shell, lookId, live: true })
+  return new Viewport(canvas as TargetCanvas, hub, { shell, lookId, live: true, path: opts.path })
 }
 
-/** A stage that draws only when asked, for one picture or a sheet. */
-function stillStage(shell: ShellApi, libraryId: string, shading: Shading): Viewport {
+/** A stage that draws only when asked, for one picture or a sheet. `path`: the source's, for the folder's look. */
+function stillStage(shell: ShellApi, libraryId: string, shading: Shading, path?: string): Viewport {
   const hub = requireHub()
   const bound = shellFor(shell, libraryId)
   lookdevStore.attach(bound)
-  const lookId = shading === 'preview' ? previewLookId(bound, libraryId) : Promise.resolve(STUDIO)
-  return new Viewport(document.createElement('canvas'), hub, { shell: bound, lookId, live: false })
+  const lookId = shading === 'preview' ? previewLookId(bound, libraryId, path) : Promise.resolve(STUDIO)
+  return new Viewport(document.createElement('canvas'), hub, { shell: bound, lookId, live: false, path })
 }
 
 /**
  * 一张视图。ruler：正交视图里画标尺和总尺寸线，数字是米。cross：在这个像素上画十字。
  * A part-ID picture (`shading: 'id'`) gets no ruler: its pixels are part colours or transparent, nothing else.
  * `only` names a part (or a group: every part under it); an unknown name is an `UnknownPartError`.
+ * `path`: the source's path in the library; the preview look is the one for its folder (no path: the library's).
  */
-export async function renderView(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; view: ViewKey; shading: Shading; width: number; height: number; ruler?: boolean; only?: string; idColors?: Readonly<Record<string, string>>; cross?: { x: number; y: number } }): Promise<{ png: Blob; pick(x: number, y: number): PickHit | null; pickEdge(x: number, y: number, radius?: number): EdgeHit | null }> {
+export async function renderView(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; path?: string; view: ViewKey; shading: Shading; width: number; height: number; ruler?: boolean; only?: string; idColors?: Readonly<Record<string, string>>; cross?: { x: number; y: number } }): Promise<{ png: Blob; pick(x: number, y: number): PickHit | null; pickEdge(x: number, y: number, radius?: number): EdgeHit | null }> {
   const w = size(opts.width), h = size(opts.height)
-  const stage = stillStage(opts.shell, opts.libraryId, opts.shading)
+  const stage = stillStage(opts.shell, opts.libraryId, opts.shading, opts.path)
   try {
     stage.resize(w, h)
     stage.setShading(opts.shading, opts.idColors)
@@ -106,12 +108,13 @@ const ORTHO: readonly OrthoKey[] = ['front', 'side', 'back', 'top']
  * The four orthographic views share one scale (each framed with a tenth to spare in the cell that needs it most), with
  * rulers; every cell has its title, with thin lines between the cells. A part-ID sheet (`shading: 'id'`) has none of
  * these and no background: like a single ID view, each pixel is a part's colour or transparent, for measuring.
+ * `path`: the source's path in the library; the preview look is the one for its folder (no path: the library's).
  */
-export async function renderSheet(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; shading: Shading; width: number; height: number; idColors?: Readonly<Record<string, string>> }): Promise<Blob> {
+export async function renderSheet(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; path?: string; shading: Shading; width: number; height: number; idColors?: Readonly<Record<string, string>> }): Promise<Blob> {
   const W = size(opts.width), H = size(opts.height)
   const cells = sheetLayout(W, H)
   const tr = words(opts.shell)
-  const stage = stillStage(opts.shell, opts.libraryId, opts.shading)
+  const stage = stillStage(opts.shell, opts.libraryId, opts.shading, opts.path)
   try {
     stage.setShading(opts.shading, opts.idColors)
     stage.setModel(model)

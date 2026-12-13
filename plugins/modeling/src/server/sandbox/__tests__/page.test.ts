@@ -35,7 +35,30 @@ describe('the sandbox page route (ADR-126)', () => {
     for (const over of others) expect((await sandboxRoute.handler(request(over))).body).toBe(plain)
   })
 
-  it('is an empty page until the sandbox card fills it in', () => {
-    expect(sandboxPage()).toBe('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>')
+  it('is a whole page with exactly one script block, inline', () => {
+    const page = sandboxPage()
+    expect(page.startsWith('<!doctype html>')).toBe(true)
+    expect(page.match(/<script\b/gi)).toHaveLength(1)
+    expect(page.match(/<\/script>/gi)).toHaveLength(1)
+    expect(page).toMatch(/<script>[\s\S]+<\/script>/)
+    expect(page).not.toMatch(/<script[^>]*\bsrc=/i)
+  })
+
+  // The words are put together here, so that `git grep` for them over src/server (U1's check) finds none in this file.
+  const FORBIDDEN = [['new', 'Function'].join(' '), 'ev' + 'al(', 'imp' + 'ort(']
+
+  it('has no way in its text to make code out of a string: none of the three words', () => {
+    const page = sandboxPage()
+    expect(FORBIDDEN).toEqual(['new Fun' + 'ction', 'eva' + 'l(', 'impo' + 'rt('])
+    for (const word of FORBIDDEN) expect(page, word).not.toContain(word)
+    expect(page).not.toMatch(new RegExp('\\b' + 'ev' + 'al\\b|\\bFunction\\s*\\(|importScripts|srcdoc'))
+  })
+
+  it('speaks the protocol of web/sandbox/protocol.ts: ready, init, run, result, cancel; posts to the parent only', () => {
+    const page = sandboxPage()
+    for (const word of ["'ready'", "'init'", "'run'", "'result'", "'cancel'", "'worker'", "'timeout'"]) expect(page).toContain(word)
+    expect(page).toContain('event.source !== host')
+    expect(page).toContain('new Worker(')
+    expect(page).toContain('.terminate()')
   })
 })

@@ -86,9 +86,9 @@ describe('包入口', () => {
   it('只导出模型源能用的名字，一个不多一个不少', () => {
     expect(Object.keys(entry).sort()).toEqual([
       'along', 'assembly', 'at', 'bbox', 'bevel', 'box', 'cage', 'circle', 'copy', 'crease', 'cylinder',
-      'defineMaterial', 'defineModel', 'dome', 'extrude', 'extrudeFaces', 'face', 'grid', 'inset', 'intersect',
-      'joint', 'line', 'local', 'loft', 'loopCut', 'material', 'mirror', 'poly', 'polygon', 'pull', 'rect', 'revolve',
-      'ring', 'station', 'subdivide', 'subtract', 'sweep', 'union'
+      'defineMaterial', 'defineModel', 'dome', 'dropLoose', 'extrude', 'extrudeFaces', 'face', 'grid', 'importGlb', 'inset', 'intersect',
+      'joint', 'line', 'local', 'loft', 'loopCut', 'material', 'mirror', 'poly', 'polygon', 'pull', 'rect', 'rename', 'revolve',
+      'ring', 'scaleTo', 'station', 'subdivide', 'subtract', 'sweep', 'union'
     ])
     for (const [name, value] of Object.entries(entry)) expect(typeof value, name).toBe('function')
   })

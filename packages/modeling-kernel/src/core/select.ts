@@ -36,6 +36,20 @@ function base(ctx: SelectContext): { object?: ObjectName; step?: string; site?: 
   return { object: ctx.object, step: ctx.step, site: ctx.site ?? undefined };
 }
 
+// 导入的网格（importGlb）每块面只叫 mesh、边没有名字：按名字、方向选面选边的操作（face、extrudeFaces、inset、loopCut、
+// bevel、cage、pull、crease、布尔）见到它就报 IMPORT-003，第一期只能整件操作。
+export const WHOLE_OBJECT_ONLY = "导入的网格没有面的名字，第一期只能整件操作";
+
+export function assertNamedMesh(mesh: MeshData | undefined, ctx: SelectContext = {}): void {
+  if (mesh?.imported === undefined) return;
+  throw new ModelingError({
+    code: "IMPORT-003",
+    ...base(ctx),
+    problem: WHOLE_OBJECT_ONLY,
+    fix: "对导入的部件只用 at、copy、mirror、scaleTo、dropLoose、rename、material；要它身上的位置用 bbox、local；要改形状就在建模软件里改好再导出",
+  });
+}
+
 function list<T>(selector: T | readonly T[]): readonly T[] {
   return Array.isArray(selector) ? (selector as readonly T[]) : [selector as T];
 }
@@ -151,6 +165,7 @@ function facesTowards(mesh: MeshData, d: Direction, ctx: SelectContext): number[
 // 名字不存在抛 NAME-001（带现有的面名和最接近的一个）；方向写法不对（以 + 或 - 开头但不是六个方向之一）抛 NAME-004；
 // 方向上没有正对它的面、或给了空的一组抛 NAME-003。
 export function selectFaces(mesh: MeshData, selector: FaceSelector, ctx: SelectContext = {}): number[] {
+  assertNamedMesh(mesh, ctx);
   const items = list<Name | Direction>(selector);
   if (items.length === 0) throw emptySelector(ctx, "面");
   const out: number[] = [];
@@ -190,6 +205,7 @@ export function selectFaces(mesh: MeshData, selector: FaceSelector, ctx: SelectC
 
 // 选边：只按名字，一组取并集。名字不存在、或写了方向，抛 NAME-002（带现有的边名和最接近的一个）；空的一组抛 NAME-003。
 export function selectEdges(mesh: MeshData, selector: EdgeSelector, ctx: SelectContext = {}): number[] {
+  assertNamedMesh(mesh, ctx);
   const items = list<Name>(selector);
   if (items.length === 0) throw emptySelector(ctx, "边");
   const out: number[] = [];

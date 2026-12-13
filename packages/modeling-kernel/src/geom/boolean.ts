@@ -22,6 +22,7 @@ import { makeMesh, PLAIN_NAME_PATTERN, qualifyName } from "../core/mesh.js";
 import type { EdgeInput } from "../core/mesh.js";
 import { add3, cross3, dot3, length3, normalize3, scale3, sqrt, sub3 } from "../core/math.js";
 import { scopeNames } from "../core/scope.js";
+import { assertNamedMesh } from "../core/select.js";
 import { pointToLocal, pointToParent } from "./frame.js";
 import {
   area2, bridgeHoles, greedyMerge, insidePolygon, newell, planeBasis, project, pseudoAngle, orient, runBsp, triangulate,
@@ -621,6 +622,8 @@ function runBoolean(op: BoolOp, target: Solid, others: readonly Solid[]): Solid 
   if (others.length === 0) {
     throw geomError("GEOM-002", step, "布尔没有给工具", "至少给一个工具");
   }
+  // 导入的网格是一堆三角形，不一定封闭：第一期不进布尔（IMPORT-003）。
+  for (const s of all) assertNamedMesh(s.mesh, { object: s.name, step, site });
   for (const s of all) {
     if (shapeOriginOf(s) === "subdivide") {
       throw geomError("GEOM-007", step, `${s.name} 是细分的结果，不能做布尔`, "布尔放在细分之前，且不进控制笼");

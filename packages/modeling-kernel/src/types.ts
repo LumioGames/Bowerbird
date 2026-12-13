@@ -120,6 +120,15 @@ export interface MeshData {
   readonly positions: readonly Vec3[];
   readonly faces: readonly MeshFace[];
   readonly edges: readonly MeshEdge[];
+  // 导入的网格（importGlb）才有，见 ImportedMesh；内核自己造的网格没有这一项。
+  readonly imported?: ImportedMesh;
+}
+
+// 导入的网格带着的东西：底模自己的法线，每块面每个角一条（和 faces[i].verts 一一对应），物体自己的空间里，单位长度。
+// 有它就是导入的网格：每块面是一个三角形，面名只有 mesh，边没有名字。按面名、边名、朝向选面选边的操作见到它就报 IMPORT-003
+// （第一期只能整件操作）；交出去时法线用它、不按软硬边重算，也不交出边。
+export interface ImportedMesh {
+  readonly normals: readonly (readonly Vec3[])[];
 }
 
 // ===================== 物体 =====================
@@ -227,8 +236,23 @@ export interface MaterialRef {
   readonly name: string;
   readonly defined: boolean;
   readonly values: MaterialValues;
-  // 调用 defineMaterial 时的调用栈文字；只给名字的没有。
+  // 调用 defineMaterial 时的调用栈文字；只给名字的没有。底模带来的材质是调用 importGlb 时的。
   readonly stack: string | null;
+  // 底模（importGlb）带来的材质才有，见 ImportedMaterialSource。
+  readonly imported?: ImportedMaterialSource;
+}
+
+// 底模带来的材质从哪来：底模在资产库里的路径，和它自己的贴图。这种材质的 colorMap、normalMap 写的是
+// 「<底模的路径>#<图片在 GLB 里的下标>」，不是相对源的路径：贴图的字节就在 images 里，不去这次运行的 files 里找。
+export interface ImportedMaterialSource {
+  readonly glb: string;
+  readonly images: Readonly<Partial<Record<"colorMap" | "normalMap", EmbeddedImage>>>;
+}
+
+// 底模里的一张图片：PNG、JPEG 或 WebP 的字节。
+export interface EmbeddedImage {
+  readonly mime: "image/png" | "image/jpeg" | "image/webp";
+  readonly data: Uint8Array;
 }
 
 // ===================== 模型定义 =====================
@@ -254,6 +278,8 @@ export interface Model {
 // ===================== 报错 =====================
 
 // 错误码。CODE、NAME、GEOM、MODEL、ASM、CORE 几组沿用 LGAsset 的号（去掉前缀）；MAT 是材质；
+// IMPORT 是底模：001 读不了（不是 GLB、数据坏了、引用了外部文件、贴图不是 PNG/JPEG/WebP、没有网格），
+// 002 用了压缩，003 导入的网格只能整件操作；
 // 后面几个是运行一份源时的码，和 contract.ts 的 ModelError.code 同一套。
 export type ModelingErrorCode =
   | "CODE-001"
@@ -290,6 +316,9 @@ export type ModelingErrorCode =
   | "ASM-008"
   | "MAT-001"
   | "MAT-002"
+  | "IMPORT-001"
+  | "IMPORT-002"
+  | "IMPORT-003"
   | "CORE-001"
   | "CORE-002"
   | "CORE-003"
@@ -471,5 +500,24 @@ export interface AssemblyOps {
   ): void;
 }
 
+// scaleTo 的目标：高（Y）、宽（X）、深（Z）里正好给一项，米。
+export interface ScaleTarget {
+  readonly height?: number;
+  readonly width?: number;
+  readonly depth?: number;
+}
+
+// 导入底模和整件的操作；实现在 api/import.ts。
+export interface ImportOps {
+  // 把这次运行的 files 里的一个 GLB（路径相对调用它的那份源）读成一个装配：每个带网格的节点一个部件，材质原样带过来。
+  importGlb(name: ObjectName, path: string): Assembly;
+  // 以物体自己的原点等比缩放，让它在自己空间里的高、宽或深等于给的那一项。
+  scaleTo<T extends Placeable>(obj: T, target: ScaleTarget): T;
+  // 去掉不和主体相连的碎片：默认只留面数最多的一块，keep 给数字时留面数不少于它的；装配体对每个部件各做一次。
+  dropLoose<T extends Placeable>(obj: T, opts?: { readonly keep?: "largest" | number }): T;
+  // 换一个物体名。
+  rename<T extends Placeable>(obj: T, name: ObjectName): T;
+}
+
 // 源代码里能用的操作名（记录、报错用）。
-export type OpName = keyof GeomOps | keyof ModelOps | keyof AssemblyOps;
+export type OpName = keyof GeomOps | keyof ModelOps | keyof AssemblyOps | keyof ImportOps;

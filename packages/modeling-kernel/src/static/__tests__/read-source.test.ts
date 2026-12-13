@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readSourceInfo, resolveSourcePath, setParamDefault } from '../read-source.js'
 
@@ -88,6 +90,14 @@ describe('readSourceInfo', () => {
       '})'
     ].join('\n')
     expect(readSourceInfo(src).files).toEqual(['./tex/metal-n.png', 'tex/metal.png', '../base/crate.glb', './parts/p.glb'])
+  })
+
+  it('reads the base-mesh sample (fixtures/imported.model.ts): its one data file is the base, as written', () => {
+    const text = fs.readFileSync(path.resolve(import.meta.dirname, '../../../fixtures/imported.model.ts'), 'utf8')
+    const info = readSourceInfo(text)
+    expect(info).toMatchObject({ isModelSource: true, hasDefaultModel: true, name: 'imported', imports: [], files: ['./base.glb'] })
+    expect(info.params).toEqual({ height: { default: 0.9, min: 0.3, max: 2 } })
+    expect(resolveSourcePath('props/imported.model.ts', info.files[0]!)).toBe('props/base.glb')
   })
 
   it('does not count import, export or defineModel written in comments and strings', () => {

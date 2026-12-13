@@ -3,7 +3,7 @@ name: modeling-plugin
 description: 建模插件——模型的源是一行一步的代码，只在浏览器沙箱里运行，GLB 随源生成；Blender 式编辑器、给 Agent 的出图与报告、设计稿的部件清单；做建模功能或改源的写法时查
 metadata:
   type: doc
-  status: 设计中
+  status: 实施中
 ---
 
 # 建模插件：源是代码，人和 Agent 改同一份

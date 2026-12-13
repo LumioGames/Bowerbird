@@ -14,7 +14,11 @@ const alias = [
   { find: /^@bowerbird\/server$/, replacement: r('packages/server/src/index.ts') },
   { find: /^@bowerbird\/mcp$/, replacement: r('packages/mcp/src/index.ts') },
   { find: /^@bowerbird\/pipeline-kit$/, replacement: r('packages/pipeline-kit/src/index.ts') },
-  { find: /^@bowerbird\/three-kit\/(.*)$/, replacement: r('packages/three-kit/src') + '/$1' }
+  { find: /^@bowerbird\/three-kit\/(.*)$/, replacement: r('packages/three-kit/src') + '/$1' },
+  { find: /^bowerbird:modeling$/, replacement: r('packages/modeling-kernel/src/index.ts') },
+  { find: /^@bowerbird\/modeling-kernel$/, replacement: r('packages/modeling-kernel/src/index.ts') },
+  { find: /^@bowerbird\/modeling-kernel\/(.*)$/, replacement: r('packages/modeling-kernel/src') + '/$1' },
+  { find: /^@bowerbird\/schema\/products$/, replacement: r('packages/schema/src/products.ts') }
 ]
 
 /**
@@ -32,7 +36,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
-          include: ['packages/{schema,core,server,cli,mcp,plugin-sdk,pipeline-kit,three-kit}/src/**/*.test.ts', 'plugins/*/src/**/*.test.ts', 'plugins-optional/*/src/**/*.test.ts', 'fixtures/**/*.test.ts', 'tests/**/*.test.ts'],
+          include: ['packages/{schema,core,server,cli,mcp,plugin-sdk,pipeline-kit,three-kit,modeling-kernel}/src/**/*.test.ts', 'plugins/*/src/**/*.test.ts', 'plugins-optional/*/src/**/*.test.ts', 'fixtures/**/*.test.ts', 'tests/**/*.test.ts'],
           // the timing benchmarks run in their own project, after everything else, one file at a time (BENCH below)
           exclude: ['**/node_modules/**', '**/dist/**', 'packages/plugin-sdk/src/web/**', ...BENCH],
           testTimeout: 30_000,

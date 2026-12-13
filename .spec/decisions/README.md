@@ -160,3 +160,4 @@
 | [ADR-123](ADR-123-agent-looks-through-render-builds-through-build.md) | Agent 看和量走只读的 `bb render`；成品由新的通用能力 `bb build` 写（格式的网页部分给 `build` 函数，命令经现有接口登记或替换）；不做插件自定义的 Agent 工具 | 生效（提议） |
 | [ADR-124](ADR-124-parts-list-on-id-image.md) | 部件清单记在 ID 图的元数据里，部件名和材质名从设计稿用到成品；尺寸和标尺由程序给；逐件对照只是给 Agent 和人的数字 | 生效 |
 | [ADR-125](ADR-125-modeling-kernel-ported-from-lgasset.md) | 建模内核从 LGAsset 搬成 `packages/modeling-kernel`，编辑器在 `@bowerbird/three-kit` 上重做，插件 `bowerbird.modeling` 做成可选内置；搬进来的代码公开前要作者确认 | 生效 |
+| [ADR-126](ADR-126-modeling-sandbox-page-served-by-plugin-route.md) | 模型源的沙箱页面由建模插件自己的地址提供，内容安全策略（含 `sandbox allow-scripts`）写在响应头里；写在外壳页面里的框架会继承外壳的策略，跑不起来；外壳的策略不改 | 生效（提议） |

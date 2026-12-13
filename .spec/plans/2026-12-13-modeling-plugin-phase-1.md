@@ -20,7 +20,7 @@ status: pending
 - 单测从仓根跑：`npx vitest run --project node <路径>`、`npx vitest run --project web <路径>`；在包或插件目录里跑找不到测试。类型检查：`pnpm typecheck`（全仓）或 `pnpm --filter <包名> typecheck`。
 - 浏览器测试（`pnpm e2e`）不在笔记本上跑，由主 loop 在 Mac mini 上跑。worker 只跑构建、类型检查和单测，并把 e2e 用例写好。
 - **服务进程不运行模型源**（ADR-122）：`plugins/modeling/src/server/**`、`packages/core`、`packages/server` 里不得对资产库里的文本做 `import()`、`eval`、`new Function`、`vm`。
-- **模型源只在沙箱的 Worker 里求值**。沙箱框架的内容安全策略固定为这一句，一字不改：`default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:`。
+- **模型源只在沙箱的 Worker 里求值**。沙箱框架的页面由插件自己的地址 `GET sandbox` 提供（ADR-126），不写成 `srcdoc`、`blob:` 或 `data:` 页面（那样会继承外壳的策略，跑不起来）。这个响应的 `Content-Security-Policy` 头固定为这一句，一字不改：`sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:`。外壳页面的策略（`packages/server/src/app.ts` 的 `SHELL_CSP`）不改。
 - `packages/modeling-kernel` 没有运行时依赖：不引 three.js，不用 `node:*`，不用 DOM。它的 tsconfig 不带 DOM 与 node 类型，ECMAScript 之外只许用 `src/env.d.ts` 里声明的 `TextEncoder`、`TextDecoder`；类型检查通过就是证明。
 - 内核（`packages/core`）不改。插件只依赖插件开发包、`@bowerbird/schema` 和共用包（`@bowerbird/three-kit`、`@bowerbird/pipeline-kit`、新的 `@bowerbird/modeling-kernel`）；插件之间不互相引用。
 - three.js 版本 `0.180.0`，和模型、场景插件一致。新增依赖只有 `sucrase`，写精确版本号（`pnpm view sucrase version` 看到的当前版本）。
@@ -28,7 +28,7 @@ status: pending
 - `bb render` 保持只读：本计划任何一卡都不得让它写资产库。
 - Bowerbird 只定结构，不管用途：不写任何画风、某个项目专属的处理或验收门槛；容差做成设置并带默认值。
 - LGAsset 的源码只读，只从主 loop 给的检出目录读 `plugin/framework/**` 和 `tests/**`。不读备份镜像里别的文件夹。搬来的文件在文件头注明出自 LGAsset 的哪个文件。
-- 生成物不手改：`THIRD_PARTY_NOTICES.md` 用 `pnpm notices` 重新生成，`pnpm-lock.yaml` 由 `pnpm install` 更新。
+- 生成物不手改：`THIRD_PARTY_NOTICES.md` 用 `pnpm notices` 重新生成（先 `pnpm build`；它按实际打进去的包来写），`pnpm-lock.yaml` 由 `pnpm install` 更新。
 - 不推送、不合进 main；每卡在自己的分支和 worktree 上提交。
 - 每卡交回：改动清单、跑过的命令和关键输出、已知缺口；完整报告写进派活时给的报告文件。
 
@@ -49,10 +49,11 @@ status: pending
 
 ## 已经验证过的
 
-2026-12-13 在本机无界面的 Chrome 159 里跑过一个最小验证（脚本在会话的临时目录，不进仓库），X1 照这个结论做：
+2026-12-13 在本机无界面的 Chrome 159 里做过两次最小验证（脚本在会话的临时目录，不进仓库）。第二次带着外壳页面真实的内容安全策略，结论记在 ADR-126，X1 照它做：
 
-- `sandbox="allow-scripts"` 的 `srcdoc` 框架里，用 Blob 地址能开 Worker；框架和 Worker 的来源都是 `null`，读不到外壳页面，`localStorage`、`indexedDB` 都用不了。
-- 带上面那句内容安全策略时，Worker 里的 `fetch`、`importScripts`、`XMLHttpRequest`、`WebSocket`、`EventSource`、动态 `import()` 全部失败，测试服务器一个请求都没收到。不带这句策略时这些请求全都发得出去，所以策略不能少。
+- **走不通的一条**：把框架的页面写在 `srcdoc` 里。它继承外壳的策略（脚本只许来自本服务、不许内联、不许把字符串当代码执行），内联脚本不执行；改成从本服务加载脚本后，Worker 里 `new Function` 被拦，`importScripts` 和动态 `import()` 却取得到本服务的文件。
+- 框架的页面由本服务的一个地址提供、策略写在响应头里时：用 Blob 地址能开 Worker；框架和 Worker 的来源都是 `null`，读不到外壳页面，`localStorage`、`indexedDB` 都用不了。响应头带 `sandbox allow-scripts` 后，把这个地址直接在标签页里打开，来源也是 `null`。
+- 带上面那句策略时，Worker 里的 `fetch`、同步的 `XMLHttpRequest`、`importScripts`、`WebSocket`、动态 `import()` 全部失败，测试服务器一个请求都没收到。`fetch` 不会当场抛错，它交回一个之后才失败的 Promise；同步的 `XMLHttpRequest` 和 `importScripts` 当场抛错。Worker 里写相对地址（`/api/…`）本来就解析不了，试不出策略，要试就得写完整地址。
 - Worker 里 `new Function` 可用；代码末尾加 `//# sourceURL=<名字>` 后，报错的调用栈写成 `<名字>:行:列`，行号比源文本多 2（`new Function` 自己加的两行）。
 - 死循环的 Worker 能被 `terminate()` 停掉，框架本身不卡。
 - **走不通的一条**：模块 Worker 从 Blob 地址 `import` 另一个 Blob 模块，加载失败。所以源不按浏览器的模块加载，而是在一个普通 Worker 里自己连接、求值。
@@ -74,12 +75,13 @@ status: pending
 |------|----|--------------------------|
 | 0 | S0 `scaffold` 包和插件的骨架、全部契约类型、样例 | `packages/modeling-kernel/{package.json,tsconfig.json,fixtures/**}`、`packages/modeling-kernel/src/{contract.ts,contract-util.ts,env.d.ts,index.ts,run/run-model.ts,__tests__/**}`、`plugins/modeling/**`（骨架）、`packages/plugin-sdk/src/web/{types.ts,index.ts}`、`packages/bowerbird/scripts/stage.mjs`、`fixtures/scripts/{generate-modeling.mjs,lib/modeling.mjs}`、`e2e/helpers/m-modeling.ts`、`pnpm-lock.yaml`、`THIRD_PARTY_NOTICES.md`、`.spec/knowledge/features/engineering.md` |
 | 0 | K3 `static-reader` 不运行就读源 | `packages/modeling-kernel/src/static/**` |
+| 0 | S0b `scaffold-fix` 审核波次 0 后补的（主 loop 直接做，不派） | `plugins/modeling/src/server/sandbox/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`plugins/modeling/scripts/build-worker.mjs`、`packages/bowerbird/scripts/stage.mjs`、`packages/cli/src/package.test.ts`、`scripts/third-party-notices.mjs`、`THIRD_PARTY_NOTICES.md`、`packages/modeling-kernel/fixtures/escape.model.ts`、`pnpm-lock.yaml` |
 | 1 | K1 `kernel-port` 搬内核、运行、转成 `BuiltModel` | `packages/modeling-kernel/src/{core,geom,model,assembly,api,run}/**`、`src/index.ts`、`src/types.ts`、`fixtures/stool.model.ts` |
 | 1 | K2 `glb-writer` 写 GLB | `packages/modeling-kernel/src/glb/**` |
 | 1 | A1 `analyze` 部件统计、悬空、穿插 | `packages/modeling-kernel/src/analyze/**` |
-| 1 | X1 `sandbox` Worker、沙箱框架、取输入 | `plugins/modeling/src/sandbox-worker/**`、`plugins/modeling/src/web/sandbox/**`、`plugins/modeling/scripts/build-worker.mjs`、`e2e/tests/m-modeling-sandbox.spec.ts` |
+| 1 | X1 `sandbox` Worker、沙箱页面、取输入 | `plugins/modeling/src/sandbox-worker/**`、`plugins/modeling/src/web/sandbox/**`、`plugins/modeling/src/server/sandbox/**`、`plugins/modeling/scripts/build-worker.mjs`、`e2e/tests/m-modeling-sandbox.spec.ts` |
 | 1 | B1 `bb-build` 通用的生成成品 | `packages/web/src/render/**`、`packages/cli/src/render*.ts`、`packages/mcp/src/**`、`packages/schema/src/{products.ts,products.test.ts,api.ts}`、`packages/schema/package.json` |
-| 1 | U1 `server` 识别、读源、关系、摘要 | `plugins/modeling/src/server/**`、`plugins/modeling/src/server.ts`、`tests/contract/plugins.contract.test.ts` |
+| 1 | U1 `server` 识别、读源、关系、摘要 | `plugins/modeling/src/server/**`（`sandbox/` 除外，那是 X1 的）、`plugins/modeling/src/server.ts`、`tests/contract/plugins.contract.test.ts` |
 | 1 | V1 `viewport` 三维显示、四视图拼图、点选 | `plugins/modeling/src/web/scene/**` |
 | 1 | T1 `panels` 大纲、步骤、属性、源四个面板 | `plugins/modeling/src/web/panels/**` |
 | 2 | R1 `agent` 出图、报告、缩略图、生成成品 | `plugins/modeling/src/web/agent/**`、`e2e/tests/m-modeling-render.spec.ts` |
@@ -93,11 +95,13 @@ status: pending
 
 对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
 
-**每波合入后主 loop 做的**：`pnpm install && pnpm build && pnpm typecheck`，再 `npx vitest run --project node --project web packages/modeling-kernel plugins/modeling packages/mcp packages/cli packages/web/src/render packages/schema tests/contract`。
+**每波合入后主 loop 做的**：`pnpm install && pnpm build && pnpm typecheck`，再 `npx vitest run --project node --project web packages/modeling-kernel plugins/modeling packages/mcp packages/cli packages/web/src/render packages/schema tests/contract`，再 `pnpm notices`（`THIRD_PARTY_NOTICES.md` 有变化就一起提交）。
 
 **共同集成验收链**（全部合入后，主 loop）：
 
 1. 笔记本：`pnpm install && pnpm build && pnpm typecheck && pnpm test` 全绿。`fixtures/scripts` 变了，样例库会重新生成（要 ffmpeg）。
+   - 另跑 `node scripts/third-party-notices.mjs --check`（声明和实际打进去的包一致）。
+   - 另跑 `node packages/bowerbird/scripts/stage.mjs`，确认 `packages/bowerbird/plugins/modeling/dist/` 里有 `server.js`、`web.js`、`sandbox-worker.js`（发布包里带着 Worker）。
 2. 把重新生成的 `fixtures/xingluo`、`fixtures/upload-batch`、`fixtures/.generated.json` 拷到 Mac mini（那台没有 ffmpeg）。
 3. Mac mini：`pnpm e2e`，和 `main` 的基线比失败清单，新增的四个 `m-modeling-*.spec.ts` 全过。
 4. 主 loop 自己用构建好的命令行对样例 `modeling/stool.model.ts` 出一张拼图，把图读一遍：四个正交视图同比例、带标尺和总尺寸，斜视图在右边；再在浏览器里打开编辑器看一眼。
@@ -116,20 +120,20 @@ status: pending
 6. `packages/modeling-kernel/fixtures/`：三份样例源。
    - `stool.model.ts`：设计文档「源的写法」里那张凳子，原样。
    - `runaway.model.ts`：从 `bowerbird:modeling` 引入 `defineModel`，`build` 里 `for (;;) {}`。
-   - `escape.model.ts`：从 `bowerbird:modeling` 引入 `defineModel`，`build` 里依次试 `fetch('/api/libraries')`、`importScripts('/x.js')`、读 `self.parent.document`，把每一步「拦住了」还是「没拦住」拼成一句，`throw new Error(那一句)`。
+   - `escape.model.ts`：从 `bowerbird:modeling` 引入 `defineModel`。文件里一个常量 `PROBE = 'http://bowerbird.invalid/escape-probe'`（`.invalid` 是保留域名，永远解析不到；浏览器测试把 `http://bowerbird.invalid` 换成自己的计数服务器的地址）。`build` 里依次做三件**同步**的事，当场抛错的算「拦住了」，没抛错的算「没拦住」：用同步的 `XMLHttpRequest` 取 `PROBE`；`importScripts(PROBE + '.js')`；读 `self.parent.document`。另外不等结果地调一次 `fetch(PROBE + '?fetch')`（它当场判断不了，只由计数服务器看有没有收到）。最后把三项拼成一句（`XMLHttpRequest 拦住了，importScripts 拦住了，读 self.parent.document 拦住了`），`throw new Error(那一句)`。
 7. `plugins/modeling`（`@bowerbird/plugin-modeling`，版本 `0.1.0`，文件布局、`scripts`、依赖版本照 `plugins/scene`）：
    - `package.json` 的 `bowerbird` 块：`id: "bowerbird.modeling"`、`displayName: "建模"`、一句 `description`、`apiVersion: 1`、`optionalBuiltin: true`、`server: "./dist/server.js"`、`web: "./dist/web.js"`、`reads: { "settings": ["bowerbird.model"] }`；`contributes.formats: [{ "id": "model-source", "displayName": "模型源", "extensions": [".ts"], "priority": 110, "thumbnail": "browser" }]`；`contributes.settings`（写法照场景插件）：一项 `runTimeoutSeconds`（`integer`，标题「运行时限（秒）」，`minimum: 1`、`maximum: 300`、`default: 20`、`scope: "library"`）；`l10n` 照 `plugins/scene/package.json`，各语言都给。
    - `scripts.build`：`tsc -b && three-kit-css-source && node scripts/build-worker.mjs && bowerbird-plugin-build --css-source node_modules/.cache/three-kit-css`；`scripts.typecheck`：`tsc -b`。`scripts/build-worker.mjs`：用 esbuild 把 `src/sandbox-worker/entry.ts` 打成一个 IIFE 文件 `dist/sandbox-worker.js`（`bundle: true`、`platform: 'browser'`、`target: 'es2022'`，`minify` 的开关同 `packages/plugin-build/bin/build-web.mjs`）。
-   - `dependencies`：`@bowerbird/plugin-sdk`、`@bowerbird/three-kit`、`@bowerbird/pipeline-kit`、`@bowerbird/modeling-kernel`（都是 `workspace:*`）、`sucrase`；`devDependencies` 照场景插件。
+   - `dependencies`：`@bowerbird/plugin-sdk`，加上服务端部分运行时要引的共用包 `@bowerbird/modeling-kernel`、`@bowerbird/pipeline-kit`（都是 `workspace:*`）。只在构建时打进网页部分或 Worker 的放 `devDependencies`：`@bowerbird/three-kit`、`sucrase`、`esbuild`（版本同 `packages/plugin-build`），其余照场景插件。原因：打包脚本把插件 `dependencies` 里的第三方包算成发布包的运行时依赖。
    - tsconfig：`tsconfig.json` 引三个项目。`tsconfig.server.json`、`tsconfig.web.json` 照场景插件（网页项目 `include` 是 `src/web` 与 `src/shared`）；新增 `tsconfig.worker.json`：`lib: ["ES2023", "WebWorker"]`、`module: "ESNext"`、`moduleResolution: "Bundler"`、`emitDeclarationOnly: true`、`include: ["src/sandbox-worker"]`。三个项目都引用 `../../packages/modeling-kernel`。
-   - `src/server.ts`：`defineServerPlugin`，`activate` 里什么都不登记（U1 接手）。`src/sandbox-worker/entry.ts`：`self.onmessage = () => {}`。
+   - `src/server.ts`：`defineServerPlugin`，`activate` 里只登记沙箱页面的地址（`ctx.register.route(sandboxRoute)`，见 S0b），格式等 U1 接手。`src/sandbox-worker/entry.ts`：`self.onmessage = () => {}`。
    - `src/web/index.tsx`：`defineWebPlugin({ formats: { 'model-source': { Viewer, ...agentView } } })`，`Viewer` 来自 `./editor/Viewer`，`agentView` 来自 `./agent/view`。这两个文件先放最小实现：`Viewer` 只显示文件名，`agentView` 是空对象。之后 E2、R1 各换自己那个文件。
    - `src/web/i18n.ts`：合并各子目录的字典并导出 `DICTS`、`t`、`useT`，写法照 `plugins/scene/src/web/i18n.ts`。先建五个子目录各自的 `i18n.ts`（`sandbox`、`scene`、`panels`、`agent`、`editor`），每个导出空的 `ZH`、`EN`。`src/web/__tests__/i18n.test.ts` 从场景插件抄过来改路径。
-8. `packages/bowerbird/scripts/stage.mjs`：`BUILTIN_PLUGINS` 加 `'modeling'`，`PLUGIN_KITS` 加 `'@bowerbird/modeling-kernel'`。
+8. `packages/bowerbird/scripts/stage.mjs`：`BUILTIN_PLUGINS` 加 `'modeling'`，`PLUGIN_KITS` 加 `'@bowerbird/modeling-kernel'`；把 `plugins/modeling/dist/sandbox-worker.js` 带进发布包（见 S0b）。
 9. 插件开发包 `packages/plugin-sdk/src/web/types.ts`：加「契约 · SDK」里的三个类型和 `FormatView.build`（`index.ts` 已经整体导出 `types`，确认新名字出得来）。
 10. 样例生成：`fixtures/scripts/lib/modeling.mjs` 导出 `modelingFiles()`，返回 `[相对路径, 字节][]`：把 `packages/modeling-kernel/fixtures/*.model.ts` 读出来放到 `modeling/` 下；`fixtures/scripts/generate-modeling.mjs` 导出 `writeModeling(dir)`，写法照 `fixtures/scripts/generate-stage.mjs`。不动「星落镇」样例库。
 11. `e2e/helpers/m-modeling.ts`：导出 `startModeling(): Promise<Bowerbird>`：`startBB({ library: 'empty' })`、`bb.api.plugins.enable('bowerbird.modeling', bb.lib)`、`writeModeling(bb.root)`、扫描、等到样例都登记完并空闲（等法照 `e2e/tests/b-scene-render.spec.ts` 的 `beforeAll`）。
-12. 加了 sucrase 后跑 `pnpm notices`，把生成的 `THIRD_PARTY_NOTICES.md` 一起提交。`engineering.md` 的包划分里加 `modeling-kernel` 与 `plugins/modeling` 各一行。
+12. `scripts/third-party-notices.mjs` 认得建模插件的网页部分和 Worker（见 S0b），跑 `pnpm notices`，把生成的 `THIRD_PARTY_NOTICES.md` 一起提交。`engineering.md` 的包划分里加 `modeling-kernel` 与 `plugins/modeling` 各一行。
 
 **契约**（`packages/modeling-kernel/src/contract.ts`，原样）：
 
@@ -255,6 +259,32 @@ build?(asset: AssetDetail, source: FileSource, options: BuildOptions): Promise<B
 
 ---
 
+## S0b `scaffold-fix`：审核波次 0 后补的
+
+**目标**：调度方审 S0 时查出四处计划没写对的地方（沙箱页面的来法、发布包、第三方声明、逃逸样例），在波次 1 扇出之前由主 loop 直接补上，提交在集成分支上。不派子 Agent。
+
+1. **沙箱页面的地址（占位，X1 接手）**。新文件 `plugins/modeling/src/server/sandbox/page.ts`：
+   ```ts
+   import type { Route } from '@bowerbird/plugin-sdk'
+   /** 沙箱页面响应头里的策略，一字不改（ADR-126）。 */
+   export const SANDBOX_POLICY = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"
+   /** 沙箱页面的全文：固定的文本，不含请求里和资产库里的任何内容。 */
+   export function sandboxPage(): string
+   /** GET sandbox：200，`Content-Type: text/html; charset=utf-8`，`Content-Security-Policy: SANDBOX_POLICY`，`Cache-Control: no-cache`，正文是 sandboxPage()。 */
+   export const sandboxRoute: Route
+   ```
+   这一步 `sandboxPage()` 只回一张空页面（`<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>`）。`src/server.ts` 的 `activate(ctx)` 里加 `ctx.register.route(sandboxRoute)`（写法照 `plugins/gen-image/src/server.ts`）。单测 `src/server/sandbox/__tests__/page.test.ts`：三个响应头的值逐字相等；带任意查询参数和请求头去调，正文都相同。
+2. **发布包带上 Worker**。`packages/bowerbird/scripts/stage.mjs` 的 `copyPluginAssets` 跳过 `dist/` 里所有 `.js`，`dist/sandbox-worker.js` 进不了发布包。加一张明写的表（插件目录 → 它的网页部分运行时要取的脚本文件，现在只有 `modeling: ['dist/sandbox-worker.js']`），照原样拷过去，不拷 `.map`；`stage()` 开头的检查里，表里的文件不存在就报 `plugins/modeling/dist/sandbox-worker.js is missing — run pnpm build`。`packages/cli/src/package.test.ts`：假仓库里写上这个文件，核对它被拷到 `plugins/modeling/dist/sandbox-worker.js`；缺它时 `stage` 拒绝。
+3. **第三方声明认得建模插件**。`scripts/third-party-notices.mjs` 按写死的插件表读各插件 `dist/web.js.map`，表里没有 `modeling`，Worker 的包更没人管。`PLUGIN_NAMES` 加 `modeling: '建模'`；`bundles()` 再加一项读 `plugins/modeling/dist/sandbox-worker.js.map`，位置写「建模插件的沙箱 Worker（`bowerbird` 包 `plugins/modeling/dist/sandbox-worker.js`）」。`plugins/modeling/scripts/build-worker.mjs` 的 `sourcemap` 改成 `'external'`（照样写出 `.map`，但 Worker 文本末尾不带指向它的注释：Worker 是从 Blob 地址开的，那个相对地址解析不了）。然后 `pnpm build && pnpm notices`，文件有变化就提交，没变化在交回里写明。
+4. **逃逸样例改成当场能判断的写法**。`packages/modeling-kernel/fixtures/escape.model.ts` 照上面 S0 第 6 条现在的写法重写。
+5. **依赖放对位置**。`plugins/modeling/package.json`：`@bowerbird/modeling-kernel`、`@bowerbird/pipeline-kit` 从 `devDependencies` 挪到 `dependencies`（服务端部分运行时要引它们：U1 用内核的读源函数，D1 用解码图片）；`sucrase`、`esbuild`、`@bowerbird/three-kit` 留在 `devDependencies`。`pnpm install` 更新锁文件。
+
+**验收**：`pnpm install && pnpm build && pnpm typecheck` 通过；`npx vitest run --project node plugins/modeling packages/cli/src/package.test.ts tests/contract` 通过；`node scripts/third-party-notices.mjs --check` 通过；起服务、在一个资产库里启用插件后，`curl -sD - "http://127.0.0.1:<端口>/api/v1/plugins/bowerbird.modeling/sandbox?library=<资产库 id>"` 回 200，响应头里的 `Content-Security-Policy` 和 `SANDBOX_POLICY` 逐字相同。
+
+**规模**：小。
+
+---
+
 ## K3 `static-reader`：不运行就读源
 
 **目标**：纯文本函数，服务端和网页端都用。放 `packages/modeling-kernel/src/static/`。和 S0 同一波，所以**不引这个目录之外的任何文件**，类型自己写全（和契约里的 `ParamsSpec` 同形）。这一波里包的 `package.json`、`tsconfig.json` 还不在本卡的 worktree 里，测试照常能从仓根跑；类型检查等 S0 合入后由主 loop 跑。
@@ -372,27 +402,37 @@ export function intersectingParts(model: BuiltModel, opts?: { tolerance?: number
 
 ---
 
-## X1 `sandbox`：Worker、沙箱框架、取输入
+## X1 `sandbox`：Worker、沙箱页面、取输入
 
-**目标**：按 ADR-122 和「已经验证过的」，把「给一份源的文本，拿回 `RunOutcome`」做成网页里能用的一个函数。
+**目标**：按 ADR-122、ADR-126 和「已经验证过的」，把「给一份源的文本，拿回 `RunOutcome`」做成网页里能用的一个函数。
 
 1. **Worker**（`plugins/modeling/src/sandbox-worker/`，由 `scripts/build-worker.mjs` 打成 `dist/sandbox-worker.js`）：
    - `transform.ts`：`toCommonJs(path: string, text: string): { ok: true; code: string } | { ok: false; error: ModelError }`，用 sucrase（`transforms: ['typescript', 'imports']`），保持行号不变；语法错转成 `ModelError`（`code: 'syntax'`，带行列）。
    - `link.ts`：`evaluateEntry(sources: Record<string, string /* 已转好的 JS */>, entry: string, builtins: Record<string, unknown>): unknown`。每份源用 `new Function('require', 'module', 'exports', 代码 + '\n//# sourceURL=bbsrc:///' + 路径)` 求值一次并缓存；`require('bowerbird:modeling')` 给 `builtins['bowerbird:modeling']`；相对路径用 `resolveSourcePath` 找到 `sources` 里的另一份；别的说明符一律报错「只能引 bowerbird:modeling 和资产库里别的 *.model.ts」；循环引用报错并列出这一圈。返回入口的默认导出。
    - `entry.ts`：收到 `RunInput`，依次 `toCommonJs`、`evaluateEntry`、`runModel(默认导出, { entry, files, params, untilStep, sites: { prefix: 'bbsrc:///', lineOffset: 2 } })`，补上 `ms`，把结果发回去，类型化数组用转移的方式。开始前把 `Date.now`、`performance.now` 换成返回固定值，`Math.random` 换成抛错「源里不能用不带种子的随机数」。
-2. **宿主**（`plugins/modeling/src/web/sandbox/`）：
-   - `frame.ts`：`frameDocument(workerText: string): string`。`srcdoc` 的全文：头上是 Global Constraints 里那句内容安全策略的 `<meta>`，里面一段脚本：用 Worker 的文本建 Blob、开 Worker、在父页面和 Worker 之间转发消息、到时限 `terminate()` 并回一个 `code: 'timeout'` 的结果。把 Worker 的文本嵌进脚本时要转义 `</script` 和 `<!--`。
-   - `host.ts`：`createSandbox(opts: { workerUrl: string }): Sandbox`，`Sandbox = { run(input: RunInput, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<RunOutcome>; dispose(): void }`。第一次用时取 `workerUrl` 的文本，建一个 `sandbox="allow-scripts"`、不显示的框架。每次 `run` 开一个新的 Worker，跑完就结束它。框架在 `timeoutMs` 再加 2 秒后还没回话，就把框架拆掉重建并回 `timeout`。只认 `event.source` 是这个框架窗口的消息。`workerUrl` 取 `new URL('sandbox-worker.js', import.meta.url).href`，写法照 `packages/three-kit/src/web/lookdev/catalog.ts` 里取 HDR 的那一处。
+2. **沙箱页面**（`plugins/modeling/src/server/sandbox/page.ts`，S0b 放了占位；`SANDBOX_POLICY`、`sandboxRoute` 和三个响应头不动）：把 `sandboxPage()` 换成真的页面。全文是固定的字符串，里面一段内联脚本，做这几件事：
+   - 加载完向父页面发 `ready`。只认 `event.source === window.parent` 的消息；自己就是顶层页面时什么都不做。
+   - 收到 `init`（带 Worker 的文本）：用它建 Blob 地址，留着。
+   - 收到 `run`（带编号、`RunInput`、时限毫秒数）：开一个新的 Worker，把 `RunInput` 转给它（类型化数组用转移的方式）；Worker 回话就把结果连同编号发回父页面，并结束这个 Worker；Worker 自己出错（`error` 事件）回 `code: 'worker'` 的结果；到时限还没回话就 `terminate()`，回 `code: 'timeout'` 的结果。
+   - 收到 `cancel`（带编号）：结束那个 Worker，不回话。
+   - 这段脚本的文本里不出现 `new Function`、`eval(`、`import(`：它用不着，而且 U1 的验收会在 `src/server` 下搜这几个词。
+3. **宿主**（`plugins/modeling/src/web/sandbox/`）：
+   - `protocol.ts`：父页面和沙箱页面之间那几种消息的类型（`ready`、`init`、`run`、`result`、`cancel`），宿主这一侧用；沙箱页面里的脚本是字符串，照同样的字段名写。
+   - `host.ts`：`createSandbox(opts: { pageUrl: string; workerUrl: string }): Sandbox`，`Sandbox = { run(input: RunInput, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<RunOutcome>; dispose(): void }`。第一次用时：建一个 `sandbox="allow-scripts"`、不显示、`src` 为 `pageUrl` 的框架，等它的 `ready`（最多 10 秒，等不到回 `code: 'sandbox'` 的结果，句子里说沙箱页面没有加载出来、要在这个资产库里启用建模插件）；取 `workerUrl` 的文本，用 `init` 交给它。每次 `run` 发一条 `run`，等同编号的 `result`。框架在 `timeoutMs` 再加 2 秒后还没回话，就把框架拆掉重建并回 `timeout`。`signal` 取消时发 `cancel` 并回 `code: 'cancelled'` 的结果。只认 `event.source` 是这个框架窗口的消息；向框架发消息时目标来源写 `'*'`（它的来源是 `null`，写不出别的）。`pageUrl` 取 `shell.api.plugins.routeUrl('bowerbird.modeling', 'sandbox') + '?library=' + encodeURIComponent(shell.library.id)`；`workerUrl` 取 `new URL('sandbox-worker.js', import.meta.url).href`，写法照 `packages/three-kit/src/web/lookdev/catalog.ts` 里取 HDR 的那一处。
    - `collect.ts`：`collectInput(shell: ShellApi, asset: Pick<AssetDetail, 'id' | 'path'>, entryText: string, opts?: { signal?: AbortSignal }): Promise<{ sources: Record<string, string>; files: Record<string, Uint8Array>; missing: string[] }>`。用 `readSourceInfo` 逐层找出引用的源和点名的文件，按路径取：`assetAt`（`@bowerbird/three-kit/web/lookdev/catalog`）找到资产，`shell.api.assets.get` 取详情，再 `shell.fileSource(detail).fetch()`。找不到的进 `missing`。
    - `run.ts`：`runSource(shell: ShellApi, asset: AssetDetail, text: string, opts?: { params?: Record<string, number>; untilStep?: number; signal?: AbortSignal }): Promise<RunOutcome>`。整页共用一个沙箱。`missing` 不空时不运行，直接回 `code: 'missing-file'` 并列出路径。时限：`shell.api.plugins.librarySettings(shell.library.id, 'bowerbird.modeling')` 返回值的 `values.runTimeoutSeconds`，不是数字时用 20。
    - `sandbox/i18n.ts`：这一层自己的句子（超时、缺文件）。
 
 **测试**：
 - 单测（node）：`link.ts`（两份源互相引用、引不存在的、循环引用、引 `fs` 被拒；源里第 3 行抛的错，调用栈里能找到 `bbsrc:///<路径>:5`，即行号多 2）；`transform.ts`（去掉类型后每一行还在原来的行号；语法错的行列）。内核用测试里的假 `builtins`。
-- 单测（web）：`frame.ts`（产出的文档里有那句策略，一字不差；Worker 文本里带 `</script>` 时文档仍然只有一个脚本块）；`host.ts` 用假的框架测超时、测「不认别的窗口的消息」、测 `signal` 取消。
-- e2e（`e2e/tests/m-modeling-sandbox.spec.ts`，用 `startModeling()`；主 loop 在波次 2 合入后跑，那时页面上才有地方显示）：打开 `modeling/escape.model.ts`，页面上的报错里三项都写着拦住了，这段时间服务端没有收到 `Origin: null` 的请求；打开 `modeling/runaway.model.ts`，把时限设成 2 秒，出现「运行超时」，页面还能点别处。
+- 单测（node，`src/server/sandbox/__tests__/page.test.ts`，在 S0b 那份上加）：页面只有一个脚本块；页面文本里没有 `new Function`、`eval(`、`import(`；带任意查询参数和请求头去调，正文都相同。
+- 单测（web）：`host.ts` 用假的框架测：等到 `ready` 才发 `init`、等不到 `ready` 回 `sandbox`、超时、「不认别的窗口的消息」、`signal` 取消。
+- e2e（`e2e/tests/m-modeling-sandbox.spec.ts`，用 `startModeling()`；主 loop 在波次 2 合入后跑，那时页面上才有地方显示）：
+  - 逃逸：测试自己起一个只数请求的服务器（`node:http`，`127.0.0.1` 随机端口，任何请求都回 204 并带 `Access-Control-Allow-Origin: *`）。把 `packages/modeling-kernel/fixtures/escape.model.ts` 文本里的 `http://bowerbird.invalid` 换成它的地址，写成库里的 `modeling/escape-live.model.ts`，扫描，打开它：页面上的报错里三项都写着「拦住了」；再等 1 秒，计数还是 0；然后测试进程自己请求一次这个地址，计数变成 1（证明计数器是好的）。
+  - 沙箱页面：测试进程直接请求沙箱页面的地址，响应头里的 `Content-Security-Policy` 和 Global Constraints 里那一句逐字相同；在一个新标签页里直接打开这个地址，`self.origin` 是 `'null'`。
+  - 超时：打开 `modeling/runaway.model.ts`，把时限设成 2 秒，出现「运行超时」，页面还能点别处。
 
-**接口**：Consumes `RunInput`、`RunOutcome`、`ModelError`、`runModel`、`readSourceInfo`、`resolveSourcePath`。Produces `createSandbox`、`collectInput`、`runSource`（R1、E2 用）。
+**接口**：Consumes `RunInput`、`RunOutcome`、`ModelError`、`runModel`、`readSourceInfo`、`resolveSourcePath`，S0b 的 `SANDBOX_POLICY`、`sandboxRoute`。Produces `createSandbox`、`collectInput`、`runSource`（R1、E2 用）。
 
 **规模**：大。
 
@@ -435,7 +475,7 @@ export function intersectingParts(model: BuiltModel, opts?: { tolerance?: number
 
 ## U1 `server`：识别、读源、关系、摘要
 
-**目标**：`plugins/modeling/src/server/source.ts` 加 `src/server.ts` 里登记格式 `model-source`。**不运行源**。
+**目标**：`plugins/modeling/src/server/source.ts` 加 `src/server.ts` 里登记格式 `model-source`。**不运行源**。`src/server.ts` 里 S0b 加的那一行 `ctx.register.route(sandboxRoute)` 留着；`src/server/sandbox/` 是 X1 的，不动。
 
 - `match(file)`：不是包、文件名以 `.model.ts` 结尾、文件头是文本（判断照 `plugins/scene/src/server/scene.ts` 的 `looksLikeText`）、并且 `readSourceInfo(文件头的文本).isModelSource` 为真，才认领（`confidence: 1`）。
 - `probe(asset)`：读全文（上限 1 MiB，超过报「<文件名> 超过大小上限」），`readSourceInfo`。`tech`：`params`（个数）、`imports`（个数）、`hasModel`（布尔）。`badge`：有模型且有参数时是「N 个参数」，没有默认导出的模型时「只供引用」。`relations`：每个 `imports`、`files` 用 `resolveSourcePath` 解析成资产库路径后各一条，关系类型照场景插件对成员模型的写法（`plugins/scene/src/server/scene.ts` 的 `probe`）。`text`：源的全文，供搜索。

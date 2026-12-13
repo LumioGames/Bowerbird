@@ -12,7 +12,7 @@ const EDGE: EdgeHit = { part: 'seat', edge: 0, names: ['front|top'] }
 
 describe('buildReport', () => {
   it('Chinese: size, count, one line a part, the pick and the edge beside it; warnings for floating and intersecting parts', () => {
-    const r = buildReport({ asset: asset(), outcome: ok(undefined, ['内核的提醒']), pick: { hit: HIT, edge: EDGE, at: { x: 512, y: 300 } }, step: null, locale: 'zh-CN' })
+    const r = buildReport({ asset: asset(), outcome: ok(undefined, ['内核的提醒']), pick: { at: { x: 512, y: 300 }, hit: HIT, edge: EDGE }, step: null, locale: 'zh-CN' })
     expect(r.lines).toEqual([
       '总尺寸：宽 1.2500 × 高 1.0500 × 深 0.4000 米',
       '4 个部件，共 24 个面',
@@ -27,7 +27,7 @@ describe('buildReport', () => {
   })
 
   it('English: the same lines', () => {
-    const r = buildReport({ asset: asset(), outcome: ok(), pick: { hit: HIT, edge: EDGE, at: { x: 512, y: 300 } }, step: null, locale: 'en' })
+    const r = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 512, y: 300 }, hit: HIT, edge: EDGE }, step: null, locale: 'en' })
     expect(r.lines).toEqual([
       'Overall size: W 1.2500 × H 1.0500 × D 0.4000 m',
       '4 parts, 24 faces in all',
@@ -54,7 +54,7 @@ describe('buildReport', () => {
   })
 
   it('the shape of data', () => {
-    const r = buildReport({ asset: asset(), outcome: ok(), pick: { hit: HIT, edge: EDGE, at: { x: 512, y: 300 } }, step: null, locale: 'zh-CN' })
+    const r = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 512, y: 300 }, hit: HIT, edge: EDGE }, step: null, locale: 'zh-CN' })
     expect(r.data).toMatchInlineSnapshot(`
       {
         "checks": {
@@ -178,24 +178,51 @@ describe('buildReport', () => {
     expect(r.lines).toHaveLength(6)
   })
 
-  it('a pick on a face with no names, a step with no line, an edge with no names; without the pixel', () => {
+  it('a pick on a face with no names, a step with no line, an edge with no names; a face of unknown step with two names', () => {
     const hit: PickHit = { part: 'lamp', face: 0, faceNames: [], step: 3, point: [1, 1, 0.05] }
-    const r = buildReport({ asset: asset(), outcome: ok(), pick: { hit, edge: { part: 'lamp', edge: 2, names: [] }, at: { x: 1, y: 2 } }, step: null, locale: 'zh-CN' })
+    const r = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 1, y: 2 }, hit, edge: { part: 'lamp', edge: 2, names: [] } }, step: null, locale: 'zh-CN' })
     expect(r.lines.slice(-2)).toEqual(['(1, 2) 是 lamp 的 没有名字的面，不知道是源里哪一行', '旁边的边：没有名字'])
     expect(r.data.pick).toEqual({ part: 'lamp', face: [], edges: [], site: null, step: 3 })
     const unknown: PickHit = { part: 'seat', face: -1, faceNames: ['top', 'lid'], step: -1, point: [0, 0.47, 0] }
-    const r2 = buildReport({ asset: asset(), outcome: ok(), pick: { hit: unknown, edge: null }, step: null, locale: 'zh-CN' })
-    expect(r2.lines.at(-1)).toBe('点到的是 seat 的 top、lid，不知道是源里哪一行')
+    const r2 = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 7, y: 8 }, hit: unknown, edge: null }, step: null, locale: 'zh-CN' })
+    expect(r2.lines.at(-1)).toBe('(7, 8) 是 seat 的 top、lid，不知道是源里哪一行')
     expect(r2.data.pick).toEqual({ part: 'seat', face: ['top', 'lid'], edges: [], site: null, step: null })
   })
 
-  it('a replay: checks is null, no floating or intersecting warnings, and a last line says so (steps counted from 1)', () => {
+  it('a pick on nothing: one line says so (no edge line), data.pick is null; in Chinese and in English', () => {
+    const zh = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 3, y: 4 }, hit: null, edge: EDGE }, step: null, locale: 'zh-CN' })
+    expect(zh.lines).toHaveLength(7)
+    expect(zh.lines.at(-1)).toBe('(3, 4) 上没有部件')
+    expect(zh.data.pick).toBeNull()
+    const en = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 3, y: 4 }, hit: null, edge: null }, step: null, locale: 'en' })
+    expect(en.lines.at(-1)).toBe('(3, 4) is on no part')
+    expect(en.data.pick).toBeNull()
+  })
+
+  it('data keys in order: model, size, target?, parts, steps, checks, pick?, ms — picked, picked on nothing, not picked', () => {
+    const hitThere = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 512, y: 300 }, hit: HIT, edge: null }, step: null, locale: 'zh-CN' })
+    expect(Object.keys(hitThere.data)).toEqual(['model', 'size', 'parts', 'steps', 'checks', 'pick', 'ms'])
+    const target = asset({ targetSize: { w: 1.2, h: 1, d: 0.4, from: '01a2705e-0000-7000-8000-000000000001' } })
+    const nothing = buildReport({ asset: target, outcome: ok(), pick: { at: { x: 3, y: 4 }, hit: null, edge: null }, step: 1, locale: 'zh-CN' })
+    expect(Object.keys(nothing.data)).toEqual(['model', 'size', 'target', 'parts', 'steps', 'checks', 'pick', 'ms'])
+    const none = buildReport({ asset: target, outcome: ok(), pick: null, step: null, locale: 'zh-CN' })
+    expect(Object.keys(none.data)).toEqual(['model', 'size', 'target', 'parts', 'steps', 'checks', 'ms'])
+  })
+
+  it('the pick line comes after the part lines and before the replay line, picked or not', () => {
+    const nothing = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 3, y: 4 }, hit: null, edge: null }, step: 1, locale: 'zh-CN' })
+    expect(nothing.lines.slice(-3)).toEqual(['seat：材质 oak，0.4000 × 0.0400 × 0.4000 米，6 个面', '(3, 4) 上没有部件', '回放到 step=1（界面上的第 2 步），没有做悬空和穿插检查'])
+    const hit = buildReport({ asset: asset(), outcome: ok(), pick: { at: { x: 512, y: 300 }, hit: HIT, edge: EDGE }, step: 1, locale: 'zh-CN' })
+    expect(hit.lines.slice(-3)).toEqual([`(512, 300) 是 seat 的 top，${SOURCE}:8`, '旁边的边：front|top', '回放到 step=1（界面上的第 2 步），没有做悬空和穿插检查'])
+  })
+
+  it('a replay: checks is null, no floating or intersecting warnings, and a last line says so (step= as given, from 0; the editor\'s step from 1)', () => {
     const zh = buildReport({ asset: asset(), outcome: ok(undefined, ['内核的提醒']), pick: null, step: 2, locale: 'zh-CN' })
     expect(zh.data.checks).toBeNull()
-    expect(zh.lines.at(-1)).toBe('回放到第 3 步，没有做悬空和穿插检查')
+    expect(zh.lines.at(-1)).toBe('回放到 step=2（界面上的第 3 步），没有做悬空和穿插检查')
     expect(zh.warnings).toEqual(['内核的提醒'])
     const en = buildReport({ asset: asset(), outcome: ok(), pick: null, step: 0, locale: 'en' })
-    expect(en.lines.at(-1)).toBe('Replayed up to step 1: no floating or intersection checks were made')
+    expect(en.lines.at(-1)).toBe('Replayed up to step=0 (step 1 in the editor): no floating or intersection checks were made')
     expect(en.warnings).toEqual([])
   })
 

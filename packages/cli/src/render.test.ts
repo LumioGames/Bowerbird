@@ -121,6 +121,36 @@ describe('render: arguments', () => {
     expect(fs.readFileSync(file)).toEqual(ONE_PX)
   })
 
+  it('--param name=value: a comma starts the next pair only when name= follows it, so a value may hold commas', async () => {
+    const asked: RenderRequest[] = []
+    const renderer: Renderer = Object.assign(
+      async (r: RenderRequest) => { asked.push(r); return ONE_PX },
+      { renderSequence: async (r: RenderRequest) => { asked.push(r); return [ONE_PX, ONE_PX, ONE_PX] } }
+    )
+    const pick = await bb(['render', DETAIL.id, '--param', 'view=front,pick=512,512'], { renderer })
+    expect(pick.err).toBe('')
+    expect(pick.code).toBe(0)
+    expect(asked.at(-1)!.params).toEqual({ view: 'front', pick: '512,512' })
+    const two = await bb(['render', DETAIL.id, '--param', 'frames=3,fps=6'], { renderer })
+    expect(two.err).toBe('')
+    expect(two.code).toBe(0)
+    expect(asked.at(-1)!.params).toEqual({ frames: 3, fps: 6 })
+    const n = asked.length
+    const bad = await bb(['render', DETAIL.id, '--param', 'a=1', '--param', 'b'], { renderer })
+    expect(bad.code).toBe(1)
+    expect(bad.err).toContain('参数要写成 名=值：b')
+    expect(asked).toHaveLength(n)
+  })
+
+  it('--param help: repeatable, several at once with commas, commas allowed in a value; other list options as before', async () => {
+    const r = await bb(['render', '--help'])
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('frames=24（可重复；一次给几项用逗号隔开，值里可以有逗号）')
+    const add = await bb(['add', '--help'])
+    expect(add.out).toContain('size=1024x1536（可重复；一次给几项用逗号隔开，值里可以有逗号）')
+    expect(add.out).toContain('标签，可重复或用逗号分隔（可重复或用逗号分隔）')
+  })
+
   it('--out writes there; --json says what was written; frames/fps writes numbered PNGs', async () => {
     const r = await bb(['render', DETAIL.id, '--out', 'shots/a.png', '--json'], { renderer: async () => ONE_PX })
     expect(r.code).toBe(0)

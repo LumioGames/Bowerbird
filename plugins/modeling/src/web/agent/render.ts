@@ -8,15 +8,16 @@
  * (report.ts) is the summary. A run that fails throws `<file>:<line>:<column> <sentence>`, which the command reports
  * as `render_failed`.
  *
- * build: the same run with the `p.*` values, the model written as the GLB next to the source (`<name>.glb`, its
- * source relation's role `model-source`), with the same report. What `writeGlb` throws goes up as it is
- * (`build_failed`).
+ * build: takes no parameters (ADR-129): any given is refused before anything runs. The source runs to the end with the
+ * defaults it declares — the product the editor's save makes too — and the model is written as the GLB next to the
+ * source (`<name>.glb`, its source relation's role `model-source`), with the same report. What `writeGlb` throws goes
+ * up as it is (`build_failed`).
  */
 import type { AssetDetail } from '@bowerbird/schema'
 import type { BuildOptions, BuildResult, FileSource, RenderOptions, RenderSink, RenderSummary, ShellApi } from '@bowerbird/plugin-sdk/web'
 import type { RunOutcome } from '@bowerbird/modeling-kernel/contract'
 import { writeGlb } from '@bowerbird/modeling-kernel/glb/write'
-import { t, translate } from '../i18n'
+import { t } from '../i18n'
 import { renderSheet, renderView, type EdgeHit, type PickHit } from '../scene'
 import { GLB_TYPE, glbName, runWith } from './glb'
 import { parseAgentParams, parseBuildParams } from './params'
@@ -69,17 +70,10 @@ export async function renderSourceStream(asset: AssetDetail, source: FileSource,
   }
   await sink.frame(png, { time: 0 })
 
-  const report = buildReport({
+  return buildReport({
     asset, outcome, step: req.step, locale: shell.locale,
-    pick: picked?.hit && req.pick ? { hit: picked.hit, edge: picked.edge, at: req.pick } : null
+    pick: req.pick ? { at: req.pick, hit: picked?.hit ?? null, edge: picked?.edge ?? null } : null
   })
-  if (req.pick && !picked?.hit) {
-    // asked, but nothing there: say so, in data as null (not asked: no pick at all)
-    report.data.pick = null
-    const at = report.lines.length - (req.step !== null ? 1 : 0)
-    report.lines.splice(at, 0, translate(shell.locale, 'agent.pickNone', { x: req.pick.x, y: req.pick.y }))
-  }
-  return report
 }
 
 /** One picture the same way. */
@@ -90,9 +84,9 @@ export async function renderSource(asset: AssetDetail, source: FileSource, optio
 }
 
 export async function buildSource(asset: AssetDetail, source: FileSource, options: BuildOptions): Promise<BuildResult> {
-  const params = parseBuildParams(options.params ?? {})
+  parseBuildParams(options.params ?? {})
   const shell = shellOf(options.shell)
-  const outcome = succeeded(await runWith(shell, asset, source, params, null, options.signal))
+  const outcome = succeeded(await runWith(shell, asset, source, {}, null, options.signal))
   const bytes = writeGlb(outcome.model)
   return {
     outputs: [{ name: glbName(asset.name), data: new Blob([bytes as BlobPart], { type: GLB_TYPE }), role: PRODUCT_ROLE }],

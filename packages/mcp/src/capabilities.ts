@@ -38,6 +38,8 @@ export interface ArgSpec {
   schema?: z.ZodTypeAny
   /** Offered on one side only (e.g. reading a manifest file is a command-line convenience). */
   only?: 'cli' | 'mcp'
+  /** 每一项是 名=值；命令行上逗号后面跟着 名= 才算下一项，所以值里可以有逗号 */
+  pairs?: boolean
 }
 
 export interface CapContext {
@@ -456,7 +458,7 @@ export const CAPABILITIES: Capability[] = [
       { name: 'method', kind: 'string', description: '生产方式，例如 ai-generate、manual、slice（有提示词时默认 ai-generate）' },
       { name: 'tool', kind: 'string', description: '工具' },
       { name: 'prompt', kind: 'string', description: '提示词' },
-      { name: 'param', kind: 'strings', description: '生产参数 名=值，可重复，例如 model=gpt-image-1 size=1024x1536' },
+      { name: 'param', kind: 'strings', pairs: true, description: '生产参数 名=值，可重复，例如 model=gpt-image-1 size=1024x1536' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '生产参数（JSON 对象）' },
       { name: 'note', kind: 'string', description: '出处的备注' },
       { name: 'batch', kind: 'string', description: '批次号（默认：多个文件时自动生成一个）' },
@@ -626,7 +628,7 @@ export const CAPABILITIES: Capability[] = [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
       { name: 'size', kind: 'string', description: '尺寸：宽x高，或一个数（正方形）；不给时 1024x1024，场景可用它自己的默认尺寸' },
       { name: 'out', kind: 'string', description: '写到这台电脑上的哪里：文件路径，或已有的文件夹（也可以用 / 结尾表示文件夹，里面用默认名字）。默认当前目录的 <资产名>-<camera|view|render>.png；多帧时加 -000 序号，并写 <名字>.frames.json' },
-      { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复，例如 camera=lakeside 或 frames=24' },
+      { name: 'param', kind: 'strings', pairs: true, only: 'cli', description: '交给格式插件的参数 名=值，可重复，例如 camera=lakeside 或 frames=24' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象），例如 {"camera":"lakeside","lookdev":"builtin:studio"}' }
     ],
     async run(ctx, a) {
@@ -719,7 +721,7 @@ export const CAPABILITIES: Capability[] = [
       + 'params 原样交给格式插件。只看不写用 bb render',
     args: [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
-      { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复' },
+      { name: 'param', kind: 'strings', pairs: true, only: 'cli', description: '交给格式插件的参数 名=值，可重复' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象）' }
     ],
     async run(ctx, a) {
@@ -899,7 +901,7 @@ export const CAPABILITIES: Capability[] = [
     summary: '用创建插件生成资产：不给创建方式时列出可用的；给出时发起一次运行（支持 --delivery auto|pick、--wait、--dry-run、--replace）；给出 job 时查看进度或配合 --pick 挑选候选',
     args: [
       { name: 'creator', kind: 'string', positional: 'one', description: '创建方式标识（插件标识:方式）' },
-      { name: 'param', kind: 'strings', description: '参数 名=值，可重复' },
+      { name: 'param', kind: 'strings', pairs: true, description: '参数 名=值，可重复' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '参数（JSON 对象）' },
       { name: 'input', kind: 'strings', description: '输入 角色=资产（GUID 或路径）或 角色=candidate://任务ID/候选ID，可重复' },
       { name: 'folder', kind: 'string', description: '产出放到的文件夹' },
@@ -986,7 +988,7 @@ export const CAPABILITIES: Capability[] = [
     args: [
       { name: 'action', kind: 'string', positional: 'one', description: '动作标识（插件标识:动作）' },
       { name: 'refs', kind: 'strings', flag: 'on', required: true, description: '选中的资产（GUID 或路径），可重复' },
-      { name: 'param', kind: 'strings', description: '参数 名=值，可重复' },
+      { name: 'param', kind: 'strings', pairs: true, description: '参数 名=值，可重复' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '参数（JSON 对象）' }
     ],
     async run(ctx, a) {

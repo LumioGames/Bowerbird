@@ -587,13 +587,13 @@ importers:
 
   plugins/modeling:
     dependencies:
+      '@bowerbird/modeling-kernel':
+        specifier: workspace:*
+        version: link:../../packages/modeling-kernel
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
     devDependencies:
-      '@bowerbird/modeling-kernel':
-        specifier: workspace:*
-        version: link:../../packages/modeling-kernel
       '@bowerbird/pipeline-kit':
         specifier: workspace:*
         version: link:../../packages/pipeline-kit

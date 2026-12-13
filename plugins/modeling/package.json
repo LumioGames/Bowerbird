@@ -85,10 +85,10 @@
     }
   },
   "dependencies": {
+    "@bowerbird/modeling-kernel": "workspace:*",
     "@bowerbird/plugin-sdk": "workspace:*"
   },
   "devDependencies": {
-    "@bowerbird/modeling-kernel": "workspace:*",
     "@bowerbird/pipeline-kit": "workspace:*",
     "@bowerbird/plugin-build": "workspace:*",
     "@bowerbird/schema": "workspace:*",

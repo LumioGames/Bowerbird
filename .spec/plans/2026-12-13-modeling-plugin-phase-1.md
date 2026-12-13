@@ -1,0 +1,658 @@
+---
+status: pending
+---
+
+# 建模插件第一期 实施计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development to implement this plan wave by wave (hosts without subagents: its Inline Fallback section). Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 新的可选内置插件 `bowerbird.modeling`：模型的源是 `*.model.ts`，在浏览器沙箱里运行；有 Blender 式的编辑器；Agent 用 `bb render` 看和量、用新的通用命令 `bb build` 生成 GLB；设计稿带部件清单，能起粗模、逐件对照；能导入别处的 GLB 当底模。
+
+**Architecture:** 建模内核是不依赖浏览器的纯 TypeScript 包 `@bowerbird/modeling-kernel`（从 LGAsset 搬），产出一份中性的 `BuiltModel`；GLB 写出、静态读源、几何检查都在这个包里，各占一个子目录。插件的网页部分在「不带同源权限的框架 → Worker」里运行源，拿回 `BuiltModel` 后用 `@bowerbird/three-kit` 显示、出图、点选。`bb build` 是插件之外的通用能力：格式的网页部分给 `build` 函数，命令经现有接口把文件写进资产库。
+
+**Tech Stack:** TypeScript、three.js 0.180.0、React 19、sucrase（去类型标注并转成 CommonJS 写法）、esbuild（`bowerbird-plugin-build` 与 Worker 打包）、vitest（node / jsdom）、Playwright、pnpm 单仓。
+
+**设计依据（定稿）:** [`knowledge/features/modeling-plugin.md`](../knowledge/features/modeling-plugin.md)、[ADR-121](../decisions/ADR-121-model-source-is-code-glb-is-product.md)、[ADR-122](../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)、[ADR-123](../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)、[ADR-124](../decisions/ADR-124-parts-list-on-id-image.md)、[ADR-125](../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)。
+
+## Global Constraints
+
+- Node `>=22.12`、pnpm 10；在笔记本上先 `export PATH=/opt/homebrew/opt/node@24/bin:$PATH`（默认 node v26 跑测试会坏）。
+- 单测从仓根跑：`npx vitest run --project node <路径>`、`npx vitest run --project web <路径>`；在包或插件目录里跑找不到测试。类型检查：`pnpm typecheck`（全仓）或 `pnpm --filter <包名> typecheck`。
+- 浏览器测试（`pnpm e2e`）不在笔记本上跑，由主 loop 在 Mac mini 上跑。worker 只跑构建、类型检查和单测，并把 e2e 用例写好。
+- **服务进程不运行模型源**（ADR-122）：`plugins/modeling/src/server/**`、`packages/core`、`packages/server` 里不得对资产库里的文本做 `import()`、`eval`、`new Function`、`vm`。
+- **模型源只在沙箱的 Worker 里求值**。沙箱框架的内容安全策略固定为这一句，一字不改：`default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:`。
+- `packages/modeling-kernel` 没有运行时依赖：不引 three.js，不用 `node:*`，不用 DOM。它的 tsconfig 不带 DOM 与 node 类型，ECMAScript 之外只许用 `src/env.d.ts` 里声明的 `TextEncoder`、`TextDecoder`；类型检查通过就是证明。
+- 内核（`packages/core`）不改。插件只依赖插件开发包、`@bowerbird/schema` 和共用包（`@bowerbird/three-kit`、`@bowerbird/pipeline-kit`、新的 `@bowerbird/modeling-kernel`）；插件之间不互相引用。
+- three.js 版本 `0.180.0`，和模型、场景插件一致。新增依赖只有 `sucrase`，写精确版本号（`pnpm view sucrase version` 看到的当前版本）。
+- `plugins/modeling/src/web/` 下除名为 `i18n.ts` 的文件外不得出现中文字面量（`__tests__/i18n.test.ts` 会查）。每个子目录有自己的 `i18n.ts`，只加自己那一份；英文必须有、占位符一致。服务端、命令行、MCP、建模内核的报错直接写中文句子，说出文件、哪一行、哪个名字。
+- `bb render` 保持只读：本计划任何一卡都不得让它写资产库。
+- Bowerbird 只定结构，不管用途：不写任何画风、某个项目专属的处理或验收门槛；容差做成设置并带默认值。
+- LGAsset 的源码只读，只从主 loop 给的检出目录读 `plugin/framework/**` 和 `tests/**`。不读备份镜像里别的文件夹。搬来的文件在文件头注明出自 LGAsset 的哪个文件。
+- 生成物不手改：`THIRD_PARTY_NOTICES.md` 用 `pnpm notices` 重新生成，`pnpm-lock.yaml` 由 `pnpm install` 更新。
+- 不推送、不合进 main；每卡在自己的分支和 worktree 上提交。
+- 每卡交回：改动清单、跑过的命令和关键输出、已知缺口；完整报告写进派活时给的报告文件。
+
+## 开工前
+
+- [ ] **作者确认 LGAsset 的内核代码可以随 Bowerbird 公开**（ADR-125 第 6 条）。没有这句话，K1 不派，其余卡照常。
+- [ ] 设计文档、五条 ADR 和本计划已提交在分支 `feat/modeling-plugin` 上；实施分支从它切出。把 `modeling-plugin.md` 的 `status` 改成 `实施中`。
+- [ ] 主 loop 改 `vitest.config.ts` 并提交（这样波次 0 的两张卡互不相干）：
+  - node 项目的 `include` 第一项改成 `'packages/{schema,core,server,cli,mcp,plugin-sdk,pipeline-kit,three-kit,modeling-kernel}/src/**/*.test.ts'`；
+  - `alias` 数组加四项：
+    ```ts
+    { find: /^bowerbird:modeling$/, replacement: r('packages/modeling-kernel/src/index.ts') },
+    { find: /^@bowerbird\/modeling-kernel$/, replacement: r('packages/modeling-kernel/src/index.ts') },
+    { find: /^@bowerbird\/modeling-kernel\/(.*)$/, replacement: r('packages/modeling-kernel/src') + '/$1' },
+    { find: /^@bowerbird\/schema\/products$/, replacement: r('packages/schema/src/products.ts') },
+    ```
+- [ ] 派 K1 之前，主 loop 把 LGAsset 检出到仓库之外的只读目录（下文记作 `<LGA>`）：从 `/Volumes/reinstall-backup-20261201/08-no-remote-repos/LGAsset.bundle` 克隆，检出 `origin/feat/lga-v6`。镜像没挂时以只读方式挂上，只碰这一个文件。
+
+## 已经验证过的
+
+2026-12-13 在本机无界面的 Chrome 159 里跑过一个最小验证（脚本在会话的临时目录，不进仓库），X1 照这个结论做：
+
+- `sandbox="allow-scripts"` 的 `srcdoc` 框架里，用 Blob 地址能开 Worker；框架和 Worker 的来源都是 `null`，读不到外壳页面，`localStorage`、`indexedDB` 都用不了。
+- 带上面那句内容安全策略时，Worker 里的 `fetch`、`importScripts`、`XMLHttpRequest`、`WebSocket`、`EventSource`、动态 `import()` 全部失败，测试服务器一个请求都没收到。不带这句策略时这些请求全都发得出去，所以策略不能少。
+- Worker 里 `new Function` 可用；代码末尾加 `//# sourceURL=<名字>` 后，报错的调用栈写成 `<名字>:行:列`，行号比源文本多 2（`new Function` 自己加的两行）。
+- 死循环的 Worker 能被 `terminate()` 停掉，框架本身不卡。
+- **走不通的一条**：模块 Worker 从 Blob 地址 `import` 另一个 Blob 模块，加载失败。所以源不按浏览器的模块加载，而是在一个普通 Worker 里自己连接、求值。
+- 没验证的：Safari、Firefox。
+
+代码里已经有、直接用的（写卡时查过）：
+
+- 内核替换内容时，字节相同就什么都不变（不加版本记录、不动评审状态，`packages/core/src/service/service.ts` 的 `doReplaceContent`）。所以写成品时不用先比内容，照常替换，看返回的内容指纹变没变。
+- 网页端的 `AssetDetail.targetSize`（`{ w, h, d, from }`，`from` 是设计对象的 GUID）已经由内核按归属关系算好；`flags` 里的 `stale` 和关系上的 `stale` 表示「上游已更新」。
+- 四视图的机位、取格子、裁出图形：`packages/three-kit/src/web/lib/turnaround.ts` 的 `VIEW_DIR`、`viewBasis`、`cellsOf`、`trimCell`、`cellPaper`、`viewExtent`、`orthoFit`。这些只能在网页端用（它引了界面文字）。
+- 按路径找资产：`packages/three-kit/src/web/lookdev/catalog.ts` 的 `assetAt(shell, path, signal, fresh)`。
+- 浏览器测试的样例：`e2e/tests/b-scene-render.spec.ts` 那样开一个空库（`startBB({ library: 'empty' })`），把样例写进去再扫描；可选内置插件用 `bb.api.plugins.enable(id, bb.lib)` 启用。
+
+## 波次总览
+
+实现一律用 Opus 5.5（作者 2026-12-13 定）。
+
+| 波次 | 卡 | 文件集（同一波内不重叠） |
+|------|----|--------------------------|
+| 0 | S0 `scaffold` 包和插件的骨架、全部契约类型、样例 | `packages/modeling-kernel/{package.json,tsconfig.json,fixtures/**}`、`packages/modeling-kernel/src/{contract.ts,contract-util.ts,env.d.ts,index.ts,run/run-model.ts,__tests__/**}`、`plugins/modeling/**`（骨架）、`packages/plugin-sdk/src/web/{types.ts,index.ts}`、`packages/bowerbird/scripts/stage.mjs`、`fixtures/scripts/{generate-modeling.mjs,lib/modeling.mjs}`、`e2e/helpers/m-modeling.ts`、`pnpm-lock.yaml`、`THIRD_PARTY_NOTICES.md`、`.spec/knowledge/features/engineering.md` |
+| 0 | K3 `static-reader` 不运行就读源 | `packages/modeling-kernel/src/static/**` |
+| 1 | K1 `kernel-port` 搬内核、运行、转成 `BuiltModel` | `packages/modeling-kernel/src/{core,geom,model,assembly,api,run}/**`、`src/index.ts`、`src/types.ts`、`fixtures/stool.model.ts` |
+| 1 | K2 `glb-writer` 写 GLB | `packages/modeling-kernel/src/glb/**` |
+| 1 | A1 `analyze` 部件统计、悬空、穿插 | `packages/modeling-kernel/src/analyze/**` |
+| 1 | X1 `sandbox` Worker、沙箱框架、取输入 | `plugins/modeling/src/sandbox-worker/**`、`plugins/modeling/src/web/sandbox/**`、`plugins/modeling/scripts/build-worker.mjs`、`e2e/tests/m-modeling-sandbox.spec.ts` |
+| 1 | B1 `bb-build` 通用的生成成品 | `packages/web/src/render/**`、`packages/cli/src/render*.ts`、`packages/mcp/src/**`、`packages/schema/src/{products.ts,products.test.ts,api.ts}`、`packages/schema/package.json` |
+| 1 | U1 `server` 识别、读源、关系、摘要 | `plugins/modeling/src/server/**`、`plugins/modeling/src/server.ts`、`tests/contract/plugins.contract.test.ts` |
+| 1 | V1 `viewport` 三维显示、四视图拼图、点选 | `plugins/modeling/src/web/scene/**` |
+| 1 | T1 `panels` 大纲、步骤、属性、源四个面板 | `plugins/modeling/src/web/panels/**` |
+| 2 | R1 `agent` 出图、报告、缩略图、生成成品 | `plugins/modeling/src/web/agent/**`、`e2e/tests/m-modeling-render.spec.ts` |
+| 2 | E2 `editor` 编辑器 | `plugins/modeling/src/web/editor/**`、`e2e/tests/m-modeling-editor.spec.ts` |
+| 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
+| 3 | M1 `base-mesh` 导入底模 | `packages/modeling-kernel/src/{import,api}/**`、`src/index.ts`、`src/static/**`、`src/glb/**`、`fixtures/imported.model.ts` |
+| 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
+| 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md` |
+
+依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
+
+对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
+
+**每波合入后主 loop 做的**：`pnpm install && pnpm build && pnpm typecheck`，再 `npx vitest run --project node --project web packages/modeling-kernel plugins/modeling packages/mcp packages/cli packages/web/src/render packages/schema tests/contract`。
+
+**共同集成验收链**（全部合入后，主 loop）：
+
+1. 笔记本：`pnpm install && pnpm build && pnpm typecheck && pnpm test` 全绿。`fixtures/scripts` 变了，样例库会重新生成（要 ffmpeg）。
+2. 把重新生成的 `fixtures/xingluo`、`fixtures/upload-batch`、`fixtures/.generated.json` 拷到 Mac mini（那台没有 ffmpeg）。
+3. Mac mini：`pnpm e2e`，和 `main` 的基线比失败清单，新增的四个 `m-modeling-*.spec.ts` 全过。
+4. 主 loop 自己用构建好的命令行对样例 `modeling/stool.model.ts` 出一张拼图，把图读一遍：四个正交视图同比例、带标尺和总尺寸，斜视图在右边；再在浏览器里打开编辑器看一眼。
+
+---
+
+## S0 `scaffold`：包和插件的骨架、全部契约类型、样例
+
+**目标**：把两个新目录搭成能构建、能跑测试的空壳，并把下面的契约原样落成文件。后面每张卡只靠这些类型对齐。
+
+1. `packages/modeling-kernel`（`@bowerbird/modeling-kernel`，`private: true`，`"type": "module"`，无 `dependencies`）。`scripts`：`"build": "tsc -b"`、`"typecheck": "tsc -b"`。`exports`：`"."` 指向 `dist/index`，`"./*"` 照 `packages/three-kit/package.json` 的写法。`tsconfig.json` 继承 `../../tsconfig.base.json`，`rootDir: "src"`、`outDir: "dist"`、`lib: ["ES2023"]`、`types: []`，`include: ["src"]`，排除 `src/**/*.test.ts` 与 `src/**/__tests__`（`fixtures/` 不在 `src` 里，不参与编译）。
+2. `src/env.d.ts`：只声明 `TextEncoder`（`encode(input?: string): Uint8Array`）和 `TextDecoder`（构造参数 `label?: string`，`decode(input?: Uint8Array): string`）两个全局类。
+3. `src/contract.ts`：见下「契约」，原样。
+4. `src/contract-util.ts`（真实现，带单测 `src/__tests__/contract-util.test.ts`）：`IDENTITY: readonly number[]`；`multiply(a, b): number[]`（列主序 4×4）；`worldMatrix(model: BuiltModel, node: number): number[]`；`transformPoint(m: readonly number[], p: Vec3): Vec3`；`partNodes(model: BuiltModel): number[]`（`kind === 'part'` 的下标，按出现顺序）；`worldBounds(model: BuiltModel, node: number): Box3`（把该节点网格的顶点变到模型空间后取包围盒）。
+5. `src/index.ts` 与 `src/run/run-model.ts`：先放占位实现，K1 接手。`index.ts` 导出下面「契约 · K1 要给的」里列的全部名字，函数体一律 `throw new Error('建模内核还没搬进来')`；`runModel` 同样。这样 X1 的 Worker 包在这一波就能打出来。
+6. `packages/modeling-kernel/fixtures/`：三份样例源。
+   - `stool.model.ts`：设计文档「源的写法」里那张凳子，原样。
+   - `runaway.model.ts`：从 `bowerbird:modeling` 引入 `defineModel`，`build` 里 `for (;;) {}`。
+   - `escape.model.ts`：从 `bowerbird:modeling` 引入 `defineModel`，`build` 里依次试 `fetch('/api/libraries')`、`importScripts('/x.js')`、读 `self.parent.document`，把每一步「拦住了」还是「没拦住」拼成一句，`throw new Error(那一句)`。
+7. `plugins/modeling`（`@bowerbird/plugin-modeling`，版本 `0.1.0`，文件布局、`scripts`、依赖版本照 `plugins/scene`）：
+   - `package.json` 的 `bowerbird` 块：`id: "bowerbird.modeling"`、`displayName: "建模"`、一句 `description`、`apiVersion: 1`、`optionalBuiltin: true`、`server: "./dist/server.js"`、`web: "./dist/web.js"`、`reads: { "settings": ["bowerbird.model"] }`；`contributes.formats: [{ "id": "model-source", "displayName": "模型源", "extensions": [".ts"], "priority": 110, "thumbnail": "browser" }]`；`contributes.settings`（写法照场景插件）：一项 `runTimeoutSeconds`（`integer`，标题「运行时限（秒）」，`minimum: 1`、`maximum: 300`、`default: 20`、`scope: "library"`）；`l10n` 照 `plugins/scene/package.json`，各语言都给。
+   - `scripts.build`：`tsc -b && three-kit-css-source && node scripts/build-worker.mjs && bowerbird-plugin-build --css-source node_modules/.cache/three-kit-css`；`scripts.typecheck`：`tsc -b`。`scripts/build-worker.mjs`：用 esbuild 把 `src/sandbox-worker/entry.ts` 打成一个 IIFE 文件 `dist/sandbox-worker.js`（`bundle: true`、`platform: 'browser'`、`target: 'es2022'`，`minify` 的开关同 `packages/plugin-build/bin/build-web.mjs`）。
+   - `dependencies`：`@bowerbird/plugin-sdk`、`@bowerbird/three-kit`、`@bowerbird/pipeline-kit`、`@bowerbird/modeling-kernel`（都是 `workspace:*`）、`sucrase`；`devDependencies` 照场景插件。
+   - tsconfig：`tsconfig.json` 引三个项目。`tsconfig.server.json`、`tsconfig.web.json` 照场景插件（网页项目 `include` 是 `src/web` 与 `src/shared`）；新增 `tsconfig.worker.json`：`lib: ["ES2023", "WebWorker"]`、`module: "ESNext"`、`moduleResolution: "Bundler"`、`emitDeclarationOnly: true`、`include: ["src/sandbox-worker"]`。三个项目都引用 `../../packages/modeling-kernel`。
+   - `src/server.ts`：`defineServerPlugin`，`activate` 里什么都不登记（U1 接手）。`src/sandbox-worker/entry.ts`：`self.onmessage = () => {}`。
+   - `src/web/index.tsx`：`defineWebPlugin({ formats: { 'model-source': { Viewer, ...agentView } } })`，`Viewer` 来自 `./editor/Viewer`，`agentView` 来自 `./agent/view`。这两个文件先放最小实现：`Viewer` 只显示文件名，`agentView` 是空对象。之后 E2、R1 各换自己那个文件。
+   - `src/web/i18n.ts`：合并各子目录的字典并导出 `DICTS`、`t`、`useT`，写法照 `plugins/scene/src/web/i18n.ts`。先建五个子目录各自的 `i18n.ts`（`sandbox`、`scene`、`panels`、`agent`、`editor`），每个导出空的 `ZH`、`EN`。`src/web/__tests__/i18n.test.ts` 从场景插件抄过来改路径。
+8. `packages/bowerbird/scripts/stage.mjs`：`BUILTIN_PLUGINS` 加 `'modeling'`，`PLUGIN_KITS` 加 `'@bowerbird/modeling-kernel'`。
+9. 插件开发包 `packages/plugin-sdk/src/web/types.ts`：加「契约 · SDK」里的三个类型和 `FormatView.build`（`index.ts` 已经整体导出 `types`，确认新名字出得来）。
+10. 样例生成：`fixtures/scripts/lib/modeling.mjs` 导出 `modelingFiles()`，返回 `[相对路径, 字节][]`：把 `packages/modeling-kernel/fixtures/*.model.ts` 读出来放到 `modeling/` 下；`fixtures/scripts/generate-modeling.mjs` 导出 `writeModeling(dir)`，写法照 `fixtures/scripts/generate-stage.mjs`。不动「星落镇」样例库。
+11. `e2e/helpers/m-modeling.ts`：导出 `startModeling(): Promise<Bowerbird>`：`startBB({ library: 'empty' })`、`bb.api.plugins.enable('bowerbird.modeling', bb.lib)`、`writeModeling(bb.root)`、扫描、等到样例都登记完并空闲（等法照 `e2e/tests/b-scene-render.spec.ts` 的 `beforeAll`）。
+12. 加了 sucrase 后跑 `pnpm notices`，把生成的 `THIRD_PARTY_NOTICES.md` 一起提交。`engineering.md` 的包划分里加 `modeling-kernel` 与 `plugins/modeling` 各一行。
+
+**契约**（`packages/modeling-kernel/src/contract.ts`，原样）：
+
+```ts
+export type Vec3 = readonly [number, number, number]
+export interface Box3 { readonly min: Vec3; readonly max: Vec3 }
+/** 源里的位置。file 是资产库里的相对路径；行、列从 1 起。 */
+export interface SourceSite { readonly file: string; readonly line: number; readonly column: number }
+
+export interface ParamSpec { readonly default: number; readonly min: number; readonly max: number }
+export type ParamsSpec = Readonly<Record<string, ParamSpec>>
+
+export interface BuiltImage { readonly path: string; readonly mime: 'image/png' | 'image/jpeg' | 'image/webp'; readonly data: Uint8Array }
+export interface BuiltMaterial {
+  readonly name: string
+  readonly color: string                 // '#rrggbb'
+  readonly roughness: number             // 0..1
+  readonly metallic: number              // 0..1
+  readonly colorImage: number | null     // BuiltModel.images 的下标
+  readonly normalImage: number | null
+  readonly defined: boolean              // false：只给了名字，数值是默认的 #8c8c8c、0.8、0
+}
+/** 一块面：它的名字，和造出它的那一步（StepRecord.index；不知道为 -1）。 */
+export interface BuiltFace { readonly names: readonly string[]; readonly step: number }
+export interface BuiltMesh {
+  readonly positions: Float32Array       // 每个顶点 3 个数，节点自己的空间，米
+  readonly normals: Float32Array         // 每个顶点 3 个数，单位长度
+  readonly uvs: Float32Array             // 每个顶点 2 个数
+  readonly indices: Uint32Array          // 每个三角形 3 个下标
+  readonly triFace: Uint32Array          // 每个三角形 1 个数：faces 的下标
+  readonly faces: readonly BuiltFace[]
+  readonly edges: Float32Array           // 每条边 6 个数：两个端点，节点自己的空间；没有边的信息时长度为 0
+  readonly edgeNames: readonly (readonly string[])[]   // 和 edges 一一对应：每条边的名字
+}
+export type BuiltNodeKind = 'group' | 'part' | 'anchor' | 'joint'
+export interface BuiltNode {
+  readonly name: string                  // 自己的名字，如 band
+  readonly path: string                  // 点号连的全名，如 lid.band
+  readonly parent: number | null         // nodes 的下标；父节点一定排在前面
+  readonly kind: BuiltNodeKind
+  readonly matrix: readonly number[]     // 16 个数，列主序，相对父节点
+  readonly mesh: BuiltMesh | null        // 只有 part 有
+  readonly material: number | null       // 只有 part 有：materials 的下标
+  readonly joint: { readonly kind: 'hinge' | 'slide'; readonly axis: Vec3; readonly range: readonly [number, number] } | null
+}
+export interface BuiltModel {
+  readonly name: string
+  readonly params: Readonly<Record<string, number>>
+  readonly nodes: readonly BuiltNode[]   // nodes[0] 是根，kind 为 group
+  readonly materials: readonly BuiltMaterial[]
+  readonly images: readonly BuiltImage[]
+  readonly bounds: Box3                  // 模型空间，全部部件
+}
+export interface StepRecord {
+  readonly index: number                 // 从 0 起，按执行顺序
+  readonly op: string                    // box、bevel……
+  readonly label: string                 // 这一步的写法，如 bevel(seat, 'top', 0.004)
+  readonly site: SourceSite | null
+  readonly parts: readonly string[]      // 这一步造出或改动的部件的全名
+}
+export interface ModelError {
+  readonly code: string                  // NAME-005、timeout、syntax、no-model、missing-file、thrown……
+  readonly message: string               // 一句中文：哪里、什么不对、怎么改
+  readonly site: SourceSite | null
+  readonly step: number | null
+  readonly names?: readonly string[]     // 名字对不上时：现有的名字
+  readonly closest?: string
+}
+export interface RunInput {
+  readonly entry: string                               // 要运行的源在资产库里的路径
+  readonly sources: Readonly<Record<string, string>>   // 路径 → TypeScript 文本；含 entry 和它引用的每一份源
+  readonly files: Readonly<Record<string, Uint8Array>> // 路径 → 源里点名的数据文件（底模、贴图）
+  readonly params?: Readonly<Record<string, number>>   // 这一次改用的参数值
+  readonly untilStep?: number                          // 只做到第几步（含），用来回放
+}
+export type RunOutcome =
+  | { readonly ok: true; readonly model: BuiltModel; readonly steps: readonly StepRecord[]; readonly paramsSpec: ParamsSpec; readonly warnings: readonly string[]; readonly ms: number }
+  | { readonly ok: false; readonly error: ModelError; readonly steps: readonly StepRecord[]; readonly ms: number }
+/** 一个部件的统计，模型空间。 */
+export interface PartStats { readonly path: string; readonly material: string | null; readonly bounds: Box3; readonly faces: number; readonly triangles: number }
+```
+
+带 `untilStep` 运行时，`model` 是那一步之后还在的物体，各是根下面的一个 `part`，还没装配。
+
+**契约 · K1 要给的**（`@bowerbird/modeling-kernel` 与 `@bowerbird/modeling-kernel/run/run-model`）：
+
+```ts
+// index.ts：源里 import { … } from 'bowerbird:modeling' 拿到的就是这些
+export function defineModel(def: { name: string; params?: ParamsSpec; build(p: Record<string, number>): unknown }): unknown
+export function defineMaterial(name: string, values?: { color?: string; roughness?: number; metallic?: number; colorMap?: string; normalMap?: string }): unknown
+export const rect, circle, polygon, poly, station, line                       // 截面和路径
+export const box, cylinder, extrude, revolve, dome, loft, sweep              // 实体
+export const subtract, union, intersect                                       // 布尔
+export const extrudeFaces, inset, bevel, loopCut, cage, pull, crease, subdivide
+export const face, bbox, local, at, copy, mirror, grid, ring, along
+export const assembly, joint, material
+// run/run-model.ts
+export function runModel(
+  entryDefault: unknown,                                  // 入口源默认导出的东西
+  opts: {
+    entry: string
+    files: Readonly<Record<string, Uint8Array>>
+    params?: Readonly<Record<string, number>>
+    untilStep?: number
+    sites: { prefix: string; lineOffset: number }         // 调用栈里以 prefix 开头的文件名就是源；去掉 prefix 得路径，行号减 lineOffset
+  }
+): Omit<Extract<RunOutcome, { ok: true }>, 'ms'> | Omit<Extract<RunOutcome, { ok: false }>, 'ms'>
+```
+
+**契约 · SDK**（`packages/plugin-sdk/src/web/types.ts`）：
+
+```ts
+export interface BuildOutput { name: string; data: Blob; role?: string }   // name：只有文件名，写在这个资产的旁边；role：成品指向它的来源关系的角色
+export interface BuildResult { outputs: BuildOutput[]; summary: RenderSummary }
+export interface BuildOptions { params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }
+// FormatView 里加一项：
+build?(asset: AssetDetail, source: FileSource, options: BuildOptions): Promise<BuildResult>
+```
+
+**验收**：`pnpm install && pnpm build && pnpm typecheck` 通过；`npx vitest run --project node packages/modeling-kernel/src/__tests__` 通过（旋转加平移的父子节点各取一个点对数值，`worldBounds` 对一个转了 90° 的方盒）；`npx vitest run --project web plugins/modeling` 通过（i18n 测试）；`plugins/modeling/dist/` 里有 `server.js`、`web.js`、`sandbox-worker.js`；起服务后插件页（`/settings/plugins`）列出「建模」并标着可选。
+
+**规模**：大。
+
+---
+
+## K3 `static-reader`：不运行就读源
+
+**目标**：纯文本函数，服务端和网页端都用。放 `packages/modeling-kernel/src/static/`。和 S0 同一波，所以**不引这个目录之外的任何文件**，类型自己写全（和契约里的 `ParamsSpec` 同形）。这一波里包的 `package.json`、`tsconfig.json` 还不在本卡的 worktree 里，测试照常能从仓根跑；类型检查等 S0 合入后由主 loop 跑。
+
+```ts
+// static/read-source.ts
+export interface SourceInfo {
+  readonly isModelSource: boolean        // 有一句从 'bowerbird:modeling' 引入的 import
+  readonly hasDefaultModel: boolean      // 有 export default defineModel(
+  readonly name: string | null           // defineModel({ name: '…' }) 写成字符串字面量时
+  readonly params: Readonly<Record<string, { readonly default: number; readonly min: number; readonly max: number }>> | null
+                                         // params 每一项的 default、min、max 都是数字字面量时；否则 null；没写 params 时是 {}
+  readonly imports: readonly string[]    // 引入别的源的说明符，照原样，如 './legs.model.ts'
+  readonly files: readonly string[]      // 点名的数据文件，照原样：importGlb('…', '…') 的第二个参数、colorMap: '…'、normalMap: '…'
+}
+export function readSourceInfo(text: string): SourceInfo
+/** 把源里写的相对路径变成资产库里的路径（POSIX）；跑出资产库根的返回 null。 */
+export function resolveSourcePath(fromPath: string, spec: string): string | null
+/** 把 params.<name>.default 的数字字面量换成 value，其余字节不动；那里不是一个数字字面量时返回 null。 */
+export function setParamDefault(text: string, name: string, value: number): string | null
+```
+
+**要点**：
+- 自己写一个小的扫描器：跳过行注释、块注释，认出单引号、双引号、模板字符串。写在注释和字符串里的 `import`、`defineModel` 不算。
+- 不引 TypeScript 编译器，不引任何库。读不出来的一律给 `null` 或空，不抛错（语法错的源照样要能被识别成模型源）。
+- `imports` 只收相对路径（`./`、`../` 开头）的说明符；`bowerbird:modeling` 不进 `imports`。
+- `setParamDefault` 写回时数字按最短的十进制写法（`0.45`，不是 `0.45000000000000001`），负号和原来的空白不动。
+
+**测试**（`static/__tests__/`，样例文本直接写在测试里）：设计文档里的凳子（名字 `stool`、两个参数、无引用）；带两份引用和一张贴图的；`import` 写在注释里、字符串里的不算；`params` 的默认值写成 `0.3 + 0.1` 时 `params` 为 `null`、`setParamDefault` 返回 `null`；只导出辅助函数、没有 `export default defineModel(` 的源：`isModelSource` 真、`hasDefaultModel` 假；`resolveSourcePath('props/a/x.model.ts', '../lib/legs.model.ts')` 得 `props/lib/legs.model.ts`，`resolveSourcePath('a/x.model.ts', '../../etc')` 得 `null`；`setParamDefault` 只变那几个字符（前后文本逐字节相同）；一万行的源在 50 毫秒内读完。
+
+验证命令：`npx vitest run --project node packages/modeling-kernel/src/static`。
+
+**规模**：大。
+
+---
+
+## K1 `kernel-port`：搬内核、运行、转成 `BuiltModel`
+
+**前提**：「开工前」第一条已经确认。
+
+**目标**：把 `<LGA>/plugin/framework` 的建模内核搬成 `packages/modeling-kernel/src/`，对外换成 S0 的契约。
+
+1. **搬**（文件头注明出处）：`core/{error,life,math,mesh,scope,select,trace,asset,digest}.ts`、`geom/*`、`model/*`、`assembly/{declare,build,triangulate,index}.ts`，`types.ts` 里它们用到的部分。
+2. **不搬**：`tex/`、`matlib/`、`gpu-web/`、`runtime/`、`assembly/uv.ts`（合图打包）、`assembly/library.ts`（材质库）；对外的 `texture`、`preset`；多级细节：`build(p, { lod })` 的第二个参数、`assembly` 的 `upToLod` / `fromLod`。分段数的档位机制留作内部实现，固定用最细的一档。`assembly/contact.ts` 不搬（A1 自己写）。
+3. **改**：
+   - `defineAsset` 改成 `defineModel`，`params` 可以不写。放 `api/define.ts`。
+   - 材质：去掉固定的材质编号，改成 `defineMaterial(name, values?)`（放 `api/define.ts`）；`material(obj, 材质或名字)`。只给名字的记 `defined: false`。`colorMap` / `normalMap` 写的是相对源的路径：相对的是调用 `defineMaterial` 的那份源（取调用位置的文件），用 `resolveSourcePath` 得到资产库路径，到 `opts.files` 里取字节放进 `model.images`（`mime` 按文件头判断）；取不到报 `missing-file`，句子里说出材质名和路径。
+   - 报错：`LgaError` 改名 `ModelingError`；去掉 `clauses` 字段和句子里的条款编号（原来写「照 AC-05 写 …」的，改成直接说该怎么写）；错误码去掉 `LGA-` 前缀。句子仍是中文，列出现有的名字和最接近的一个。
+   - 调用位置：`core/life.ts` 的 `callerSite` 改成按 `sites.prefix` 找调用栈里最靠内的源文件那一帧，行号减 `sites.lineOffset`。
+   - 没有 `console`、`performance`：用到的地方去掉或改成返回值（包的类型检查不带这些全局，会直接报出来）。
+4. **新写**：
+   - `run/run-model.ts`：`runModel`（契约里的签名）。用搬来的 `recordTrace` 跑 `build`；参数先按 `paramsSpec` 的默认值，再盖上 `opts.params`，不是声明过的参数或越界时报错并说出范围；`untilStep` 到了就停。把 `TraceStep` 转成 `StepRecord`，把抛出的错转成 `ModelError`（不是 `ModelingError` 的普通异常：`code: 'thrown'`，句子是它的 `message`，`site` 取调用栈）。入口不是 `defineModel` 的返回值时报 `no-model`。
+   - `run/to-built.ts`：把装配树转成 `BuiltModel`。`Assembly` 是 `group`，`Solid` 是 `part`，挂点是 `anchor`，转轴是 `joint`（被它带着动的子树挂在它下面，`matrix` 是支点的位置和朝向，子树里的网格换算到支点的空间）。三角化用搬来的 `triangulate`；法线按硬边分开；UV 用每块面每个角自带的；`triFace`、`faces[].names` 照面的顺序，`faces[].step` 取 `trace.faceSteps`；`edges`、`edgeNames` 照网格的边，一条不落。
+5. **测试**：把 `<LGA>/tests/` 里 `core*.test.ts`、`geom-*.test.ts`、`model-*.test.ts`、`assembly-{build,declare,edges,blocks}.test.ts` 改写成 vitest 放进各目录的 `__tests__/`；去掉多级细节、贴图、材质库的断言。新写 `run/__tests__/`：
+   - 测试里直接 `import stool from '../../../fixtures/stool.model.ts'`（别名已把 `bowerbird:modeling` 指到 `src/index.ts`），`runModel` 跑出两个部件 `seat`、`leg`，包围盒的高等于参数 `height`（0.45）。高对不上时，先核对内核里 `box`、`cylinder` 的原点约定：是例子写得不对就改 `fixtures/stool.model.ts`，并把改后的例子写进报告（设计文档由 Z1 同步）；不改内核的约定。
+   - `untilStep: 0` 只有 `seat`。
+   - 把例子里的 `'top'` 改成 `'topp'`：报错带 `closest: 'top'`，`site.line` 是那一行。
+   - `params: { height: 0.5 }` 后高是 0.5；`params: { height: 9 }` 报越界；`params: { nope: 1 }` 报没有这个参数。
+   - 同一份源跑两次，`BuiltModel` 的各个数组逐字节相同。
+
+**接口**：Consumes S0 的 `contract.ts`、K3 的 `resolveSourcePath`。Produces 契约里 K1 一节的全部名字，占位实现全部换掉。
+
+**已知缺口怎么办**：布尔的次数和面数上限、共面或相接的输入报错，原样搬过来，句子里说清「这两个形状有重合的面，把其中一个挪开一点或改成一个形状」。`<LGA>` 待办清单里的其余条目不在本卡修，逐条列进报告：搬了、带着什么问题。
+
+**验收**：`npx vitest run --project node packages/modeling-kernel` 全绿；`pnpm --filter @bowerbird/modeling-kernel typecheck` 通过；`git grep -n -E "from 'three'|node:|LGA-|AC-[0-9]|console\.|performance\." packages/modeling-kernel/src` 没有结果。
+
+**规模**：大。分三次提交：`core` 加 `geom`、`model`、`assembly` 加 `api` 加 `run`。
+
+---
+
+## K2 `glb-writer`：写 GLB
+
+**目标**：`packages/modeling-kernel/src/glb/write.ts`：
+
+```ts
+export function writeGlb(model: BuiltModel): Uint8Array
+```
+
+**要点**：
+- glTF 2.0 的二进制容器。节点和 `model.nodes` 一一对应、顺序相同，`name` 是节点自己的名字，`matrix` 原样（单位矩阵不写）。场景只有一个，根是 `nodes[0]`。
+- `part`：一个网格一个图元，`POSITION`（带 `min`、`max`）、`NORMAL`、`TEXCOORD_0`、下标（顶点不到 65536 个用 16 位，否则 32 位）。
+- 材质：`name` 原样；`pbrMetallicRoughness` 的 `baseColorFactor` 由 `color` 从 sRGB 换成线性，透明度 1；`roughnessFactor`、`metallicFactor`；有 `colorImage` / `normalImage` 时把图片字节嵌进二进制块，写 `baseColorTexture` / `normalTexture`。
+- `joint` 节点的 `extras`：`{ "bowerbird": { "joint": { "kind", "axis", "range" } } }`；`anchor` 节点：`{ "bowerbird": { "anchor": true } }`。
+- `asset`：`{ "version": "2.0", "generator": "Bowerbird modeling" }`。
+- **同样的输入写出同样的字节**：键的顺序固定，不写时间，JSON 用空格补齐到 4 字节，二进制块用 0 补齐。
+- 只用 ECMAScript 和 `TextEncoder`。
+
+**测试**（`glb/__tests__/`）：手工拼一个两部件、一个转轴、一张 2×2 贴图的 `BuiltModel`；写两次字节相同；用 `@bowerbird/three-kit/shared/gltf` 的 `readGltfContainer` 读回，自己核对 JSON：节点名、父子关系、`extras`、材质名、`POSITION` 的 `min` / `max` 等于网格的包围盒；一个 70000 顶点的网格用 32 位下标；总长度是 4 的倍数。
+
+**接口**：Consumes `contract.ts`。Produces `writeGlb`。
+
+**规模**：大。
+
+---
+
+## A1 `analyze`：部件统计、悬空、穿插
+
+**目标**：`packages/modeling-kernel/src/analyze/parts.ts`，都在模型空间里算（用 `contract-util` 的 `worldMatrix`）：
+
+```ts
+export function partStats(model: BuiltModel): PartStats[]                                              // PartStats 在 contract.ts
+/** 不和任何别的部件接触的部件。两个部件表面最近处不超过 tolerance 就算接触。只有一个部件时返回空。 */
+export function floatingParts(model: BuiltModel, opts?: { tolerance?: number }): string[]              // tolerance 默认 0.001 米
+/** 互相穿插的部件对：一个的表面进到另一个里面，深过 tolerance。只是贴着的不算。 */
+export function intersectingParts(model: BuiltModel, opts?: { tolerance?: number }): Array<[string, string]>
+```
+
+**要点**：先用包围盒筛，再做三角形和三角形的距离、相交，和点在不在网格里的判断。自己写，不看 LGAsset。结果按部件全名排序，同样的输入结果相同。`faces` 是面数（`mesh.faces.length`），`triangles` 是三角形数。
+
+**测试**（`analyze/__tests__/`，模型用测试里手工拼的方盒）：两个共用一个面的方盒：不悬空、不穿插；隔 1 厘米：两个都悬空；互相压进 5 毫米：穿插；小方盒整个在大方盒里面：穿插；三个方盒排成一排、中间的和两边都贴着：都不悬空；一根方柱插在比它略大的方孔里、四面各隔 2 毫米而底面贴着：不悬空、不穿插；两个各 2 万个三角形的部件在 2 秒内算完。
+
+**接口**：Consumes `contract.ts`、`contract-util.ts`。Produces 上面三个函数。
+
+**规模**：大。
+
+---
+
+## X1 `sandbox`：Worker、沙箱框架、取输入
+
+**目标**：按 ADR-122 和「已经验证过的」，把「给一份源的文本，拿回 `RunOutcome`」做成网页里能用的一个函数。
+
+1. **Worker**（`plugins/modeling/src/sandbox-worker/`，由 `scripts/build-worker.mjs` 打成 `dist/sandbox-worker.js`）：
+   - `transform.ts`：`toCommonJs(path: string, text: string): { ok: true; code: string } | { ok: false; error: ModelError }`，用 sucrase（`transforms: ['typescript', 'imports']`），保持行号不变；语法错转成 `ModelError`（`code: 'syntax'`，带行列）。
+   - `link.ts`：`evaluateEntry(sources: Record<string, string /* 已转好的 JS */>, entry: string, builtins: Record<string, unknown>): unknown`。每份源用 `new Function('require', 'module', 'exports', 代码 + '\n//# sourceURL=bbsrc:///' + 路径)` 求值一次并缓存；`require('bowerbird:modeling')` 给 `builtins['bowerbird:modeling']`；相对路径用 `resolveSourcePath` 找到 `sources` 里的另一份；别的说明符一律报错「只能引 bowerbird:modeling 和资产库里别的 *.model.ts」；循环引用报错并列出这一圈。返回入口的默认导出。
+   - `entry.ts`：收到 `RunInput`，依次 `toCommonJs`、`evaluateEntry`、`runModel(默认导出, { entry, files, params, untilStep, sites: { prefix: 'bbsrc:///', lineOffset: 2 } })`，补上 `ms`，把结果发回去，类型化数组用转移的方式。开始前把 `Date.now`、`performance.now` 换成返回固定值，`Math.random` 换成抛错「源里不能用不带种子的随机数」。
+2. **宿主**（`plugins/modeling/src/web/sandbox/`）：
+   - `frame.ts`：`frameDocument(workerText: string): string`。`srcdoc` 的全文：头上是 Global Constraints 里那句内容安全策略的 `<meta>`，里面一段脚本：用 Worker 的文本建 Blob、开 Worker、在父页面和 Worker 之间转发消息、到时限 `terminate()` 并回一个 `code: 'timeout'` 的结果。把 Worker 的文本嵌进脚本时要转义 `</script` 和 `<!--`。
+   - `host.ts`：`createSandbox(opts: { workerUrl: string }): Sandbox`，`Sandbox = { run(input: RunInput, opts?: { timeoutMs?: number; signal?: AbortSignal }): Promise<RunOutcome>; dispose(): void }`。第一次用时取 `workerUrl` 的文本，建一个 `sandbox="allow-scripts"`、不显示的框架。每次 `run` 开一个新的 Worker，跑完就结束它。框架在 `timeoutMs` 再加 2 秒后还没回话，就把框架拆掉重建并回 `timeout`。只认 `event.source` 是这个框架窗口的消息。`workerUrl` 取 `new URL('sandbox-worker.js', import.meta.url).href`，写法照 `packages/three-kit/src/web/lookdev/catalog.ts` 里取 HDR 的那一处。
+   - `collect.ts`：`collectInput(shell: ShellApi, asset: Pick<AssetDetail, 'id' | 'path'>, entryText: string, opts?: { signal?: AbortSignal }): Promise<{ sources: Record<string, string>; files: Record<string, Uint8Array>; missing: string[] }>`。用 `readSourceInfo` 逐层找出引用的源和点名的文件，按路径取：`assetAt`（`@bowerbird/three-kit/web/lookdev/catalog`）找到资产，`shell.api.assets.get` 取详情，再 `shell.fileSource(detail).fetch()`。找不到的进 `missing`。
+   - `run.ts`：`runSource(shell: ShellApi, asset: AssetDetail, text: string, opts?: { params?: Record<string, number>; untilStep?: number; signal?: AbortSignal }): Promise<RunOutcome>`。整页共用一个沙箱。`missing` 不空时不运行，直接回 `code: 'missing-file'` 并列出路径。时限：`shell.api.plugins.librarySettings(shell.library.id, 'bowerbird.modeling')` 返回值的 `values.runTimeoutSeconds`，不是数字时用 20。
+   - `sandbox/i18n.ts`：这一层自己的句子（超时、缺文件）。
+
+**测试**：
+- 单测（node）：`link.ts`（两份源互相引用、引不存在的、循环引用、引 `fs` 被拒；源里第 3 行抛的错，调用栈里能找到 `bbsrc:///<路径>:5`，即行号多 2）；`transform.ts`（去掉类型后每一行还在原来的行号；语法错的行列）。内核用测试里的假 `builtins`。
+- 单测（web）：`frame.ts`（产出的文档里有那句策略，一字不差；Worker 文本里带 `</script>` 时文档仍然只有一个脚本块）；`host.ts` 用假的框架测超时、测「不认别的窗口的消息」、测 `signal` 取消。
+- e2e（`e2e/tests/m-modeling-sandbox.spec.ts`，用 `startModeling()`；主 loop 在波次 2 合入后跑，那时页面上才有地方显示）：打开 `modeling/escape.model.ts`，页面上的报错里三项都写着拦住了，这段时间服务端没有收到 `Origin: null` 的请求；打开 `modeling/runaway.model.ts`，把时限设成 2 秒，出现「运行超时」，页面还能点别处。
+
+**接口**：Consumes `RunInput`、`RunOutcome`、`ModelError`、`runModel`、`readSourceInfo`、`resolveSourcePath`。Produces `createSandbox`、`collectInput`、`runSource`（R1、E2 用）。
+
+**规模**：大。
+
+---
+
+## B1 `bb-build`：通用的生成成品
+
+**目标**（ADR-123，和建模无关）：
+
+1. **出图页**（`packages/web/src/render/render-page.ts`）：地址多一个 `mode=build`（`RenderQuery` 加 `mode?: 'build'`）。这时找格式的 `build`，没有就回 `unsupported`；调用 `view.build(asset, source, { params, shell })`，把每个产出经 `__bowerbirdFrame` 发成 `{ kind: 'file', index, name, role?, data /* base64 */ }`（`FrameMessage` 加这一种），最后发 `done` 带摘要。`name` 里有 `/`、`\`、`..` 或是空的，回 `build_failed`。插件抛错回 `build_failed`，句子是插件自己的。
+2. **命令行的浏览器驱动**（`packages/cli/src/render.ts`）：`createBrowserRenderer` 返回的对象多一个 `build(req: { baseUrl: string; library: string; id: string; params: Record<string, unknown>; actorHeader?: string }): Promise<{ files: Array<{ name: string; role?: string; data: Uint8Array }>; summary: { lines: string[]; data: Record<string, unknown>; warnings: string[] } | null }>`（请求里别的字段照同文件里出图请求的写法）。`packages/mcp/src/capabilities.ts` 的 `Renderer` 类型加上可选的 `build`。
+3. **写成品**（新文件 `packages/schema/src/products.ts`；`packages/schema/package.json` 的 `exports` 加 `"./products"`，写法照 `"./locale"`；不从 `index.ts` 再导出，网页里的插件按 `@bowerbird/schema/products` 引它，只打进这一个文件）：
+
+   ```ts
+   import type { ApiClient } from './client.js'
+   export interface ProductFile { name: string; role?: string; data: Uint8Array | Blob }
+   export type ProductResult =
+     | { name: string; path: string; id: string; outcome: 'registered' | 'replaced' | 'unchanged' }
+     | { name: string; path: string; outcome: 'refused'; reason: 'not-a-product' }
+   export function writeProducts(client: ApiClient, lib: string, sourceId: string, files: ProductFile[], opts: { method: string; note?: string }): Promise<ProductResult[]>
+   ```
+
+   这个文件只 `import type`，不引 zod。每个文件的路径是源所在的文件夹加 `name`。按路径找资产的查法照 `packages/three-kit/src/web/lookdev/catalog.ts` 里 `assetAt` 背后列文件夹的那个查询。规则：
+   - 那里没有资产：`client.assets.register`，`folder` 是源的文件夹、`name` 是文件名，`relations` 是 `{ type: 'source', to: sourceId, role }` 加上源的每一条归属关系，`provenance: { method: opts.method }`。结果 `registered`。
+   - 那里有资产、它有指向 `sourceId` 的来源关系：`client.assets.replaceContent`（备注用 `opts.note`，没给用 `opts.method`）；返回的内容指纹和替换前一样是 `unchanged`，不一样是 `replaced`。然后 `client.relations.acknowledge(lib, 成品, sourceId)`。源的归属关系和成品的不一样时用 `client.assets.apply` 加上缺的、去掉多的。
+   - 那里有资产、但没有指向 `sourceId` 的来源关系：不写，结果 `refused`。
+4. **能力 `build`**（`packages/mcp/src/capabilities.ts`，标题「生成成品」）：参数 `ref`（位置参数，GUID 或路径）、`param`（可重复，名=值）、`params`（JSON 对象），取法照 `render`。先对源所在的路径做一次扫描对账（照同文件里 `rescan` 能力的 `run`），再 `renderer.build`，再 `writeProducts(…, { method: '<这个资产格式所属的插件标识>/build' })`。
+   - 文字输出：先是摘要各行和提醒，再每个文件一行：「已登记 <路径>」「已替换 <路径>」「没变 <路径>」「没写 <路径>：同名的文件不是这份源生成的」。有 `refused` 时 `failed: true`。
+   - `--json`：`{ id, name, params, summary, products }`。
+   - 没有浏览器、命令自己打开资产库时还没识别过格式，这两种报错同 `render`。说明文字写明它会写资产库：在这个资产旁边登记或替换由它生成的文件，不删任何东西。
+5. 错误码：`packages/schema/src/api.ts` 里 `render_failed: 422` 的旁边加 `build_failed: 422`。
+
+**测试**：`render-page.test.ts`（build 走法：发出 `file` 和 `done`；格式没有 `build` 回 `unsupported`；名字带 `/` 被拒；插件抛错的句子原样；不带 `mode` 时行为和原来逐条相同）；`render.test.ts`（驱动收齐文件，照同文件里出图的测法）；`products.test.ts` 用假的 `ApiClient` 把三条规则各走一遍，外加「内容相同但源变了：结果 `unchanged`、仍然 `acknowledge`」「源多了一条归属：成品跟着加」「两个文件一个登记一个被拒：各有各的结果」；能力的测试照同目录里 `render` 的测法，核对四种文字和 `failed`；`render` 能力的测试一条不改、全过。
+
+**接口**：Consumes S0 的 `BuildOutput`、`BuildResult`、`BuildOptions`、`FormatView.build`。Produces `writeProducts`、`ProductFile`、`ProductResult`（E2 用）、命令 `bb build` 与 MCP 工具 `bb_build`（R1 的 e2e 用）。
+
+**规模**：大。
+
+---
+
+## U1 `server`：识别、读源、关系、摘要
+
+**目标**：`plugins/modeling/src/server/source.ts` 加 `src/server.ts` 里登记格式 `model-source`。**不运行源**。
+
+- `match(file)`：不是包、文件名以 `.model.ts` 结尾、文件头是文本（判断照 `plugins/scene/src/server/scene.ts` 的 `looksLikeText`）、并且 `readSourceInfo(文件头的文本).isModelSource` 为真，才认领（`confidence: 1`）。
+- `probe(asset)`：读全文（上限 1 MiB，超过报「<文件名> 超过大小上限」），`readSourceInfo`。`tech`：`params`（个数）、`imports`（个数）、`hasModel`（布尔）。`badge`：有模型且有参数时是「N 个参数」，没有默认导出的模型时「只供引用」。`relations`：每个 `imports`、`files` 用 `resolveSourcePath` 解析成资产库路径后各一条，关系类型照场景插件对成员模型的写法（`plugins/scene/src/server/scene.ts` 的 `probe`）。`text`：源的全文，供搜索。
+- `summarize(asset)`：名字、每个参数的默认值和范围、引用了哪些文件，各一行。
+- `renderInputs(asset)`：引用的每份源和每个数据文件的路径各一项，加上运行时限的设置值，这样引用的文件或时限变了缩略图会重画（写法照场景插件的 `renderInputs`）。
+- `tests/contract/plugins.contract.test.ts`：`PLUGINS` 表加 `'bowerbird.modeling'`（`dir: 'plugins/modeling'`、`registers: { formats: ['model-source'] }`、样例用 `packages/modeling-kernel/fixtures/stool.model.ts` 的文本，核对 `format`、`tech`、`badge`、`summary`）；`HOSTILE` 表加 `'bowerbird.modeling'`：`runaway.model.ts` 的文本、一份 2 MiB 的源、一份只有 `import … from 'bowerbird:modeling'` 后面跟 20 万个 `(` 的源。
+
+**测试**（`plugins/modeling/src/server/__tests__/`）：只认符合条件的文件（`x.model.ts` 但没有那句 import 的不认；二进制的 `.ts` 不认；名字是 `x.model.ts` 的包不认；普通的 `x.ts` 不认）；`probe` 对三份样例的结果；`runaway.model.ts`、`escape.model.ts` 照常识别，测试在 2 秒内结束。另跑 `npx vitest run --project node tests/contract`。
+
+**验收**：上面的测试全过；`git grep -n -E "new Function|eval\(|import\(|node:vm" plugins/modeling/src/server plugins/modeling/src/server.ts` 没有结果。
+
+**接口**：Consumes K3 的 `readSourceInfo`、`resolveSourcePath`。Produces 资产的 `format === 'model-source'`、`tech.hasModel`（R1、E2 用）。
+
+**规模**：大。
+
+---
+
+## V1 `viewport`：三维显示、四视图拼图、点选
+
+**目标**：`plugins/modeling/src/web/scene/`：把一份 `BuiltModel` 画出来、出图、点选。不碰 React，不知道沙箱。舞台、预览设定、LookDev、四视图机位都用 `@bowerbird/three-kit`（先读 `packages/three-kit/src/web/three/stage.ts`、`web/render.ts`、`web/thumbnail.ts`、`web/lib/turnaround.ts`、`web/lib/measure.ts`，照模型插件的用法）。
+
+```ts
+export type ViewKey = 'front' | 'side' | 'back' | 'top' | 'persp'
+export type Shading = 'preview' | 'solid' | 'wire' | 'id'
+export interface PickHit { part: string; face: number; faceNames: readonly string[]; step: number; point: Vec3 }
+export interface EdgeHit { part: string; edge: number; names: readonly string[] }
+export interface ModelStage {
+  setModel(model: BuiltModel | null): void
+  setShading(mode: Shading, idColors?: Readonly<Record<string, string>>): void   // idColors：部件全名 → '#rrggbb'；没给的按全名排序后从 ID_PALETTE 里依次取
+  setVisible(paths: ReadonlySet<string> | null): void                             // null：全部显示
+  setHighlight(sel: { part?: string; faces?: readonly number[] } | null): void
+  view(key: ViewKey, orbit?: { yaw: number; pitch: number; distance: number }): void
+  resize(width: number, height: number): void
+  pick(x: number, y: number): PickHit | null                                      // 画布像素
+  pickEdge(x: number, y: number, radius?: number): EdgeHit | null                 // 离这个像素最近、且不超过 radius（默认 6）像素的边
+  toPng(): Promise<Blob>
+  dispose(): void
+}
+export function createModelStage(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { shell: ShellApi; libraryId: string }): Promise<ModelStage>
+/** 一张视图。ruler：正交视图里画标尺和总尺寸线，数字是米。cross：在这个像素上画十字。 */
+export function renderView(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; view: ViewKey; shading: Shading; width: number; height: number; ruler?: boolean; only?: string; idColors?: Readonly<Record<string, string>>; cross?: { x: number; y: number } }): Promise<{ png: Blob; pick(x: number, y: number): PickHit | null; pickEdge(x: number, y: number, radius?: number): EdgeHit | null }>
+/** 拼图：左边 2×2 是正、侧、背、顶，右边一列是斜视图；宽高比 3:2。 */
+export function renderSheet(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; shading: Shading; width: number; height: number; idColors?: Readonly<Record<string, string>> }): Promise<Blob>
+export function toGeometry(mesh: BuiltMesh): import('three').BufferGeometry
+export const ID_PALETTE: readonly string[]                                         // 24 个互相分得开的颜色
+```
+
+**要点**：
+- 正交机位用 `VIEW_DIR`、`viewBasis`（`@bowerbird/three-kit/web/lib/turnaround`），和模型查看器的四视图同向。正交视图按模型的包围盒留一成边距取景，拼图里四个视图同一个比例。
+- `preview` 用模型查看器同一套预览设定（取法照 `packages/three-kit/src/web/thumbnail.ts`）；`solid` 是不受环境影响的灰色加一盏跟着镜头的灯；`wire` 画 `mesh.edges`（长度为 0 时退回画三角形的边）；`id` 每个部件一种不受光的平色，不做抗锯齿、不做色调映射（颜色要原样落到像素上）。
+- 贴图：`BuiltMaterial.colorImage` / `normalImage` 从 `model.images` 的字节建纹理。
+- 点选：用 three.js 的射线在 CPU 上算，不靠读像素；命中的三角形经 `triFace` 得到面，再得名字和步骤。
+- 标尺、尺寸线、十字、格子标题用 2D 画布叠在渲染结果上。文字进 `scene/i18n.ts`。
+- `only` 给了部件全名时只显示它，并对着它取景。
+
+**测试**（jsdom，不要真的 WebGL）：`toGeometry` 的顶点数、下标；取景的数学（方盒在四个正交视图里的屏幕范围，和 `viewExtent` 的结果一致）；`pick` 对着一个手工拼的两部件模型，点在各自范围内得到各自的部件和面名，点在外面得 `null`；`pickEdge` 点在一条棱上得到它的名字，离所有的边都远时得 `null`；拼图的版面（各格的位置和大小加起来铺满整张图）；`ID_PALETTE` 任意两个颜色的 RGB 直线距离不小于 48。真正的渲染由 R1、E2 的 e2e 覆盖。
+
+**接口**：Consumes `contract.ts`、`contract-util.ts`、three-kit。Produces 上面全部导出（R1、E2、D2 用）。
+
+**规模**：大。
+
+---
+
+## T1 `panels`：大纲、步骤、属性、源四个面板
+
+**目标**：四个只管显示和发事件的 React 部件，放 `plugins/modeling/src/web/panels/`。不碰三维、不读文件、不知道沙箱；数据从属性进来，交互从回调出去。外观沿用外壳的主题和开发包里的界面部件（看 `plugins/scene/src/web/workspace/` 的写法）。
+
+- `Outliner`：`{ model: BuiltModel | null; selected: string | null; hidden: ReadonlySet<string>; solo: string | null; onSelect(path: string | null): void; onToggleHidden(path: string): void; onSolo(path: string | null): void }`。按 `nodes` 的父子关系画树，能折叠；`part`、`group`、`anchor`、`joint` 各一种图标；每行右边是材质名、显示隐藏、单独查看。行带 `data-part="<全名>"`。
+- `StepList`：`{ steps: readonly StepRecord[]; current: number | null; error: ModelError | null; onStep(index: number | null): void }`。按 `parts[0]` 的部件分组，每行是序号、`label`、行号；当前那一步描边；出错的那一步标红并显示句子；「回到最后」把 `current` 置空。行带 `data-step="<序号>"`。
+- `Properties`：`{ part: PartStats | null; site: SourceSite | null; paramsSpec: ParamsSpec; values: Readonly<Record<string, number>>; dirty: ReadonlySet<string>; canWriteBack(name: string): boolean; onParam(name: string, value: number): void; onWriteBack(name: string): void; onResetParams(): void; onGoToSite(site: SourceSite): void }`。上半是选中部件的名字、材质、尺寸（宽、高、深，米，三位小数）、面数、源里哪一行（点了跳过去）；下半每个参数一行滑块加数字框，改过的显示「写回」，`canWriteBack` 为假时按钮禁用并说明「这个参数的默认值不是一个数字，要改就改源」。
+- `SourcePanel`：`{ text: string; onChange(text: string): void; readOnly: boolean; highlightLine: number | null; errorLine: number | null; errorMessage: string | null; dirty: boolean; onSave(): void; onLine(line: number): void; scrollToLine: number | null }`。一个带行号栏的等宽文本框：不做语法高亮；当前步骤那一行和出错那一行各一种底色；出错的句子贴在那一行下面；`⌘/Ctrl+S` 调 `onSave`；点行号调 `onLine`；Tab 键插入两个空格。根元素带 `data-model-source`。
+- 类型从 `@bowerbird/modeling-kernel/contract` 用 `import type` 引入。文案进 `panels/i18n.ts`。
+
+**测试**（jsdom，`panels/__tests__/`）：每个部件的每个回调各触发一次；`Outliner` 折叠后子行不在；`StepList` 出错行带句子；`Properties` 的写回按钮在两种情况下的状态；`SourcePanel` 按 `⌘S` 触发保存、按 Tab 插入两个空格、`readOnly` 时改不动。
+
+**接口**：Consumes `contract.ts`。Produces 四个部件及其属性类型（E2 用）。
+
+**规模**：大。
+
+---
+
+## R1 `agent`：出图、报告、缩略图、生成成品
+
+**目标**：`plugins/modeling/src/web/agent/view.ts` 导出 `agentView`，就是格式的出图那一半：`renderStream`、`render`、`renderThumbnail`、`renderSummary`、`build`、`techLabels`、`techRows`、`formatBadge`、`intro`（各自的签名在 `packages/plugin-sdk/src/web/types.ts` 的 `FormatView`）。
+
+1. `params.ts`：`parseAgentParams(params: Record<string, unknown>): AgentRequest`，不认识的参数、取值不对的一律抛错，句子说出参数名和可取的值。认设计文档「给 Agent 的」表里的 `view`、`shading`、`part`、`step`、`pick`、`p.<参数名>`（`overlay` 留给 D2：这一卡收到它时报「overlay 还没有」）。`pick` 没同时给 `view`，或 `view` 是 `sheet` 时报错。
+2. `renderStream(asset, source, options, sink)`：取源的文本，`runSource`（`params` 来自 `p.*`，`untilStep` 来自 `step`）。出错时抛出 `<文件>:<行>:<列> <句子>`（没有位置时只有句子），由命令报成 `render_failed`。成功时 `sink.plan({ frames: 1, … })`，画一张：`view=sheet` 用 `renderSheet`，其余用 `renderView`（正交视图带标尺；`part` 对应 `only`；`pick` 对应 `cross`），`sink.frame`，返回报告。没给尺寸（`options.sizeGiven` 为假）时拼图 1536×1024，单张 1024×1024。`render` 走同一条路返回那张图。
+3. `report.ts`：`buildReport(input: { asset: AssetDetail; outcome: Extract<RunOutcome, { ok: true }>; pick: { hit: PickHit; edge: EdgeHit | null } | null; locale: Locale }): RenderSummary`。目标尺寸取 `asset.targetSize`。
+   - `data`：`{ model, size: { w, h, d }, target?: { w, h, d, diff: { w, h, d } }, parts: PartStats[], steps: number, checks: { floating: string[], intersecting: [string, string][] }, pick?: { part, face: string[], edges: string[], site, step } | null, ms: { run } }`。数字是米，保留四位小数。
+   - `lines`：第一行总尺寸（有目标尺寸时带差值）；第二行部件个数和总面数；每个部件一行（全名、材质、宽×高×深、面数），超过 30 个时只列前 30 个并说还有几个；有 `pick` 时一行「(x, y) 是 <部件> 的 <面名>，<文件>:<行>」，6 个像素内有边时再加「旁边的边：<边名>」。
+   - `warnings`：每个悬空的部件一条、每对穿插的一条，加上 `outcome.warnings`。
+4. `renderThumbnail`：`runSource` 后返回 `{ thumb: 斜视图的 preview, turnaround: renderSheet 的拼图, tech: { sizeX, sizeY, sizeZ, parts, triangles } }`（`tech` 回传的写法照模型插件画 FBX 缩略图的那一处）。`renderSummary` 返回那张拼图。运行出错时抛带 `retryable: false` 的错，句子同第 2 条（失败的约定见 `plugins/scene/src/web/failure.ts`）。没有默认导出模型的源（`asset.tech.hasModel === false`）画一张带文件名的占位图，不运行。
+5. `build(asset, source, options)`：`runSource`（认 `p.*`），出错同样抛句子；成功则 `writeGlb(outcome.model)`，返回 `{ outputs: [{ name: <文件名把 .model.ts 换成 .glb>, data: new Blob([bytes], { type: 'model/gltf-binary' }), role: 'model-source' }], summary: buildReport(…) }`。
+6. `techLabels`、`techRows`、`formatBadge`、`intro`（「能逐步回放建模步骤、拖参数，保存后生成 GLB。」）。文案进 `agent/i18n.ts`。
+
+**测试**：单测（jsdom）：`parseAgentParams` 每个参数一条正例一条反例；`buildReport` 对一个手工拼的模型逐行核对中文和英文，`data` 的形状用快照。e2e（`e2e/tests/m-modeling-render.spec.ts`，用 `startModeling()`，命令行的调法照 `e2e/tests/b-scene-render.spec.ts`）：对 `modeling/stool.model.ts`：
+- `render`：拼图是 1536×1024 的 PNG，`--json` 的 `summary.data.parts` 有 `seat`、`leg`，命令前后资产库里的文件清单和每个文件的修改时间都没变。
+- `render --param view=front --param pick=512,512`：`summary.data.pick.part` 有值。
+- `render --param p.height=0.5`：`summary.data.size.h` 是 0.5。
+- `render --param shading=id --param view=front`：图里除背景外只有两种颜色。
+- 对 `modeling/escape.model.ts` 的 `render`：退出码 1，句子里有行号。
+- `build` 三连：第一次「已登记 modeling/stool.glb」，资产的关系里有指向源的来源关系、角色 `model-source`；第二次「没变」；把源里 `0.45` 改成 `0.5` 再跑「已替换」，版本记录多一条。
+
+**接口**：Consumes `runSource`（X1）、`renderView`、`renderSheet`、`PickHit`、`EdgeHit`（V1）、`writeGlb`（K2）、`partStats`、`floatingParts`、`intersectingParts`（A1）、`BuildResult`（S0）。Produces `agentView`；`buildReport`、`parseAgentParams`（D2 改）。
+
+**规模**：大。
+
+---
+
+## E2 `editor`：编辑器
+
+**目标**：`plugins/modeling/src/web/editor/Viewer.tsx`（默认导出给 `index.tsx` 的 `Viewer`）和它的状态。布局、行为照设计文档「编辑器」一节，参考图除外（归 D2）。
+
+1. `state.ts`：一个不依赖 React 的状态机，便于单测。状态：`text`（面板里的文本）、`savedText`、`outcome`（最近一次运行）、`lastGood`（最近一次成功的）、`step`、`selected`、`hidden`、`solo`、`paramValues`、`running`。动作：`edit(text)`（500 毫秒后运行）、`setParam(name, value)`（立即运行，带 `params`）、`writeBack(name)`（`setParamDefault`；成功就换掉 `text` 并清掉那个参数的改动）、`goToStep(n | null)`（带 `untilStep` 运行）、`select(path)`、`save()`、`rebuild()`、`externalChange(text)`。后发的运行让先发的作废（用 `AbortSignal`）。运行、保存、写成品这三样从外面传进来（`deps: { run, saveSource, writeProduct }`），单测里换成假的。
+2. 布局：中间视口（顶上一排：透视、正、侧、背、顶；实体、线框、预览、部件 ID），左上 `Outliner`，左下 `StepList`，右 `Properties`，下 `SourcePanel`（可收起，收起状态记在 `shell.storage`）。`mode` 是 `quicklook`、`compare`、`review` 时只有视口和视图切换。
+3. 联动：视口里点部件（`ModelStage.pick`）→ 选中、大纲展开到它、源面板滚到 `steps[hit.step].site` 那一行；指到面上显示面名，按住 Alt 指到边上显示边名（`pickEdge`）；点 `StepList` 的一步 → 回放到那一步，这一步新做的面高亮（`faces[].step === n`）；点源面板的行号 → 跳到 `site.line` 等于它的那一步。
+4. 出错：保留 `lastGood` 的画面并盖一层半透明，`StepList` 和 `SourcePanel` 标出错的那一步、那一行。
+5. 保存：`shell.api.assets.replaceContent(lib, asset.id, new File([text], asset.name), <editor/i18n.ts 里的备注>)`；成功后若最近一次运行是成功的，`writeGlb` 再 `writeProducts(shell.api, lib, asset.id, [{ name, role: 'model-source', data }], { method: 'bowerbird.modeling/build' })`（从 `@bowerbird/schema/products` 引），按结果出提示条（已生成、没变、「同名的模型不是这份源生成的」）。运行失败时只保存源，并提示成品没动。看的是历史版本（`source.version !== null`）时只读。
+6. 成品落后：用 `assetAt` 找旁边同名的 `.glb`，取它的详情；它指向本源的那条来源关系 `stale` 为真时，顶上一条「成品落后于源」加「重新生成」按钮（走第 5 条后半）。
+7. 别人改了源：`shell.onAssetChange` 收到本资产的 `updated` 且 `fields` 里有 `content`：没有未保存的改动就重读重画；有就出一条提示（「源在别处被改了」，两个按钮：用磁盘上的、留着我的），不覆盖。自己保存引起的那一次不算。
+8. 没有默认导出模型的源（`asset.tech.hasModel === false`）：只显示源面板和一句「这份源只能被别的源引用」。
+9. 给 e2e 的标记：根 `data-model-editor`，视口 `data-view="<视图>"`、`data-shading="<显示方式>"`，状态 `data-run="ok|error|running"`。文案进 `editor/i18n.ts`。
+
+**测试**：单测（jsdom）：`state.ts` 的每个动作；连着改三次只运行最后一次；`writeBack` 后文本只变那个数字；保存时运行失败不调 `writeProduct`；外部改动的两条分支；自己保存后的那次变更通知不触发提示。e2e（`e2e/tests/m-modeling-editor.spec.ts`，用 `startModeling()`）：打开 `modeling/stool.model.ts` 看到两个部件（`[data-part]` 两行）；点第一步只剩 `seat`；把 `height` 改成 0.5，属性里的高变了、点「写回」后源面板里的数字变了；保存后资产库里出现 `modeling/stool.glb` 且它的关系里有来源关系；把 `'top'` 改成 `'topp'`，`data-run="error"`、出错行带句子、画面还在；从测试里直接改磁盘上的源再扫描，编辑器跟着变。
+
+**接口**：Consumes `runSource`（X1）、`createModelStage`、`PickHit`、`EdgeHit`（V1）、四个面板（T1）、`writeGlb`（K2）、`writeProducts`（B1）、`setParamDefault`（K3）、`partStats`（A1）。Produces `Viewer`；`state.ts` 的状态和动作（D2 加参考图时用）。
+
+**规模**：大。
+
+---
+
+## D1 `sheet-server`：部件清单、一致性校验、起粗模
+
+**目标**（设计文档「设计稿」，ADR-124）：服务端这一半。
+
+1. `plugins/modeling/src/shared/`（纯函数，服务端和网页端共用，不引 node、不引 DOM、不引 three-kit 的网页部分）：
+   - `parts.ts`：`export interface PartEntry { color: string; name: string; material?: string; note?: string }`；`readPartsList(fields: unknown): { parts: PartEntry[]; problems: string[] }`，读 `fields['bowerbird-modeling'].parts`：`color` 必须是 `#RRGGBB`，`name` 必须是合法的部件全名（小写字母、数字、下划线，点号分层），颜色和名字都不能重复；不合格的进 `problems`（中文句子），不抛错。没有这个字段时两个都是空。
+   - `views.ts`：`export type SheetViewKey = 'front' | 'side' | 'back' | 'top'`；`VIEW_BASIS: Record<SheetViewKey, { right: Vec3; up: Vec3 }>`（正面：右 +X、上 +Y；侧面：右 −Z、上 +Y；背面：右 −X、上 +Y；顶面：右 +X、上 −Z）；`gridCells(image: { width: number; height: number }, grid: { rows: number; cols: number; cells: string[] }): Partial<Record<SheetViewKey, Rect>>`；`Rect = { x: number; y: number; w: number; h: number }`（像素）。
+   - `sheet-measure.ts`：`measureSheet(image: { width: number; height: number; rgba: Uint8Array | Uint8ClampedArray }, grid: { rows: number; cols: number; cells: string[] }, parts: PartEntry[], opts?: { colorTolerance?: number }): SheetMeasure`。`SheetMeasure = { views: Partial<Record<SheetViewKey, { cell: Rect; figure: Rect | null; parts: Record<string, Rect>; unlisted: number; figurePixels: number }>> }`。背景色取格子四个角里占多数的颜色；`figure` 是和背景不同的像素的包围盒；一个像素归到清单里最接近的颜色，差超过 `colorTolerance`（默认 24，RGB 的直线距离）的算清单外，计进 `unlisted`。
+   - `to-meters.ts`：`partBoxes(measure: SheetMeasure, target: { w: number; h: number; d: number }): Record<string, { box: Box3 | null; from: SheetViewKey[]; missing: SheetViewKey[] }>`。比例：正面、背面格子里图形的宽对目标的宽，高对高；侧面的宽对深、高对高；顶面的宽对宽、高对深。原点在图形底边的中心（模型站在地上，左右、前后居中）。一个部件三根轴都量得到才有 `box`；`missing` 列出量不到它的视图。
+2. 图片解码：`packages/pipeline-kit/src/image-ops.ts` 加 `decodeRgba(bytes: Uint8Array): Promise<{ width: number; height: number; rgba: Uint8Array }>`（用那个文件里已经在用的 `sharp`），从 `index.ts` 导出。插件自己不直接依赖 `sharp`。
+3. 校验 `sheet-consistency`（`src/server/sheet/validator.ts`）：`appliesTo` 是带格子信息的图片（`asset.views` 不空）。结果：
+   - `sheet-height`：正、侧、背三格里图形的高，最大和最小的差不超过容差算过。
+   - `sheet-width`：正、背、顶的宽。`sheet-depth`：侧的宽和顶的高。
+   - 带部件清单时：`sheet-parts-list`（清单的 `problems` 为空）、`sheet-id-colors`（清单里的每种颜色至少在一格里出现；清单外的像素不超过图形面积的 1%）；它以角色 `turnaround` 的来源关系指着一张四视图时 `sheet-id-outline`（两张图各格的 `figure` 对得上）。
+   - 不过的给 `warn`，句子里带实测的数；`values` 里放每格的数。容差是新设置 `sheetTolerancePercent`（`number`，标题「四视图一致性容差（%）」，默认 2，按图形的高算，`scope: "library"`）。
+4. 创建方式 `blockout`（`src/server/sheet/blockout.ts`）：`displayName: '粗模'`，`inputs: [{ role: 'id-map', formats: ['image'], views: true, required: true }]`，参数 `name`（字符串，可不填；默认取设计对象的文件名去掉后缀）。
+   - `ctx.library.get(ID 图的 id)` 取详情：`targetSize` 为空时失败并说「ID 图所属的设计对象没有写目标尺寸」；没有清单或清单有 `problems` 时失败并把问题列出来；没有 `views` 时失败并说「这张图没有标四视图的格子」。
+   - `writeBlockout(input: { name: string; idMapPath: string; target: { w: number; h: number; d: number }; parts: PartEntry[]; boxes: ReturnType<typeof partBoxes> }): string` 生成源的文本：文件头两行注释（出自哪张 ID 图、目标尺寸）；清单里出现的每种材质一句 `defineMaterial`；每个部件一句 `box` 加一句摆放和一句 `material`，尺寸保留三位小数；带点号的名字按层级套 `assembly`；量不到的视图写在那一行的注释里；没有 `box` 的部件只留一行注释说明没量到。生成的文本要能被内核跑通。
+   - `job.register`：文件 `<name>.model.ts`，放在 `request.folder`（没给时是 ID 图所在的文件夹），带一条到设计对象（`targetSize.from`）的归属关系。到 ID 图的来源关系由内核按输入的角色加。
+5. `package.json` 的清单加 `creators: [{ "id": "blockout" }]`、`validators: [{ "id": "sheet-consistency" }]`、设置 `sheetTolerancePercent`，`l10n` 补齐；`src/server.ts` 登记这两样；`tests/contract/plugins.contract.test.ts` 的 `registers` 跟着加。校验的显示名和句子的网页侧翻译留给 D2。
+
+**测试**：`shared/__tests__/`（node）：用程序画的小图（纯色背景上几个色块）测 `measureSheet`、`partBoxes`、`readPartsList`。`plugins/modeling/src/web/reference/__tests__/basis.test.ts`（web 项目里跑）：`VIEW_BASIS` 和 `@bowerbird/three-kit/web/lib/turnaround` 的 `viewBasis` 逐项相等，`gridCells` 和 `cellsOf` 相等，同一张小图上 `figure` 和 `trimCell` 相等。服务端：校验的每条规则一张过的图、一张不过的图；`blockout` 对一张三部件的图生成的文本，用 `runModel` 跑出来每个部件的包围盒和量出来的差不超过 1 毫米；三种失败各一条。
+
+**接口**：Consumes 创建方式与校验的服务端接口（`packages/plugin-sdk/src/server.ts` 的 `Creator`、`Validator`、`JobContext`）、K1 的内核（测试里跑生成的源）。Produces `PartEntry`、`readPartsList`、`SheetViewKey`、`VIEW_BASIS`、`gridCells`、`measureSheet`、`SheetMeasure`、`Rect`、`partBoxes`（D2 用）。
+
+**规模**：大。
+
+---
+
+## M1 `base-mesh`：导入底模
+
+**目标**（设计文档「导入底模」）：内核能把一个 GLB 读成一组部件，并对它做整件的操作。
+
+1. `packages/modeling-kernel/src/import/glb-read.ts`：`readGlb(bytes: Uint8Array): ImportedScene`。只读自己要的：节点树、每个带网格的节点的位置、法线、UV、下标、材质（名字、底色、粗糙度、金属度、底色贴图和法线贴图的图片字节）。用了 Draco 或 meshopt 压缩的报错「底模用了压缩（<扩展名>），先用别的工具解开再导入」。有蒙皮或动画时照读网格，并在返回里标 `hadSkin`、`hadAnimation`。
+2. 新操作（`src/api/import.ts`，从 `index.ts` 导出）：
+   - `importGlb(name: string, path: string)`：从这次运行的 `files` 里取字节（路径按 `resolveSourcePath` 相对调用它的那份源解析），返回一个装配：每个带网格的节点一个部件，名字取节点名（不合法的字符换成 `_`，重名加序号），材质原样带过来（`defined: true`）。每个三角形是一块面，面名只有 `mesh`；`edges` 留空。
+   - `scaleTo(obj, target: { height?: number; width?: number; depth?: number })`：等比缩放到给的那一项，给了不止一项或一项没给时报错。
+   - `dropLoose(obj, opts?: { keep?: 'largest' | number })`：去掉不和主体相连的碎片；默认只留最大的一块，给数字时留面数不少于它的。
+   - `rename(obj, name)`。
+   - 现有的 `at`、`mirror`、`copy`、`material` 对导入的部件照常可用；`bevel`、`extrudeFaces` 这类按面名、边名的操作对它报错「导入的网格没有面的名字，第一期只能整件操作」。
+3. `runModel`：带蒙皮或动画的底模在 `warnings` 里各加一句「底模 <路径> 带骨骼，成品里没有」「底模 <路径> 带动画，成品里没有」。
+4. `static/read-source.ts`：`files` 认 `importGlb('…', '…')` 的第二个参数（K3 已经留了，这里补测试）。`glb/write.ts`：导入来的贴图照 `images` 写（K2 已支持，这里补一条从读到写的往返测试）。
+5. 样例：`packages/modeling-kernel/fixtures/imported.model.ts`（引 `./base.glb`）；`base.glb` 不提交，测试里用 `writeGlb` 现写。
+
+**测试**：读回 `writeGlb` 写出的模型，节点、网格、材质对得上；`scaleTo({ height: 1 })` 后包围盒高是 1；一个主体加两个碎片，`dropLoose` 后只剩主体；对导入的部件 `bevel` 报那句话；带压缩扩展的 GLB 报错；`imported.model.ts` 带着 `files` 能跑通，不带时报 `missing-file`。
+
+**接口**：Consumes K1 的内核内部结构、K2 的 `writeGlb`、K3。Produces `importGlb`、`scaleTo`、`dropLoose`、`rename`。
+
+**规模**：大。
+
+---
+
+## D2 `sheet-web`：参考图、逐件对照
+
+**目标**（设计文档「设计稿」「编辑器 · 参考图」「给 Agent 的 · 对照」）：网页这一半。
+
+1. `plugins/modeling/src/web/reference/load.ts`：`loadReference(shell: ShellApi, asset: AssetDetail): Promise<Reference | null>`。从源的关系里找角色是 `turnaround` 和 `id-map` 的来源关系，取图片，用画布解成 RGBA。`Reference = { target: { w: number; h: number; d: number } | null; turnaround: Sheet | null; idMap: (Sheet & { parts: PartEntry[]; problems: string[] }) | null }`，`Sheet = { asset: AssetDetail; image: ImageBitmap; grid: ViewGrid; measure: SheetMeasure }`。两条关系都没有时返回 `null`。
+2. `reference/compare.ts`：`compareParts(model: BuiltModel, ref: Reference, render: (view: SheetViewKey, idColors: Record<string, string>) => Promise<{ width: number; height: number; rgba: Uint8ClampedArray }>): Promise<PartCompare>`。对正、侧、背、顶各一次：模型按清单的颜色画部件 ID 图（`render` 由调用方用 `renderView` 的 `shading: 'id'` 接上），和 ID 图那一格对齐（按目标尺寸定比例，底边与中心对齐，同「模型对照四视图」），逐件比。`PartCompare = { parts: Record<string, Partial<Record<SheetViewKey, { dx: number; dy: number; dw: number; dh: number; dwPercent: number; dhPercent: number; iou: number }>>>; missingInSource: string[]; missingInSheet: string[] }`，长度是米。
+3. `agent/`：`parseAgentParams` 认 `overlay=reference`（画某个正交视图时把四视图对应的那一格半透明叠在模型上；没有四视图时报错说缺哪条关系）；`shading=id` 在有清单时用清单的颜色；`buildReport` 多一个输入 `compare: PartCompare | null` 和对应的输出 `data.compare`、对应的行：每个部件一行，列出偏差最大的那个视图和数；`missingInSource`、`missingInSheet` 各进 `warnings`。没有参考时报告里一行「没有对照：这份源没有指向四视图或 ID 图的来源关系」。
+4. `editor/`：视口在正交视图时多一个「参考」开关（关、四视图、ID 图）和透明度滑条；选 ID 图时显示方式自动切到部件 ID。状态记在 `shell.storage`。
+5. 校验 `sheet-consistency` 的显示名和句子：在 `src/web/index.tsx` 的 `defineWebPlugin` 里加 `validators`，文案进 `reference/i18n.ts`，并把它接进 `src/web/i18n.ts`。
+6. 样例：`fixtures/scripts/lib/modeling.mjs` 加一个设计对象文档（front matter 带 `size:`）、一张程序画的四视图和一张带清单的 ID 图（三个部件；图片的生成照 `fixtures/scripts/lib/images.mjs`；格子和清单写进各自的 `.bmeta`），都放 `modeling/sheet/`。
+
+**测试**：单测（web）：`compareParts` 对「模型和图完全一致」「某个部件高了一成」「源里多一个部件」「图里多一个部件」四种情况的数（`render` 用假的）；`buildReport` 新增的行（中英文）。e2e（`e2e/tests/m-modeling-reference.spec.ts`，用 `startModeling()`）：`bb create bowerbird.modeling:blockout --input id-map=modeling/sheet/<ID 图> --wait` 起粗模，生成的源在资产库里、带到 ID 图的来源关系；对它 `bb render --json` 的 `summary.data.compare.parts` 里每个部件每个视图的 `iou` 不低于 0.9；`bb render --param view=front --param overlay=reference` 出图成功；编辑器里打开「参考」能看到叠着的图（视口上多一个 `data-reference="turnaround"`）。
+
+**接口**：Consumes D1 的 `shared/**`、V1、R1、E2。Produces 无（末端）。
+
+**规模**：大。
+
+---
+
+## Z1 `docs`：文档收口
+
+- `modeling-plugin.md`：`status` 改 `已交付`；「待解决」里已经定了的去掉（沙箱的三件事、类型标注用 sucrase、源面板自己写）；`bb build` 出错时的写法（`build_failed`）；实际的操作名和 K1 报告里改过的例子对一遍「源的写法」；K1 报告里留下的内核缺口列进「待解决」；Safari、Firefox 没验证过也列进去。
+- `plugin-system.md`：信任模型那一条照 ADR-122 第 5 条改；网页接口加 `FormatView.build`；内置插件的清单加建模（可选）。
+- `api-and-agent.md`：能力表加 `build`；错误表加 `build_failed`。
+- `library-format.md`：写明资产库里可以有模型源，以及它生成的成品的来源关系。
+- `builtin-plugins.md`：加「建模」一节，指到 `modeling-plugin.md`；图片一节提一句 ID 图的部件清单字段。
+- `sync-and-integrity.md`：「上游已更新」的处理方式里加「重新生成成品」。
+- `.spec/AGENTS.md`：内置插件的个数和包的清单。
+- `/lumio:lint` 通过。
+
+**规模**：小（纯文档）。
+
+---
+
+## 计划之外
+
+设计文档「分期 · 之后」里的各项：视口里点选面做操作并写出代码、局部修形、贴图、骨骼与动画、转 FBX、六视图、更快的一轮。各自另立设计和计划。

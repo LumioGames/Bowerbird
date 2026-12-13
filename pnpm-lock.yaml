@@ -590,6 +590,9 @@ importers:
       '@bowerbird/modeling-kernel':
         specifier: workspace:*
         version: link:../../packages/modeling-kernel
+      '@bowerbird/pipeline-kit':
+        specifier: workspace:*
+        version: link:../../packages/pipeline-kit
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -597,9 +600,6 @@ importers:
         specifier: workspace:*
         version: link:../../packages/three-kit
     devDependencies:
-      '@bowerbird/pipeline-kit':
-        specifier: workspace:*
-        version: link:../../packages/pipeline-kit
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build

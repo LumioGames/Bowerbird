@@ -179,7 +179,7 @@ const PLUGINS: Record<string, PluginCase> = {
   },
   'bowerbird.modeling': {
     dir: 'plugins/modeling',
-    registers: { formats: ['model-source'] },
+    registers: { formats: ['model-source'], creators: ['blockout'], validators: ['sheet-consistency'] },
     samples: () => [
       {
         file: S.modelSource!, format: 'model-source', tech: { params: 2, imports: 0, hasModel: true }, badge: '2 个参数', text: "name: 'stool'",

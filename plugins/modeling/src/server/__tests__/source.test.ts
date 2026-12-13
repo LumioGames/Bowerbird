@@ -38,14 +38,15 @@ function settings(values: Record<string, unknown> = {}): SettingsReader {
 function library(paths: Record<string, string> = {}): ModelSourceContext['library'] {
   const abs: Record<string, string> = {}
   for (const [p, text] of Object.entries(paths)) abs[p] = files.write(path.join('lib', p), text)
-  return {
+  const reader = {
     getByPath: async (p: string) => (abs[p] ? ({ id: p } as unknown as AssetDetail) : null),
     filePath: async (id: string) => abs[id] ?? null
   } satisfies Pick<LibraryReader, 'getByPath' | 'filePath'>
+  return reader as unknown as ModelSourceContext['library']
 }
 
 function handler(over: Partial<ModelSourceContext> = {}) {
-  return modelSourceHandler({ library: library(), settings: settings(), ...over })
+  return modelSourceHandler({ library: library(), settings: settings(), modelSettings: settings(), ...over })
 }
 
 /** An AssetFile for `text` written as `name` at library path `libPath`. */
@@ -300,6 +301,45 @@ describe('renderInputs: the files a thumbnail depends on, and the time limit', (
     const text = IMPORT_LINE + "import { big } from './big.model.ts'\nexport default defineModel({ name: 'a', build() { return big() } })\n"
     const inputs = await handler({ library: lib }).renderInputs!(assetOf('a.model.ts', text, 'a/a.model.ts'))
     expect(inputs).toEqual([{ path: 'a/big.model.ts' }, { value: 'runTimeoutSeconds:20' }])
+  })
+})
+
+describe("renderInputs: the model plugin's preview look and thumbnail mode (S2a, ADR-114)", () => {
+  const stool = () => assetOf('stool.model.ts', STOOL, 'modeling/stool.model.ts')
+
+  it('thumbnails studio, or not set: the same inputs as before', async () => {
+    expect(await handler({ modelSettings: settings({ thumbnails: 'studio', lookdev: 'builtin:night' }) }).renderInputs!(stool())).toEqual([{ value: 'runTimeoutSeconds:20' }])
+    expect(await handler({ modelSettings: settings({ lookdev: 'builtin:night' }) }).renderInputs!(stool())).toEqual([{ value: 'runTimeoutSeconds:20' }])
+  })
+
+  it('thumbnails preview with the library look builtin:night: the mode and the look, after the time limit', async () => {
+    const h = handler({ modelSettings: settings({ thumbnails: 'preview', lookdev: 'builtin:night' }) })
+    expect(await h.renderInputs!(stool())).toEqual([
+      { value: 'runTimeoutSeconds:20' },
+      { value: 'thumbnails:preview' },
+      { value: 'look:builtin:night' }
+    ])
+  })
+
+  it("a library look for the source's folder adds its document", async () => {
+    const h = handler({
+      modelSettings: settings({
+        thumbnails: 'preview',
+        lookdev: 'builtin:night',
+        lookdevByFolder: [{ folder: 'modeling', lookdev: 'lib:looks/a.lookdev.json' }]
+      })
+    })
+    expect(await h.renderInputs!(stool())).toEqual([
+      { value: 'runTimeoutSeconds:20' },
+      { value: 'thumbnails:preview' },
+      { value: 'look:lib:looks/a.lookdev.json' },
+      { path: 'looks/a.lookdev.json' }
+    ])
+  })
+
+  it('reads the look from the model settings, not from this plugin\'s own', async () => {
+    const h = handler({ settings: settings({ thumbnails: 'preview', lookdev: 'builtin:night' }), modelSettings: settings() })
+    expect(await h.renderInputs!(stool())).toEqual([{ value: 'runTimeoutSeconds:20' }])
   })
 })
 

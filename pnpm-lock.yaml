@@ -593,6 +593,9 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/three-kit':
+        specifier: workspace:*
+        version: link:../../packages/three-kit
     devDependencies:
       '@bowerbird/pipeline-kit':
         specifier: workspace:*
@@ -603,9 +606,6 @@ importers:
       '@bowerbird/schema':
         specifier: workspace:*
         version: link:../../packages/schema
-      '@bowerbird/three-kit':
-        specifier: workspace:*
-        version: link:../../packages/three-kit
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)

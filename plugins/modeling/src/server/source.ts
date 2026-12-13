@@ -2,14 +2,16 @@
  * Server-side handler for model sources (`*.model.ts`, modeling-plugin.md「插件怎么分」): claims the file, reads its
  * name, parameters and the other sources and data files it names from the text alone (K3's static reader), reports
  * those as library-path `source` relations, writes the agent summary, and lists what a browser-drawn thumbnail
- * depends on.
+ * depends on: the sources and data files it names, the run time limit, and the preview look and thumbnail mode
+ * (three-kit's render inputs over the model plugin's settings, as for the GLB next to it, ADR-114).
  *
  * The server never runs a model source (ADR-122): the text is only scanned. It is never loaded as a module,
  * evaluated, turned into a function or handed to the vm module; running happens only in the browser's sandbox.
  */
 import fs from 'node:fs/promises'
-import type { AssetFile, FileRef, FormatHandler, LibraryReader, MatchResult, ProbeRelation, ProbeResult, RenderInput, SettingsReader } from '@bowerbird/plugin-sdk'
+import type { AssetFile, FileRef, FormatHandler, MatchResult, PluginContext, ProbeRelation, ProbeResult, RenderInput, SettingsReader } from '@bowerbird/plugin-sdk'
 import { readSourceInfo, resolveSourcePath, type SourceInfo } from '@bowerbird/modeling-kernel/static/read-source'
+import { renderInputs as lookRenderInputs } from '@bowerbird/three-kit/server/render-inputs'
 
 export const FORMAT_MODEL_SOURCE = 'model-source'
 
@@ -145,10 +147,12 @@ export function sourceSummaryText(sourcePath: string, text: string): string {
 /* ───────────── render inputs ───────────── */
 
 export interface ModelSourceContext {
-  /** Reads the sources a source imports, to follow their imports in turn. */
-  library: Pick<LibraryReader, 'getByPath' | 'filePath'>
+  /** Reads the sources a source imports, to follow their imports in turn, and the preview look's document. */
+  library: PluginContext['library']
   /** This plugin's settings: the run time limit. */
   settings: SettingsReader
+  /** The model plugin's library settings (settings.ts): the preview look and thumbnail mode, as for the GLB next to it. */
+  modelSettings: SettingsReader
 }
 
 function runTimeoutSeconds(settings: SettingsReader): number {
@@ -218,6 +222,8 @@ export function modelSourceHandler(ctx: ModelSourceContext): FormatHandler {
         for (const p of await referencedPaths(ctx, asset.path, await readSourceText(asset))) out.push({ path: p })
       } catch { /* too big or unreadable: its own hash is in the cache key */ }
       out.push({ value: `runTimeoutSeconds:${runTimeoutSeconds(ctx.settings)}` })
+      // the preview look and thumbnail mode the thumbnail is drawn with (nothing while thumbnails use the studio)
+      out.push(...await lookRenderInputs({ settings: ctx.modelSettings, library: ctx.library }, asset.path))
       return out
     }
   }

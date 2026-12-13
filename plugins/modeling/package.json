@@ -1,0 +1,106 @@
+{
+  "name": "@bowerbird/plugin-modeling",
+  "version": "0.1.0",
+  "description": "Model sources (*.model.ts): code with one step per line, run only in the browser's sandbox, the GLB generated with the source; editor, renders and reports for agents",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LumioGames/Bowerbird.git",
+    "directory": "plugins/modeling"
+  },
+  "homepage": "https://github.com/LumioGames/Bowerbird#readme",
+  "bugs": {
+    "url": "https://github.com/LumioGames/Bowerbird/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b && three-kit-css-source && node scripts/build-worker.mjs && bowerbird-plugin-build --css-source node_modules/.cache/three-kit-css",
+    "typecheck": "tsc -b"
+  },
+  "bowerbird": {
+    "id": "bowerbird.modeling",
+    "displayName": "建模",
+    "description": "模型源（*.model.ts）：一行一步的代码，只在浏览器的沙箱里运行，GLB 随源生成；编辑器、出图和给 Agent 的报告",
+    "apiVersion": 1,
+    "optionalBuiltin": true,
+    "server": "./dist/server.js",
+    "web": "./dist/web.js",
+    "reads": {
+      "settings": [
+        "bowerbird.model"
+      ]
+    },
+    "contributes": {
+      "formats": [
+        {
+          "id": "model-source",
+          "displayName": "模型源",
+          "extensions": [
+            ".ts"
+          ],
+          "priority": 110,
+          "thumbnail": "browser"
+        }
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "runTimeoutSeconds": {
+            "type": "integer",
+            "title": "运行时限（秒）",
+            "description": "运行一次模型源最多等多久，到时还没做完就停下，报运行超时",
+            "minimum": 1,
+            "maximum": 300,
+            "default": 20,
+            "scope": "library"
+          }
+        }
+      }
+    },
+    "l10n": {
+      "en": {
+        "建模": "Modeling",
+        "模型源（*.model.ts）：一行一步的代码，只在浏览器的沙箱里运行，GLB 随源生成；编辑器、出图和给 Agent 的报告": "Model sources (*.model.ts): code with one step per line, run only in the browser's sandbox, the GLB generated with the source; editor, renders and reports for agents",
+        "模型源": "Model source",
+        "运行时限（秒）": "Run time limit (seconds)",
+        "运行一次模型源最多等多久，到时还没做完就停下，报运行超时": "How long one run of a model source may take; a run still going then is stopped and reported as timed out"
+      },
+      "ja": {
+        "建模": "モデリング",
+        "模型源（*.model.ts）：一行一步的代码，只在浏览器的沙箱里运行，GLB 随源生成；编辑器、出图和给 Agent 的报告": "モデルソース（*.model.ts）：1 行 1 ステップのコード。ブラウザのサンドボックスの中だけで実行し、GLB はソースと一緒に生成。エディタ、レンダリング、Agent 向けのレポート",
+        "模型源": "モデルソース",
+        "运行时限（秒）": "実行の制限時間（秒）",
+        "运行一次模型源最多等多久，到时还没做完就停下，报运行超时": "モデルソースを 1 回実行するのに待つ最大の時間。それまでに終わらなければ止めて、実行タイムアウトを報告します"
+      },
+      "ko": {
+        "建模": "모델링",
+        "模型源（*.model.ts）：一行一步的代码，只在浏览器的沙箱里运行，GLB 随源生成；编辑器、出图和给 Agent 的报告": "모델 소스(*.model.ts): 한 줄에 한 단계씩 쓰는 코드, 브라우저 샌드박스 안에서만 실행, GLB는 소스와 함께 생성; 에디터, 렌더링, Agent용 리포트",
+        "模型源": "모델 소스",
+        "运行时限（秒）": "실행 제한 시간(초)",
+        "运行一次模型源最多等多久，到时还没做完就停下，报运行超时": "모델 소스를 한 번 실행할 때 기다리는 최대 시간, 그때까지 끝나지 않으면 멈추고 실행 시간 초과를 알림"
+      }
+    }
+  },
+  "dependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@bowerbird/modeling-kernel": "workspace:*",
+    "@bowerbird/pipeline-kit": "workspace:*",
+    "@bowerbird/plugin-build": "workspace:*",
+    "@bowerbird/schema": "workspace:*",
+    "@bowerbird/three-kit": "workspace:*",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.2",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.180.0",
+    "esbuild": "0.28.2",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "sucrase": "3.35.1",
+    "three": "0.180.0"
+  }
+}

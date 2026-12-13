@@ -44,10 +44,10 @@ describe('bowerbird package manifest', () => {
     }
     expect(read(path.join(REPO, 'packages/web/package.json')).private).toBe(true)
   })
-  it('lists the eight built-in plugins (6 core + 2 optional generation) and nothing else', () => {
+  it('lists the ten built-in plugins (7 always on + 3 optional: gen-image, gen-model, modeling) and nothing else', () => {
     const dirs = fs.readdirSync(path.join(REPO, 'plugins')).filter(d => fs.existsSync(path.join(REPO, 'plugins', d, 'package.json')))
     expect([...BUILTIN_PLUGINS].sort()).toEqual(dirs.sort())
-    expect(BUILTIN_PLUGINS).toHaveLength(9)
+    expect(BUILTIN_PLUGINS).toHaveLength(10)
   })
   it('covers every third-party runtime dependency of the internal packages and built-in plugins with the same version', () => {
     expect(checkDependencies({ repo: REPO, pkgDir: PKG })).toEqual([])

@@ -55,6 +55,7 @@ bowerbird/
 │   ├── plugin-build/      插件构建工具 bowerbird-plugin-build（插件作者的开发依赖，不随使用者安装）
 │   ├── web/               网页外壳（私有包，只以构建产物发布）
 │   ├── three-kit/         模型与场景插件共用的三维代码（私有包，构建时打进各插件，ADR-116）
+│   ├── modeling-kernel/   建模内核：模型源能调用的操作、运行源、交回的结构（私有包，无运行时依赖，构建时打进建模插件，ADR-125）
 │   ├── cli/               命令行 bb：本地命令，以及按能力表生成的其余命令；bb render 找浏览器、开出图页
 │   ├── mcp/               能力表（命令行与 MCP 共用）、找服务、MCP 服务
 │   └── bowerbird/         发布到 npm 的主包：命令 bb，带内置插件与构建好的外壳
@@ -65,7 +66,8 @@ bowerbird/
 │   ├── model/
 │   ├── scene/
 │   ├── doc/
-│   └── search-keyword/
+│   ├── search-keyword/
+│   └── modeling/          建模：模型源只在浏览器沙箱里运行，GLB 随源生成（可选内置插件，ADR-121、ADR-122）
 ├── plugins-optional/      自家的可选插件：不随主包打包，不自动加载，按路径或包名安装（ADR-097）
 │   ├── version-git/       Git LFS 版本插件
 │   └── version-lore/      Lore 版本插件
@@ -91,7 +93,7 @@ bowerbird/
 | `web` | `schema`、`plugin-sdk` | `core`、`server` |
 | `cli` | `server`、`core`、`mcp`、`schema`；运行时还依赖 `playwright-core`（`bb render`） | `web` 的源码 |
 | `mcp` | `schema` | `core`；只通过 HTTP API 访问 |
-| 各插件 | `plugin-sdk`、`schema`；构建时 `plugin-build`；共用包 `pipeline-kit`、`three-kit` | `core`、`server`、`web`、其他插件 |
+| 各插件 | `plugin-sdk`、`schema`；构建时 `plugin-build`；共用包 `pipeline-kit`、`three-kit`、`modeling-kernel` | `core`、`server`、`web`、其他插件 |
 
 两条硬约束：
 

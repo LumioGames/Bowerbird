@@ -1,0 +1,28 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist/.worker-types",
+    "tsBuildInfoFile": "dist/.worker.tsbuildinfo",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2023",
+      "WebWorker"
+    ],
+    "types": [],
+    "emitDeclarationOnly": true
+  },
+  "include": [
+    "src/sandbox-worker"
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/__tests__"
+  ],
+  "references": [
+    {
+      "path": "../../packages/modeling-kernel"
+    }
+  ]
+}

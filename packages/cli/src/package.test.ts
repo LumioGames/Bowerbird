@@ -54,13 +54,18 @@ describe('bowerbird package manifest', () => {
   })
 })
 
-/** Bare module specifiers a plugin's server code loads at run time (type-only imports excluded). */
+/**
+ * Bare module specifiers a plugin's server code loads at run time (type-only imports excluded). `src/web/` and
+ * `src/sandbox-worker/` are skipped: esbuild bundles each into one file for the browser (`dist/web.js`,
+ * `dist/sandbox-worker.js`) and the server process never loads them, so what they import is not a dependency.
+ */
 function serverRuntimeImports(pluginDir: string): Set<string> {
+  const BROWSER_ONLY = new Set(['web', 'sandbox-worker'])
   const out = new Set<string>()
   const walk = (dir: string) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name)
-      if (e.isDirectory()) { if (e.name !== 'web' && e.name !== '__tests__') walk(p); continue }
+      if (e.isDirectory()) { if (!BROWSER_ONLY.has(e.name) && e.name !== '__tests__') walk(p); continue }
       if (!/\.(ts|mts)$/.test(e.name) || /\.(test|d)\.ts$/.test(e.name)) continue
       const src = fs.readFileSync(p, 'utf8')
       const re = /(?:^|[\s;])(?:import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g
@@ -136,7 +141,7 @@ describe('build tools are not installed with bowerbird', () => {
   })
   it('npm install bowerbird pulls in no build tools and no React', () => {
     const closure = installClosure()
-    for (const banned of ['esbuild', 'tailwindcss', '@tailwindcss/cli', 'react', 'react-dom', 'radix-ui', 'motion', 'three', 'markdown-it']) {
+    for (const banned of ['esbuild', 'tailwindcss', '@tailwindcss/cli', 'react', 'react-dom', 'radix-ui', 'motion', 'three', 'markdown-it', 'sucrase']) {
       expect(closure.has(banned), banned).toBe(false)
     }
     expect(closure.has('sharp')).toBe(true)

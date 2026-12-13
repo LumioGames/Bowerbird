@@ -5,6 +5,7 @@
  */
 import type { ParamsSpec } from './contract.js'
 import * as define from './api/define.js'
+import { importOps } from './api/import.js'
 import { assemblyOps } from './assembly/index.js'
 import { geomOps } from './geom/index.js'
 import { modelOps } from './model/index.js'
@@ -31,3 +32,5 @@ export const { extrudeFaces, inset, bevel, loopCut, cage, pull, crease, subdivid
 export const { face, bbox, local, at, copy, mirror, grid, ring, along } = geomOps
 // 装配与材质
 export const { assembly, joint, material } = assemblyOps
+// 导入底模和整件操作
+export const { importGlb, scaleTo, dropLoose, rename } = importOps

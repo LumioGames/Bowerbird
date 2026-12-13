@@ -6,6 +6,7 @@ import type { Editable, ModelingErrorCode, MeshData, Name, ObjectName, OpName, S
 import { ModelingError, quote } from "../core/error.js";
 import { copyDecl, newObjectBase, opRecord } from "../core/life.js";
 import { PLAIN_NAME_PATTERN, makeMesh, qualifyName } from "../core/mesh.js";
+import { assertNamedMesh } from "../core/select.js";
 import type { EdgeInput, FaceInput } from "../core/mesh.js";
 import { add3, cosDeg, cross3, dot3, length3, normalize3, scale3, sub3 } from "../core/math.js";
 import { setShapeOrigin, shapeOriginOf } from "../geom/solid.js";
@@ -56,7 +57,11 @@ export function numText(x: number): string {
 export function requireKind(obj: { readonly kind?: unknown }, kind: "solid" | "cage" | "editable", ctx: StepContext): void {
   const k = obj.kind;
   const ok = kind === "editable" ? k === "solid" || k === "cage" : k === kind;
-  if (ok) return;
+  if (ok) {
+    // 导入的网格没有面名、边名，这些按名字选面选边的操作一律收不了（IMPORT-003）。
+    assertNamedMesh((obj as { readonly mesh?: MeshData }).mesh, ctx);
+    return;
+  }
   const want = kind === "cage" ? "ControlCage" : kind === "solid" ? "Solid" : "Solid 或 ControlCage";
   throw fail(ctx, {
     code: "MODEL-004",

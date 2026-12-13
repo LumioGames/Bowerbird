@@ -148,9 +148,9 @@ export function local(obj: Placeable, at?: Offset3 & Rotation3): Frame {
 
 // ===================== 复制、换名、镜像的共用部分 =====================
 
-// 把带物体名的写法从 from 换成 to。
-function renameMesh(mesh: MeshData, from: ObjectName, to: ObjectName): MeshData {
-  if (from === to) return mesh;
+// 把带物体名的写法从 from 换成 to（rename 也用它）。导入的网格的面只叫 mesh，没有带物体名的写法，原样返回。
+export function renameMesh(mesh: MeshData, from: ObjectName, to: ObjectName): MeshData {
+  if (from === to || mesh.imported !== undefined) return mesh;
   const prefix = `${from}.`;
   const swap = (names: readonly Name[]): Name[] => names.map((n) => (n.startsWith(prefix) ? `${to}.${n.slice(prefix.length)}` : n));
   return mapEdgeNames(mapFaceNames(mesh, swap), swap);
@@ -239,9 +239,9 @@ function mirrorJoint(j: Joint, plane: MirrorPlane): Joint {
   return { ...j, pivot: mirrorFrame(j.pivot, plane), axis: j.kind === "hinge" ? negate(axis) : axis };
 }
 
-// 网格在物体自己的空间里按同一根轴镜像，面的点序反过来保持朝外；UV 原样。
+// 网格在物体自己的空间里按同一根轴镜像，面的点序反过来保持朝外；UV 原样。导入的网格带着的法线跟着镜像、跟着反序。
 function mirrorMesh(mesh: MeshData, plane: MirrorPlane): MeshData {
-  return makeMesh({
+  const out = makeMesh({
     positions: mesh.positions.map((p) => {
       const q = mirrorVec(p, plane);
       return [q[0] === 0 ? 0 : q[0], q[1], q[2] === 0 ? 0 : q[2]];
@@ -249,6 +249,13 @@ function mirrorMesh(mesh: MeshData, plane: MirrorPlane): MeshData {
     faces: mesh.faces.map((f) => ({ verts: [...f.verts].reverse(), uvs: [...f.uvs].reverse(), names: f.names })),
     edges: mesh.edges.map((e) => ({ a: e.a, b: e.b, names: e.names, hard: e.hard, crease: e.crease })),
   });
+  if (mesh.imported === undefined) return out;
+  const flip = (n: Vec3): Vec3 => {
+    const q = mirrorVec(n, plane);
+    return Object.freeze([q[0] === 0 ? 0 : q[0], q[1], q[2] === 0 ? 0 : q[2]] as const) as Vec3;
+  };
+  const normals = mesh.imported.normals.map((ns) => Object.freeze([...ns].reverse().map(flip)));
+  return Object.freeze({ ...out, imported: Object.freeze({ normals: Object.freeze(normals) }) });
 }
 
 function mirrorOne<T extends Placeable>(obj: T, plane: MirrorPlane, record: OpRecord): T {

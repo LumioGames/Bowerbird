@@ -2,7 +2,9 @@
  * 把展开好的装配树（assembly/build.ts）转成 contract.ts 的 BuiltModel：组是 group，Solid 是 part，挂点是 anchor，转轴是 joint。
  * 网格：每块面用搬来的耳切三角化，法线在硬边两侧断开、软边两侧平滑，UV 用每块面每个角自带的；同一个点、同一条法线、
  * 同一个 UV 的角合成一个顶点。triFace、faces 照面的顺序，faces[].step 是造出这块面的那一步；edges 照网格的边，一条不落。
- * 材质按名字合并，按第一次用到的先后编号；贴图按路径从这次运行的 files 里取。同样的输入，结果的每个数组逐字节相同。
+ * 导入的网格（importGlb）法线用底模自己的，不交出边（它的边没有名字）。
+ * 材质按名字合并，按第一次用到的先后编号；贴图按路径从这次运行的 files 里取，底模带来的材质的贴图就是底模里的那张，
+ * 路径是「<底模的路径>#<图片的下标>」。同样的输入，结果的每个数组逐字节相同。
  */
 import type { BuiltImage, BuiltMaterial, BuiltMesh, BuiltModel, BuiltNode, Vec3 as ContractVec3 } from '../contract.js'
 import type { FrameData, MaterialRef, MeshData, Vec3 } from '../types.js'
@@ -31,7 +33,7 @@ export function frameMatrix(f: FrameData): number[] {
 
 /** One solid's (or, in a replay, one cage's) mesh in the contract's flat arrays. */
 export function toBuiltMesh(mesh: MeshData, object: string, steps: readonly number[] | undefined): BuiltMesh {
-  const normals = cornerNormals(mesh, object)
+  const normals = mesh.imported?.normals ?? cornerNormals(mesh, object)
   const pos: number[] = []
   const nrm: number[] = []
   const uvs: number[] = []
@@ -59,7 +61,8 @@ export function toBuiltMesh(mesh: MeshData, object: string, steps: readonly numb
     for (let t = 0; t < tris.length; t += 3) triFace.push(fi)
   })
   const edges: number[] = []
-  for (const e of mesh.edges) {
+  const shownEdges = mesh.imported === undefined ? mesh.edges : []
+  for (const e of shownEdges) {
     const a = mesh.positions[e.a]!
     const b = mesh.positions[e.b]!
     edges.push(a[0], a[1], a[2], b[0], b[1], b[2])
@@ -72,7 +75,7 @@ export function toBuiltMesh(mesh: MeshData, object: string, steps: readonly numb
     triFace: new Uint32Array(triFace),
     faces: Object.freeze(mesh.faces.map((f, i) => Object.freeze({ names: Object.freeze([...f.names]), step: steps?.[i] ?? -1 }))),
     edges: new Float32Array(edges),
-    edgeNames: Object.freeze(mesh.edges.map((e) => Object.freeze([...e.names])))
+    edgeNames: Object.freeze(shownEdges.map((e) => Object.freeze([...e.names])))
   })
 }
 
@@ -94,9 +97,18 @@ export function imageMime(data: Uint8Array): BuiltImage['mime'] | null {
   return null
 }
 
-function loadImage(t: MaterialTable, spec: MaterialSpec, key: 'colorMap' | 'normalMap', input: ToBuiltInput): number | null {
+function loadImage(t: MaterialTable, spec: MaterialSpec, ref: MaterialRef, key: 'colorMap' | 'normalMap', input: ToBuiltInput): number | null {
   const written = spec[key]
   if (written === null) return null
+  // 底模带来的材质：贴图就在底模里，路径是写好的「<底模的路径>#<下标>」，不去 files 里找。
+  const embedded = ref.imported?.images[key]
+  if (embedded !== undefined) {
+    const known = t.imageOf.get(written)
+    if (known !== undefined) return known
+    t.images.push(Object.freeze({ path: written, mime: embedded.mime, data: embedded.data }))
+    t.imageOf.set(written, t.images.length - 1)
+    return t.images.length - 1
+  }
   const from = spec.site?.file ?? input.entry
   const path = resolveSourcePath(from, written)
   const step = `defineMaterial(${quote(spec.name)}, …)`
@@ -141,6 +153,16 @@ function materialIndex(t: MaterialTable, ref: MaterialRef, input: ToBuiltInput):
     if (!spec.defined || known.ref === ref) return known.index
     if (known.spec.defined) {
       if (sameValues(known.spec, spec)) return known.index
+      const glb = known.ref.imported?.glb ?? ref.imported?.glb
+      if (glb !== undefined) {
+        throw new ModelingError({
+          code: 'MAT-002',
+          site: spec.site ?? undefined,
+          step: `defineMaterial(${quote(spec.name)}, …)`,
+          problem: `材质 ${spec.name} 有两种数值不一样的：底模 ${glb} 里带着一种，又有一种同名的`,
+          fix: '给源里定义的材质换个名字；或者用 material(部件, 材质) 把用着底模材质的部件都换掉',
+        })
+      }
       throw new ModelingError({
         code: 'MAT-002',
         site: spec.site ?? undefined,
@@ -155,8 +177,8 @@ function materialIndex(t: MaterialTable, ref: MaterialRef, input: ToBuiltInput):
     color: spec.color,
     roughness: spec.roughness,
     metallic: spec.metallic,
-    colorImage: loadImage(t, spec, 'colorMap', input),
-    normalImage: loadImage(t, spec, 'normalMap', input),
+    colorImage: loadImage(t, spec, ref, 'colorMap', input),
+    normalImage: loadImage(t, spec, ref, 'normalMap', input),
     defined: spec.defined
   })
   if (known !== undefined) {

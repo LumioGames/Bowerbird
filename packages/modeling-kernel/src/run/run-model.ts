@@ -3,6 +3,8 @@
  * (contract.ts). 在跟踪里跑 build（core/trace.ts），参数先取参数表的默认值再盖上 opts.params；untilStep 到了就停，
  * 模型是那一步之后还在的物体，各挂在根下面。报错一律转成 ModelError：ModelingError 带着它的错误码和句子，
  * 别的异常是 thrown；位置按 opts.sites 从调用栈里认。同样的输入，结果相同。
+ * 这次运行的 entry、files 和 build 里攒下的提醒（底模带骨骼、带动画）放在 core/run-context.ts 里，只活到这次运行结束（出错也一样），
+ * 两次运行之间不留状态。
  */
 import type { ModelError, RunOutcome, SourceSite, StepRecord } from '../contract.js'
 import type { Placeable } from '../types.js'
@@ -11,6 +13,7 @@ import { expandLive, expandTree, rootAssembly, type TreeNode } from '../assembly
 import { resolveParams } from '../core/asset.js'
 import { ModelingError } from '../core/error.js'
 import { siteFromStack, withSites } from '../core/life.js'
+import { runWarnings, withRunContext } from '../core/run-context.js'
 import { makeScope, runInScope } from '../core/scope.js'
 import { recordTrace, type TraceStep } from '../core/trace.js'
 import { toBuilt } from './to-built.js'
@@ -28,7 +31,7 @@ export function runModel(
     sites: { prefix: string; lineOffset: number }         // 调用栈里以 prefix 开头的文件名就是源；去掉 prefix、用 pathFromSourceUrl 解回去得路径，行号减 lineOffset
   }
 ): Ok | Failed {
-  return withSites(opts.sites, () => run(entryDefault, opts))
+  return withSites(opts.sites, () => withRunContext({ entry: opts.entry, files: opts.files }, () => run(entryDefault, opts)))
 }
 
 function run(entryDefault: unknown, opts: Parameters<typeof runModel>[1]): Ok | Failed {
@@ -81,7 +84,7 @@ function run(entryDefault: unknown, opts: Parameters<typeof runModel>[1]): Ok | 
       model: built,
       steps: stepRecords(trace.steps, nodes),
       paramsSpec: model.params,
-      warnings: Object.freeze([])
+      warnings: Object.freeze([...runWarnings()])
     })
   } catch (e) {
     return failed(toModelError(e, null, null), stepRecords(trace.steps, null))

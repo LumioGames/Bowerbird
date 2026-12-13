@@ -56,6 +56,7 @@ metadata:
   - 和源相同的归属关系（`belongs`）。源的归属改了，下次生成时成品跟着改。
   - 出处，`method` 为 `bowerbird.modeling/build`。
 - **成品什么时候写**：编辑器里保存源之后，或点「重新生成」时；Agent 跑 `bb build` 时。都用同一套规则：
+  - 成品是源的全文按 `params` 里写的默认值运行到底的结果，只由源的内容决定。编辑器里回放到哪一步、试了什么参数值都不影响它；`bb build` 对模型源不接受参数（ADR-129）。
   - 运行失败不写。
   - 旁边还没有这个文件：登记为新资产，带上面三样。
   - 旁边已有、而且带着指向这份源的来源关系：内容不同才替换内容；换没换，都把来源关系记的指纹更新成源当前的指纹。
@@ -193,7 +194,7 @@ export default defineModel({
 | 源 | 下，可收起 | 源的文本，带行号。能改、能保存；当前步骤所在的行高亮，点某一行跳到它对应的步骤 |
 
 - **选择**：在视口里点一个部件，大纲、属性和源里对应的行一起高亮。指到面上显示面的名字，按住 Alt 指到边上显示边的名字。
-- **边改边看**：在源面板里改，停下半秒后重新运行。出错时保留上一次成功的画面，在属性区和出错的那一行显示报错。
+- **边改边看**：在源面板里改，停下半秒后重新运行。出错时保留上一次成功的画面，盖一层半透明，上面写着报错；步骤列表和源面板里标出出错的那一步、那一行。
 - **参数滑块**：拖动时只在画面里试，不写文件；点「写回」把源里 `params` 那一项的默认值改成当前值。只支持默认值写成数字字面量的参数。
 - **参考图**：源以来源关系指着四视图时，可以把各格贴到对应的正交视图上，按目标尺寸对齐，带标尺，透明度可调；指着 ID 图时可以换成 ID 图，视口同时切到「部件 ID」显示，逐件对着看。
 - **保存**：保存源走「替换内容」接口；保存后生成成品，规则见「文件：源与成品」。运行失败时源照样保存，成品不动。
@@ -213,11 +214,13 @@ Agent 做一轮：改源，运行，看结果。
 |------|------|------|
 | `view` | `sheet`（默认）、`front`、`side`、`back`、`top`、`persp` | 出哪个视图 |
 | `shading` | `preview`（默认）、`solid`、`wire`、`id` | 怎么画。`id` 把每个部件画成它在部件清单里的颜色 |
-| `part` | 部件名 | 只出这个部件的特写 |
-| `step` | 步骤序号 | 出做到这一步的样子 |
+| `part` | 部件名 | 只画这个部件。单独给时出它的斜视特写，不带标尺；和某一个视图一起给时出那个视图里的这一件；不能和 `sheet` 一起给 |
+| `step` | 步骤序号，从 0 起（界面上的第 1 步是 0） | 出做到这一步的样子。这时部件还没装配到位，不做悬空和穿插检查 |
 | `overlay` | `reference` | 把设计稿对应的视图叠在模型上 |
-| `pick` | `x,y`，和 `view` 一起给 | 交回这张视图并在这个像素上画十字；报告里回答这个像素上是哪个部件、哪个面、源里哪一行 |
+| `pick` | `x,y`，和 `view` 一起给 | 交回这张视图并在这个像素上画十字；报告里回答这个像素上是哪个部件、哪个面、源里哪一行，点到空处也照说 |
 | `p.<参数名>` | 数值 | 这一次用别的参数值运行，不写回源 |
+
+- **图的大小和底色**：没给尺寸时拼图是 1536×1024，单张是 1024×1024。正、侧、背、顶四个正交视图用固定的底色，不画预览外观的背景（外观的背景是给透视镜头做的），模型照旧按外观打光；斜视图照预览外观画。
 
 - **报告**。文字行给人和 Agent 读；同样的内容以结构化数据放在 `--json` 的 `summary` 里：
   - 总尺寸（宽、高、深，米），以及和设计对象目标尺寸的差。
@@ -225,7 +228,7 @@ Agent 做一轮：改源，运行，看结果。
   - 检查：悬空的部件（不和任何别的部件接触）、互相穿插的部件、清单和源对不上的名字（清单里有源里没有，或反过来）。
   - 对照（源以来源关系指着四视图和 ID 图时）：每个部件在每个视图里的外框偏移和大小偏差（米和百分比）、轮廓重合度。
 - 源运行出错时，命令照现有约定报 `render_failed`，说明是哪一行、哪一步、哪个名字。
-- **生成成品**：`bb build <源>`（MCP 里是 `bb_build`）。运行源，把成品写到源的旁边，规则见「文件：源与成品」。交回同一份报告，加上成品的去向：新登记、替换了、没变，或为什么没写。
+- **生成成品**：`bb build <源>`（MCP 里是 `bb_build`）。运行源，把成品写到源的旁边，规则见「文件：源与成品」。交回同一份报告，加上成品的去向：新登记、替换了、没变，或为什么没写。不接受参数：成品总是按源里写的默认值生成，要换数值先改源（ADR-129）。
   - 执行者是发起命令的人或 Agent。
   - 写之前先让内核对一遍源文件，保证记下的指纹是磁盘上现在的内容。
   - 这是一条通用的能力，别的格式的网页部分给了 `build` 函数也能用。
@@ -333,6 +336,6 @@ GLB 是和 Blender 互通的格式，要别的格式时在 Blender 里转。转 
 
 ## 相关
 
-- 决策：[ADR-121](../../decisions/ADR-121-model-source-is-code-glb-is-product.md)（源与成品、只导出 GLB）、[ADR-122](../../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)（TypeScript 与沙箱）、[ADR-123](../../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)（给 Agent 的两条命令）、[ADR-124](../../decisions/ADR-124-parts-list-on-id-image.md)（部件清单）、[ADR-125](../../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)（内核移植、编辑器重做、可选内置）、[ADR-126](../../decisions/ADR-126-modeling-sandbox-page-served-by-plugin-route.md)（沙箱页面怎么来）、[ADR-127](../../decisions/ADR-127-sandbox-network-block-enforced-and-self-checked.md)（断网在命令行里也生效、运行前自检）、[ADR-128](../../decisions/ADR-128-model-source-imports-are-source-relations.md)（引用的文件记成来源关系）。
+- 决策：[ADR-121](../../decisions/ADR-121-model-source-is-code-glb-is-product.md)（源与成品、只导出 GLB）、[ADR-122](../../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)（TypeScript 与沙箱）、[ADR-123](../../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)（给 Agent 的两条命令）、[ADR-124](../../decisions/ADR-124-parts-list-on-id-image.md)（部件清单）、[ADR-125](../../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)（内核移植、编辑器重做、可选内置）、[ADR-126](../../decisions/ADR-126-modeling-sandbox-page-served-by-plugin-route.md)（沙箱页面怎么来）、[ADR-127](../../decisions/ADR-127-sandbox-network-block-enforced-and-self-checked.md)（断网在命令行里也生效、运行前自检）、[ADR-128](../../decisions/ADR-128-model-source-imports-are-source-relations.md)（引用的文件记成来源关系）、[ADR-129](../../decisions/ADR-129-product-is-determined-by-source-alone.md)（成品只由源决定，生成成品不接受参数）。
 - 相关的既有决策：[ADR-012](../../decisions/ADR-012-plugins-installed-per-machine.md)、[ADR-043](../../decisions/ADR-043-html-sandbox-opaque-origin.md)、[ADR-076](../../decisions/ADR-076-shader-files-run-in-webgl.md)、[ADR-077](../../decisions/ADR-077-bb-render-with-local-headless-browser.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)。
 - 文档：[`builtin-plugins.md`](builtin-plugins.md)（四视图的格子、目标尺寸、模型查看器）、[`plugin-system.md`](plugin-system.md)（扩展点、信任模型）、[`api-and-agent.md`](api-and-agent.md)（`bb render`、命令表）、[`sync-and-integrity.md`](sync-and-integrity.md)（替换内容、上游已更新）、[`generation-pipelines.md`](generation-pipelines.md)（生图与 Tripo 生成）、[`scene-plugin.md`](scene-plugin.md)（同样做在查看器里的编辑界面）。

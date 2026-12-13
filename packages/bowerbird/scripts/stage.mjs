@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 /** Directories under `<repo>/plugins/` that ship with the main package. */
-export const BUILTIN_PLUGINS = ['image', 'video', 'audio', 'model', 'scene', 'doc', 'search-keyword', 'gen-image', 'gen-model']
+export const BUILTIN_PLUGINS = ['image', 'video', 'audio', 'model', 'scene', 'doc', 'search-keyword', 'gen-image', 'gen-model', 'modeling']
 /** Internal `@bowerbird/<pkg>` packages bundled into the `bowerbird` package at pack time (never published as deps). */
 export const RUNTIME_PACKAGES = [
   '@bowerbird/cli',
@@ -31,7 +31,7 @@ export const RUNTIME_PACKAGES = [
  * Internal packages only plugins use, bundled into each plugin's `dist/server.js` (and, at build time, its
  * `dist/web.js`); never published. Optional here: a repository without them stages as before.
  */
-export const PLUGIN_KITS = ['@bowerbird/three-kit']
+export const PLUGIN_KITS = ['@bowerbird/three-kit', '@bowerbird/modeling-kernel']
 
 const RUNTIME_SET = new Set([...RUNTIME_PACKAGES, ...PLUGIN_KITS])
 const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'))

@@ -262,6 +262,12 @@ const BASE_ARGS = ['--hide-scrollbars', '--mute-audio', '--force-color-profile=s
 const SOFTWARE_GL = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
 /** Evaluated in the page (as text: this package has no DOM types). */
 const HAS_WEBGL = "(() => { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')) })()"
+/**
+ * Waits in the page for the render page's outcome, in ONE evaluation. The page keeps its content security policy
+ * (ADR-127), which forbids making code from strings; only this one evaluation is exempt, so nothing may be
+ * evaluated again later (page.waitForFunction with a string does that on every poll, and fails).
+ */
+const PAGE_OUTCOME = "new Promise(resolve => { const look = () => window.__bowerbirdRender !== undefined ? resolve(window.__bowerbirdRender) : setTimeout(look, 50); look() })"
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10)
 const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split('\n')[0]!
@@ -322,8 +328,9 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
         await browser.close()
         browser = await launch(SOFTWARE_GL)
       }
-      // the shell's CSP forbids eval; the controller's own checks of the page must still run (they never reach the page's scripts)
-      const context = await browser.newContext({ viewport: run.viewport, deviceScaleFactor: 1, colorScheme: 'dark', bypassCSP: true, locale: 'zh-CN' })
+      // the page keeps its own content security policy: the shell's policy and the sandbox's network block both rest on it
+      // (ADR-126, ADR-127). So no bypassCSP here, and no waitForFunction, which evaluates its text again on every poll.
+      const context = await browser.newContext({ viewport: run.viewport, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'zh-CN' })
       if (run.actorHeader) {
         const origin = new URL(baseUrl).origin
         const actor = run.actorHeader
@@ -362,8 +369,7 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
         try { await page.goto(run.url, { waitUntil: 'load', timeout: 0 }) } catch (e) { lastError = firstLine(e) }
         while (!lastError && !over) {
           try {
-            await page.waitForFunction('window.__bowerbirdRender !== undefined', null, { timeout: 0 })
-            return await page.evaluate<PageOutcome>('window.__bowerbirdRender')
+            return await page.evaluate<PageOutcome>(PAGE_OUTCOME)
           } catch (e) {
             if (!transient(e)) lastError = firstLine(e)
             else await new Promise(r => setTimeout(r, 100))

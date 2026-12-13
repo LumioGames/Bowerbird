@@ -353,7 +353,7 @@ type Send = (msg: unknown) => Promise<unknown>
 
 /** A browser whose render page runs `script`: it gets the frame channel the controller exposed and answers the outcome. */
 function fakeBrowser(script: (send: Send) => Promise<unknown>, o: { webgl?: boolean[] } = {}) {
-  const state = { launches: [] as Array<{ exe: string; args: string[] }>, pages: 0, closed: 0, urls: [] as string[], viewport: null as unknown, bindings: [] as string[] }
+  const state = { launches: [] as Array<{ exe: string; args: string[] }>, pages: 0, closed: 0, urls: [] as string[], viewport: null as unknown, bindings: [] as string[], contexts: [] as Array<Record<string, unknown>>, evaluated: [] as string[] }
   const launch = async (exe: string, args: string[]): Promise<Browser> => {
     const webgl = o.webgl?.[state.launches.length] ?? true
     state.launches.push({ exe, args })
@@ -363,13 +363,13 @@ function fakeBrowser(script: (send: Send) => Promise<unknown>, o: { webgl?: bool
       on: () => page,
       exposeBinding: async (name: string, fn: (src: unknown, msg: unknown) => Promise<unknown>) => { state.bindings.push(name); binding = fn },
       goto: async (url: string) => { state.urls.push(url); outcome = script(msg => binding!({}, msg)); outcome.catch(() => {}) },
-      waitForFunction: async () => true,
-      evaluate: async (expr: unknown) => (String(expr).includes('webgl') ? webgl : outcome),
+      // no waitForFunction: under the page's own policy it fails on its second poll (ADR-127); a call to it is a test failure
+      evaluate: async (expr: unknown) => { state.evaluated.push(String(expr)); return String(expr).includes('webgl') ? webgl : outcome },
       close: async () => {}
     }
     return {
       newPage: async () => page,
-      newContext: async (opts: { viewport: unknown }) => { state.viewport = opts.viewport; return { newPage: async () => { state.pages++; return page } } },
+      newContext: async (opts: { viewport: unknown }) => { state.contexts.push(opts as Record<string, unknown>); state.viewport = opts.viewport; return { newPage: async () => { state.pages++; return page } } },
       close: async () => { state.closed++ }
     } as unknown as Browser
   }
@@ -407,6 +407,17 @@ describe('render: the stream in one browser page', () => {
       ...[0, 1, 2].map(i => ['frame', true, { index: i, time: i / 12, shot: '开场' }])
     ])
     expect(res).toEqual({ summary: SUMMARY })
+  })
+
+  it('the page keeps its content security policy (ADR-127): no bypassCSP, and the outcome is waited for in one evaluation', async () => {
+    const fb = fakeBrowser(plays(1))
+    await createBrowserRenderer({ env: {}, fetch: HTML, find: FOUND, launch: fb.launch }).renderStream!(REQ, recorder())
+    expect(fb.state.contexts).toHaveLength(1)
+    expect(Object.keys(fb.state.contexts[0]!)).not.toContain('bypassCSP')
+    const onPage = fb.state.evaluated.filter(text => !text.includes('webgl'))
+    expect(fb.state.evaluated.length - onPage.length).toBe(1)
+    expect(onPage).toHaveLength(1)
+    expect(onPage[0]).toContain('__bowerbirdRender')
   })
 
   it('the page waits for each frame to be stored; storing time does not count against the page', async () => {

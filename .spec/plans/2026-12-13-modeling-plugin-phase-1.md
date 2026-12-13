@@ -74,6 +74,16 @@ status: in_progress
 - 四视图的机位、取格子、裁出图形：`packages/three-kit/src/web/lib/turnaround.ts` 的 `VIEW_DIR`、`viewBasis`、`cellsOf`、`trimCell`、`cellPaper`、`viewExtent`、`orthoFit`。这些只能在网页端用（它引了界面文字）。
 - 按路径找资产：`packages/three-kit/src/web/lookdev/catalog.ts` 的 `assetAt(shell, path, signal, fresh)`。
 - 浏览器测试的样例：`e2e/tests/b-scene-render.spec.ts` 那样开一个空库（`startBB({ library: 'empty' })`），把样例写进去再扫描；可选内置插件用 `bb.api.plugins.enable(id, bb.lib)` 启用。
+- 探测结果里的关系（`ProbeResult.relations`）按资产库路径精确配对，类型不能是 `uses`（内核会丢掉，`packages/core/src/service/service.ts` 的 `pairProbeRelations`）；`uses` 只能经 `references` 按文件名在同一个文件夹里配。场景对成员模型用的是 `source` 加角色，模型源对它引用的文件也这样写。
+- 模型插件画缩略图的函数可以拿来画别的来源的 GLB：`@bowerbird/three-kit/web/thumbnail` 的 `renderThumbnail(asset, source, options)`、`renderSummary(…)` 按文件名的后缀认格式、按 `asset.path` 取预览外观、从 `FileSource` 取字节（读代码确认的，没有实跑）。
+
+波次 1 合入以后调度方自己跑过的（分支在 `66f177f`，2026-12-13）：
+
+- 每波合入后的那一组单测：72 个文件、1004 条全过。
+- 直接驱动构建出来的内核（`dist/`）：凳子样例 7 步、两个部件；同一份源生成两次 GLB，10,284 字节，逐字节相同，容器的长度、对齐、两个块都对；参数越界和没声明的参数报 `CODE-006` 并说怎么改；带转轴和挂点的小箱子，转轴节点的 `extras.bowerbird.joint` 里有类型、轴向、范围，挂点节点有 `extras.bowerbird.anchor`；两个子装配各声明一个同名挂点时报 `ASM-001`。
+- 部件检查：悬在空中的部件报悬空；穿过座面的木销和座面报穿插；放在座面上的垫片两样都不报；原地复制的一对报穿插。
+- 该给位置的地方给了 `{ x: 1, y: 1, z: 0 }` 这样的普通对象：报 `thrown`，句子是 JavaScript 自己的「Cannot read properties of undefined」。LGAsset 里也是这样，那边靠类型检查挡在前面；这里的源只去掉类型。列进了 Z1 的「待解决」。
+- 测试机上的三组浏览器测试，结果写在 S1b 卡末尾。
 
 ## 波次总览
 
@@ -94,6 +104,7 @@ status: in_progress
 | 1 | V1 `viewport` 三维显示、四视图拼图、点选 | `plugins/modeling/src/web/scene/**` |
 | 1 | T1 `panels` 大纲、步骤、属性、源四个面板 | `plugins/modeling/src/web/panels/**` |
 | 1 | S1b `wave-1-fix` 波次 1 的八张卡合入后补的（主 loop 直接做，或派一个子 Agent） | `packages/cli/src/{render.ts,render.test.ts}`、`plugins/modeling/src/sandbox-worker/**`、`packages/modeling-kernel/src/static/{source-url.ts,__tests__/source-url.test.ts}`、`packages/modeling-kernel/src/core/life.ts` 和它的测试、`packages/modeling-kernel/src/run/run-model.ts`（只改一行注释）、`packages/web/src/i18n/*/shell.ts` |
+| 2 | S2a `wave-2-prep` 审核波次 1 后补的（主 loop 直接做，或派一个子 Agent；合入后再派 R1、E2） | `plugins/modeling/src/web/scene/{look.ts,render.ts,stage.ts}` 和 `__tests__/{look.test.ts,stage.test.tsx}`、`plugins/modeling/src/server/{source.ts,settings.ts}` 和它们的测试、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`scripts/third-party-notices.mjs`、`THIRD_PARTY_NOTICES.md` |
 | 2 | R1 `agent` 出图、报告、缩略图、生成成品 | `plugins/modeling/src/web/agent/**`、`e2e/tests/m-modeling-render.spec.ts` |
 | 2 | E2 `editor` 编辑器 | `plugins/modeling/src/web/editor/**`、`e2e/tests/m-modeling-editor.spec.ts` |
 | 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
@@ -101,7 +112,7 @@ status: in_progress
 | 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
 | 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md`、`README.md`、`docs/usage.md` |
 
-依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
+依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；S2a → R1、E2（它们用 S2a 加的 `path`）；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
 
 对应设计「分期」的五步：第 1 步「能运行」= S0、K3、K1、X1、U1、V1；第 2 步「Agent 能做完一个模型」= K2、A1、B1、R1；第 3 步「编辑器」= T1、E2；第 4 步「设计稿」= D1、D2；第 5 步「底模」= M1。
 
@@ -547,11 +558,12 @@ export interface ModelStage {
   toPng(): Promise<Blob>
   dispose(): void
 }
-export function createModelStage(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { shell: ShellApi; libraryId: string }): Promise<ModelStage>
+// path（S2a 加的，三个函数都有）：这份源在资产库里的路径，预览外观按它所在的文件夹取（ADR-114）；不给就取全库那一层
+export function createModelStage(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { shell: ShellApi; libraryId: string; path?: string }): Promise<ModelStage>
 /** 一张视图。ruler：正交视图里画标尺和总尺寸线，数字是米。cross：在这个像素上画十字。 */
-export function renderView(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; view: ViewKey; shading: Shading; width: number; height: number; ruler?: boolean; only?: string; idColors?: Readonly<Record<string, string>>; cross?: { x: number; y: number } }): Promise<{ png: Blob; pick(x: number, y: number): PickHit | null; pickEdge(x: number, y: number, radius?: number): EdgeHit | null }>
+export function renderView(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; path?: string; view: ViewKey; shading: Shading; width: number; height: number; ruler?: boolean; only?: string; idColors?: Readonly<Record<string, string>>; cross?: { x: number; y: number } }): Promise<{ png: Blob; pick(x: number, y: number): PickHit | null; pickEdge(x: number, y: number, radius?: number): EdgeHit | null }>
 /** 拼图：左边 2×2 是正、侧、背、顶，右边一列是斜视图；宽高比 3:2。 */
-export function renderSheet(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; shading: Shading; width: number; height: number; idColors?: Readonly<Record<string, string>> }): Promise<Blob>
+export function renderSheet(model: BuiltModel, opts: { shell: ShellApi; libraryId: string; path?: string; shading: Shading; width: number; height: number; idColors?: Readonly<Record<string, string>> }): Promise<Blob>
 export function toGeometry(mesh: BuiltMesh): import('three').BufferGeometry
 export const ID_PALETTE: readonly string[]                                         // 24 个互相分得开的颜色
 ```
@@ -695,11 +707,54 @@ export function pathFromSourceUrl(text: string): string {
 - `git grep -n "waitForFunction" -- packages/cli/src/render.ts` 没有结果，或者只在注释里。
 - 再跑一遍「每波合入后主 loop 做的」那一组。
 
-**交回以后调度方做的**（不通过不派波次 2）：在测试机上跑 `e2e/tests/b-scene-render.spec.ts`、`e2e/tests/b-preview-look.spec.ts`、`e2e/tests/m-modeling-sandbox.spec.ts`，确认不关策略以后原有格式的 `bb render` 照常出图、沙箱在浏览器里照常运行。
+**交回以后调度方做的**（不通过不派波次 2）：在测试机上跑 `e2e/tests/b-scene-render.spec.ts`、`e2e/tests/b-preview-look.spec.ts`，和 `e2e/tests/m-modeling-sandbox.spec.ts` 里不靠页面显示结果的那一条（沙箱页面的策略头和来源），确认不关策略以后原有格式的 `bb render` 照常出图。`m-modeling-sandbox.spec.ts` 的另外两条（逃逸、超时）要页面上有地方显示运行结果，波次 2 合入后才跑得了（X1 卡里写着）；这一条原先把整个文件都列了进来，是写错了。
+
+**2026-12-13 跑过**（测试机，node 24.22.1，分支在 `66f177f`）：`b-scene-render` 6 条、`b-preview-look` 9 条、沙箱页面那 1 条全过；逃逸、超时两条如上所说还跑不了（页面上只有占位的查看器）。沙箱在真浏览器里的运行另有两处证据：`packages/cli/src/render.test.ts` 里真浏览器的 5 条，和调度方用构建出来的 `dist/sandbox-worker.js`、真的沙箱页面做的实测（见「已经验证过的」）。
 
 **接口**：Consumes `execute`、`ExecuteDeps`、`siteOf`、`SOURCE_URL_PREFIX`（X1）；K1 搬来的拆调用栈的函数。Produces `checkNetworkCut`、`NetworkCheck`；`sourceUrlPath`、`pathFromSourceUrl`；错误码 `sandbox-unsafe`（R1 的浏览器测试用）。
 
 **规模**：大（一半是测试）。先写会失败的测试，再改。
+
+---
+
+## S2a `wave-2-prep`：审核波次 1 后补的
+
+审核波次 1 查出两处和既有约定（ADR-114：各处按同一个顺序取预览设定）对不上，都出在预览外观上；另有声明文件里的一行要改。主 loop 直接做（或派一个子 Agent），合入集成分支以后再派 R1、E2：它们要用这里加的参数。
+
+### 1. 预览外观按源所在的文件夹取
+
+**现状**：`plugins/modeling/src/web/scene/look.ts` 的 `previewLookId(shell, libraryId)` 用空路径调 `previewLookFor('', …)`，只取得到全库那一层。`lookdevByFolder` 给某个文件夹配的外观，对这个文件夹里的模型源不起作用，而它旁边的成品 GLB 是按文件夹取的（`packages/three-kit/src/web/lookdev/preview-look.ts` 的 `previewLook`）。原因是 V1 的契约里没有路径，不是 V1 做错了。
+
+**改法**（只加可选项，已有的调用不用改）：
+
+- `look.ts`：`previewLookId(shell: ShellApi, libraryId: string, path = ''): Promise<string>`，把 `path` 传给 `previewLookFor`。文件头的说明跟着改。
+- `render.ts`：`createModelStage`、`renderView`、`renderSheet` 的 `opts` 各加 `path?: string`（这份源在资产库里的路径；不给就取全库那一层），传给 `previewLookId`，并经 `stage.ts` 的 `ViewportOptions`（加 `path?: string`）传到 `LookdevScene.create(…)` 那一处，替掉现在写死的 `path: ''`。
+- 新测试 `web/scene/__tests__/look.test.ts`（纯逻辑，`shell.settingsOf` 用假的）：设置是 `{ lookdev: 'builtin:night', lookdevByFolder: [{ folder: 'props', lookdev: 'builtin:sunset' }] }` 时，`previewLookId(shell, lib, 'props/chair/stool.model.ts')` 得 `builtin:sunset`，`previewLookId(shell, lib, 'ui/x.model.ts')` 和不给路径都得 `builtin:night`；同一个文件夹列了两次时抛 `PreviewLookError`；`settingsOf` 和 `librarySettings` 都读不到时抛 `LookSettingsError`。
+- `__tests__/stage.test.tsx` 加一条：`createModelStage(canvas, { shell, libraryId, path: 'props/stool.model.ts' })` 取的是 `props` 那一行的外观（照这个文件里现有的假件看解析出来的外观 id）。
+
+### 2. 预览设定变了，缩略图要重画
+
+**现状**：`plugins/modeling/src/server/source.ts` 的 `renderInputs` 只列了引用的文件和运行时限。改了全库或文件夹的预览外观、改了「缩略图」那一档（`studio` / `preview` / `full`），模型源的缩略图不会重画，旁边成品 GLB 的会。
+
+**改法**（照场景插件）：
+
+- 新文件 `plugins/modeling/src/server/settings.ts`：`modelSettings(ctx: Pick<PluginContext, 'settingsOf'>): SettingsReader`，读 `ctx.settingsOf('bowerbird.model')`，写法照 `plugins/scene/src/server/settings.ts`（清单里已经声明了 `reads.settings: ['bowerbird.model']`）。
+- `source.ts`：`ModelSourceContext` 加 `modelSettings: SettingsReader`（模型插件的库级设置）；`renderInputs` 在现有两类之后接上 three-kit 的那一份：`import { renderInputs as lookRenderInputs } from '@bowerbird/three-kit/server/render-inputs'`，`out.push(...await lookRenderInputs({ settings: ctx.modelSettings, library: ctx.library }, asset.path))`。`ModelSourceContext.library` 的类型放宽到那个函数要的（照 `plugins/scene/src/server/scene.ts` 的写法）。
+- `server.ts`：`modelSourceHandler({ library: ctx.library, settings: ctx.settings, modelSettings: modelSettings(ctx) })`。
+- `package.json`：`@bowerbird/three-kit` 从 `devDependencies` 挪到 `dependencies`（服务端现在真引了它；规则见 Global Constraints），`pnpm install`，`pnpm-lock.yaml` 一起提交。
+- 测试（`src/server/__tests__/`）：`thumbnails` 是 `studio` 或没设时，`renderInputs` 的结果和现在一样；设成 `preview`、全库 `lookdev` 是 `builtin:night` 时多出 `{ value: 'thumbnails:preview' }` 和 `{ value: 'look:builtin:night' }`；`lookdevByFolder` 给源所在的文件夹配了 `lib:looks/a.lookdev.json` 时多出 `{ path: 'looks/a.lookdev.json' }`。
+
+### 3. 声明文件里那一行占位符
+
+**现状**：`THIRD_PARTY_NOTICES.md` 里 ts-interface-checker 那一行的署名是「Copyright {yyyy} {name of copyright owner}」。这个包自带的 LICENSE 是没填的 Apache-2.0 模板，生成脚本把模板里的那一句当成了版权行。
+
+**改法**：`scripts/third-party-notices.mjs` 的 `isCopyrightLine`：带模板占位符的行不算版权行（`{yyyy}`、`[yyyy]`、`{name of copyright owner}`、`[name of copyright owner]`，不分大小写）。没有版权行时脚本本来就退回包的作者。`pnpm build && pnpm notices` 重新生成：那一行变成「Apache-2.0，作者 Dmitry S, Grist Labs」，`git diff THIRD_PARTY_NOTICES.md` 里除了第 2 处挪依赖可能带来的变化，只有这一行；许可证全文那一段不动。
+
+**验收**：`npx vitest run --project node --project web plugins/modeling packages/cli/src/package.test.ts tests/contract` 全过；`pnpm --filter @bowerbird/plugin-modeling build` 和 `pnpm typecheck` 通过；`git grep -n -E "new Function|eval\(|import\(|node:vm" plugins/modeling/src/server plugins/modeling/src/server.ts` 仍然没有结果；`pnpm build && pnpm notices` 之后 `node scripts/third-party-notices.mjs --check` 通过（声明文件变了就一起提交）。
+
+**接口**：Consumes three-kit 的 `previewLookFor`、`server/render-inputs`。Produces `createModelStage`、`renderView`、`renderSheet` 的 `opts.path`（R1、E2、D2 用）。
+
+**规模**：大（连测试估过 50 行有效新增；先写失败的测试）。
 
 ---
 
@@ -708,25 +763,31 @@ export function pathFromSourceUrl(text: string): string {
 **目标**：`plugins/modeling/src/web/agent/view.ts` 导出 `agentView`，就是格式的出图那一半：`renderStream`、`render`、`renderThumbnail`、`renderSummary`、`build`、`techLabels`、`techRows`、`formatBadge`、`intro`（各自的签名在 `packages/plugin-sdk/src/web/types.ts` 的 `FormatView`）。
 
 1. `params.ts`：`parseAgentParams(params: Record<string, unknown>): AgentRequest`，不认识的参数、取值不对的一律抛错，句子说出参数名和可取的值。认设计文档「给 Agent 的」表里的 `view`、`shading`、`part`、`step`、`pick`、`p.<参数名>`（`overlay` 留给 D2：这一卡收到它时报「overlay 还没有」）。`pick` 没同时给 `view`，或 `view` 是 `sheet` 时报错。
-2. `renderStream(asset, source, options, sink)`：取源的文本，`runSource`（`params` 来自 `p.*`，`untilStep` 来自 `step`）。出错时抛出 `<文件>:<行>:<列> <句子>`（没有位置时只有句子），由命令报成 `render_failed`。成功时 `sink.plan({ frames: 1, … })`，画一张：`view=sheet` 用 `renderSheet`，其余用 `renderView`（正交视图带标尺；`part` 对应 `only`；`pick` 对应 `cross`），`sink.frame`，返回报告。没给尺寸（`options.sizeGiven` 为假）时拼图 1536×1024，单张 1024×1024。`render` 走同一条路返回那张图。
-3. `report.ts`：`buildReport(input: { asset: AssetDetail; outcome: Extract<RunOutcome, { ok: true }>; pick: { hit: PickHit; edge: EdgeHit | null } | null; locale: Locale }): RenderSummary`。目标尺寸取 `asset.targetSize`。
+2. `renderStream(asset, source, options, sink)`：取源的文本，`runSource`（`params` 来自 `p.*`，`untilStep` 来自 `step`）。出错时抛出 `<文件>:<行>:<列> <句子>`（没有位置时只有句子），由命令报成 `render_failed`。成功时 `sink.plan({ frames: 1, … })`，画一张：`view=sheet` 用 `renderSheet`，其余用 `renderView`（正交视图带标尺；`part` 对应 `only`；`pick` 对应 `cross`），`sink.frame`，返回报告。`renderView`、`renderSheet` 都带 `path: asset.path`（S2a），预览外观按源所在的文件夹取。没给尺寸（`options.sizeGiven` 为假）时拼图 1536×1024，单张 1024×1024。`render` 走同一条路返回那张图。
+3. `report.ts`：`buildReport(input: { asset: AssetDetail; outcome: Extract<RunOutcome, { ok: true }>; pick: { hit: PickHit; edge: EdgeHit | null } | null; step: number | null; locale: Locale }): RenderSummary`。`step` 是回放到的那一步（没回放是 `null`）。目标尺寸取 `asset.targetSize`。
    - `data`：`{ model, size: { w, h, d }, target?: { w, h, d, diff: { w, h, d } }, parts: PartStats[], steps: number, checks: { floating: string[], intersecting: [string, string][] }, pick?: { part, face: string[], edges: string[], site, step } | null, ms: { run } }`。数字是米，保留四位小数。
    - `lines`：第一行总尺寸（有目标尺寸时带差值）；第二行部件个数和总面数；每个部件一行（全名、材质、宽×高×深、面数），超过 30 个时只列前 30 个并说还有几个；有 `pick` 时一行「(x, y) 是 <部件> 的 <面名>，<文件>:<行>」，6 个像素内有边时再加「旁边的边：<边名>」。
    - `warnings`：每个悬空的部件一条、每对穿插的一条，加上 `outcome.warnings`。
-4. `renderThumbnail`：`runSource` 后返回 `{ thumb: 斜视图的 preview, turnaround: renderSheet 的拼图, tech: { sizeX, sizeY, sizeZ, parts, triangles } }`（`tech` 回传的写法照模型插件画 FBX 缩略图的那一处）。`renderSummary` 返回那张拼图。运行出错时抛带 `retryable: false` 的错，句子同第 2 条（失败的约定见 `plugins/scene/src/web/failure.ts`）。没有默认导出模型的源（`asset.tech.hasModel === false`）画一张带文件名的占位图，不运行。
-5. `build(asset, source, options)`：`runSource`（认 `p.*`），出错同样抛句子；成功则 `writeGlb(outcome.model)`，返回 `{ outputs: [{ name: <文件名把 .model.ts 换成 .glb>, data: new Blob([bytes], { type: 'model/gltf-binary' }), role: 'model-source' }], summary: buildReport(…) }`。
+   - 回放时（`step` 不是 `null`）部件还没装配到位，不做悬空和穿插检查：`data.checks` 是 `null`，`lines` 末尾加一行「回放到第 N 步，没有做悬空和穿插检查」（N 是界面上的数，从 1 起），`warnings` 里不出这两类。
+4. `renderThumbnail`、`renderSummary`：缩略图和摘要图不自己画，交给模型插件用的那一套（`@bowerbird/three-kit/web/thumbnail` 的 `renderThumbnail`、`renderSummary`）。这样源和它旁边的成品 GLB 画出来一定一样，「缩略图」三档、按文件夹的预览设定、低分辨率外观都不用再做一遍（ADR-114）。
+   - 做法：`runSource` → `writeGlb(outcome.model)` → 把这份字节包成一个 `FileSource`（`url` 是它的 `blob:` 地址，用完 `URL.revokeObjectURL`；`version: null`；`fetch` 返回这份字节；`slotUrl`、`fetchSlot` 返回 `null`，贴图已经打在 GLB 里；`bundleUrl` 返回空串）→ 用 `{ ...asset, name: <文件名把 .model.ts 换成 .glb>, format: FORMAT_MODEL }`（`@bowerbird/three-kit/shared/anim`）调 three-kit 的函数，`path` 不动（预览外观按源所在的文件夹取），`options` 原样传下去。
+   - `renderThumbnail` 在它交回的结果上加 `tech: { sizeX, sizeY, sizeZ, parts, triangles }`（取自 `outcome.model.bounds` 和 `partStats`，米，四位小数）；`renderSummary` 直接返回它的图。带标尺的拼图只在 `bb render` 里出，不当摘要图。
+   - 运行出错、`writeGlb` 抛错时抛带 `retryable: false` 的错，句子同第 2 条（失败的约定见 `plugins/scene/src/web/failure.ts`）；three-kit 自己抛的（没有 WebGL、画面是空的、读不到设置）原样抛出。没有默认导出模型的源（`asset.tech.hasModel === false`）画一张带文件名的占位图，不运行。
+   - 调度方读过 three-kit 的代码，没有实跑：它按文件名的后缀认 GLB（`web/three/load.ts` 的 `kindOf`），先 `fetch(source.url)`、不行再 `source.fetch()`，按 `asset.path` 取外观（`thumbnailChoice`）。做的时候先在浏览器里确认一次凳子的缩略图画得出来。
+5. `build(asset, source, options)`：`runSource`（认 `p.*`），出错同样抛句子；成功则 `writeGlb(outcome.model)`，返回 `{ outputs: [{ name: <文件名把 .model.ts 换成 .glb>, data: new Blob([bytes], { type: 'model/gltf-binary' }), role: 'model-source' }], summary: buildReport(…) }`。`writeGlb` 对写不了的模型会同步抛一句中文（K2）：不接，原样抛出，命令报 `build_failed`，句子就是它。
 6. `techLabels`、`techRows`、`formatBadge`、`intro`（「能逐步回放建模步骤、拖参数，保存后生成 GLB。」）。文案进 `agent/i18n.ts`。
 
-**测试**：单测（jsdom）：`parseAgentParams` 每个参数一条正例一条反例；`buildReport` 对一个手工拼的模型逐行核对中文和英文，`data` 的形状用快照。e2e（`e2e/tests/m-modeling-render.spec.ts`，用 `startModeling()`，命令行的调法照 `e2e/tests/b-scene-render.spec.ts`）：对 `modeling/stool.model.ts`：
+**测试**：单测（jsdom）：`parseAgentParams` 每个参数一条正例一条反例；`buildReport` 对一个手工拼的模型逐行核对中文和英文，`data` 的形状用快照，回放时 `checks` 是 `null` 并多那一行；`renderThumbnail`（three-kit 的两个函数用假的）：交过去的资产名以 `.glb` 结尾、`format` 是模型、`path` 是源的路径，`FileSource.fetch()` 取回的字节和 `writeGlb` 的一样，`tech` 的五个数对，运行失败时抛的错 `retryable === false`。e2e（`e2e/tests/m-modeling-render.spec.ts`，用 `startModeling()`，命令行的调法照 `e2e/tests/b-scene-render.spec.ts`）：对 `modeling/stool.model.ts`：
 - `render`：拼图是 1536×1024 的 PNG，`--json` 的 `summary.data.parts` 有 `seat`、`leg`，命令前后资产库里的文件清单和每个文件的修改时间都没变。
 - `render --param view=front --param pick=512,512`：`summary.data.pick.part` 有值。
 - `render --param p.height=0.5`：`summary.data.size.h` 是 0.5。
 - `render --param shading=id --param view=front`：图里除背景外只有两种颜色。
 - 对 `modeling/escape.model.ts` 的 `render`：退出码 1，句子里有行号，三项都是「拦住了」。
 - 命令自己的浏览器也断网（ADR-127）：只数请求的服务器照 `e2e/tests/m-modeling-sandbox.spec.ts` 的 `countingServer` 在本文件里再写一个（十来行，不改那个文件）。把 `packages/modeling-kernel/fixtures/escape.model.ts` 文本里的 `http://bowerbird.invalid` 换成它的地址，写成库里的 `modeling/escape-cli.model.ts`，重新扫描。对它 `render`：退出码 1，句子里有「XMLHttpRequest 拦住了」「importScripts 拦住了」「读 self.parent.document 拦住了」，没有「没拦住」，也没有「断网没有生效」；再等 1 秒，计数还是 0；测试进程自己请求一次，计数变成 1。对它 `build`：同样退出码 1、计数不变。
+- 缩略图：`startModeling()` 之后等管线空闲，`modeling/stool.model.ts` 有缩略图（读法照 `e2e/tests/b-preview-look.spec.ts`）；`modeling/runaway.model.ts` 和 `modeling/escape.model.ts` 的缩略图任务以失败结束、不反复重试，任务列表里没有一直「正在处理」的（波次 1 时这几条任务一直挂着，因为网页那边还没有画缩略图的函数）。
 - `build` 三连：第一次「已登记 modeling/stool.glb」，资产的关系里有指向源的来源关系、角色 `model-source`；第二次「没变」；把源里 `0.45` 改成 `0.5` 再跑「已替换」，版本记录多一条。
 
-**接口**：Consumes `runSource`（X1）、`renderView`、`renderSheet`、`PickHit`、`EdgeHit`（V1）、`writeGlb`（K2）、`partStats`、`floatingParts`、`intersectingParts`（A1）、`BuildResult`（S0）。Produces `agentView`；`buildReport`、`parseAgentParams`（D2 改）。
+**接口**：Consumes `runSource`（X1）、`renderView`、`renderSheet`、`PickHit`、`EdgeHit`（V1，带 S2a 的 `path`）、three-kit 的 `renderThumbnail`、`renderSummary`、`writeGlb`（K2）、`partStats`、`floatingParts`、`intersectingParts`（A1）、`BuildResult`（S0）。Produces `agentView`；`buildReport`、`parseAgentParams`（D2 改）。
 
 **规模**：大。
 
@@ -737,18 +798,20 @@ export function pathFromSourceUrl(text: string): string {
 **目标**：`plugins/modeling/src/web/editor/Viewer.tsx`（默认导出给 `index.tsx` 的 `Viewer`）和它的状态。布局、行为照设计文档「编辑器」一节，参考图除外（归 D2）。
 
 1. `state.ts`：一个不依赖 React 的状态机，便于单测。状态：`text`（面板里的文本）、`savedText`、`outcome`（最近一次运行）、`lastGood`（最近一次成功的）、`step`、`selected`、`hidden`、`solo`、`paramValues`、`running`。动作：`edit(text)`（500 毫秒后运行）、`setParam(name, value)`（立即运行，带 `params`）、`writeBack(name)`（`setParamDefault`；成功就换掉 `text` 并清掉那个参数的改动）、`goToStep(n | null)`（带 `untilStep` 运行）、`select(path)`、`save()`、`rebuild()`、`externalChange(text)`。后发的运行让先发的作废（用 `AbortSignal`）。运行、保存、写成品这三样从外面传进来（`deps: { run, saveSource, writeProduct }`），单测里换成假的。
-2. 布局：中间视口（顶上一排：透视、正、侧、背、顶；实体、线框、预览、部件 ID），左上 `Outliner`，左下 `StepList`，右 `Properties`，下 `SourcePanel`（可收起，收起状态记在 `shell.storage`）。`mode` 是 `quicklook`、`compare`、`review` 时只有视口和视图切换。
+2. 布局：中间视口（`createModelStage(canvas, { shell, libraryId, path: asset.path })`，预览外观按源所在的文件夹取，S2a；顶上一排：透视、正、侧、背、顶；实体、线框、预览、部件 ID），左上 `Outliner`，左下 `StepList`，右 `Properties`，下 `SourcePanel`（可收起，收起状态记在 `shell.storage`）。`mode` 是 `quicklook`、`compare`、`review` 时只有视口和视图切换。
 3. 联动：视口里点部件（`ModelStage.pick`）→ 选中、大纲展开到它、源面板滚到 `steps[hit.step].site` 那一行；指到面上显示面名，按住 Alt 指到边上显示边名（`pickEdge`）；点 `StepList` 的一步 → 回放到那一步，这一步新做的面高亮（`faces[].step === n`）；点源面板的行号 → 跳到 `site.line` 等于它的那一步。
 4. 出错：保留 `lastGood` 的画面并盖一层半透明，`StepList` 和 `SourcePanel` 标出错的那一步、那一行。
-5. 保存：`shell.api.assets.replaceContent(lib, asset.id, new File([text], asset.name), <editor/i18n.ts 里的备注>)`；成功后若最近一次运行是成功的，`writeGlb` 再 `writeProducts(shell.api, lib, asset.id, [{ name, role: 'model-source', data }], { method: 'bowerbird.modeling/build' })`（从 `@bowerbird/schema/products` 引），按结果出提示条（已生成、没变、「同名的模型不是这份源生成的」）。运行失败时只保存源，并提示成品没动。看的是历史版本（`source.version !== null`）时只读。
+5. 保存：`shell.api.assets.replaceContent(lib, asset.id, new File([text], asset.name), <editor/i18n.ts 里的备注>)`；成功后若最近一次运行是成功的，`writeGlb` 再 `writeProducts(shell.api, lib, asset.id, [{ name, role: 'model-source', data }], { method: 'bowerbird.modeling/build' })`（从 `@bowerbird/schema/products` 引），按结果出提示条（已生成、没变、「同名的模型不是这份源生成的」）。运行失败时只保存源，并提示成品没动。源保存成功以后写成品那一步抛了错（`writeGlb` 对写不了的模型会同步抛一句中文，`writeProducts` 也可能抛）：源保持已保存，出一条提示「成品没有生成：<句子>」，不吞掉、不回滚。看的是历史版本（`source.version !== null`）时只读。
 6. 成品落后：用 `assetAt` 找旁边同名的 `.glb`，取它的详情；它指向本源的那条来源关系 `stale` 为真时，顶上一条「成品落后于源」加「重新生成」按钮（走第 5 条后半）。
 7. 别人改了源：`shell.onAssetChange` 收到本资产的 `updated` 且 `fields` 里有 `content`：没有未保存的改动就重读重画；有就出一条提示（「源在别处被改了」，两个按钮：用磁盘上的、留着我的），不覆盖。自己保存引起的那一次不算。
 8. 没有默认导出模型的源（`asset.tech.hasModel === false`）：只显示源面板和一句「这份源只能被别的源引用」。
 9. 给 e2e 的标记：根 `data-model-editor`，视口 `data-view="<视图>"`、`data-shading="<显示方式>"`，状态 `data-run="ok|error|running"`。文案进 `editor/i18n.ts`。
 
-**测试**：单测（jsdom）：`state.ts` 的每个动作；连着改三次只运行最后一次；`writeBack` 后文本只变那个数字；保存时运行失败不调 `writeProduct`；外部改动的两条分支；自己保存后的那次变更通知不触发提示。e2e（`e2e/tests/m-modeling-editor.spec.ts`，用 `startModeling()`）：打开 `modeling/stool.model.ts` 看到两个部件（`[data-part]` 两行）；点第一步只剩 `seat`；把 `height` 改成 0.5，属性里的高变了、点「写回」后源面板里的数字变了；保存后资产库里出现 `modeling/stool.glb` 且它的关系里有来源关系；把 `'top'` 改成 `'topp'`，`data-run="error"`、出错行带句子、画面还在；从测试里直接改磁盘上的源再扫描，编辑器跟着变。
+**实现时注意**（T1、V1 交回时说的）：`StepList` 的 `data-step` 从 0 起，界面上显示的是加 1 以后的数；大纲不画根节点；`SourcePanel` 的 `scrollToLine` 要再滚到同一行，得先设成 `null`；正交视图的缩放是相对默认取景、以模型为中心的，契约里没有平移；只给面、不给部件的 `setHighlight` 会被忽略；`pick`、`pickEdge`、`resize` 用的都是画布像素，不是 CSS 像素。
 
-**接口**：Consumes `runSource`（X1）、`createModelStage`、`PickHit`、`EdgeHit`（V1）、四个面板（T1）、`writeGlb`（K2）、`writeProducts`（B1）、`setParamDefault`（K3）、`partStats`（A1）。Produces `Viewer`；`state.ts` 的状态和动作（D2 加参考图时用）。
+**测试**：单测（jsdom）：`state.ts` 的每个动作；连着改三次只运行最后一次；`writeBack` 后文本只变那个数字；保存时运行失败不调 `writeProduct`；`writeProduct` 抛错时 `savedText` 已经是新的、提示里有那句话；外部改动的两条分支；自己保存后的那次变更通知不触发提示。e2e（`e2e/tests/m-modeling-editor.spec.ts`，用 `startModeling()`）：打开 `modeling/stool.model.ts` 看到两个部件（`[data-part]` 两行）；点第一步只剩 `seat`；把 `height` 改成 0.5，属性里的高变了、点「写回」后源面板里的数字变了；保存后资产库里出现 `modeling/stool.glb` 且它的关系里有来源关系；把 `'top'` 改成 `'topp'`，`data-run="error"`、出错行带句子、画面还在；从测试里直接改磁盘上的源再扫描，编辑器跟着变。
+
+**接口**：Consumes `runSource`（X1）、`createModelStage`、`PickHit`、`EdgeHit`（V1，带 S2a 的 `path`）、四个面板（T1）、`writeGlb`（K2）、`writeProducts`（B1）、`setParamDefault`（K3）、`partStats`（A1）。Produces `Viewer`；`state.ts` 的状态和动作（D2 加参考图时用）。
 
 **规模**：大。
 
@@ -828,6 +891,15 @@ export function pathFromSourceUrl(text: string): string {
 ## Z1 `docs`：文档收口
 
 - `modeling-plugin.md`：`status` 改 `已交付`；「待解决」里已经定了的去掉（沙箱的三件事、类型标注用 sucrase、源面板自己写）；`bb build` 出错时的写法（`build_failed`）；实际的操作名和 K1 报告里改过的例子对一遍「源的写法」；K1 报告里留下的内核缺口列进「待解决」，「LGAsset 的待办清单里另有 39 条」那半句照 K1 的报告改写（那份清单已经做完）；K3「审过以后定的」里那几条静态读不准的写法也列进去；Safari、Firefox 没验证过也列进去。
+  - 波次 1 定下来、要照实写的：
+    - 源对它引用的文件（别的源、贴图、底模）的关系是来源（`source`）加角色「引用的源」「数据文件」，不是引用（`uses`），见 ADR-128。设计文档「源的关系」和「待解决」里的这一条调度方已经改过，Z1 对着代码核一遍；`library-format.md`、`sync-and-integrity.md` 里提到模型源的关系时也照这个写。
+    - 布尔的上限：一个模型最多 8 次布尔（一组工具里每个算一次）；工具只能是方盒、圆柱或一次拉伸出来的形体，不超过 64 个面；细分过的形体不能参与布尔；控制笼最多 64 个点。面数预算没有搬。
+    - 装配：挂点的名字在一个模型里唯一，挂在它所在的刚体节点下；转轴带动的部件，全名里不带转轴的名字；转轴的轴向写在转轴节点自己的空间里。没给材质的部件不报错，成品里没有材质。
+    - 成品：WebP 贴图用 `EXT_texture_webp` 并列为必需扩展（不认它的软件打不开这样的成品）；颜色换算到线性以后保留 6 位小数；网格和图片不写名字，节点名是部件名，材质名是源里的材质名；没有三角形的部件写成不带网格的节点。
+    - 缩略图和摘要图：用源生成的 GLB 交给模型插件那一套画，和成品一致；带标尺的拼图只在 `bb render` 里出。部件 ID 图不带标尺、标题、格线和背景。
+    - 检查的口径：整个在别的部件里面的算穿插、不算悬空；原地复制的算穿插；开口的网格没有「里面」；没有三角形的部件不参加判定；回放时不做这两项检查。
+  - 「待解决」再加：参数的形状写错（该给位置的地方给了普通对象之类）时，报的是 JavaScript 自己的句子，有行号、没有改法，因为源只去掉类型、不做类型检查；报错的列号不准，行号准；在文件顶层直接调建模操作，错误码是 `thrown`，句子是内核的；源面板里报错的句子会盖住下面一两行（纯文本框撑不开行距）；穿插检查会漏掉「大三角形中间深深插进对方、三个角都不深、也没穿过对方的面」这一种。
+  - ADR-125 第 6 条要的确认：作者已于 2026-12-13 确认内核可以搬进公开仓库（只限内核），在文档「相关」里记一句。搬进来的代码按仓库的许可发布，不另加许可文件。
 - `plugin-system.md`：信任模型那一条照 ADR-122 第 5 条改；网页接口加 `FormatView.build`；内置插件的清单加建模（可选）。
 - `api-and-agent.md`：能力表加 `build`；错误表加 `build_failed`；安全一节写明命令的浏览器照常执行页面的内容安全策略（ADR-127）。
 - `README.md`、`docs/usage.md`、`api-and-agent.md`：「十八个工具」改成十九个，工具清单里加 `bb_build`。

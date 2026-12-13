@@ -32,6 +32,8 @@ export const ERROR_CODES = {
   unavailable: 503,
   /** A format plugin's `render` threw or gave no picture (`bb render`, ADR-077); the message is the plugin's. */
   render_failed: 422,
+  /** A format plugin's `build` threw, gave no file or a name that is not a bare file name (`bb build`, ADR-123); the message is the plugin's. */
+  build_failed: 422,
   internal: 500
 } as const
 export type ErrorCode = keyof typeof ERROR_CODES

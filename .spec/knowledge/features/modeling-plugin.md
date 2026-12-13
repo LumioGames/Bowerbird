@@ -137,13 +137,14 @@ export default defineModel({
 - 外面是一个 `sandbox="allow-scripts"`、不带 `allow-same-origin` 的框架，和 HTML 资产同一套做法：读不到外壳页面，调不到 Bowerbird 的接口。
 - 框架里开一个 Worker，内核和源只在这个 Worker 里跑。它没有页面，碰不到文件；框架的内容安全策略不许任何网络请求。
 - 框架的页面由建模插件自己的一个地址提供，策略写在这个响应的头里（ADR-126）。不能把页面直接写进外壳页面：那样它会继承外壳的策略，内联脚本和源都跑不起来。Worker 的代码是插件网页部分旁边的一个文件，由外壳页面取了交给框架。
+- Worker 运行源之前先自检断网：做两件不出本机、策略生效时一定被拦的事，有一件做成了就不运行，报「沙箱的断网没有生效」（ADR-127）。
 - 进去的只有：内核、去掉类型标注的源文本、它引用的别的源的文本、底模和贴图的数据、参数值。
 - 出来的只有：网格数据、每一步的记录、报错。
 - 一次运行超过时限（默认 20 秒，起步值，插件设置里可改）就结束这个 Worker，报「运行超时」。
 
 服务进程不运行源。服务端只把源当文本看：认文件、读出名字、参数表和引用的路径。去掉类型标注是纯文本变换，不执行代码。
 
-命令行和 Agent 用的是无界面浏览器里的同一个沙箱（ADR-077）。打开资产库时自动画缩略图，也是在这个沙箱里运行源。
+命令行和 Agent 用的是无界面浏览器里的同一个沙箱（ADR-077）；命令打开的浏览器照常执行页面的内容安全策略，不关掉（ADR-127）。打开资产库时自动画缩略图，也是在这个沙箱里运行源。
 
 最坏的情况是一份写得很重的源占满内存，让这个标签页崩掉，或让出图超时。资产库里的数据不受影响。
 
@@ -320,7 +321,7 @@ GLB 是和 Blender 互通的格式，要别的格式时在 Blender 里转。转 
 
 ## 待解决
 
-- 沙箱只在 Chrome 里验证过（带着外壳的策略，ADR-126）；Safari、Firefox 没验证。
+- 沙箱只在 Chrome 里验证过（带着外壳的策略，ADR-126）；Safari、Firefox 没验证。它们要是不对 Worker 执行策略，自检会让运行报错，不会联网（ADR-127）。
 - 去掉类型标注用哪个库。
 - 源面板用什么编辑组件（带行号和高亮）。
 - 内核在 Worker 里跑多快、一轮总共多久，没量过。
@@ -331,6 +332,6 @@ GLB 是和 Blender 互通的格式，要别的格式时在 Blender 里转。转 
 
 ## 相关
 
-- 决策：[ADR-121](../../decisions/ADR-121-model-source-is-code-glb-is-product.md)（源与成品、只导出 GLB）、[ADR-122](../../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)（TypeScript 与沙箱）、[ADR-123](../../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)（给 Agent 的两条命令）、[ADR-124](../../decisions/ADR-124-parts-list-on-id-image.md)（部件清单）、[ADR-125](../../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)（内核移植、编辑器重做、可选内置）、[ADR-126](../../decisions/ADR-126-modeling-sandbox-page-served-by-plugin-route.md)（沙箱页面怎么来）。
+- 决策：[ADR-121](../../decisions/ADR-121-model-source-is-code-glb-is-product.md)（源与成品、只导出 GLB）、[ADR-122](../../decisions/ADR-122-model-source-runs-only-in-browser-sandbox.md)（TypeScript 与沙箱）、[ADR-123](../../decisions/ADR-123-agent-looks-through-render-builds-through-build.md)（给 Agent 的两条命令）、[ADR-124](../../decisions/ADR-124-parts-list-on-id-image.md)（部件清单）、[ADR-125](../../decisions/ADR-125-modeling-kernel-ported-from-lgasset.md)（内核移植、编辑器重做、可选内置）、[ADR-126](../../decisions/ADR-126-modeling-sandbox-page-served-by-plugin-route.md)（沙箱页面怎么来）、[ADR-127](../../decisions/ADR-127-sandbox-network-block-enforced-and-self-checked.md)（断网在命令行里也生效、运行前自检）。
 - 相关的既有决策：[ADR-012](../../decisions/ADR-012-plugins-installed-per-machine.md)、[ADR-043](../../decisions/ADR-043-html-sandbox-opaque-origin.md)、[ADR-076](../../decisions/ADR-076-shader-files-run-in-webgl.md)、[ADR-077](../../decisions/ADR-077-bb-render-with-local-headless-browser.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)。
 - 文档：[`builtin-plugins.md`](builtin-plugins.md)（四视图的格子、目标尺寸、模型查看器）、[`plugin-system.md`](plugin-system.md)（扩展点、信任模型）、[`api-and-agent.md`](api-and-agent.md)（`bb render`、命令表）、[`sync-and-integrity.md`](sync-and-integrity.md)（替换内容、上游已更新）、[`generation-pipelines.md`](generation-pipelines.md)（生图与 Tripo 生成）、[`scene-plugin.md`](scene-plugin.md)（同样做在查看器里的编辑界面）。

@@ -21,6 +21,7 @@ status: in_progress
 - 浏览器测试（`pnpm e2e`）不在笔记本上跑，由主 loop 在 Mac mini 上跑。worker 只跑构建、类型检查和单测，并把 e2e 用例写好。
 - **服务进程不运行模型源**（ADR-122）：`plugins/modeling/src/server/**`、`packages/core`、`packages/server` 里不得对资产库里的文本做 `import()`、`eval`、`new Function`、`vm`。
 - **模型源只在沙箱的 Worker 里求值**。沙箱框架的页面由插件自己的地址 `GET sandbox` 提供（ADR-126），不写成 `srcdoc`、`blob:` 或 `data:` 页面（那样会继承外壳的策略，跑不起来）。这个响应的 `Content-Security-Policy` 头固定为这一句，一字不改：`sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:`。外壳页面的策略（`packages/server/src/app.ts` 的 `SHELL_CSP`）不改。
+- **断网必须真的生效**（ADR-127）：命令行打开的浏览器不关页面的内容安全策略（不得给它开 `bypassCSP`），所以控制程序在页面里只能做一次性的求值，不能用字符串形式的 `page.waitForFunction`；Worker 运行源之前先自检断网，没通过就以 `sandbox-unsafe` 报错，不运行。
 - `packages/modeling-kernel` 没有运行时依赖：不引 three.js，不用 `node:*`，不用 DOM。它的 tsconfig 不带 DOM 与 node 类型，ECMAScript 之外只许用 `src/env.d.ts` 里声明的 `TextEncoder`、`TextDecoder`；类型检查通过就是证明。
 - 内核（`packages/core`）不改。插件只依赖插件开发包、`@bowerbird/schema` 和共用包（`@bowerbird/three-kit`、`@bowerbird/pipeline-kit`、新的 `@bowerbird/modeling-kernel`）；插件之间不互相引用。
 - three.js 版本 `0.180.0`，和模型、场景插件一致。新增依赖只有 `sucrase`，写精确版本号（`pnpm view sucrase version` 看到的当前版本）。
@@ -60,6 +61,10 @@ status: in_progress
 - Worker 里 `new Function` 可用；代码末尾加 `//# sourceURL=<名字>` 后，报错的调用栈写成 `<名字>:行:列`，行号比源文本多 2（`new Function` 自己加的两行）。
 - 死循环的 Worker 能被 `terminate()` 停掉，框架本身不卡。
 - **走不通的一条**：模块 Worker 从 Blob 地址 `import` 另一个 Blob 模块，加载失败。所以源不按浏览器的模块加载，而是在一个普通 Worker 里自己连接、求值。
+- 用 Playwright 控制浏览器时带 `bypassCSP: true`，上面的拦截全部失效：Worker 里的请求到得了别的主机，外壳页面自己的策略也不执行（ADR-127）。
+- 不带 `bypassCSP` 时（playwright-core 1.57.0），在带着外壳策略的页面上：字符串形式的 `page.waitForFunction` 一到要接着查就报 `EvalError`（它每查一次都把字符串当代码执行一次）；一次 `page.evaluate(字符串)`、在里面用定时器自己等，可用；`exposeBinding` 可用。
+- 在 Worker 里对 `data:` 地址做同步的 `XMLHttpRequest` 和 `importScripts`：策略生效时当场抛错，没生效时做成。可以拿来自检。
+- `//# sourceURL=` 后面的名字带空白字符（空格、制表符、不换行空格、全角空格）时 V8 不认，调用栈里成了 `<anonymous>`。把路径每一段用 `encodeURIComponent` 编码、再把 `!'()*` 也编掉，node 24 和 Chrome 159 里 19 种怪路径（空格、引号、中文、`%`、`#`、括号、冒号、反斜杠）都能从调用栈里解回原路径和行号。
 - 没验证的：Safari、Firefox。
 
 代码里已经有、直接用的（写卡时查过）：
@@ -88,12 +93,13 @@ status: in_progress
 | 1 | U1 `server` 识别、读源、关系、摘要 | `plugins/modeling/src/server/**`（`sandbox/` 除外，那是 X1 的）、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`tests/contract/plugins.contract.test.ts` |
 | 1 | V1 `viewport` 三维显示、四视图拼图、点选 | `plugins/modeling/src/web/scene/**` |
 | 1 | T1 `panels` 大纲、步骤、属性、源四个面板 | `plugins/modeling/src/web/panels/**` |
+| 1 | S1b `wave-1-fix` 波次 1 的八张卡合入后补的（主 loop 直接做，或派一个子 Agent） | `packages/cli/src/{render.ts,render.test.ts}`、`plugins/modeling/src/sandbox-worker/**`、`packages/modeling-kernel/src/static/{source-url.ts,__tests__/source-url.test.ts}`、`packages/modeling-kernel/src/core/life.ts` 和它的测试、`packages/modeling-kernel/src/run/run-model.ts`（只改一行注释）、`packages/web/src/i18n/*/shell.ts` |
 | 2 | R1 `agent` 出图、报告、缩略图、生成成品 | `plugins/modeling/src/web/agent/**`、`e2e/tests/m-modeling-render.spec.ts` |
 | 2 | E2 `editor` 编辑器 | `plugins/modeling/src/web/editor/**`、`e2e/tests/m-modeling-editor.spec.ts` |
 | 3 | D1 `sheet-server` 部件清单、一致性校验、起粗模 | `plugins/modeling/src/shared/**`、`plugins/modeling/src/server/sheet/**`、`plugins/modeling/src/server.ts`、`plugins/modeling/package.json`、`pnpm-lock.yaml`、`plugins/modeling/src/web/reference/__tests__/basis.test.ts`、`packages/pipeline-kit/src/{image-ops.ts,index.ts}`、`tests/contract/plugins.contract.test.ts` |
 | 3 | M1 `base-mesh` 导入底模 | `packages/modeling-kernel/src/{import,api}/**`、`src/index.ts`、`src/static/**`、`src/glb/**`、`fixtures/imported.model.ts` |
 | 4 | D2 `sheet-web` 参考图、逐件对照 | `plugins/modeling/src/web/reference/**`、`plugins/modeling/src/web/{agent,editor}/**`、`plugins/modeling/src/web/{index.tsx,i18n.ts}`、`fixtures/scripts/lib/modeling.mjs`、`e2e/tests/m-modeling-reference.spec.ts` |
-| 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md` |
+| 5 | Z1 `docs` 文档收口 | `.spec/knowledge/features/**`、`.spec/AGENTS.md`、`README.md`、`docs/usage.md` |
 
 依赖边：S0 → 其余全部（K3 除外，它和 S0 互不相干）；K3 → K1、X1、U1、E2、M1；K1 → R1、E2、D1、M1；K2、A1、X1、V1 → R1；X1、V1、T1、B1、K2、A1 → E2；R1、E2、U1 → D1、D2；D1 → D2；M1 与 D1 文件不重叠、同一波；全部 → Z1。同一波里同时派几张由主 loop 按机器负载定。
 
@@ -242,7 +248,7 @@ export function runModel(
     files: Readonly<Record<string, Uint8Array>>
     params?: Readonly<Record<string, number>>
     untilStep?: number
-    sites: { prefix: string; lineOffset: number }         // 调用栈里以 prefix 开头的文件名就是源；去掉 prefix 得路径，行号减 lineOffset
+    sites: { prefix: string; lineOffset: number }         // 调用栈里以 prefix 开头的文件名就是源；去掉 prefix 得路径（S1b 起再用 pathFromSourceUrl 解回去），行号减 lineOffset
   }
 ): Omit<Extract<RunOutcome, { ok: true }>, 'ms'> | Omit<Extract<RunOutcome, { ok: false }>, 'ms'>
 ```
@@ -584,6 +590,119 @@ export const ID_PALETTE: readonly string[]                                      
 
 ---
 
+## S1b `wave-1-fix`：波次 1 合入后补的
+
+**目标**：波次 1 的八张卡都合入以后、交回之前，补下面四处，提交在集成分支上。主 loop 直接做，或派一个子 Agent 做（文件集见波次表）。前两处是 ADR-127。**第 1 处单独一个提交**：它不依赖建模插件，以后可能单独挑到 `main`。
+
+### 1. 命令的浏览器不关策略
+
+`packages/cli/src/render.ts`：
+
+- `browser.newContext(…)` 的参数里去掉 `bypassCSP: true`。
+- 去掉以后，原来的等法不能用（见「已经验证过的」）。把 `settle` 里的这两句
+  ```ts
+  await page.waitForFunction('window.__bowerbirdRender !== undefined', null, { timeout: 0 })
+  return await page.evaluate<PageOutcome>('window.__bowerbirdRender')
+  ```
+  换成一次求值：
+  ```ts
+  /**
+   * Waits in the page for the render page's outcome, in ONE evaluation. The page keeps its content security policy
+   * (ADR-127), which forbids making code from strings; only this one evaluation is exempt, so nothing may be
+   * evaluated again later (page.waitForFunction with a string does that on every poll, and fails).
+   */
+  const PAGE_OUTCOME = "new Promise(resolve => { const look = () => window.__bowerbirdRender !== undefined ? resolve(window.__bowerbirdRender) : setTimeout(look, 50); look() })"
+  ```
+  ```ts
+  return await page.evaluate<PageOutcome>(PAGE_OUTCOME)
+  ```
+  外面那层 `while` 和 `transient` 的重试不动。
+- `newContext` 上面那行注释改成说明：页面保留自己的内容安全策略，沙箱的断网和外壳的策略都靠它（ADR-126、ADR-127），所以这里不能开 `bypassCSP`，也不能用会反复求值的 `waitForFunction`。
+
+`packages/cli/src/render.test.ts`：`fakeBrowser` 把传给 `newContext` 的参数记进 `state`，记下对页面求值过的每一段文本，并去掉假页面上的 `waitForFunction`（再有人调它，测试就以「不是函数」失败）。加一条测试：`newContext` 的参数里没有 `bypassCSP` 这个键；除了查 WebGL 的那一次，对页面只求值了一次，文本里有 `__bowerbirdRender`。
+
+### 2. Worker 先自检断网
+
+新文件 `plugins/modeling/src/sandbox-worker/self-check.ts`：
+
+```ts
+export type NetworkCheck = { ok: true } | { ok: false; reason: string }
+/** 断网自检（ADR-127）：两件不出本机、内容安全策略生效时一定当场抛错的事。有一件做成了就不通过。 */
+export function checkNetworkCut(scope: { XMLHttpRequest?: unknown; importScripts?: unknown }): NetworkCheck
+```
+
+- `scope.XMLHttpRequest`、`scope.importScripts` 有一个不是函数：`{ ok: false, reason: '这个环境没有 XMLHttpRequest 或 importScripts，检查不了' }`。
+- 第一件：`new scope.XMLHttpRequest()`，`open('GET', 'data:text/plain,bowerbird', false)`，`send()`。`send` 没抛错，记下 `XMLHttpRequest`。
+- 第二件：`scope.importScripts('data:text/javascript,')`。没抛错，记下 `importScripts`。
+- 两件各包各的 `try`，互不影响。都抛了错：`{ ok: true }`。否则 `{ ok: false, reason: '<记下的名字用顿号连起来> 没被拦住' }`。
+
+`execute.ts`：`ExecuteDeps` 加必填的 `checkNetwork: () => NetworkCheck`。`execute` 一进来先调它，在 `toCommonJs` 之前，任何源都还没碰。没通过就返回失败的结果：`code: 'sandbox-unsafe'`，`site: null`，`step: null`，句子是
+
+> 沙箱的断网没有生效（<reason>），为了安全没有运行模型源。这张页面的内容安全策略没起作用：可能是浏览器扩展或代理改了响应头，也可能是控制浏览器的程序关掉了策略。
+
+`entry.ts`：给 `execute` 传 `checkNetwork: () => checkNetworkCut(self)`（类型对不上就照 `sealClocks` 那一句的写法转一下）。
+
+单测（node）：
+
+- `__tests__/self-check.test.ts`：两件都抛错时通过；`send` 不抛错时 `reason` 是「XMLHttpRequest 没被拦住」；`importScripts` 不抛错时是「importScripts 没被拦住」；两件都不抛错时两个名字都在；缺接口时不通过。用假的 `XMLHttpRequest` 类和假的 `importScripts`，并核对两次调用的参数就是上面写的地址。
+- `__tests__/execute.test.ts`：现有用例的 `deps` 补上 `checkNetwork: () => ({ ok: true })`。加一条：`checkNetwork` 不通过时结果是 `sandbox-unsafe`，`runModel` 一次都没被调用；源的第一行是 `throw new Error('不该运行')`，结果里没有这句话。
+
+### 3. 路径里带空白的源也要有行号
+
+`//# sourceURL=` 后面的名字带空白时 V8 不认（见「已经验证过的」），这样的源报错没有位置，每一步的记录也没有位置。
+
+新文件 `packages/modeling-kernel/src/static/source-url.ts`（Worker 引 `@bowerbird/modeling-kernel/static/source-url`，内核里用相对路径引）：
+
+```ts
+/** A library path as it is written after `//# sourceURL=<prefix>`: each segment percent-encoded, so that no whitespace, quote or bracket is left in it. */
+export function sourceUrlPath(path: string): string {
+  return path.split('/').map(segment => {
+    try { return encodeURIComponent(segment).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()) } catch { return segment }
+  }).join('/')
+}
+/** The other way: a stack frame's file name with the prefix taken off → the library path. What cannot be decoded is handed back as it is. */
+export function pathFromSourceUrl(text: string): string {
+  try { return decodeURIComponent(text) } catch { return text }
+}
+```
+
+- `plugins/modeling/src/sandbox-worker/link.ts`：写 `sourceURL` 的那一句改成 `SOURCE_URL_PREFIX + sourceUrlPath(path)`；`siteInFrame` 取出的文件名过一遍 `pathFromSourceUrl`。文件头的说明跟着改。
+- 内核：K1 搬来的 `core/life.ts` 里拆调用栈的那个函数（原名 `stackFrames`；`callerSite` 和每一步的记录都经过它）去掉 `sites.prefix` 以后，文件名过一遍 `pathFromSourceUrl`。
+- `packages/modeling-kernel/src/run/run-model.ts`：`sites` 那一行的注释改成「调用栈里以 prefix 开头的文件名就是源；去掉 prefix、用 `pathFromSourceUrl` 解回去得路径，行号减 lineOffset」。
+
+单测（node）：
+
+- `packages/modeling-kernel/src/static/__tests__/source-url.test.ts`：下面每条路径，编码后不含空白、`'`、`"`、`(`、`)`，解回去和原来一样：`props/stool.model.ts`、`props/my chair/x.model.ts`、`props/it's/x.model.ts`、`props/a"b/x.model.ts`、`道具/凳子 (1).model.ts`、`props/a#b?c/x.model.ts`、`props/a:3:4/x.model.ts`、`props/100%/x.model.ts`、`props/%20/x.model.ts`、带制表符的、带不换行空格（` `）的、带全角空格（`　`）的。`pathFromSourceUrl('100%')` 返回 `'100%'`（解不了，照原样）。`sourceUrlPath('a/\ud800/b')` 不抛错。
+- `plugins/modeling/src/sandbox-worker/__tests__/link.test.ts`：加一条，源的路径是 `道具/凳子 (1).model.ts`，第 3 行抛错，`siteOf` 给出的 `file` 是这个路径、`line` 是 3。
+- 内核里测调用位置的那个文件（K1 写的）：照它现有用例的做法加一条，源在调用栈里的名字是 `sites.prefix + sourceUrlPath('道具/凳子 (1).model.ts')`，核对这一步的记录里 `site.file` 是 `道具/凳子 (1).model.ts`，行号和现有用例一样对。
+
+### 4. `build_failed` 的界面文字
+
+`packages/web/src/i18n/{zh,en,ja,ko}/shell.ts`，各在 `'err.code.render_failed'` 的旁边加一条 `'err.code.build_failed'`：
+
+| 语言 | 文字 |
+|---|---|
+| zh | `生成成品失败` |
+| en | `The output file could not be made` |
+| ja | `出力ファイルを作れませんでした` |
+| ko | `출력 파일을 만들지 못했어요` |
+
+**验收**：
+
+- `npx vitest run --project node packages/cli/src/render.test.ts plugins/modeling/src/sandbox-worker packages/modeling-kernel` 通过。
+- `npx vitest run --project web packages/web/src/lib/i18n.test.ts` 通过（四种语言的键一样多）。
+- `git grep -n -E "bypassCSP\s*:" -- packages plugins e2e` 没有结果（退出码 1）。
+- `git grep -n "waitForFunction" -- packages/cli/src/render.ts` 没有结果，或者只在注释里。
+- 再跑一遍「每波合入后主 loop 做的」那一组。
+
+**交回以后调度方做的**（不通过不派波次 2）：在测试机上跑 `e2e/tests/b-scene-render.spec.ts`、`e2e/tests/b-preview-look.spec.ts`、`e2e/tests/m-modeling-sandbox.spec.ts`，确认不关策略以后原有格式的 `bb render` 照常出图、沙箱在浏览器里照常运行。
+
+**接口**：Consumes `execute`、`ExecuteDeps`、`siteOf`、`SOURCE_URL_PREFIX`（X1）；K1 搬来的拆调用栈的函数。Produces `checkNetworkCut`、`NetworkCheck`；`sourceUrlPath`、`pathFromSourceUrl`；错误码 `sandbox-unsafe`（R1 的浏览器测试用）。
+
+**规模**：大（一半是测试）。先写会失败的测试，再改。
+
+---
+
 ## R1 `agent`：出图、报告、缩略图、生成成品
 
 **目标**：`plugins/modeling/src/web/agent/view.ts` 导出 `agentView`，就是格式的出图那一半：`renderStream`、`render`、`renderThumbnail`、`renderSummary`、`build`、`techLabels`、`techRows`、`formatBadge`、`intro`（各自的签名在 `packages/plugin-sdk/src/web/types.ts` 的 `FormatView`）。
@@ -603,7 +722,8 @@ export const ID_PALETTE: readonly string[]                                      
 - `render --param view=front --param pick=512,512`：`summary.data.pick.part` 有值。
 - `render --param p.height=0.5`：`summary.data.size.h` 是 0.5。
 - `render --param shading=id --param view=front`：图里除背景外只有两种颜色。
-- 对 `modeling/escape.model.ts` 的 `render`：退出码 1，句子里有行号。
+- 对 `modeling/escape.model.ts` 的 `render`：退出码 1，句子里有行号，三项都是「拦住了」。
+- 命令自己的浏览器也断网（ADR-127）：只数请求的服务器照 `e2e/tests/m-modeling-sandbox.spec.ts` 的 `countingServer` 在本文件里再写一个（十来行，不改那个文件）。把 `packages/modeling-kernel/fixtures/escape.model.ts` 文本里的 `http://bowerbird.invalid` 换成它的地址，写成库里的 `modeling/escape-cli.model.ts`，重新扫描。对它 `render`：退出码 1，句子里有「XMLHttpRequest 拦住了」「importScripts 拦住了」「读 self.parent.document 拦住了」，没有「没拦住」，也没有「断网没有生效」；再等 1 秒，计数还是 0；测试进程自己请求一次，计数变成 1。对它 `build`：同样退出码 1、计数不变。
 - `build` 三连：第一次「已登记 modeling/stool.glb」，资产的关系里有指向源的来源关系、角色 `model-source`；第二次「没变」；把源里 `0.45` 改成 `0.5` 再跑「已替换」，版本记录多一条。
 
 **接口**：Consumes `runSource`（X1）、`renderView`、`renderSheet`、`PickHit`、`EdgeHit`（V1）、`writeGlb`（K2）、`partStats`、`floatingParts`、`intersectingParts`（A1）、`BuildResult`（S0）。Produces `agentView`；`buildReport`、`parseAgentParams`（D2 改）。
@@ -709,7 +829,8 @@ export const ID_PALETTE: readonly string[]                                      
 
 - `modeling-plugin.md`：`status` 改 `已交付`；「待解决」里已经定了的去掉（沙箱的三件事、类型标注用 sucrase、源面板自己写）；`bb build` 出错时的写法（`build_failed`）；实际的操作名和 K1 报告里改过的例子对一遍「源的写法」；K1 报告里留下的内核缺口列进「待解决」，「LGAsset 的待办清单里另有 39 条」那半句照 K1 的报告改写（那份清单已经做完）；K3「审过以后定的」里那几条静态读不准的写法也列进去；Safari、Firefox 没验证过也列进去。
 - `plugin-system.md`：信任模型那一条照 ADR-122 第 5 条改；网页接口加 `FormatView.build`；内置插件的清单加建模（可选）。
-- `api-and-agent.md`：能力表加 `build`；错误表加 `build_failed`。
+- `api-and-agent.md`：能力表加 `build`；错误表加 `build_failed`；安全一节写明命令的浏览器照常执行页面的内容安全策略（ADR-127）。
+- `README.md`、`docs/usage.md`、`api-and-agent.md`：「十八个工具」改成十九个，工具清单里加 `bb_build`。
 - `library-format.md`：写明资产库里可以有模型源，以及它生成的成品的来源关系。
 - `builtin-plugins.md`：加「建模」一节，指到 `modeling-plugin.md`；图片一节提一句 ID 图的部件清单字段。
 - `sync-and-integrity.md`：「上游已更新」的处理方式里加「重新生成成品」。

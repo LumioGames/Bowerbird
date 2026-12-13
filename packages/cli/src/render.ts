@@ -4,13 +4,19 @@
  * at the shell's render page on the connected server (`/render`, packages/web/src/render). A whole sequence is drawn
  * in that one page; each frame comes back through `__bowerbirdFrame` as soon as it is drawn and goes to the caller's
  * sink before the page draws the next. Nothing is written to the library.
+ *
+ * `bb build` / `bb_build` (ADR-123) opens the same page at `mode=build`: the format plugin's `build` makes files, which
+ * come back through `__bowerbirdFrame` one by one; the capability writes them (`writeProducts`), not this driver.
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Browser } from 'playwright-core'
 import { BowerbirdApiError, ERROR_CODES, type ErrorCode } from '@bowerbird/schema'
-import { isSequenceRequest, pngSize, type Renderer, type RenderRequest, type StreamRenderer, type StreamResult, type StreamSink } from '@bowerbird/mcp'
+import {
+  isSequenceRequest, pngSize, type BuildFile, type BuildRenderer, type BuildRequest, type Renderer, type RenderRequest, type StreamRenderer, type StreamResult,
+  type StreamSink
+} from '@bowerbird/mcp'
 
 /* ───────────── finding a browser ───────────── */
 
@@ -124,7 +130,7 @@ export type PageOutcome =
   /** A page from before the stream: the pictures in one answer. */
   | { ok: true; png: string; type?: string; bytes?: number }
   | { ok: true; pngs: string[]; type?: string; bytes?: number }
-  | { ok: false; code: string; message: string; format?: string; plugin?: string; failed?: Array<{ id: string; reason: string }> }
+  | { ok: false; code: string; message: string; format?: string; plugin?: string; failed?: Array<{ id: string; reason: string }>; name?: string }
 
 type Plan = Parameters<StreamSink['plan']>[0]
 
@@ -141,6 +147,23 @@ function throwOutcomeError(o: Extract<PageOutcome, { ok: false }>): never {
   if (o.code === 'validation_failed') throw new BowerbirdApiError(400, 'validation_failed', `出图页的参数不对：${o.message}`)
   const code: ErrorCode = o.code in ERROR_CODES ? (o.code as ErrorCode) : 'internal'
   throw new BowerbirdApiError(ERROR_CODES[code], code, o.message || '出图页出错了')
+}
+
+/** The page's error at `mode=build`, as the command says it: the plugin's sentence, or what is missing. */
+function throwBuildError(o: Extract<PageOutcome, { ok: false }>): never {
+  const who = o.plugin ? `插件 ${o.plugin}` : '格式插件'
+  if (o.code === 'unsupported') {
+    const notLoaded = o.failed?.find(f => f.id === o.plugin) ?? (o.plugin ? undefined : o.failed?.[0])
+    if (notLoaded) throw new BowerbirdApiError(501, 'unsupported', `插件 ${notLoaded.id} 的网页部分没有加载，生成不了成品：${notLoaded.reason}`)
+    throw new BowerbirdApiError(501, 'unsupported', o.plugin
+      ? `${who} 不支持生成成品（格式 ${o.format ?? '未知'}）`
+      : `没有插件能给这种格式生成成品（格式 ${o.format ?? '未知'}）`)
+  }
+  if (o.code === 'build_failed') {
+    if (o.name !== undefined) throw new BowerbirdApiError(422, 'build_failed', `${who} 给出的文件名「${o.name}」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..`)
+    throw new BowerbirdApiError(422, 'build_failed', o.message || `${who} 没有给出成品`)
+  }
+  return throwOutcomeError(o)
 }
 
 /** The pictures of a page that answered them all at once, or the page's error. */
@@ -167,6 +190,21 @@ export function renderPageUrl(r: RenderRequest): string {
   if (Object.keys(r.params).length) u.searchParams.set('params', JSON.stringify(r.params))
   return u.href
 }
+
+/** The render page's address at `mode=build`: the window at the default size, the params as they are. */
+export function buildPageUrl(r: BuildRequest): string {
+  const u = new URL('/render', r.baseUrl.replace(/\/+$/, '') + '/')
+  u.searchParams.set('library', r.library)
+  u.searchParams.set('id', r.id)
+  u.searchParams.set('width', String(BUILD_WINDOW.width))
+  u.searchParams.set('height', String(BUILD_WINDOW.height))
+  u.searchParams.set('sized', '0')
+  u.searchParams.set('mode', 'build')
+  if (Object.keys(r.params).length) u.searchParams.set('params', JSON.stringify(r.params))
+  return u.href
+}
+/** The window a build runs in (the size `bb render` uses when none is given). */
+const BUILD_WINDOW = { width: 1024, height: 1024 }
 
 /** The server hosts a built shell (`bb serve`, or the command's own server): its render page answers with HTML. */
 async function shellHosted(baseUrl: string, f: typeof fetch): Promise<boolean> {
@@ -208,7 +246,10 @@ function summaryOf(raw: unknown): StreamResult['summary'] {
 export interface BrowserRendererOptions {
   env: NodeJS.ProcessEnv
   fetch?: typeof fetch
-  /** How long the page may take until its plan, and then between two frames (default `BOWERBIRD_RENDER_TIMEOUT` seconds, or 120). */
+  /**
+   * How long the page may take until its plan, and then between two frames (default `BOWERBIRD_RENDER_TIMEOUT` seconds,
+   * or 120); at `mode=build` until its first file, then between two files.
+   */
   timeoutMs?: number
   /** Test seam: find the browser differently. */
   find?: () => BrowserFound
@@ -228,15 +269,34 @@ const firstLine = (e: unknown) => String((e as Error)?.message ?? e).split('\n')
 const transient = (e: unknown) => /context was destroyed|navigat|frame was detached/i.test(firstLine(e))
 const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1
 
+/** One run of the render page: its address and window, and how its messages and its outcome are taken. */
+interface PageRun<T> {
+  url: string
+  viewport: { width: number; height: number }
+  /** Said when the server hosts no built shell. */
+  unhosted: string
+  fail: (message: string) => BowerbirdApiError
+  /** What the page still owes, with why it stopped (a timeout, the page's own error). */
+  waiting: (why: string) => string
+  /** Something came through the channel: a timeout then says what is owed rather than the page's first error. */
+  begun: () => boolean
+  /** One message through `__bowerbirdFrame`; the page waits until it is handled. A throw stops the run. */
+  handle: (m: Record<string, unknown>) => Promise<void>
+  /** The page's outcome, after every message it sent was handled. */
+  finish: (outcome: PageOutcome) => Promise<T> | T
+  /** Sent as `X-Bowerbird-Actor` with the page's API requests: the page reads the library as the one who asked. */
+  actorHeader?: string
+}
+
 export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const timeoutMs = o.timeoutMs ?? (Number(o.env.BOWERBIRD_RENDER_TIMEOUT) > 0 ? Number(o.env.BOWERBIRD_RENDER_TIMEOUT) * 1000 : 120_000)
   const fail = (message: string) => new BowerbirdApiError(422, 'render_failed', message)
+  const failBuild = (message: string) => new BowerbirdApiError(422, 'build_failed', message)
 
-  const stream: StreamRenderer = async (req, sink) => {
-    if (!(await shellHosted(req.baseUrl, f))) {
-      throw new BowerbirdApiError(503, 'unavailable', '这个 Bowerbird 服务没有托管构建好的网页外壳，出不了图（先运行 pnpm build，再重启服务）')
-    }
+  /** The render page of the connected server in a fresh headless browser, closed when the run is over. */
+  const session = async <T>(baseUrl: string, run: PageRun<T>): Promise<T> => {
+    if (!(await shellHosted(baseUrl, f))) throw new BowerbirdApiError(503, 'unavailable', run.unhosted)
     const found = (o.find ?? (() => findBrowser({ env: o.env })))()
     let start = o.launch
     if (!start) {
@@ -263,37 +323,81 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
         browser = await launch(SOFTWARE_GL)
       }
       // the shell's CSP forbids eval; the controller's own checks of the page must still run (they never reach the page's scripts)
-      const context = await browser.newContext({ viewport: { width: req.width, height: req.height }, deviceScaleFactor: 1, colorScheme: 'dark', bypassCSP: true, locale: 'zh-CN' })
+      const context = await browser.newContext({ viewport: run.viewport, deviceScaleFactor: 1, colorScheme: 'dark', bypassCSP: true, locale: 'zh-CN' })
+      if (run.actorHeader) {
+        const origin = new URL(baseUrl).origin
+        const actor = run.actorHeader
+        await context.route(u => u.origin === origin && u.pathname.startsWith('/api/'), route => route.continue({ headers: { ...route.request().headers(), 'x-bowerbird-actor': actor } }))
+      }
       const page = await context.newPage()
       const pageErrors: string[] = []
       page.on('pageerror', e => { pageErrors.push(e.message) })
 
-      // what the page has handed over so far
-      let plan: Plan | null = null
-      let received = 0
-      let summary: StreamResult['summary'] = null
-      const waiting = (why: string) => (!plan
-        ? `出图页没有交回图片：${why}`
-        : received < plan.frames ? `出图页没有交回第 ${received + 1} 帧：${why}` : `出图页交回 ${received} 帧后没有收尾：${why}`)
-
-      // the run stops early when the time is up, the sink refuses, or the page breaks the protocol
+      // the run stops early when the time is up, the caller refuses, or the page breaks the protocol
       let failure: unknown = null
       let stop!: (e: unknown) => void
       const stopped = new Promise<never>((_resolve, reject) => { stop = reject })
       stopped.catch(() => undefined)
       const halt = (e: unknown) => { failure ??= e; stop(failure) }
-      // T until the plan, then T between two frames (and after the last one until the page is done); storing a frame does not count
+      // T until the first message, then T between two (and after the last one until the page is done); handling one does not count
       const arm = () => {
         clearTimeout(timer)
         timer = setTimeout(() => {
           const why = `超时（${seconds(timeoutMs)} 秒）`
-          halt(fail(waiting(plan ? why : (pageErrors[0] ?? why))))
+          halt(run.fail(run.waiting(run.begun() ? why : (pageErrors[0] ?? why))))
         }, timeoutMs)
         timer.unref?.()
       }
 
-      const handle = async (raw: unknown) => {
-        const m = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+      // registered before the page loads; each call returns once the message is handled (the frame is stored)
+      await page.exposeBinding('__bowerbirdFrame', async (_source: unknown, raw: unknown) => {
+        clearTimeout(timer)
+        if (failure) throw failure
+        try { await run.handle((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>) } catch (e) { halt(e); throw e }
+        arm()
+      })
+
+      const settle = async (): Promise<PageOutcome> => {
+        let lastError = ''
+        try { await page.goto(run.url, { waitUntil: 'load', timeout: 0 }) } catch (e) { lastError = firstLine(e) }
+        while (!lastError && !over) {
+          try {
+            await page.waitForFunction('window.__bowerbirdRender !== undefined', null, { timeout: 0 })
+            return await page.evaluate<PageOutcome>('window.__bowerbirdRender')
+          } catch (e) {
+            if (!transient(e)) lastError = firstLine(e)
+            else await new Promise(r => setTimeout(r, 100))
+          }
+        }
+        throw run.fail(run.waiting(pageErrors[0] ?? lastError))
+      }
+
+      arm()
+      const outcome = await Promise.race([settle(), stopped])
+      if (failure) throw failure
+      return await run.finish(outcome)
+    } finally {
+      over = true
+      clearTimeout(timer)
+      await browser.close().catch(() => undefined)
+    }
+  }
+
+  const stream: StreamRenderer = async (req, sink) => {
+    // what the page has handed over so far
+    let plan: Plan | null = null
+    let received = 0
+    let summary: StreamResult['summary'] = null
+    return session(req.baseUrl, {
+      url: renderPageUrl(req),
+      viewport: { width: req.width, height: req.height },
+      unhosted: '这个 Bowerbird 服务没有托管构建好的网页外壳，出不了图（先运行 pnpm build，再重启服务）',
+      fail,
+      waiting: why => (!plan
+        ? `出图页没有交回图片：${why}`
+        : received < plan.frames ? `出图页没有交回第 ${received + 1} 帧：${why}` : `出图页交回 ${received} 帧后没有收尾：${why}`),
+      begun: () => !!plan,
+      handle: async m => {
         if (m.kind === 'plan') {
           if (plan) throw fail('出图页交了两次出图计划')
           const { frames, width, height, fps } = m
@@ -319,45 +423,17 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
         } else if (m.kind === 'done') {
           summary = summaryOf(m.summary)
         } else throw fail(`出图页交来了不认识的消息：${String(m.kind)}`)
-      }
-      // registered before the page loads; each call returns once the message is handled (the frame is stored)
-      await page.exposeBinding('__bowerbirdFrame', async (_source: unknown, raw: unknown) => {
-        clearTimeout(timer)
-        if (failure) throw failure
-        try { await handle(raw) } catch (e) { halt(e); throw e }
-        arm()
-      })
-
-      const settle = async (): Promise<PageOutcome> => {
-        let lastError = ''
-        try { await page.goto(renderPageUrl(req), { waitUntil: 'load', timeout: 0 }) } catch (e) { lastError = firstLine(e) }
-        while (!lastError && !over) {
-          try {
-            await page.waitForFunction('window.__bowerbirdRender !== undefined', null, { timeout: 0 })
-            return await page.evaluate<PageOutcome>('window.__bowerbirdRender')
-          } catch (e) {
-            if (!transient(e)) lastError = firstLine(e)
-            else await new Promise(r => setTimeout(r, 100))
-          }
+      },
+      finish: async outcome => {
+        if (!outcome.ok) throwOutcomeError(outcome)
+        if ('streamed' in outcome) {
+          if (!plan) throw fail('出图页没有交回出图计划')
+          if (received < (plan as Plan).frames) throw fail(`出图页只交回了 ${received} 帧，出图计划是 ${(plan as Plan).frames} 帧`)
+          return { summary }
         }
-        throw fail(waiting(pageErrors[0] ?? lastError))
+        return await replay(outcomePngs(outcome), 'pngs' in outcome || isSequenceRequest(req.params), req, sink)
       }
-
-      arm()
-      const outcome = await Promise.race([settle(), stopped])
-      if (failure) throw failure
-      if (!outcome.ok) throwOutcomeError(outcome)
-      if ('streamed' in outcome) {
-        if (!plan) throw fail('出图页没有交回出图计划')
-        if (received < (plan as Plan).frames) throw fail(`出图页只交回了 ${received} 帧，出图计划是 ${(plan as Plan).frames} 帧`)
-        return { summary }
-      }
-      return await replay(outcomePngs(outcome), 'pngs' in outcome || isSequenceRequest(req.params), req, sink)
-    } finally {
-      over = true
-      clearTimeout(timer)
-      await browser.close().catch(() => undefined)
-    }
+    })
   }
 
   /** One picture: the first frame of the stream. */
@@ -367,5 +443,38 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
     if (!got.length) throw fail('出图页没有给出图片')
     return got[0]!
   }
-  return Object.assign(single, { renderStream: stream })
+
+  /** The files the format plugin's `build` made, in order, with its summary (`mode=build`, ADR-123). */
+  const build: BuildRenderer = async req => {
+    const files: BuildFile[] = []
+    let summary: StreamResult['summary'] = null
+    return session(req.baseUrl, {
+      url: buildPageUrl(req),
+      viewport: BUILD_WINDOW,
+      unhosted: '这个 Bowerbird 服务没有托管构建好的网页外壳，生成不了成品（先运行 pnpm build，再重启服务）',
+      fail: failBuild,
+      waiting: why => (files.length ? `出图页交回 ${files.length} 个文件后没有收尾：${why}` : `出图页没有交回成品：${why}`),
+      begun: () => files.length > 0,
+      ...(req.actorHeader ? { actorHeader: req.actorHeader } : {}),
+      handle: async m => {
+        if (m.kind === 'file') {
+          if (m.index !== files.length) throw failBuild(`出图页交回的文件序号不对：该是第 ${files.length + 1} 个，来的是第 ${Number(m.index) + 1} 个`)
+          if (typeof m.name !== 'string' || typeof m.data !== 'string') throw failBuild(`出图页交回的第 ${files.length + 1} 个文件不完整：要有 name 和 data`)
+          files.push({ name: m.name, ...(typeof m.role === 'string' && m.role ? { role: m.role } : {}), data: new Uint8Array(Buffer.from(m.data, 'base64')) })
+        } else if (m.kind === 'done') {
+          summary = summaryOf(m.summary)
+        } else if (m.kind === 'plan' || m.kind === 'frame') {
+          // a render page from before mode=build draws instead
+          throw failBuild('这个服务的出图页还不会生成成品（更新 Bowerbird 后重启服务）')
+        } else throw failBuild(`出图页交来了不认识的消息：${String(m.kind)}`)
+      },
+      finish: outcome => {
+        if (!outcome.ok) throwBuildError(outcome)
+        if (!('streamed' in outcome) || !files.length) throw failBuild('出图页没有交回成品')
+        return { files, summary }
+      }
+    })
+  }
+
+  return Object.assign(single, { renderStream: stream, build })
 }

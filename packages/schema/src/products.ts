@@ -47,7 +47,7 @@ async function folderAssets(client: ApiClient, lib: string, folder: string): Pro
 /** Write `files` next to the source `sourceId` by the rule above; one result per file, in their order. */
 export async function writeProducts(client: ApiClient, lib: string, sourceId: string, files: ProductFile[], opts: { method: string; note?: string }): Promise<ProductResult[]> {
   const bad = files.find(f => !isBareName(f.name))
-  if (bad) throw new Error(`成品的文件名只能是一个文件名，不能为空，不能有 /、\\ 或 ..：${JSON.stringify(bad.name)}`)
+  if (bad) throw new Error(`成品的文件名「${bad.name}」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..`)
   const source = await client.assets.get(lib, sourceId)
   const folder = dirOf(source.path)
   const belongs = belongsOf(source)

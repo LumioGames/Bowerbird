@@ -12,6 +12,7 @@ import {
   type ApiClient, type ApplyItem, type ApplyResponse, type AssetDetail, type FolderDefaultsRequest, type LibraryInfo, type ProvenanceInput,
   type RegisterResponse, type RelationInput, type StageDifferences
 } from '@bowerbird/schema'
+import { writeProducts, type ProductResult } from '@bowerbird/schema/products'
 import {
   actionsText, applyText, creatorsText, detailText, exportPlanText, folderText, issuesText, jobText, lineageText, newTagsText, overviewNote,
   registerText, searchText, stageDifferencesText, stageNotesText, summaryLine, vocabularyText
@@ -52,7 +53,7 @@ export interface CapContext {
   cwd: string
   surface: 'cli' | 'mcp'
   temporaryService?: boolean
-  /** Renders one picture in a headless browser on this computer (`render`, ADR-077); supplied by the command line. */
+  /** Renders one picture in a headless browser on this computer (`render`, ADR-077), and builds (`build`, ADR-123); supplied by the command line. */
   renderer?: Renderer
 }
 
@@ -81,8 +82,24 @@ export type StreamRenderer = (req: RenderRequest, sink: StreamSink) => Promise<S
 /** Runs the render page in a browser and answers a sequence of PNGs in one session. */
 export type SequenceRenderer = (req: RenderRequest) => Promise<Uint8Array[]>
 
+/** What `build` asks the renderer for: the shell's render page of one asset at `mode=build`, on the connected server. */
+export interface BuildRequest {
+  baseUrl: string
+  library: string
+  id: string
+  /** Passed through to the format plugin's `build` as they are. */
+  params: Record<string, unknown>
+  /** `X-Bowerbird-Actor` of the command (encoded): the page reads the library as the one who asked. */
+  actorHeader?: string
+}
+/** One file the format plugin's `build` made: a bare file name, the role of its source relation, the bytes. */
+export interface BuildFile { name: string; role?: string; data: Uint8Array }
+export interface BuiltFiles { files: BuildFile[]; summary: StreamResult['summary'] }
+/** Runs the render page at `mode=build` and answers the files and the summary; throws `unavailable` / `unsupported` / `build_failed`. */
+export type BuildRenderer = (req: BuildRequest) => Promise<BuiltFiles>
+
 /** Runs the render page in a browser and answers the PNG; throws `unavailable` / `unsupported` / `render_failed`. */
-export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer; renderStream?: StreamRenderer }
+export type Renderer = ((req: RenderRequest) => Promise<Uint8Array>) & { renderSequence?: SequenceRenderer; renderStream?: StreamRenderer; build?: BuildRenderer }
 
 export interface CapResult {
   text: string
@@ -321,6 +338,14 @@ export function isSequenceRequest(params: Record<string, unknown>): boolean {
 const MAX_RENDER_FRAMES = 10000
 /** Most frames MCP hands back as pictures; more need `out`. */
 const MCP_INLINE_FRAMES = 24
+
+/** One line of `build` for one product. */
+function productLine(p: ProductResult): string {
+  if (p.outcome === 'registered') return `已登记 ${p.path}`
+  if (p.outcome === 'replaced') return `已替换 ${p.path}`
+  if (p.outcome === 'unchanged') return `没变 ${p.path}`
+  return `没写 ${p.path}：同名的文件不是这份源生成的`
+}
 
 /** A renderer from before the stream, as a stream: everything is drawn first, then handed to the sink. */
 function legacyStream(r: Renderer, sequence: boolean): StreamRenderer {
@@ -685,6 +710,35 @@ export const CAPABILITIES: Capability[] = [
       await fs.promises.writeFile(framesJson, JSON.stringify(list, null, 2) + '\n')
       const where = `${frames.length} 帧写到 ${path.dirname(files[0]!)}（${frames[0]!.file} … ${frames.at(-1)!.file}），帧清单：${framesJson}`
       return { text: [...said, where].join('\n'), data: { ...data, paths: files, framesJson, summary: summary ?? null } }
+    }
+  },
+  {
+    name: 'build', title: '生成成品',
+    summary: '会写资产库：在这个资产旁边登记或替换由它生成的文件，不删任何东西。用这台电脑上的无界面浏览器，按格式插件的网页代码把一个资产生成为一个或多个文件（成品，例如模型源生成的 GLB）。'
+      + '先扫描这个资产所在的文件夹；同名的文件不存在就登记，带指向这个资产的来源关系、和它相同的归属关系、出处 <插件标识>/build；已有而且是它生成的，内容不同才替换，并更新来源关系记的指纹；已有但不是它生成的就不写，并报错。'
+      + 'params 原样交给格式插件。只看不写用 bb render',
+    args: [
+      { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
+      { name: 'param', kind: 'strings', only: 'cli', description: '交给格式插件的参数 名=值，可重复' },
+      { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象）' }
+    ],
+    async run(ctx, a) {
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      const lib = await ctx.library()
+      const id = await ref(ctx, lib, String(a.ref))
+      const asset = await ctx.client.assets.get(lib, id)
+      if (!ctx.renderer?.build) throw new BowerbirdApiError(503, 'unavailable', '这里不能生成成品：没有接上这台电脑的浏览器')
+      // what is on disk now: an edited source, a product changed or removed by hand (as `rescan` does)
+      await ctx.client.libraries.rescan(lib, { path: asset.path })
+      const built = await ctx.renderer.build({ baseUrl: ctx.baseUrl, library: lib, id, params, ...(ctx.actorHeader ? { actorHeader: ctx.actorHeader } : {}) })
+      const products = await writeProducts(ctx.client, lib, id, built.files, { method: `${asset.plugin ?? asset.format}/build` })
+      const summary = built.summary ?? null
+      const said = [...(summary?.lines ?? []), ...(summary?.warnings ?? []).map(w => `提醒：${w}`)]
+      return {
+        text: [...said, ...products.map(productLine)].join('\n'),
+        data: { id, name: asset.name, params, summary, products },
+        failed: products.some(p => p.outcome === 'refused')
+      }
     }
   },
   {

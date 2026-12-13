@@ -163,7 +163,8 @@ describe('prepack staging', () => {
   const tmps: string[] = []
   afterEach(() => { for (const t of tmps.splice(0)) fs.rmSync(t, { recursive: true, force: true }) })
 
-  function fakeRepo(opts: { webBuilt?: boolean; cliBuilt?: boolean; builtExcept?: string } = {}) {
+  const WORKER = 'self.onmessage = () => {}\n'
+  function fakeRepo(opts: { webBuilt?: boolean; cliBuilt?: boolean; builtExcept?: string; workerBuilt?: boolean } = {}) {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-stage-'))
     tmps.push(repo)
     const write = (rel: string, data: string | object) => {
@@ -201,6 +202,10 @@ describe('prepack staging', () => {
         write(`plugins/${p}/dist/server.js.map`, '{}')
         if (p !== 'search-keyword') write(`plugins/${p}/dist/web.js`, 'export default {}')
         if (p === 'model') write(`plugins/${p}/dist/hdri/studio.hdr`, 'HDR')
+        if (p === 'modeling' && opts.workerBuilt !== false) {
+          write(`plugins/${p}/dist/sandbox-worker.js`, WORKER)
+          write(`plugins/${p}/dist/sandbox-worker.js.map`, '{}')
+        }
       }
       write(`plugins/${p}/src/server.ts`, '')
     }
@@ -235,18 +240,24 @@ describe('prepack staging', () => {
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/dist/server.d.ts'))).toBe(false)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/src'))).toBe(false)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/model/dist/hdri/studio.hdr'))).toBe(true)
+    // the modeling sandbox's Worker ships next to the web bundle, as built and without its map (ADR-126)
+    expect(fs.readFileSync(path.join(pkgDir, 'plugins/modeling/dist/sandbox-worker.js'), 'utf8')).toBe(WORKER)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/modeling/dist/sandbox-worker.js.map'))).toBe(false)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/modeling/dist/web.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/index.html'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/assets/app-1.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/forge'))).toBe(false)
     expect([...r.externalPackages].sort()).toEqual(['commander', 'sharp'])
   })
-  it('refuses to stage unbuilt plugins, an unbuilt web shell, or an unbuilt CLI runtime', async () => {
+  it('refuses to stage unbuilt plugins, a missing sandbox Worker, an unbuilt web shell, or an unbuilt CLI runtime', async () => {
     const a = fakeRepo({ builtExcept: 'model' })
     await expect(stage(a)).rejects.toThrow(/plugins\/model.*pnpm build/)
     const b = fakeRepo({ webBuilt: false })
     await expect(stage(b)).rejects.toThrow(/packages\/web\/dist.*pnpm build/)
     const c = fakeRepo({ cliBuilt: false })
     await expect(stage(c)).rejects.toThrow(/packages\/cli\/dist\/main\.js.*pnpm build/)
+    const d = fakeRepo({ workerBuilt: false })
+    await expect(stage(d)).rejects.toThrow('plugins/modeling/dist/sandbox-worker.js is missing — run pnpm build')
   })
 })
 

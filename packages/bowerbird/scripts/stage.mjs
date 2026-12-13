@@ -4,8 +4,9 @@
 //    third-party runtime dependency of the internal runtime packages and the built-in plugins.
 // 2. Bundles the internal `@bowerbird/{cli,core,mcp,plugin-sdk,schema,server}` runtime into `dist/main.js`
 //    with all third-party packages kept external so npm installs native/runtime dependencies normally.
-// 3. Stages the built-in plugins (`package.json`, bundled `dist/server.js`, `dist/web.js` and static assets
-//    such as `dist/hdri/`) with zero `@bowerbird/*` runtime imports or dependencies, and copies `packages/web/dist`.
+// 3. Stages the built-in plugins (`package.json`, bundled `dist/server.js`, `dist/web.js`, the scripts the web part
+//    fetches at run time listed in PLUGIN_WEB_SCRIPTS, and static assets such as `dist/hdri/`) with zero
+//    `@bowerbird/*` runtime imports or dependencies, and copies `packages/web/dist`.
 //    Shared plugin code (`@bowerbird/three-kit`) is bundled into each plugin that uses it, like the runtime packages.
 // 4. Copies LICENSE and THIRD_PARTY_NOTICES.md into the package and each staged plugin (scripts/copy-legal.mjs).
 // Run `pnpm build` first. Test plugins under fixtures/ are never included; @bowerbird/web stays private.
@@ -32,6 +33,13 @@ export const RUNTIME_PACKAGES = [
  * `dist/web.js`); never published. Optional here: a repository without them stages as before.
  */
 export const PLUGIN_KITS = ['@bowerbird/three-kit', '@bowerbird/modeling-kernel']
+
+/**
+ * Script files a plugin's web part fetches at run time besides its entry, by plugin directory (paths relative to the
+ * plugin). Every other `.js` under a plugin's `dist/` is unbundled server code and is not copied, so each one is named
+ * here; it is copied as built, without its `.map`. The modeling sandbox starts its Worker from this file (ADR-126).
+ */
+export const PLUGIN_WEB_SCRIPTS = { modeling: ['dist/sandbox-worker.js'] }
 
 const RUNTIME_SET = new Set([...RUNTIME_PACKAGES, ...PLUGIN_KITS])
 const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'))
@@ -174,8 +182,11 @@ async function bundleInternal({ repo, entry, outfile, exportMap }) {
   return { externalPackages }
 }
 
-/** Copy static non-JS runtime assets (e.g. plugins/model/dist/hdri/*.hdr) and the built web bundle. */
-function copyPluginAssets(src, dst, manifest) {
+/**
+ * Copy static non-JS runtime assets (e.g. plugins/model/dist/hdri/*.hdr), the built web bundle and the scripts the
+ * web part fetches (`scripts`, from PLUGIN_WEB_SCRIPTS).
+ */
+function copyPluginAssets(src, dst, manifest, scripts) {
   const srcDist = path.join(src, 'dist')
   const dstDist = path.join(dst, 'dist')
   fs.mkdirSync(dstDist, { recursive: true })
@@ -202,6 +213,11 @@ function copyPluginAssets(src, dst, manifest) {
     fs.mkdirSync(path.dirname(webDst), { recursive: true })
     fs.copyFileSync(webSrc, webDst)
     if (fs.existsSync(`${webSrc}.map`)) fs.copyFileSync(`${webSrc}.map`, `${webDst}.map`)
+  }
+  for (const rel of scripts) {
+    const to = path.join(dst, rel)
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.copyFileSync(path.join(src, rel), to)
   }
 }
 
@@ -236,6 +252,9 @@ export async function stage({ repo, pkgDir }) {
     for (const entry of [m.server, m.web].filter(Boolean)) {
       if (!fs.existsSync(path.join(src, entry))) problems.push(`plugins/${dir}/${entry.replace(/^\.\//, '')} is missing — run pnpm build`)
     }
+    for (const rel of PLUGIN_WEB_SCRIPTS[dir] ?? []) {
+      if (!fs.existsSync(path.join(src, rel))) problems.push(`plugins/${dir}/${rel} is missing — run pnpm build`)
+    }
     plugins.push({ dir, src, pkg })
   }
   const webSrc = path.join(repo, 'packages', 'web', 'dist')
@@ -264,7 +283,7 @@ export async function stage({ repo, pkgDir }) {
       dependencies: deps, bowerbird: pkg.bowerbird
     }
     fs.writeFileSync(path.join(dst, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
-    copyPluginAssets(src, dst, pkg.bowerbird)
+    copyPluginAssets(src, dst, pkg.bowerbird, PLUGIN_WEB_SCRIPTS[dir] ?? [])
     if (pkg.bowerbird.server) {
       const serverSrc = path.resolve(src, pkg.bowerbird.server)
       const serverDst = path.resolve(dst, pkg.bowerbird.server)

@@ -25,6 +25,7 @@ function deps(over: Partial<ExecuteDeps> = {}): ExecuteDeps & { calls: unknown[]
       return { ok: true, model: MODEL, steps: [], paramsSpec: {}, warnings: [] }
     },
     now: () => (t += 5),
+    checkNetwork: () => ({ ok: true }),
     ...over
   }
 }
@@ -71,6 +72,30 @@ describe('execute: one run inside the worker', () => {
     expect(out.error.site).toEqual({ file: ENTRY, line: 3, column: 7 })
     expect(out.error.message).toContain('no 1')
     expect(out.error.message).toContain(ENTRY)
+  })
+
+  it('when the network block does not hold, no source is touched: sandbox-unsafe with the reason (ADR-127)', () => {
+    const d = deps({ checkNetwork: () => ({ ok: false, reason: 'XMLHttpRequest 没被拦住' }) })
+    const out = execute(input({ sources: { [ENTRY]: "throw new Error('不该运行')\n" + STOOL } }), d)
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.error).toEqual({
+      code: 'sandbox-unsafe',
+      message: '沙箱的断网没有生效（XMLHttpRequest 没被拦住），为了安全没有运行模型源。这张页面的内容安全策略没起作用：可能是浏览器扩展或代理改了响应头，也可能是控制浏览器的程序关掉了策略。',
+      site: null,
+      step: null
+    })
+    expect(out.steps).toEqual([])
+    expect(JSON.stringify(out)).not.toContain('不该运行')
+    expect(d.calls).toHaveLength(0)
+  })
+
+  it('the network check comes first, before any source is made CommonJS', () => {
+    const order: string[] = []
+    const d = deps({ checkNetwork: () => { order.push('check'); return { ok: false, reason: 'x' } } })
+    const out = execute(input({ sources: { [ENTRY]: 'export const a = (\n' } }), d)
+    expect(order).toEqual(['check'])
+    expect(out.ok === false && out.error.code).toBe('sandbox-unsafe')
   })
 
   it('what runModel answers goes back as it is, ms added', () => {

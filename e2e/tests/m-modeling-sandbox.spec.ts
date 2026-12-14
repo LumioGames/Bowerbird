@@ -97,9 +97,10 @@ test('timeout: runaway.model.ts at a 2 second limit stops with「运行超时」
   try {
     await openDetail(page, bb, 'modeling/runaway.model.ts')
     await expect(page.getByText(/运行超时/).first()).toBeVisible({ timeout: 30_000 })
-    const relations = detailTabs(page).getByRole('tab', { name: /^关系/ })
-    await relations.click()
-    await expect(relations).toHaveAttribute('aria-selected', 'true')
+    // 「版本」is there with or without a create kind (with one, the second tab is「画布」, not「关系」).
+    const versions = detailTabs(page).getByRole('tab', { name: /^版本/ })
+    await versions.click()
+    await expect(versions).toHaveAttribute('aria-selected', 'true')
   } finally {
     await bb.api.plugins.putLibrarySettings(bb.lib, 'bowerbird.modeling', { runTimeoutSeconds: 20 })
   }

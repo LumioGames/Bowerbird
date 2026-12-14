@@ -127,6 +127,8 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 | 关系类型 | `relationTypes` | 登记新的关系类型 | 无 |
 | 访问控制 | `auth` | 在每个请求进入时识别是谁，并决定是否放行 | 无；内核已在每个接口请求上调用 |
 
+可选内置插件（随主包分发、默认关闭、按资产库启用，见下文「第二期扩展」）另外带一些内置实现：生成插件 `bowerbird.gen-image`、`bowerbird.gen-model` 的创建方式；建模插件 `bowerbird.modeling` 的格式（模型源）、创建方式（粗模）与校验（四视图一致性），见 [`modeling-plugin.md`](modeling-plugin.md)。
+
 入库来源、动作与创建都能让新资产进库，分工不同：入库来源是常驻运行的；动作是对选中的资产执行操作；创建是使用者发起的一次创建，不需要先选中什么。
 
 ### 插件自定义的扩展点
@@ -324,7 +326,7 @@ export interface CheckResult {
 }
 ```
 
-自动检查的结果只显示，不改变校验状态，通过还是打回由人决定；内置的与插件的检查都一样。内置的自动检查只有模型插件的尺寸对照一条。命名、贴图边长、面数上限这类合规检查不内置，由团队安装或编写校验插件。
+自动检查的结果只显示，不改变校验状态，通过还是打回由人决定；内置的与插件的检查都一样。常开的内置插件里，自动检查只有模型插件的尺寸对照一条；可选内置的建模插件另带一条四视图一致性（`sheet-consistency`）。命名、贴图边长、面数上限这类合规检查不内置，由团队安装或编写校验插件。
 
 **模板**
 
@@ -449,7 +451,7 @@ export interface JobContext {
 - 需要使用者挑选时，`progress()` 带上 `action`，外壳在任务列表、顶栏后台处理与提示条上显示这个按钮，点了打开插件页面；挑中的由插件调用 `register` 登记。
 - 需要自己界面的创建方式（例如无限画布）用界面扩展点登记页面，页面里调用的是同一个发起接口。
 - 插件创作的文件也是普通资产。例如画布插件把画布存成库里的一个文件，并作为格式插件认领它：新建走登记，之后每次保存走替换内容的接口。替换内容后出处原样保留（ADR-074）。
-- **第二期扩展（ADR-104 ~ ADR-107）**：插件清单支持 `optionalBuiltin: true`（随主包分发但默认关闭、可按库启停，如 `bowerbird.gen-image`、`bowerbird.gen-model`）；`ServerPlugin` 支持可选 `diagnose()` 返回分步环境诊断；`Creator` 支持 `ioRoutes` 与 `getParams(query)` 动态参数 Schema（画布发生成请求时只带这份表单里声明的参数，ADR-112）；`CreateRequest` 支持 `delivery`（`auto` / `pick`）、`replaceAssetId` 与 `dryRun`；`JobContext` 支持 `stageCandidates`、`saveCheckpoint` 与 `replaceAsset`；详见 [`generation-pipelines.md`](generation-pipelines.md)。
+- **第二期扩展（ADR-104 ~ ADR-107）**：插件清单支持 `optionalBuiltin: true`（随主包分发但默认关闭、可按库启停，如 `bowerbird.gen-image`、`bowerbird.gen-model`、`bowerbird.modeling`）；`ServerPlugin` 支持可选 `diagnose()` 返回分步环境诊断；`Creator` 支持 `ioRoutes` 与 `getParams(query)` 动态参数 Schema（画布发生成请求时只带这份表单里声明的参数，ADR-112）；`CreateRequest` 支持 `delivery`（`auto` / `pick`）、`replaceAssetId` 与 `dryRun`；`JobContext` 支持 `stageCandidates`、`saveCheckpoint` 与 `replaceAsset`；详见 [`generation-pipelines.md`](generation-pipelines.md)。
 
 **访问控制**
 
@@ -546,6 +548,11 @@ export interface FormatView {
   renderSequence?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }): Promise<Blob[]>
   /** 逐帧交出的出图：先对 `sink.plan` 交一次计划（帧数、宽高、帧率），再按顺序对每一帧调 `sink.frame`；`frame` 的 Promise 落定前不画下一帧；返回命令要打印的摘要 */
   renderStream?(asset: AssetDetail, source: FileSource, options: { width: number; height: number; params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi; sizeGiven?: boolean }, sink: RenderSink): Promise<RenderSummary>
+  /**
+   * `bb build` 的生成页调用（ADR-123）：在浏览器里由这个资产生成文件（例如模型源的 GLB），交回的每个文件写到资产旁边，
+   * 带指向这个资产的来源关系；做不出来时抛出说清哪里不对的一句，这时什么都不写
+   */
+  build?(asset: AssetDetail, source: FileSource, options: BuildOptions): Promise<BuildResult>
   /** 对比页信息表里显示哪些技术信息，按顺序，带显示名 */
   techLabels?: Record<string, string>
   /** 检查器「技术信息」的行，代替每个键一行，例如「贴图 · 3 张 · 最大 1024」；对比页信息表仍按键列出（要算差值） */
@@ -566,6 +573,15 @@ export interface UiContributions {
 }
 ```
 
+`build` 用到的结构（ADR-123）：
+
+```ts
+export interface BuildOptions { params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }
+export interface BuildResult { outputs: BuildOutput[]; summary: RenderSummary }   // summary 同 renderStream 的摘要
+/** name 只能是一个文件名，写在资产旁边；role 是产出指回这个资产的来源关系的角色 */
+export interface BuildOutput { name: string; data: Blob; role?: string }
+```
+
 `FileSource` 让查看器既能读当前文件，也能读某个历史版本的文件，查看器本身不需要区分。
 - 它能按位置名取依赖文件：查看器给出文件里写的名字（例如模型文件里的贴图文件名），`FileSource` 按元数据文件里 `slot` 对应的引用关系，返回对方资产的内容。所以关系更换之后显示的是新的对方，对方改名、移动也不受影响；资产文件本身不改。
 - 它还给出包式资产里文件的地址。
@@ -580,6 +596,10 @@ export interface UiContributions {
 - 需要自己界面的创建方式用 `pages` 登记页面，外壳打开这个页面，不显示表单。
 
 **出图页**（ADR-077）：外壳的 `/render?library=&id=&width=&height=&params=` 没有外壳的界面，只加载资产库启用的网页插件、找到资产的格式视图、调用 `render`，把结果放在 `window.__bowerbirdRender` 上交给 `bb render`。格式没有 `render` 时答「不支持」；`render` 抛出的错误原样带回它的说明。
+
+**生成页**（ADR-123）：同一个 `/render` 带上 `mode=build` 时调用格式的 `build`，经 `__bowerbirdFrame` 把交回的文件逐个交给 `bb build`，最后交摘要。
+- 命令按一条规则写进资产库（`@bowerbird/schema/products` 的 `writeProducts`，插件自己的编辑器也用它）：旁边没有同名文件时登记，带指向这个资产的来源关系（角色取 `role`）、和它相同的归属关系、出处 `<插件标识>/build`；已有、而且带着指向它的来源关系时，内容不同才替换，并把来源关系记的指纹更新、归属关系改成和它相同；同名但不是它生成的不写。什么都不删。
+- 格式没有 `build` 时答「不支持」；`build` 抛出的错误原样带回，命令报 `build_failed`。文件名为空、带 `/`、`\` 或 `..`，或一个文件都没交回，也报 `build_failed`。
 
 **逐帧出图**（`renderStream`）：与 `renderSequence` 不同，不攒齐所有帧再返回。插件先对 `sink.plan` 交一次 `plan`（帧数、宽高、帧率），再按顺序对每一帧调 `sink.frame`（PNG 与这一帧的时刻、镜头）；`frame` 返回的 Promise 落定（调用方已存好这一帧）之前不画下一帧，所以长序列不会在内存里堆积。最后返回摘要（命令打印的几行、`--json` 的 `summary`、不致命的警告）。`options.sizeGiven` 为 `false` 表示调用方没给 `--size`，插件可以用资产自己的尺寸。
 
@@ -634,7 +654,7 @@ export interface UiContributions {
 - 因此只应安装来源可信的插件。这一点写入使用文档与设置页的插件分区。
 - 界面上可以安装插件，而第一期没有访问控制插件。打开局域网访问后，局域网里任何人都能在那台电脑上安装插件，也就是运行任何程序。打开局域网访问时的提醒写明这一点。
 - 登录由访问控制插件提供，内核不做账号、密码与邮箱验证。第一期没有这类插件。
-- 资产库不携带插件代码，打开别人的资产库不会运行来自资产库的程序代码；放在资产库里的插件不加载。资产库里的 LookDev 着色文件只在查看器的 WebGL 里运行，读不到文件、网络和页面，也调不到接口（ADR-076）。
+- 资产库不携带插件代码，放在资产库里的插件不加载。打开别人的资产库不会在服务进程里运行来自该资产库的程序代码。资产库里的着色文件只在查看器的 WebGL 里运行；模型源只在浏览器的沙箱里运行，读不到文件、网络和页面，也调不到接口（ADR-076、ADR-122）。
 - 外壳页面的内容安全策略只允许本服务、`data:` 与 `blob:`，插件查看器无法让浏览器去请求资产文件里写着的外部地址（ADR-049）。
 - 需要运行不受信任插件的使用者，要自行增加隔离。
 

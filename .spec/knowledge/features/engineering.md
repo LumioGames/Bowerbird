@@ -54,7 +54,7 @@ bowerbird/
 │   ├── plugin-sdk/        插件接口类型、基础组件与主题变量、测试工具
 │   ├── plugin-build/      插件构建工具 bowerbird-plugin-build（插件作者的开发依赖，不随使用者安装）
 │   ├── web/               网页外壳（私有包，只以构建产物发布）
-│   ├── three-kit/         模型与场景插件共用的三维代码（私有包，构建时打进各插件，ADR-116）
+│   ├── three-kit/         模型、场景、建模插件共用的三维代码（私有包，构建时打进各插件，ADR-116）
 │   ├── modeling-kernel/   建模内核：模型源能调用的操作、运行源、交回的结构（私有包，无运行时依赖，构建时打进建模插件，ADR-125）
 │   ├── cli/               命令行 bb：本地命令，以及按能力表生成的其余命令；bb render 找浏览器、开出图页
 │   ├── mcp/               能力表（命令行与 MCP 共用）、找服务、MCP 服务
@@ -121,7 +121,10 @@ bowerbird/
   - 用共同的主题编译插件自己用到的 Tailwind 工具类，在模块加载时注入一段 `<style data-bb-plugin="<插件标识>">`。
 - 下面这些模块不打进插件，运行时从外壳挂在 `globalThis.__bowerbird_shared__` 上的实例读取：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@bowerbird/plugin-sdk/web`。
 - 内置插件的构建命令是 `tsc -b && bowerbird-plugin-build`，与第三方插件相同；关键词搜索插件没有网页部分，只跑 `tsc -b`。
-- 模型插件和场景插件共用的三维代码（读模型、材质、舞台、动作、LookDev、查看器部件）在私有包 `@bowerbird/three-kit`，按子路径导出；两个插件各自把它打进自己的网页模块（各带一份 three.js，同 ADR-030），服务端用到的部分和 `pipeline-kit` 一样随主包的内部运行时分发（ADR-116）。插件之间不互相导入。
+- 建模插件的构建多两步：
+  - 打沙箱 Worker 的包：`scripts/build-worker.mjs` 用 esbuild 把 Worker 的入口和建模内核打成一个普通脚本 `dist/sandbox-worker.js`，运行时不再引别的东西（沙箱从 `blob:` 地址启动它）。主包打包时按名字把它和网页模块一起带上（`stage.mjs` 的 `PLUGIN_WEB_SCRIPTS`）。
+  - 拷内置环境图：`scripts/copy-hdri.mjs` 把模型插件 `assets/hdri/` 里的六张 `.hdr` 拷到 `dist/hdri/`，预览外观从网页模块旁边读（模型、场景插件也各拷一份）。发布包因此多约 8.5 MB。
+- 模型插件和场景插件共用的三维代码（读模型、材质、舞台、动作、LookDev、查看器部件）在私有包 `@bowerbird/three-kit`，按子路径导出，建模插件也用它；用到的插件各自把它打进自己的网页模块（各带一份 three.js，同 ADR-030），服务端用到的部分和 `pipeline-kit` 一样随主包的内部运行时分发（ADR-116）。插件之间不互相导入。
 - 插件的 `dependencies` 只写服务端代码运行时加载的包；网页部分用到的库（three、markdown-it 等）打进模块，写在开发依赖里。所以使用者安装 `bowerbird` 时不会装上构建工具、React 或网页库。
 
 **模型插件支持的格式**是 GLB、glTF、FBX。OBJ 不支持，按未知格式显示。
@@ -243,6 +246,7 @@ bowerbird/
 - `fixtures/xingluo/`：「星落镇」样例资产库，是原型数据的副本，含断链、重复身份、冲突副本等情况。
 - `fixtures/upload-batch/`：上传用的一批文件。
 - `fixtures/plugins/forge`：只用于测试的创建插件，假的 AI 生成，不联网，不发布。
+- `fixtures/scripts/generate-modeling.mjs`：建模的样例。把内核包 `packages/modeling-kernel/fixtures/` 里的模型源写到资产库的 `modeling/` 下；再在 `modeling/sheet/` 下写一套程序画的设计稿：设计对象文档、四视图、ID 图三个资产，旁边各有一份 `.bmeta`，`.bmeta` 不算资产。不要 ffmpeg，也不用先构建，建模的浏览器测试把它写进新建的资产库。
 - 十万资产的性能样例库由 `pnpm perf` 生成。
 - 全部样例都由 `fixtures/scripts/` 里的脚本生成，可以随源码一起分发；不手改生成的文件。
 - 服务要跑在 `copy-library.mjs` 复制出的副本上，不直接打开提交进仓库的样例库。

@@ -1,6 +1,6 @@
 # 插件开发
 
-Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统，这些能力都由插件提供。随内核发布的六个内置插件（图片、视频、音频、3D 模型、文档、关键词搜索）和第三方插件用的是**同一套接口**，没有私有通道；它们的源码就是最好的参考（仓库里的 `plugins/`）。
+Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统，这些能力都由插件提供。随内核发布的十个内置插件（图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；生图与贴图、Tripo3D 生成模型、建模三个可选，按资产库启用）和第三方插件用的是**同一套接口**，没有私有通道；它们的源码就是最好的参考（仓库里的 `plugins/`）。
 
 本文说明一个插件长什么样、服务端与网页两部分怎么写、怎么构建和测试，以及插件在本机以什么权限运行。接口以 `@bowerbird/plugin-sdk` 导出的类型为准，设计说明见 `.spec/knowledge/features/plugin-system.md`。
 
@@ -415,7 +415,7 @@ await runSearchProviderContract(plugin.ctx.registered.searchProviders[0]!, { sho
 - `runHostileContract(plugin, files, ms)`：每个恶意样例的识别、提取、缩略图、摘要都要在 `ms` 毫秒内返回或干净地抛错，超时即失败。`runWithin(ms, fn)` 可以打断同步代码（包括回溯中的正则），`settleWithin(ms, fn)` 限定一个 Promise 的等待时间。
 - 样例生成器：`makeWav`、`makeFlac`（也能做出几十 KB 解出几小时的「解压炸弹」）、`makeMp4`、`makeWebm`、`makeGlb`、`makeGltfWithBin` 与几段示例文档，全部手写字节，不调用外部工具。
 
-仓库里的 `tests/contract/plugins.contract.test.ts` 用一张参数表把这些契约跑遍六个内置插件与 Forge，并额外用样例库「星落镇」的真实文件跑一遍；`tests/contract/plugin-text.test.ts` 检查它们交给外壳的文字在每个界面语言里都有译文。
+仓库里的 `tests/contract/plugins.contract.test.ts` 用一张参数表把这些契约跑遍两个生成插件以外的八个内置插件与 Forge，并额外用样例库「星落镇」的真实文件跑一遍；`tests/contract/plugin-text.test.ts` 检查图片、视频、音频、3D 模型、文档、关键词搜索六个插件与 Forge 交给外壳的文字在每个界面语言里都有译文。
 
 ## 信任模型
 

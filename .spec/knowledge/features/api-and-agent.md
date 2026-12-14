@@ -83,8 +83,9 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `read_only` | 403 | 资产库由更新版本的 Bowerbird 写过，只能只读打开 |
 | `forbidden` | 403 | 主机头或来源头不被允许，或访问控制插件拒绝；状态可以由插件改为别的值（例如 401） |
 | `range_not_satisfiable` | 416 | 范围请求超出文件 |
-| `unavailable` | 503 | 这台电脑上缺了要用的东西：`bb render` 找不到浏览器，或服务没有托管构建好的外壳（ADR-077） |
+| `unavailable` | 503 | 这台电脑上缺了要用的东西：`bb render`、`bb build` 找不到浏览器，或服务没有托管构建好的外壳（ADR-077） |
 | `render_failed` | 422 | `bb render` 时格式插件的出图函数抛错、没给出图片、交回的帧与出图计划不符，或出图页超时；插件抛错时说明是插件自己的那一句（哪个文件、哪个字段或哪一行） |
+| `build_failed` | 422 | `bb build` 时格式插件的 `build` 抛错、没交回文件、交回的文件名不是单纯的文件名，或生成页超时；插件抛错时说明是插件自己的那一句（ADR-123） |
 | `internal` | 500 | 未预期的错误 |
 
 ### 端点
@@ -370,6 +371,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 执行者记发起的人或 Agent；是哪个插件做的，看出处的 `plugin`。
 - Agent 可以调用库内的创建插件，也可以照旧在库外生成后调用 `POST /assets` 登记，两种方式留下的出处结构相同。
 - 第二期随包附带两个默认关闭的可选内置创建插件（`bowerbird.gen-image`、`bowerbird.gen-model`，ADR-104），并新增动态参数接口 `GET /creators/{id}/schema`、多候选暂存与挑选接口 `GET /jobs/{id}/candidates` / `GET /jobs/{id}/candidates/{cid}/file` / `POST /jobs/{id}/pick` / `DELETE /jobs/{id}/candidates`、本机画布草稿 `GET/PUT /canvases/{workspaceId}` 与环境诊断 `POST /plugins/{id}/diagnose`（ADR-105 ~ ADR-108，详见 [`generation-pipelines.md`](generation-pipelines.md)）。
+- 可选内置的建模插件（`bowerbird.modeling`）带一个创建方式 `blockout`（粗模）：从一张带部件清单的 ID 图写出一份粗模的源，`bb create bowerbird.modeling:blockout --input id-map=<ID 图> [--param name=<名字>] [--replace <源>] [--dry-run] --wait`。同名的源已经在时不覆盖；`--replace` 替换已有的那份源。见 [`modeling-plugin.md`](modeling-plugin.md)「设计稿」。
 
 插件动作作用于选中的资产：`GET /actions?ids=…` 列出适用的动作，`POST /actions/{id}/runs` 执行，结果是一个 `kind` 为 `action` 的任务，一次运行的产出共用一个批次号（ADR-052、ADR-070）。
 
@@ -399,6 +401,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | 音频 | 时长、声道、采样率 | 波形图 |
 | 模型 | 面数、材质数、贴图列表、骨骼与动画片段 | 正、侧、背、顶四个正交视图的拼图 |
 | 文档 | 标题与开头若干行；设计对象写了目标尺寸时一并给出 | 无 |
+| 模型源（建模插件） | 名字、各参数的默认值和范围、引用的源和数据文件；只供引用的源说明这一点 | 运行源后的四个正交视图拼图，和成品的一样；只供引用的源是写着文件名的占位图 |
 
 文字部分由格式插件在服务端生成，处理时缓存下来。概览图来自缓存：依次取摘要图（`turnaround`）、缩略图（`thumb`）。
 
@@ -424,6 +427,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `retarget` | `from`、`to`、`types`、`apply` | 把指向一个资产的关系全部换成指向另一个资产；不带 `apply` 只预览 | 有 |
 | `export` | `refs`、`to`、`withDeps`、`flat` | 文件在哪：同一台电脑上给本地路径，否则给下载地址；给了 `to` 时导出到目录 | 有 |
 | `render` | `ref`、`size`（`宽x高` 或一个数；不给时按 1024×1024，插件可改用资产自己的默认尺寸）、`out`（这台电脑上的文件或文件夹路径）、`param`（只有命令行，`名=值`）、`params` | 用这台电脑上的无界面浏览器按查看器的同一套代码出一张 PNG 或连续多帧（ADR-077）：整段在一个页面里画，画好一帧写一帧，多帧另写 `<名字>.frames.json`；只读，不登记、不改缩略图 | 有 |
+| `build` | `ref`、`param`（只有命令行，`名=值`）、`params` | 用这台电脑上的无界面浏览器，按格式插件网页部分的 `build` 把一个资产生成为一个或多个文件（成品，例如模型源生成的 GLB），写在它旁边（ADR-123）：先扫描它所在的文件夹；没有同名文件就登记，带指向它的来源关系、和它相同的归属关系、出处 `<插件标识>/build`；已有而且是它生成的，内容不同才替换，并更新来源关系记的指纹；已有但不是它生成的就不写，标为出错。不删任何东西 | 有 |
 | `health` | `type`、`level`、`ref` | 收工前自查：列出完整性问题，后面附上阶段和所在文件夹默认值不同的资产（提示，ADR-092） | 有 |
 | `resolve` | `ids` 或 `type`、`action`、`params` | 对问题执行一种处理：逐条，或对一类问题全部 | 无 |
 | `changes` | `by`（默认当前的执行者）、`since`、`folder` | 某个执行者最后修改过信息的资产，以及要提交的文件：资产文件与它的元数据文件（ADR-072） | 有 |
@@ -459,20 +463,26 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
   - MCP：不给 `out` 时用图片内容类型交回，最多 24 帧，多了报「超过 24 帧要给 out（输出目录）」（知道帧数时就报，一帧都不画）；给了 `out` 就写盘，交回路径与摘要，不交回图片。
   - 格式插件没有出图函数时报 `unsupported`；出图函数抛错时报 `render_failed`，说明是插件自己的那一句，退出码 1，不再画下去；已经写出的帧留在原处，不写 frames.json。
   - 命令自己打开资产库时管线不运行：还没被服务识别过格式的新文件出不了图（报 `unsupported`），先开一次服务。
+- `build`（ADR-123）：
+  - 和 `render` 一样连到资产库、找浏览器，打开那个服务托管的外壳的出图页，地址带 `mode=build`；等待时间同 `render`。页面读资产库时用发起命令的执行者。
+  - 文字输出先列插件摘要的各行和提醒，再每个文件一行：「已登记 <路径>」「已替换 <路径>」「没变 <路径>」「没写 <路径>：同名的文件不是这份源生成的」。有「没写」时整条命令标为出错。`--json` 给 `id`、`name`、`params`、`summary`、`products`（每个文件的 `name`、`path`、`outcome`；写了的带 `id`，没写的带 `reason`）。
+  - 格式插件没有 `build` 时报 `unsupported`；`build` 抛错、没交回文件、文件名不对时报 `build_failed`，说明是插件自己的那一句；页面超时报「出图页没有交回成品：…」，交了一部分以后超时报「出图页交回 N 个文件后没有收尾：…」。什么都没交回时不写。
+  - 没有接上浏览器时报 `unavailable: 这里不能生成成品：没有接上这台电脑的浏览器`；这台电脑上找不到浏览器、服务没有托管外壳时与 `render` 相同。
+  - 模型源的 `build` 不接受参数，成品只由源决定（ADR-129），见 [`modeling-plugin.md`](modeling-plugin.md)。
 - `changes`：按最后修改者与修改时间查。`by` 只写 `agent` 时匹配所有 Agent；`since` 是 ISO 时间或 `when:` 的取值。没有元数据文件的资产不在其中。
 - 失败时的文字为 `错误：<错误码>: <说明>`；MCP 同时标为出错。
 
 **命令行的写法**
 
 - 命令名就是能力名。参数写成 kebab-case（`onConflict` 写作 `--on-conflict`、`applyToExisting` 写作 `--apply-to-existing`），个别改了名字更好读：`tags` 写作 `--tag`，`action` 的 `refs` 写作 `--on`。
-- 可重复的参数可以写多次，也可以用逗号分隔。
+- 可重复的参数可以写多次，也可以用逗号分隔。`名=值` 形式的参数（`add`、`render`、`build`、`create`、`action` 的 `param`）里，逗号后面跟着「名=」才算下一项，所以值里可以有逗号。
 - JSON 参数可以直接写，也可以写 `@文件` 从文件读。
 - `apply` 的清单文件是 JSONL，每行一项；也接受一个 JSON 数组；`-` 表示标准输入。
 - `param` 写成 `名=值`，值读得出 JSON 时按 JSON 取。
 
 **MCP**
 
-- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十八个工具，没有资源与提示词。
+- MCP 服务通过 `bb mcp` 启动，以标准输入输出通信，提供表里标为「有」的十九个工具，没有资源与提示词。
 - Agent 的名字看 `--name` 或 `BOWERBIRD_AGENT`，没有时记 `agent:unnamed`。
 - 每一次调用都像一条命令一样连接资产库，见下一节。
 
@@ -690,6 +700,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
   - 本机配置 `allowedOrigins` 里的来源可以跨域访问（不带凭据）；
   - 其余拒绝，防止恶意网页借用户浏览器访问本机服务。
 - **外壳页面的内容安全策略**：脚本、插件网页模块、图片、媒体、请求、框架只能来自本服务、`data:` 与 `blob:`。插件查看器因此无法让浏览器去请求资产文件里写着的外部地址。
+- **命令打开的浏览器照常执行页面的内容安全策略**（ADR-127）：`bb render`、`bb build` 不让浏览器绕开策略，外壳的策略和建模沙箱的断网都靠它。
+- **模型源只在浏览器的沙箱里运行**（ADR-122、ADR-126）：建模插件的沙箱页面是一个不带同源权限的框架，响应头里的策略不许任何网络请求；源在框架里的 Worker 里跑，运行前先自检断网，没生效就不运行（`sandbox-unsafe`）。服务进程不运行源。见 [`modeling-plugin.md`](modeling-plugin.md)「运行」。
 - **HTML 资产隔离**（ADR-043）：
   - 网页原型类资产在 `sandbox="allow-scripts"`（不带同源权限）的框架里运行，来源是不透明的，调不到 Bowerbird 的接口；
   - 只有包内文件端点对这类框架加载自己的子资源放行；
@@ -713,4 +725,4 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 关系与出处的语义：[`data-model.md`](data-model.md)。
 - 复制与删除的行为：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 创建方式、动作、访问控制与插件自己的接口：[`plugin-system.md`](plugin-system.md)。
-- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077、ADR-090、ADR-091、ADR-092、ADR-100、ADR-101、ADR-102、ADR-103。
+- 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077、ADR-090、ADR-091、ADR-092、ADR-100、ADR-101、ADR-102、ADR-103、ADR-122、ADR-123、ADR-127、ADR-129。

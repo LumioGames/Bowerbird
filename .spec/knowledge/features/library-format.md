@@ -131,7 +131,7 @@ MyLibrary/
 - `provenance` 的输入不写在出处里：用了哪些资产，由来源关系与参考关系表达，关系上带 `role` 和对方当时的指纹（ADR-070）。
 - `created` 记第一次写元数据文件的时间与执行者。只被看见的文件不记创建者，创建时间用文件自己的时间。
 - `bb` 不是 1 的元数据文件按解析不了处理，登记「元数据冲突」。
-- `fields` 按插件标识分命名空间。内置插件的标识以 `bowerbird.` 开头，正好落在留给内核的范围里，用不了自己的标识：模型插件用 `bowerbird-model`（片段的显示名，ADR-089）。
+- `fields` 按插件标识分命名空间。内置插件的标识以 `bowerbird.` 开头，正好落在留给内核的范围里，用不了自己的标识：模型插件用 `bowerbird-model`（片段的显示名，ADR-089），建模插件用 `bowerbird-modeling`（ID 图上的部件清单 `parts`，ADR-124）。
 - `fields` 里以 `bowerbird.` 开头的命名空间留给内核（ADR-051）：
   - `bowerbird.identity`：重复身份待确认，`{ copiedFrom, at, confirmed, reason, originalPath, copyPath }`；
   - `bowerbird.bundle`：包式资产的入口，`{ entry }`。
@@ -279,6 +279,11 @@ MyLibrary/
 
 资产库里可以放 LookDev 预设（`*.lookdev.json`）和它用到的 GLSL 着色文件、HDR、调色表、贴图，都是普通文件。着色文件只在查看器的 WebGL 里运行，不算上面说的可执行代码（ADR-075、ADR-076）。
 
+资产库里也可以有模型源（`*.model.ts`，可选内置的建模插件认领）。它是程序代码，但只在浏览器的沙箱里运行，读不到文件、网络和页面，也调不到接口；服务进程只把它当文本读，不运行（ADR-122）。所以打开别人的资产库，服务进程里不会运行来自该资产库的程序代码。见 [`modeling-plugin.md`](modeling-plugin.md)。
+
+- 源对它引用的文件（`import` 的别的源、导入的底模、用到的贴图）有来源关系（`source`），角色是「引用的源」或「数据文件」，按路径配（ADR-128）。
+- 源生成的成品 `<名字>.glb` 在源旁边，是另一个资产。它的元数据里有一条指向源的来源关系（角色 `model-source`），记着生成时源的内容指纹；和源相同的归属关系；出处 `method` 为 `bowerbird.modeling/build`（ADR-121、ADR-123）。
+
 ### 本机数据目录
 
 可重建且不适合同步的数据，以及临时文件，放在本机，默认位置 `~/.bowerbird/`，可用环境变量 `BOWERBIRD_HOME` 修改：
@@ -340,5 +345,5 @@ MyLibrary/
 - 字段语义：[`data-model.md`](data-model.md)。
 - 外部改动如何被收进来：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 缓存的生成与失效：[`pipeline-and-cache.md`](pipeline-and-cache.md)。
-- 决策：ADR-008、ADR-012、ADR-016、ADR-017、ADR-018、ADR-019、ADR-022、ADR-025、ADR-026、ADR-028、ADR-041、ADR-044、ADR-048、ADR-051、ADR-052、ADR-067、ADR-070、ADR-073、ADR-074、ADR-090、ADR-091、ADR-101。
+- 决策：ADR-008、ADR-012、ADR-016、ADR-017、ADR-018、ADR-019、ADR-022、ADR-025、ADR-026、ADR-028、ADR-041、ADR-044、ADR-048、ADR-051、ADR-052、ADR-067、ADR-070、ADR-073、ADR-074、ADR-090、ADR-091、ADR-101、ADR-121、ADR-122、ADR-124、ADR-128。
 - 已有答案的原待解决项：云盘冲突副本的命名见上文与 ADR-051。

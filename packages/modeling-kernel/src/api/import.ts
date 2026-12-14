@@ -3,22 +3,28 @@
 // importGlb(名, 路径)：从这次运行的 files 里取底模（路径相对调用它的那份源，同 defineMaterial 的贴图），读成一个装配体：
 // 每个带网格的节点一个部件，部件名取节点名（不合法的字符换成 _，和已有的物体重名的加 _2、_3……），材质原样带过来（defined 为真，
 // 贴图就是底模里的那张）。装配体收着这些部件但不用掉它们：base.parts[i] 可以直接 material、at、rename……
-// 底模带骨骼、带动画的照读网格，各记一句提醒（core/run-context.ts），runModel 交出去。
+// 整件用和拆开用只能选一种（ADR-130，core/life.ts 的 holdLooseParts）：取出一个部件去 at、rename 之类，装配体就拆开了；
+// 装配体被整件用掉，留着的部件跟着用掉。
+// 底模带骨骼、带动画的照读网格，各记一句提醒（core/run-context.ts），runModel 交出去。贴图带不过来的（图片在 GLB 外面的文件里，
+// 或不是 PNG、JPEG、WebP）也照常导入：那种材质不带这张贴图，每张图记一句提醒（ADR-130）。
 // 导入的网格每块面是一个三角形、只叫 mesh，按名字选面选边的操作见到它报 IMPORT-003（core/select.ts）。
 //
 // scaleTo、dropLoose、rename 是整件操作，导入的部件和内核造的物体都能用；和 at、mirror 一样用掉输入、返回新物体。
+// 交回的是装配体时，里面的部件是新的、能单独用的。
 
 import type {
   Assembly, ControlCage, EmbeddedImage, FrameData, ImportOps, MaterialRef, MaterialValues, ObjectDecl, ObjectName, OpRecord, Placeable,
   ScaleTarget, Solid, SourceSite, Vec3,
 } from "../types.js";
 import { ModelingError, quote } from "../core/error.js";
-import { assertObjectName, assertUsable, callerSite, consume, copyDecl, declareObjectName, newLife, newObjectBase, opRecord } from "../core/life.js";
+import {
+  assertObjectName, assertUsable, callerSite, consume, copyDecl, declareObjectName, holdLooseParts, newLife, newObjectBase, opRecord,
+} from "../core/life.js";
 import { runCached, runEntry, runFile, addRunWarning } from "../core/run-context.js";
 import { scopeNames } from "../core/scope.js";
 import { traceOps } from "../core/trace.js";
 import { frameData, pointToLocal, pointToParent } from "../geom/frame.js";
-import { renameMesh } from "../geom/place.js";
+import { freshParts, renameMesh } from "../geom/place.js";
 import { setShapeOrigin, shapeOriginOf } from "../geom/solid.js";
 import { readGlb, type ImportedMaterial, type ImportedScene } from "../import/glb-read.js";
 import { sceneParts } from "../import/to-parts.js";
@@ -129,6 +135,9 @@ function importGlb(name: ObjectName, path: string): Assembly {
   }
   if (scene.hadSkin) addRunWarning(`底模 ${glb} 带骨骼，成品里没有`);
   if (scene.hadAnimation) addRunWarning(`底模 ${glb} 带动画，成品里没有`);
+  for (const lost of scene.lostImages) {
+    addRunWarning(lost.uri !== null ? `底模 ${glb} 的贴图 ${lost.uri} 不在 GLB 里，没有带过来` : `底模 ${glb} 的第 ${lost.index} 张图片不是 PNG、JPEG 或 WebP，没有带过来`);
+  }
   const parts = sceneParts(scene);
   if (parts.length === 0) {
     throw importError("IMPORT-001", site, step, `底模 ${glb} 里没有网格（没有一个节点带三角形）`, "导出时带上网格；点、线不算网格");
@@ -155,6 +164,7 @@ function importGlb(name: ObjectName, path: string): Assembly {
   });
   const asm: Assembly = Object.freeze({ kind: "assembly" as const, ...newObjectBase(name, record), parts: Object.freeze(solids), anchors: Object.freeze([]) });
   setShapeOrigin(asm, "importGlb");
+  holdLooseParts(asm);
   return asm;
 }
 
@@ -214,6 +224,7 @@ function scaleObject<T extends Placeable>(obj: T, s: number, top: boolean): T {
   }
   Object.freeze(out);
   setShapeOrigin(out, shapeOriginOf(obj));
+  if (out.kind === "assembly") holdLooseParts(out as Assembly);
   return out;
 }
 
@@ -279,6 +290,7 @@ function dropObject<T extends Placeable>(obj: T, keep: "largest" | number, fail:
   }
   Object.freeze(out);
   setShapeOrigin(out, shapeOriginOf(obj));
+  if (out.kind === "assembly") holdLooseParts(out as Assembly);
   return out;
 }
 
@@ -317,9 +329,11 @@ function rename<T extends Placeable>(obj: T, name: ObjectName): T {
   const decl = copyDecl(obj.decl);
   if (decl.joint !== null) decl.joint = Object.freeze({ ...decl.joint, child: name });
   const base = { ...obj, name, decl, life: newLife(), createdBy: record };
-  const out = (obj.kind === "assembly" ? base : { ...base, mesh: renameMesh((obj as Meshed).mesh, obj.name, name) }) as T;
+  // 装配体：还能单独用的部件换成新的一份，是新装配体自己的（geom/place.ts 的 freshParts）。
+  const out = (obj.kind === "assembly" ? { ...base, parts: freshParts(obj as Assembly) } : { ...base, mesh: renameMesh((obj as Meshed).mesh, obj.name, name) }) as T;
   Object.freeze(out);
   setShapeOrigin(out, shapeOriginOf(obj));
+  if (out.kind === "assembly") holdLooseParts(out as Assembly);
   consume(obj, record, step);
   return out;
 }

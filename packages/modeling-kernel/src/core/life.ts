@@ -1,10 +1,18 @@
 // 出自 LGAsset plugin/framework/core/life.ts（feat/lga-v6 e1e41bd）
 // 物体的名字和生命：起名查重、声明、用掉、检查还能不能用。
 // 四个实现模块造物体、收物体时都走这里，不各写一套。
+//
+// 整件用和拆开用只能选一种（ADR-130，plan 2026-12-13 卡 M1b）：importGlb 和对装配体的整件操作（scaleTo、dropLoose、mirror、
+// at、copy、rename）交回的装配体，里面的部件还能单独用。这样的部件由 holdLooseParts 记下「谁装着它」（记在这次运行的表里，
+// core/run-context.ts；不在运行里不记，规则也就不管）。之后：
+// - 拆开：这样的部件被会用掉输入的操作拿走，装着它的装配体、以及外面每一层，都算拆开了，再交给任何操作报 CODE-010；
+// - 整件用掉：装配体被会用掉输入的操作用掉，它里面还能单独用的部件（里层的装配体和它的部件也一样）跟着用掉，再用报 CODE-010。
+// 用 assembly 装起来的装配体不在其列：它的部件在装的那一步就用掉了。
 
-import type { FrameData, ObjectBase, ObjectDecl, ObjectLife, ObjectName, OpName, OpRecord, SourceSite } from "../types.js";
+import type { Assembly, FrameData, ObjectBase, ObjectDecl, ObjectLife, ObjectName, OpName, OpRecord, SourceSite } from "../types.js";
 import { ModelingError, formatSite } from "./error.js";
 import { IDENTITY_FRAME } from "./math.js";
+import { runTable } from "./run-context.js";
 import { scopeNames } from "./scope.js";
 import { pathFromSourceUrl } from "../static/source-url.js";
 
@@ -84,10 +92,73 @@ function siteText(site: SourceSite | null): string {
   return site === null ? "（位置未知）" : formatSite(site);
 }
 
-function consumedError(obj: ObjectBase, step: string | undefined, problem: string): ModelingError {
-  const by = obj.life.consumedBy!;
+// ===================== 谁装着谁（ADR-130） =====================
+
+// 一个装配体是怎么拆开的：它的哪个部件（可以在里层）被哪一步单独用了。只记第一次。
+interface Split {
+  readonly part: ObjectName;
+  readonly by: OpRecord;
+}
+
+// 这次运行的三张表：还能单独用的部件 → 装着它的装配体；拆开了的装配体 → 怎么拆开的；跟着整件用掉的部件 → 被整件用掉的那个装配体。
+const HOLDERS = "life:holders";
+const SPLITS = "life:splits";
+const WHOLES = "life:wholes";
+
+// 把 asm 收着的、还能单独用（没被用掉）的部件记成 asm 装着的。importGlb 和整件操作交回装配体时调；里层的装配体由造它的那一次调。
+export function holdLooseParts(asm: Assembly): void {
+  const holders = runTable<ObjectBase, Assembly>(HOLDERS);
+  if (holders === undefined) return;
+  for (const p of asm.parts) if (p.life.consumedBy === null) holders.set(p, asm);
+}
+
+// 装着这个部件、它在里面还能单独用的那个装配体；没有（或不在运行里）为 undefined。
+export function holderOf(part: ObjectBase): Assembly | undefined {
+  return runTable<ObjectBase, Assembly>(HOLDERS)?.get(part);
+}
+
+function splitError(asm: ObjectBase, split: Split, step: string | undefined, site: SourceSite | null | undefined): ModelingError {
   return new ModelingError({
     code: "CODE-010",
+    site: site ?? undefined,
+    object: asm.name,
+    step,
+    problem: `${asm.name} 已经拆开了：它的部件 ${split.part} 在 ${siteText(split.by.site)} 被 ${split.by.op} 单独用了，${asm.name} 不能再整件用`,
+    fix: "整件的操作（scaleTo、dropLoose、at、mirror、rename）放在拆开之前做；拆开以后要用哪些部件，用 assembly 重新装起来",
+  });
+}
+
+function goneWithError(part: ObjectBase, whole: ObjectBase, by: OpRecord, step: string | undefined, site: SourceSite | null | undefined): ModelingError {
+  return new ModelingError({
+    code: "CODE-010",
+    site: site ?? undefined,
+    object: part.name,
+    step,
+    problem: `${part.name} 是 ${whole.name} 的部件，${whole.name} 在 ${siteText(by.site)} 被 ${by.op} 整件用掉了，${part.name} 跟着用掉了`,
+    fix: `从 ${by.op} 返回的新物体的 parts 里取这个部件；要留一份不变的，先 copy(部件, 「新名字」)`,
+  });
+}
+
+// 整件用掉 asm 时，它里面还能单独用的部件跟着用掉，里层的装配体和它的部件也一样；记下它们跟着哪个装配体（whole）用掉。
+function consumeHeld(asm: Assembly, whole: ObjectBase, record: OpRecord, holders: Map<ObjectBase, Assembly>, wholes: Map<ObjectBase, ObjectBase>): void {
+  for (const p of asm.parts) {
+    if (holders.get(p) !== asm || p.life.consumedBy !== null) continue;
+    p.life.consumedBy = record;
+    wholes.set(p, whole);
+    if (p.kind === "assembly") consumeHeld(p, whole, record, holders, wholes);
+  }
+}
+
+function isAssembly(obj: ObjectBase): obj is Assembly {
+  return (obj as { kind?: unknown }).kind === "assembly";
+}
+
+// ===================== 用掉 =====================
+
+function consumedError(obj: ObjectBase, step: string | undefined, problem: string, site: SourceSite | null | undefined): ModelingError {
+  return new ModelingError({
+    code: "CODE-010",
+    site: site ?? undefined,
     object: obj.name,
     step,
     problem,
@@ -95,17 +166,23 @@ function consumedError(obj: ObjectBase, step: string | undefined, problem: strin
   });
 }
 
-// 物体还能不能用：已经被用掉就抛 CODE-010，报错写着它在哪一行被哪个操作用掉（报错的位置留给这一步自己的调用处）。
+// 物体还能不能用：已经被用掉（自己被用掉，或跟着装着它的装配体整件用掉）、或是拆开了的装配体，抛 CODE-010，
+// 报错写着在哪一行被哪个操作用掉或拆开。报错的位置默认留给这一步自己的调用处；给了 site 就用它（build 交回的装配体用 defineModel 那一行）。
 // 取框、声明这类不用掉物体的操作也要先查这一步。
-export function assertUsable(obj: ObjectBase, step?: string): void {
+export function assertUsable(obj: ObjectBase, step?: string, site?: SourceSite | null): void {
   const by = obj.life.consumedBy;
   if (by !== null) {
-    throw consumedError(obj, step, `${obj.name} 已经在 ${siteText(by.site)} 被 ${by.op} 用掉了，不能再用`);
+    const whole = runTable<ObjectBase, ObjectBase>(WHOLES)?.get(obj);
+    if (whole !== undefined) throw goneWithError(obj, whole, by, step, site);
+    throw consumedError(obj, step, `${obj.name} 已经在 ${siteText(by.site)} 被 ${by.op} 用掉了，不能再用`, site);
   }
+  const split = runTable<ObjectBase, Split>(SPLITS)?.get(obj);
+  if (split !== undefined) throw splitError(obj, split, step, site);
 }
 
-// 把这一步收的物体标成用掉。先全部检查再一起标：任何一个已经用掉、或同一个物体在这一步里出现两次，
-// 都抛 CODE-010，并且一个都不标，不留半截状态。
+// 把这一步收的物体标成用掉。先全部检查再一起标：任何一个已经用掉、拆开了，同一个物体在这一步里出现两次，
+// 或者一个装配体和它里面还能单独用的部件在这一步里一起出现，都抛 CODE-010，并且一个都不标，不留半截状态。
+// 标的时候：收的是装配体里还能单独用的部件，装着它的装配体和外面每一层都算拆开了；收的是装配体，它里面还能单独用的部件跟着用掉。
 export function consume(objs: ObjectBase | readonly ObjectBase[], record: OpRecord, step?: string): void {
   const list: readonly ObjectBase[] = Array.isArray(objs) ? objs : [objs as ObjectBase];
   const seen = new Set<ObjectBase>();
@@ -123,7 +200,22 @@ export function consume(objs: ObjectBase | readonly ObjectBase[], record: OpReco
     }
     seen.add(obj);
   }
+  const holders = runTable<ObjectBase, Assembly>(HOLDERS);
+  for (const obj of list) {
+    for (let h = holders?.get(obj); h !== undefined; h = holders?.get(h)) {
+      if (seen.has(h)) throw splitError(h, { part: obj.name, by: record }, step, record.site);
+    }
+  }
   for (const obj of list) obj.life.consumedBy = record;
+  if (holders === undefined) return;
+  const splits = runTable<ObjectBase, Split>(SPLITS)!;
+  const wholes = runTable<ObjectBase, ObjectBase>(WHOLES)!;
+  for (const obj of list) {
+    for (let h = holders.get(obj); h !== undefined; h = holders.get(h)) {
+      if (!splits.has(h)) splits.set(h, { part: obj.name, by: record });
+    }
+    if (isAssembly(obj)) consumeHeld(obj, obj, record, holders, wholes);
+  }
 }
 
 // ===================== 调用位置 =====================

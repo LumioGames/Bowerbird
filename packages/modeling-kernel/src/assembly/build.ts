@@ -6,6 +6,7 @@
 
 import type { Anchor, Assembly, ControlCage, FrameData, Joint, Name, Placeable, Solid, SourceSite } from "../types.js";
 import { ModelingError } from "../core/error.js";
+import { assertUsable } from "../core/life.js";
 import { IDENTITY_FRAME } from "../core/math.js";
 import { frameToLocal, frameToParent } from "../geom/frame.js";
 
@@ -36,7 +37,7 @@ interface Walk {
   readonly anchors: { readonly anchor: Anchor; readonly body: number }[];
 }
 
-// build 的返回值必须是 assembly(...)，否则抛 CODE-001。site 是 defineModel 那一行。
+// build 的返回值必须是 assembly(...)，否则抛 CODE-001；还要能整件用：已经用掉的、拆开了的（ADR-130）抛 CODE-010。site 是 defineModel 那一行。
 export function rootAssembly(value: unknown, modelName: string, site: SourceSite | null): Assembly {
   if (typeof value !== "object" || value === null || (value as { kind?: unknown }).kind !== "assembly") {
     const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
@@ -50,6 +51,7 @@ export function rootAssembly(value: unknown, modelName: string, site: SourceSite
       fix: "build 最后返回 assembly(名, [部件...])；只有一个部件也包一层",
     });
   }
+  assertUsable(value as Assembly, "build", site);
   return value as Assembly;
 }
 

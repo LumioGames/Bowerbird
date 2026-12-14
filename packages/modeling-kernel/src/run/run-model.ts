@@ -3,8 +3,9 @@
  * (contract.ts). 在跟踪里跑 build（core/trace.ts），参数先取参数表的默认值再盖上 opts.params；untilStep 到了就停，
  * 模型是那一步之后还在的物体，各挂在根下面。报错一律转成 ModelError：ModelingError 带着它的错误码和句子，
  * 别的异常是 thrown；位置按 opts.sites 从调用栈里认。同样的输入，结果相同。
- * 这次运行的 entry、files 和 build 里攒下的提醒（底模带骨骼、带动画）放在 core/run-context.ts 里，只活到这次运行结束（出错也一样），
- * 两次运行之间不留状态。
+ * 这次运行的 entry、files、build 里攒下的提醒（底模带骨骼、带动画、贴图带不过来）和「谁装着谁」的记录（ADR-130）放在
+ * core/run-context.ts 里，只活到这次运行结束（出错也一样），两次运行之间不留状态。build 交回的装配体要能整件用：
+ * 已经用掉的、拆开了的报 CODE-010（assembly/build.ts 的 rootAssembly）。
  */
 import type { ModelError, RunOutcome, SourceSite, StepRecord } from '../contract.js'
 import type { Placeable } from '../types.js'

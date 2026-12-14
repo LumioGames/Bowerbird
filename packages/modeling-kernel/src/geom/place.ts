@@ -4,10 +4,12 @@
 
 import type {
   AnchorDecl, Assembly, BboxPoint, Direction, Editable, FaceSelector, Frame, FrameData, Joint, MeshData, Name, ObjectBase, ObjectName,
-  Offset3, OpRecord, Path, Placeable, Rotation3, Vec3,
+  Offset3, OpRecord, Path, Placeable, Rotation3, Solid, Vec3,
 } from "../types.js";
 import { ModelingError, quote } from "../core/error.js";
-import { assertObjectName, assertUsable, callerSite, consume, copyDecl, declareObjectName, newLife, opRecord } from "../core/life.js";
+import {
+  assertObjectName, assertUsable, callerSite, consume, copyDecl, declareObjectName, holderOf, holdLooseParts, newLife, opRecord,
+} from "../core/life.js";
 import { makeMesh, mapEdgeNames, mapFaceNames } from "../core/mesh.js";
 import { add3, cosDeg, cross3, dot3, length3, normalize3, PI, scale3, sinDeg, sub3 } from "../core/math.js";
 import { isDirection, selectFaces } from "../core/select.js";
@@ -156,13 +158,31 @@ export function renameMesh(mesh: MeshData, from: ObjectName, to: ObjectName): Me
   return mapEdgeNames(mapFaceNames(mesh, swap), swap);
 }
 
-// 一份新物体：名字、摆放、造出它的那一步可以换；声明是独立的副本；没被用掉；网格的带物体名写法跟着换名。
+// 整件交回一个新的装配体时（at、copy、rename），旧装配体里还能单独用的部件各换成一份新的：声明是独立的副本，没被用掉，
+// 里层的装配体也一样；已经用掉的部件（用 assembly 装起来的）照旧共用。这样新装配体的部件是它自己的（ADR-130），
+// 旧装配体用掉时跟着用掉的是旧的那些。新装配体由调用方用 holdLooseParts 记下。
+export function freshParts(asm: Assembly): readonly (Solid | Assembly)[] {
+  return Object.freeze(asm.parts.map((p) => (holderOf(p) === asm ? freshPart(p) : p)));
+}
+
+function freshPart<T extends Solid | Assembly>(p: T): T {
+  const base = { ...p, decl: copyDecl(p.decl), life: newLife() };
+  const out = (p.kind === "assembly" ? { ...base, parts: freshParts(p as Assembly) } : base) as T;
+  Object.freeze(out);
+  setShapeOrigin(out, shapeOriginOf(p));
+  if (out.kind === "assembly") holdLooseParts(out as Assembly);
+  return out;
+}
+
+// 一份新物体：名字、摆放、造出它的那一步可以换；声明是独立的副本；没被用掉；网格的带物体名写法跟着换名；
+// 装配体里还能单独用的部件换成新的一份（freshParts）。
 function clone<T extends Placeable>(obj: T, name: ObjectName, placement: FrameData, createdBy: OpRecord): T {
   const decl = copyDecl(obj.decl);
   const base = { ...obj, name, placement: frameData(placement), decl, life: newLife(), createdBy };
-  const out = (obj.kind === "assembly" ? base : { ...base, mesh: renameMesh((obj as { mesh: MeshData }).mesh, obj.name, name) }) as T;
+  const out = (obj.kind === "assembly" ? { ...base, parts: freshParts(obj as Assembly) } : { ...base, mesh: renameMesh((obj as { mesh: MeshData }).mesh, obj.name, name) }) as T;
   Object.freeze(out);
   setShapeOrigin(out, shapeOriginOf(obj));
+  if (out.kind === "assembly") holdLooseParts(out as Assembly);
   return out;
 }
 
@@ -272,6 +292,8 @@ function mirrorOne<T extends Placeable>(obj: T, plane: MirrorPlane, record: OpRe
   }
   Object.freeze(out);
   setShapeOrigin(out, shapeOriginOf(obj));
+  // 镜像出的装配体，部件都是新的、能单独用的（ADR-130）。
+  if (out.kind === "assembly") holdLooseParts(out as Assembly);
   return out;
 }
 

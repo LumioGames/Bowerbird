@@ -12,7 +12,9 @@
  *   for importGlb to warn about (ADR-130). A `data:` URL that cannot be decoded, or an image with neither a
  *   `bufferView` nor a `uri`, is still refused.
  * - Accessors of every component type (normalised integers too, as KHR_mesh_quantization writes them), with a byte
- *   stride, sparse ones on top of their base.
+ *   stride, sparse ones on top of their base. Every count is checked against the bytes behind it before anything is
+ *   allocated, so a count written as a billion is refused, not allocated.
+ * - Each node has at most one parent (glTF 2.0); a node reached a second time is refused, not read again.
  * - Triangle strips and fans become triangles (in the order glTF 2.0 gives); points and lines are no surface and are
  *   left out.
  * - Draco and meshopt compression are refused with the plan's sentence (IMPORT-002).
@@ -304,11 +306,15 @@ class Reader {
     const nodes: ImportedNode[] = []
     const all = list(this.json.nodes)
     const visiting = new Set<number>()
+    // every node placed so far: a node met again is under a second parent, and reading it again would multiply it
+    const placed = new Set<number>()
     const visit = (i: unknown, parent: number | null, from: string): void => {
       const n = this.item('nodes', i, from)
       const k = i as number
       if (visiting.has(k)) fail(`底模的节点树里有环：第 ${k} 个节点是它自己的祖先`)
+      if (placed.has(k)) fail(`底模的第 ${k} 个节点挂在不止一个父节点下`)
       visiting.add(k)
+      placed.add(k)
       const what = `第 ${k} 个节点`
       const me = nodes.length
       nodes.push({
@@ -370,7 +376,7 @@ class Reader {
     const count = pos.length / 3
     const other = (key: string, label: string, width: number): Float32Array | null => {
       if (attrs[key] === undefined) return null
-      const v = this.accessor(attrs[key], `${what}的${label}（${key}）`, width, 'float')
+      const v = this.accessor(attrs[key], `${what}的${label}（${key}）`, width, 'float', count)
       if (v.length / width !== count) fail(`底模的${what}的${label}有 ${v.length / width} 个，位置有 ${count} 个，个数不同`)
       return Float32Array.from(v)
     }
@@ -379,7 +385,7 @@ class Reader {
     let order: ArrayLike<number>
     if (p.indices === undefined) order = Array.from({ length: count }, (_, i) => i)
     else {
-      order = this.accessor(p.indices, `${what}的下标`, 1, 'index')
+      order = this.accessor(p.indices, `${what}的下标`, 1, 'index', count)
       for (let i = 0; i < order.length; i++) {
         if (order[i]! >= count) fail(`底模的${what}的第 ${i} 个下标是 ${order[i]}，越界：顶点只有 ${count} 个`)
       }
@@ -399,10 +405,13 @@ class Reader {
 
   /**
    * An accessor's values, `width` per element, as numbers: normalised integers divided out, sparse values put on top.
-   * `kind` 'index' asks for unsigned integers that are not normalised.
+   * `kind` 'index' asks for unsigned integers that are not normalised. The count is checked before anything is
+   * allocated: against the buffer view, or with none against `most` (the primitive's vertices; for the positions
+   * themselves, what their sparse part writes).
    */
-  private accessor(i: unknown, what: string, width: number, kind: 'float' | 'index'): Float64Array {
+  private accessor(i: unknown, what: string, width: number, kind: 'float' | 'index', most?: number): Float64Array {
     const a = this.item('accessors', i, what)
+    const named = `${what}（第 ${String(i)} 个 accessor）`
     if (WIDTH[String(a.type)] !== width) fail(`底模的${what}应当是 ${TYPE_OF_WIDTH[width]}，实际是 ${String(a.type)}`)
     const comp = COMPONENTS[Number(a.componentType)]
     if (comp === undefined) fail(`底模的${what}的数字类型 ${String(a.componentType)} 不认识`)
@@ -410,31 +419,42 @@ class Reader {
       fail(`底模的${what}不是无符号整数（数字类型 ${String(a.componentType)}）`)
     }
     const count = indexOf(a.count)
-    if (count === undefined) fail(`底模的${what}的个数（count）不是不小于 0 的整数`)
+    if (count === undefined) fail(`底模的${named}的个数（count）不是不小于 0 的整数`)
     const scale = a.normalized === true && comp.norm > 0 ? comp.norm : 0
     const value = scale > 0 ? (v: number): number => Math.max(v / scale, -1) : (v: number): number => v
-    const out = new Float64Array(count * width)
     const elem = comp.size * width
+    let dense: { bytes: Uint8Array; stride: number; offset: number } | null = null
     if (a.bufferView !== undefined) {
       const view = this.view(a.bufferView, what)
       const stride = view.stride ?? elem
       const offset = a.byteOffset === undefined ? 0 : indexOf(a.byteOffset)
       if (offset === undefined) fail(`底模的${what}的 byteOffset 不是不小于 0 的整数`)
       if (count > 0 && offset + stride * (count - 1) + elem > view.bytes.length) {
-        fail(`底模的${what}越界：${count} 个元素超出了它的缓冲区视图（${view.bytes.length} 个字节）`)
+        const fits = view.bytes.length < offset + elem ? 0 : Math.floor((view.bytes.length - offset - elem) / stride) + 1
+        fail(`底模的${named}越界：个数（count）写的是 ${count}，它的缓冲区视图只有 ${view.bytes.length} 个字节，放得下 ${fits} 个`)
       }
-      const dv = viewOf(view.bytes)
+      dense = { bytes: view.bytes, stride, offset }
+    }
+    const sparse = a.sparse === undefined ? null : this.sparse(a.sparse, width, comp, what)
+    if (dense === null && count > (most ?? sparse?.count ?? 0)) {
+      const bound = most !== undefined ? `这个图元的顶点只有 ${most} 个` : sparse !== null ? `sparse 里只写了 ${sparse.count} 个` : '也没有 sparse，一个值都不在文件里'
+      fail(`底模的${named}没有缓冲区视图，个数（count）写的是 ${count}：${bound}`)
+    }
+    const out = new Float64Array(count * width)
+    if (dense !== null) {
+      const dv = viewOf(dense.bytes)
       for (let e = 0; e < count; e++) {
-        const at = offset + e * stride
+        const at = dense.offset + e * dense.stride
         for (let k = 0; k < width; k++) out[e * width + k] = value(comp.get(dv, at + k * comp.size))
       }
     }
-    if (a.sparse !== undefined) this.sparse(a.sparse, out, count, width, comp, value, what)
+    if (sparse !== null) sparse.put(out, count, value)
     for (let k = 0; k < out.length; k++) if (!Number.isFinite(out[k]!)) fail(`底模的${what}里有不是有限数的值`)
     return out
   }
 
-  private sparse(s: unknown, out: Float64Array, count: number, width: number, comp: Component, value: (v: number) => number, what: string): void {
+  /** An accessor's sparse part, checked against its buffer views (nothing allocated); `put` lays its values over `out`. */
+  private sparse(s: unknown, width: number, comp: Component, what: string): { count: number; put(out: Float64Array, count: number, value: (v: number) => number): void } {
     if (!isObj(s) || !isObj(s.indices) || !isObj(s.values)) fail(`底模的${what}的 sparse 写得不全`)
     const n = indexOf(s.count)
     if (n === undefined) fail(`底模的${what}的 sparse.count 不是不小于 0 的整数`)
@@ -449,11 +469,14 @@ class Reader {
     }
     const idv = viewOf(iv.bytes)
     const vdv = viewOf(vv.bytes)
-    for (let j = 0; j < n; j++) {
-      const target = ic.get(idv, io + j * ic.size)
-      if (target >= count) fail(`底模的${what}的 sparse 下标 ${target} 越界：只有 ${count} 个元素`)
-      for (let k = 0; k < width; k++) out[target * width + k] = value(comp.get(vdv, vo + (j * width + k) * comp.size))
+    const put = (out: Float64Array, count: number, value: (v: number) => number): void => {
+      for (let j = 0; j < n; j++) {
+        const target = ic.get(idv, io + j * ic.size)
+        if (target >= count) fail(`底模的${what}的 sparse 下标 ${target} 越界：只有 ${count} 个元素`)
+        for (let k = 0; k < width; k++) out[target * width + k] = value(comp.get(vdv, vo + (j * width + k) * comp.size))
+      }
     }
+    return { count: n, put }
   }
 
   private view(i: unknown, what: string): View {

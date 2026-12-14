@@ -4,13 +4,13 @@
  * accessors, data: buffers; skins and animations marked; compressed files and broken files refused with a sentence;
  * textures whose image cannot come along left out and listed (ADR-130).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BuiltModel } from '../../contract.js'
 import { IDENTITY } from '../../contract-util.js'
 import { ModelingError } from '../../core/error.js'
 import { writeGlb } from '../../glb/write.js'
 import { readGlb } from '../glb-read.js'
-import { PNG_2X2, boxMesh, glbOf, mat, modelOf, packGlb, patchGlb, splitGlb, translate } from './helpers.js'
+import { PNG_2X2, boxMesh, glbOf, mat, modelOf, packGlb, patchGlb, splitGlb, translate, type Json } from './helpers.js'
 
 function thrown(fn: () => unknown): ModelingError {
   try {
@@ -307,5 +307,80 @@ describe('带不过来的贴图（ADR-130）：不要这张贴图，记进 lostI
     const e = thrown(() => readGlb(patchGlb(shared(), json => { json.textures[0] = {} })))
     expect(e.code).toBe('IMPORT-001')
     expect(e.message).toContain('没有指向任何图片')
+  })
+})
+
+describe('先查再分配：count 写得离谱的 accessor、挂在几个父节点下的节点', () => {
+  // 超过一千万个元素的 Float64Array 一律不给：count 没查过就分配时，这里抛的是 RangeError，而不是真去要几个 GB 的内存
+  beforeEach(() => {
+    const Real = Float64Array
+    vi.stubGlobal('Float64Array', new Proxy(Real, {
+      construct(target, args: unknown[]) {
+        if (typeof args[0] === 'number' && args[0] > 1e7) throw new RangeError(`先分配了 ${args[0]} 个元素的 Float64Array`)
+        return Reflect.construct(target, args)
+      }
+    }))
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const prim = (json: Json): Json => json.meshes[0].primitives[0]
+
+  it('有缓冲区视图的 accessor 的 count 写成 1e9：IMPORT-001，说出第几个 accessor、count 是多少', () => {
+    let k = -1
+    const bytes = patchGlb(glbOf([{ name: 'a' }]), json => { k = prim(json).attributes.POSITION; json.accessors[k].count = 1e9 })
+    const e = thrown(() => readGlb(bytes))
+    expect(e.code).toBe('IMPORT-001')
+    expect(e.message).toContain(`第 ${k} 个 accessor`)
+    expect(e.message).toContain('1000000000')
+  })
+
+  it('没有缓冲区视图的 accessor 的 count 写成 1e9：法线、UV、下标不能比同一图元的顶点多，位置不能比 sparse 里写了的多', () => {
+    for (const key of ['NORMAL', 'TEXCOORD_0', 'indices', 'POSITION']) {
+      let k = -1
+      const bytes = patchGlb(glbOf([{ name: 'a' }]), json => {
+        const p = prim(json)
+        k = key === 'indices' ? p.indices : p.attributes[key]
+        delete json.accessors[k].bufferView
+        delete json.accessors[k].byteOffset
+        json.accessors[k].count = 1e9
+      })
+      const e = thrown(() => readGlb(bytes))
+      expect(e.code, key).toBe('IMPORT-001')
+      expect(e.message, key).toContain(`第 ${k} 个 accessor`)
+      expect(e.message, key).toContain('1000000000')
+    }
+  })
+
+  it('没有缓冲区视图、个数不比顶点多的：照 glTF 读成 0', () => {
+    const bytes = patchGlb(glbOf([{ name: 'a' }]), json => {
+      const k = prim(json).attributes.NORMAL
+      delete json.accessors[k].bufferView
+      delete json.accessors[k].byteOffset
+    })
+    const p = readGlb(bytes).nodes[1]!.primitives[0]!
+    expect(p.normals!.length).toBe(p.positions.length)
+    expect(Array.from(p.normals!).every(v => v === 0)).toBe(true)
+  })
+
+  it('一个节点挂在两个父节点下：IMPORT-001「底模的第 2 个节点挂在不止一个父节点下」', () => {
+    const bytes = patchGlb(glbOf([{ name: 'a' }, { name: 'b' }]), json => { json.nodes[1].children = [2] })
+    const e = thrown(() => readGlb(bytes))
+    expect(e.code).toBe('IMPORT-001')
+    expect(e.message).toContain('底模的第 2 个节点挂在不止一个父节点下')
+  })
+
+  it('每层的两个孩子是同一个节点、深 30 层：立即报 IMPORT-001，不展开出 2^30 个节点', () => {
+    const nodes = Array.from({ length: 31 }, (_, k) => (k < 30 ? { children: [k + 1, k + 1] } : {}))
+    const bytes = packGlb({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes }, new Uint8Array(0))
+    const e = thrown(() => readGlb(bytes))
+    expect(e.code).toBe('IMPORT-001')
+    // 先往深处走：第一个被碰到第二次的是最深的第 30 个
+    expect(e.message).toContain('底模的第 30 个节点挂在不止一个父节点下')
+  })
+
+  it('节点是自己的祖先：照旧报「有环」', () => {
+    const e = thrown(() => readGlb(patchGlb(glbOf([{ name: 'a' }]), json => { json.nodes[1].children = [0] })))
+    expect(e.code).toBe('IMPORT-001')
+    expect(e.message).toContain('环')
   })
 })

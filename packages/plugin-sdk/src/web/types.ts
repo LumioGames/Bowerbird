@@ -109,6 +109,16 @@ export interface RenderSummary {
   warnings: string[]
 }
 
+/**
+ * One file `FormatView.build` makes. `name`: a file name only, written next to the asset; `role`: the role of the
+ * source relation the product points back at the asset with.
+ */
+export interface BuildOutput { name: string; data: Blob; role?: string }
+/** What `FormatView.build` hands back: the files it made and the summary the command prints. */
+export interface BuildResult { outputs: BuildOutput[]; summary: RenderSummary }
+/** What `FormatView.build` is asked for: this format's own `params`, a way to stop, and the shell for this library. */
+export interface BuildOptions { params: Record<string, unknown>; signal?: AbortSignal; shell?: ShellApi }
+
 /** What the render worker hands `renderThumbnail` / `renderSummary` besides the file (added later: a plugin may ignore it). */
 export interface ThumbnailOptions {
   /** The page's shell for the library the task is from; null: the page has none to give (the plugin fails the task as retryable). */
@@ -232,6 +242,11 @@ export interface FormatView {
   renderStream?(asset: AssetDetail, source: FileSource, options: RenderOptions, sink: RenderSink): Promise<RenderSummary>
   /** The summary picture the render worker takes, with the same `options` as `renderThumbnail`. */
   renderSummary?(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<Blob>
+  /**
+   * Files made from this asset in the browser (a model source's GLB): each output is written next to the asset with a
+   * source relation back to it. Throw with a sentence naming what is wrong; nothing is written then.
+   */
+  build?(asset: AssetDetail, source: FileSource, options: BuildOptions): Promise<BuildResult>
   /** Tech keys to show in the compare table, in order, with display labels. */
   techLabels?: Record<string, string>
   /**

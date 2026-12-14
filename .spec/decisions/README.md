@@ -155,3 +155,14 @@
 | [ADR-118](ADR-118-actions-hand-content-back-to-the-kernel.md) | 动作可以交回选中资产的新内容，由内核按「替换内容」写（写锁、执行者、版本、通知）；插件不直接写资产库文件 | 生效 |
 | [ADR-119](ADR-119-lore-plugin-cli-offline-or-server.md) | Lore 版本插件经命令行（`--json`）接 Lore，只读与托管两种方式同 Git LFS 插件；托管工作区按设置本机离线建或建在使用者给的服务器上，连不上不退回离线；指纹另算 SHA-256，同批内容相同的删除与新增配成改名 | 生效（提议） |
 | [ADR-120](ADR-120-version-commits-seen-and-merges-settled.md) | 没交成的提交留着再交，并登记成库级问题「改动没存成版本」；版本库的状态与同步进内核接口、命令行与 MCP；扫描器发现的移动两头都交；合并留下两边的记录可以选一边或合并两份，Lore 插件随后告诉 Lore 已解决 | 生效（提议） |
+| [ADR-121](ADR-121-model-source-is-code-glb-is-product.md) | 模型的源是一份代码（`*.model.ts`），只编辑源；GLB 是随源生成的成品，单向；只导出 GLB，别的格式交给 Blender | 生效 |
+| [ADR-122](ADR-122-model-source-runs-only-in-browser-sandbox.md) | 模型源用 TypeScript 写，只在浏览器的沙箱（不带同源权限的框架里的 Worker，不许联网）里运行，服务进程不运行它；补充 ADR-012 的信任那一条 | 生效 |
+| [ADR-123](ADR-123-agent-looks-through-render-builds-through-build.md) | Agent 看和量走只读的 `bb render`；成品由新的通用能力 `bb build` 写（格式的网页部分给 `build` 函数，命令经现有接口登记或替换）；不做插件自定义的 Agent 工具 | 生效（提议） |
+| [ADR-124](ADR-124-parts-list-on-id-image.md) | 部件清单记在 ID 图的元数据里，部件名和材质名从设计稿用到成品；尺寸和标尺由程序给；逐件对照只是给 Agent 和人的数字 | 生效 |
+| [ADR-125](ADR-125-modeling-kernel-ported-from-lgasset.md) | 建模内核从 LGAsset 搬成 `packages/modeling-kernel`，编辑器在 `@bowerbird/three-kit` 上重做，插件 `bowerbird.modeling` 做成可选内置；搬进来的代码公开前要作者确认 | 生效 |
+| [ADR-126](ADR-126-modeling-sandbox-page-served-by-plugin-route.md) | 模型源的沙箱页面由建模插件自己的地址提供，内容安全策略（含 `sandbox allow-scripts`）写在响应头里；写在外壳页面里的框架会继承外壳的策略，跑不起来；外壳的策略不改 | 生效（提议） |
+| [ADR-127](ADR-127-sandbox-network-block-enforced-and-self-checked.md) | 沙箱的断网在命令行里也要生效：`bb render`、`bb build` 的浏览器不再关掉页面的内容安全策略；Worker 运行源之前先自检断网，没生效就以 `sandbox-unsafe` 报错、不运行 | 生效（提议） |
+| [ADR-128](ADR-128-model-source-imports-are-source-relations.md) | 模型源对它引用的文件（别的源、贴图、底模）记成来源关系加角色，按路径精确配，不是引用关系；被引用的文件改了，引用它的源标「上游已更新」，成品不标落后 | 生效（提议） |
+| [ADR-129](ADR-129-product-is-determined-by-source-alone.md) | 成品只由源的内容决定：按源里写的默认参数运行到底；编辑器保存时不取屏幕上的回放和试的参数，`bb build` 对模型源不接受参数 | 生效（提议） |
+| [ADR-130](ADR-130-imported-whole-or-parts-and-lost-textures-warn.md) | 导入的底模：装配体和它的部件只能选一种用法（拆开用或整件用），两头都用的写法报错；带不过来的贴图只提醒，不拦导入 | 生效（提议） |
+| [ADR-131](ADR-131-canvas-only-with-routed-creators.md) | 详情页只在有声明了输入输出路由的创建方式时显示创作画布；只有起粗模这类创建方式时第二个标签仍叫「关系」 | 生效（提议） |

@@ -17,7 +17,7 @@ bb serve ~/Art/星落
 npx bowerbird serve ~/Art/星落
 ```
 
-`bowerbird` 是自包含的单包发布：里面带着内核、服务、命令行、MCP、网页外壳和六个内置插件（图片、视频、音频、3D 模型、文档、关键词搜索），不依赖额外的 `@bowerbird/*` 作用域包。安装只包含运行要用的东西：网页外壳与插件的网页部分都已构建好，不带构建工具，也不装 React。写插件才需要构建工具 `@bowerbird/plugin-build`，见 [插件开发](plugin-development.md)。
+`bowerbird` 是自包含的单包发布：里面带着内核、服务、命令行、MCP、网页外壳和十个内置插件（图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；生图与贴图、Tripo3D 生成模型、建模三个可选，按资产库启用），不依赖额外的 `@bowerbird/*` 作用域包。安装只包含运行要用的东西：网页外壳与插件的网页部分都已构建好，不带构建工具，也不装 React。写插件才需要构建工具 `@bowerbird/plugin-build`，见 [插件开发](plugin-development.md)。
 
 ### 发布到 npm 之前：用本地打包的安装
 
@@ -37,7 +37,7 @@ npm install <源码目录>/.tmp/pack/bowerbird-*.tgz
 npx bb serve ~/Art/星落
 ```
 
-打 `bowerbird` 包时会自动把运行时包、构建好的六个内置插件与网页外壳打包并复制进去，所以先要 `pnpm build`。
+打 `bowerbird` 包时会自动把运行时包、构建好的十个内置插件与网页外壳打包并复制进去，所以先要 `pnpm build`。
 
 ### 从源码直接运行
 
@@ -302,6 +302,7 @@ curl -X POST 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-lore/sync'
 | `bb retarget --from <资产> --to <资产> [--types] [--apply]` | 把指向一个资产的关系全部换成指向另一个；不带 `--apply` 只预览 |
 | `bb export <GUID 或路径…> [--to <目录>] [--with-deps] [--flat]` | 文件在哪，或导出到目录 |
 | `bb render <GUID 或路径> [--size 宽x高] [--out 文件] [--param 名=值] [--params JSON]` | 用这台电脑上的浏览器给资产出一张 PNG，和查看器看到的一样 |
+| `bb build <GUID 或路径> [--param 名=值] [--params JSON]` | 用这台电脑上的浏览器把一个资产生成为文件，写在它旁边，例如模型源生成的 GLB；旁边已有、但不是它生成的同名文件不写。模型源不接受参数 |
 | `bb health [--type] [--level] [--ref]` | 收工前自查：完整性问题，后面附上阶段和所在文件夹默认值不同的资产（只是提示） |
 | `bb resolve [问题标识…] [--type] --action <处理方式>` | 处理问题，例如 `--type stale-upstream --action acknowledge` 把「上游已更新」全部标为已复核 |
 | `bb changes [--by 执行者] [--since 时间] [--folder]` | 某个执行者最后改过的资产，以及要提交的文件 |
@@ -321,7 +322,7 @@ curl -X POST 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-lore/sync'
 
 - **资产的写法**：GUID；资产库内的相对路径（`props/chest.glb`）；或以 `./`、`../`、`/` 开头的本机文件路径（必须在资产库文件夹里）。
 - 等待挑选的候选也可以作为创建输入。运行 `bb create` 时传入 `--input base=candidate://任务ID/候选ID`。挑选下游结果时会一并登记实际使用的上游候选并记录来源。
-- **参数的写法**：可重复的参数可以写多次，也可以用逗号分隔；JSON 参数可以写 `@文件` 从文件读。
+- **参数的写法**：可重复的参数可以写多次，也可以用逗号分隔；`--param 名=值` 里逗号后面跟着「名=」才算下一项，所以值里可以有逗号。JSON 参数可以写 `@文件` 从文件读。
 - **搜索的文本语法**与网页搜索框相同：`stage:` `format:` `tag:` `folder:` `name:` `review:` `is:issue` `is:stale` `is:missing` `tris:` `dur:` `width:>=1024` `belongs:` `when:today|week|month` `by:agent`（创建者）`editor:agent:me`（最后修改者）`method:` `batch:` 加上其余文字。`<`、`>`、`*`、`?` 在命令行里要加引号：
 
   ```bash
@@ -595,7 +596,7 @@ bb render scenes/lakeside.scene.json --size 1920x1080 --param camera=lakeside --
 - `--library <名称>`：MCP 客户端启动它时，工作目录不一定在资产库文件夹里，建议写上。
 - `--server` 或 `BOWERBIRD_URL`：只在要用另一台电脑上的服务时写。
 
-十八个工具，与同名命令出自同一份定义：`bb_search`（搜索）、`bb_get`（详情，可带概览图）、`bb_trace`（追溯）、`bb_add`（登记，含来源、参考、出处与四视图格子）、`bb_apply`（按想要的结果写入一批资产，`dryRun` 先看）、`bb_tag`（增删标签）、`bb_retarget`（批量更换关系的对方，先预览后执行）、`bb_export`（取文件路径或下载地址，可连同依赖导出到目录）、`bb_render`（用这台电脑上的浏览器出一张图，见「出图」）、`bb_health`（完整性问题，附阶段和文件夹默认值不同的提示）、`bb_changes`（我改了什么）、`bb_rescan`（扫描）、`bb_create`（创建方式与发起创建）、`bb_action`（插件动作）、`bb_vocabulary`（词表与这个资产库的规范）、`bb_folder`（文件夹默认值：读、设、`applyToExisting` 套用到已有资产，`dryRun` 先看）、`bb_version-store`（版本插件的状态与最近一次没能存成版本的原因）、`bb_sync`（同步版本库）。**没有删除、移出资产库和处理问题的工具**，这些请在网页或命令行里做。
+十九个工具，与同名命令出自同一份定义：`bb_search`（搜索）、`bb_get`（详情，可带概览图）、`bb_trace`（追溯）、`bb_add`（登记，含来源、参考、出处与四视图格子）、`bb_apply`（按想要的结果写入一批资产，`dryRun` 先看）、`bb_tag`（增删标签）、`bb_retarget`（批量更换关系的对方，先预览后执行）、`bb_export`（取文件路径或下载地址，可连同依赖导出到目录）、`bb_render`（用这台电脑上的浏览器出一张图，见「出图」）、`bb_build`（用这台电脑上的浏览器把一个资产生成为文件、写在它旁边，例如模型源的 GLB）、`bb_health`（完整性问题，附阶段和文件夹默认值不同的提示）、`bb_changes`（我改了什么）、`bb_rescan`（扫描）、`bb_create`（创建方式与发起创建）、`bb_action`（插件动作）、`bb_vocabulary`（词表与这个资产库的规范）、`bb_folder`（文件夹默认值：读、设、`applyToExisting` 套用到已有资产，`dryRun` 先看）、`bb_version-store`（版本插件的状态与最近一次没能存成版本的原因）、`bb_sync`（同步版本库）。**没有删除、移出资产库和处理问题的工具**，这些请在网页或命令行里做。
 
 每条搜索结果都带物料阶段、校验状态与问题标记。`stage`、`review` 参数的说明里写着各个取值指什么；登记时没给阶段，回复会说按哪个默认值记成了什么。资产库设置「Agent 搜索范围」改为「只返回已通过和免审的」后，Agent 没有指定校验条件的搜索只返回这两类。
 

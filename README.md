@@ -68,7 +68,7 @@ bb serve ~/Art/星落
    ```bash
    claude mcp add bowerbird -- bb mcp --name <你的名字> --library <资产库名称>
    ```
-   其他客户端的配置写法见[使用说明 · MCP](docs/usage.md#mcp给-agent-用)。工具与 `bb` 的命令出自同一份定义：`bb_search`、`bb_get`、`bb_trace`、`bb_add`、`bb_apply` 等十八个。
+   其他客户端的配置写法见[使用说明 · MCP](docs/usage.md#mcp给-agent-用)。工具与 `bb` 的命令出自同一份定义：`bb_search`、`bb_get`、`bb_trace`、`bb_add`、`bb_apply` 等十九个。
 7. **批量登记**：把每个文件想要的信息写成一份 JSONL 清单，每行一项，先 `bb apply 清单.jsonl --dry-run` 看会改什么，再去掉 `--dry-run` 写入。同一份清单重跑不会多写。
 8. **不要做的事**：不要加 `--host 0.0.0.0` 把服务开到局域网，除非使用者明确要求（Bowerbird 没有登录）；登记 AI 产出时带上 `--source`（照着做的）或 `--reference`（只是参考的，例如随时会重截的截图）以及 `--prompt`，让来源和出处完整。MCP 没有删除工具，删除留给人在网页上做。做完后 `bb changes --by agent:<你的名字>` 列出这次改过的资产和要提交的文件。
 
@@ -117,7 +117,7 @@ bb serve ~/Art/星落
 | 功能 | 说明 |
 |------|------|
 | HTTP 接口 | `/api/v1`，多资产库，统一的错误模型；SSE 事件流推送变化 |
-| MCP | 十八个工具：搜索、详情、追溯、登记、按结果写入、标签、更换关系对方、取文件、出图、完整性、我改了什么、扫描、创建、动作、词表与规范、文件夹默认值、版本库状态、同步版本；没有删除 |
+| MCP | 十九个工具：搜索、详情、追溯、登记、按结果写入、标签、更换关系对方、取文件、出图、生成成品、完整性、我改了什么、扫描、创建、动作、词表与规范、文件夹默认值、版本库状态、同步版本；没有删除 |
 | 命令行 | `bb search / get / trace / add / apply / tag / retarget / export / health / resolve / changes / rescan / rm / untrack / create / action / vocabulary / folder`，与 MCP 出自同一份定义；另有 `init / serve / plugin / mcp`；都支持 `--json`；服务没开时也能用 |
 | 留痕 | 每次写操作记下执行者；Agent 搜索范围可限定为只看已通过的资产 |
 | 按结果写入 | 说出资产应该有的信息，只写有差别的部分：一份清单批量写，`--dry-run` 先看，重跑不会多写 |
@@ -125,7 +125,7 @@ bb serve ~/Art/星落
 
 ### 插件
 
-内核不认识任何文件格式、AI 服务或版本控制系统，这些都是插件。内置的六个插件（图片、视频、音频、3D 模型、文档、关键词搜索）和第三方插件用同一套接口：格式、查看器、对比视图、缩略图、富化、校验、搜索、创建、动作、版本存储、访问控制、界面插槽，共十二类扩展点。写插件见[插件开发](docs/plugin-development.md)。
+内核不认识任何文件格式、AI 服务或版本控制系统，这些都是插件。内置的十个插件（图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；生图与贴图、Tripo3D 生成模型、建模三个可选，按资产库启用）和第三方插件用同一套接口：格式、查看器、对比视图、缩略图、富化、校验、搜索、创建、动作、版本存储、访问控制、界面插槽，共十二类扩展点。写插件见[插件开发](docs/plugin-development.md)。
 
 ## 部署
 
@@ -165,7 +165,7 @@ pnpm serve:xingluo                        # 生成样例资产库「星落镇」
 | `packages/cli`、`packages/mcp` | `bb` 命令行、命令行与 MCP 共用的能力表、MCP 服务 |
 | `packages/plugin-sdk`、`packages/plugin-build` | 插件开发包与插件构建工具 |
 | `packages/bowerbird` | 发布到 npm 的主包，带内置插件与构建好的网页外壳 |
-| `plugins/` | 六个内置插件 |
+| `plugins/` | 十个内置插件，其中生图与贴图、Tripo3D 生成模型、建模三个可选 |
 | `fixtures/` | 样例资产库的生成脚本、十万资产生成器、测试用插件 |
 | `design/` | 交互原型与设计系统 |
 | `.spec/` | 功能设计文档与决策记录（ADR） |

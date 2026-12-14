@@ -23,6 +23,10 @@
     "./locale": {
       "types": "./dist/locale.d.ts",
       "default": "./dist/locale.js"
+    },
+    "./products": {
+      "types": "./dist/products.d.ts",
+      "default": "./dist/products.js"
     }
   },
   "files": [

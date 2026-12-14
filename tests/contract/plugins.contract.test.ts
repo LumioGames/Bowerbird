@@ -26,6 +26,8 @@ import { animationGlb } from '../../fixtures/scripts/lib/rig.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
 const XINGLUO = path.join(ROOT, 'fixtures/xingluo')
+/** The model sources the modeling kernel's tests use (stool, runaway, escape). */
+const MODELING_FIXTURES = path.join(ROOT, 'packages/modeling-kernel/fixtures')
 // sharp is a dependency of the image plugin, not of the repository root.
 const sharp = createRequire(path.join(ROOT, 'plugins/image/package.json'))('sharp') as typeof import('sharp')
 
@@ -87,6 +89,8 @@ beforeAll(async () => {
   files.write('shop_v2/shop.js', 'document.title = "x"')
   S.bundle = path.join(files.dir, 'shop_v2')
   S.binaryTxt = files.write('dump.txt', new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 1]))
+  S.modelSource = files.write('stool.model.ts', fs.readFileSync(path.join(MODELING_FIXTURES, 'stool.model.ts')))
+  S.notModelSource = files.write('half.model.ts', 'export const half = (n: number) => n / 2\n')
 })
 
 interface PluginCase {
@@ -171,6 +175,18 @@ const PLUGINS: Record<string, PluginCase> = {
       { file: S.json!, format: 'doc', tech: { title: 'export_presets.json', valid: true } },
       { file: S.bundle!, format: 'doc', tech: { title: '商店界面原型' } },
       { file: S.binaryTxt!, format: null }
+    ]
+  },
+  'bowerbird.modeling': {
+    dir: 'plugins/modeling',
+    registers: { formats: ['model-source'], creators: ['blockout'], validators: ['sheet-consistency'] },
+    samples: () => [
+      {
+        file: S.modelSource!, format: 'model-source', tech: { params: 2, imports: 0, hasModel: true }, badge: '2 个参数', text: "name: 'stool'",
+        summary: /^名字：stool\n参数 height：默认 0\.45，范围 0\.3 到 0\.6\n参数 seat：默认 0\.32，范围 0\.2 到 0\.5\n引用：没有$/
+      },
+      // *.model.ts without an import from bowerbird:modeling is not a model source
+      { file: S.notModelSource!, format: null }
     ]
   },
   'bowerbird.search-keyword': {
@@ -384,7 +400,16 @@ const HOSTILE: Record<string, () => Promise<string[]> | string[]> = {
   'bowerbird.scene': () => [
     H.write('scn_bad.scene.json', '{"bowerbird":"scene","version":1,"items":' + '['.repeat(200_000) + ']'.repeat(200_000) + '}'),
     sparse('scn_huge.scene.json', new TextEncoder().encode('{"bowerbird":"scene","version":1,"items":[]}'), 16 * 1024 * 1024)
-  ]
+  ],
+  // read, never run (ADR-122): a source that never ends, one past the size limit, and brackets that never close
+  'bowerbird.modeling': () => {
+    const head = "import { defineModel } from 'bowerbird:modeling'\n"
+    return [
+      H.write('msrc_runaway.model.ts', fs.readFileSync(path.join(MODELING_FIXTURES, 'runaway.model.ts'))),
+      H.write('msrc_2mib.model.ts', head.padEnd(2 * 1024 * 1024, "export const pad = box('pad', 1, 1, 1)\n")),
+      H.write('msrc_parens.model.ts', head + '('.repeat(200_000))
+    ]
+  }
 }
 
 /** Each call (identify, probe, thumbnail, summary) must return or reject within this many milliseconds. */
@@ -395,4 +420,21 @@ describe.each(Object.keys(HOSTILE))('hostile input: %s', id => {
     const outcomes = await runHostileContract(await load(id), await HOSTILE[id]!(), HOSTILE_MS)
     expect(outcomes.length).toBeGreaterThan(0)
   }, 120_000)
+})
+
+describe('bowerbird.modeling: hostile sources are claimed and read, never run', () => {
+  it('claims all three; refuses the one past the size limit with a sentence, reads the others', async () => {
+    const outcomes = await runHostileContract(await load('bowerbird.modeling'), await HOSTILE['bowerbird.modeling']!(), HOSTILE_MS)
+    expect(outcomes.map(o => [path.basename(o.file), o.handler])).toEqual([
+      ['msrc_runaway.model.ts', 'model-source'], ['msrc_2mib.model.ts', 'model-source'], ['msrc_parens.model.ts', 'model-source']
+    ])
+    const [runaway, big, parens] = outcomes
+    expect(runaway!.stages.probe).toMatchObject({ ok: true, value: { tech: { hasModel: true } } })
+    for (const stage of ['probe', 'summarize'] as const) {
+      const s = big!.stages[stage]!
+      expect(s.ok, stage).toBe(false)
+      expect(String((s as { error: unknown }).error), stage).toMatch(/msrc_2mib\.model\.ts 超过大小上限/)
+    }
+    expect(parens!.stages.probe).toMatchObject({ ok: true, value: { tech: { hasModel: false } } })
+  }, 30_000)
 })

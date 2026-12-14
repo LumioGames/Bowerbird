@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Writes THIRD_PARTY_NOTICES.md from what the build actually bundles: the web shell's source map, the plugin-sdk web
- * bundle's module comments and each built-in plugin's web source map, plus the CSS framework and the component code
- * adapted into plugin-sdk. Run after `pnpm build`:
+ * bundle's module comments, each built-in plugin's web source map and the modeling sandbox Worker's source map, plus
+ * the CSS framework and the component code adapted into plugin-sdk. Run after `pnpm build`:
  *
  *   node scripts/third-party-notices.mjs           write THIRD_PARTY_NOTICES.md
  *   node scripts/third-party-notices.mjs --check   exit 1 if the file is out of date
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const NOTICES_FILE = path.join(REPO, 'THIRD_PARTY_NOTICES.md')
 
-const PLUGIN_NAMES = { image: '图片', video: '视频', audio: '音频', model: '3D 模型', scene: '3D 场景', doc: '文档' }
+const PLUGIN_NAMES = { image: '图片', video: '视频', audio: '音频', model: '3D 模型', scene: '3D 场景', doc: '文档', modeling: '建模' }
 
 /** The bundles that ship, where they ship, and how to list their modules. */
 function bundles() {
@@ -28,6 +28,7 @@ function bundles() {
   for (const [dir, name] of Object.entries(PLUGIN_NAMES)) {
     out.push({ where: `${name}插件的网页模块（\`bowerbird\` 包 \`plugins/${dir}/dist/web.js\`）`, files: [path.join(REPO, `plugins/${dir}/dist/web.js.map`)], kind: 'map', required: `plugins/${dir}/dist/web.js.map` })
   }
+  out.push({ where: '建模插件的沙箱 Worker（`bowerbird` 包 `plugins/modeling/dist/sandbox-worker.js`）', files: [path.join(REPO, 'plugins/modeling/dist/sandbox-worker.js.map')], kind: 'map', required: 'plugins/modeling/dist/sandbox-worker.js.map' })
   return out
 }
 
@@ -57,9 +58,16 @@ function packageDirs(bundle) {
 
 const LICENSE_NAMES = /^(licen[cs]e|copying)(\.(md|txt|markdown))?$/i
 
-/** A notice line such as `Copyright (c) 2021 Name` — not a sentence of the license body that mentions copyright. */
+/** A template's blanks, such as the unfilled `Copyright {yyyy} {name of copyright owner}` of the Apache-2.0 appendix. */
+const TEMPLATE_BLANK = /[{[]\s*(yyyy|name of copyright owner)\s*[}\]]/i
+
+/**
+ * A notice line such as `Copyright (c) 2021 Name` — not a sentence of the license body that mentions copyright, and
+ * not a template's line left unfilled (then the package's author is named instead).
+ */
 function isCopyrightLine(l) {
   if (/^copyright\s+(notice|license|holders?|owners?|and|statement)\b/i.test(l)) return false
+  if (TEMPLATE_BLANK.test(l)) return false
   return /^copyright\b/i.test(l) || /^(\(c\)|©)\s*\d{4}/i.test(l)
 }
 

@@ -379,7 +379,7 @@ metadata:
 
 **新建与创作画布（ADR-108）**
 
-启用任意创建插件后，顶栏「新建」菜单提供「新建画布」（Day-0 空白画布 `/libraries/:lib/canvas/new`）与各创建方式；资产详情页「关系」标签页同步升级为统一血缘创作画布（自动还原上下游关系与 `.bmeta` 出处提示词，支持 `v1/v2` 分支、动态模型参数面板、交互式局部编辑与一键切回传统只读关系图）。未启用创建插件时保持第一期界面不变。全局 `Space` 快速预览同时支持正式资产与 `waiting-pick` 多候选预览（胶片条、RGB/R/G/B/A 通道、3×3 无缝平铺、四格拆解与红线批注），详见 [`generation-pipelines.md`](generation-pipelines.md)。
+资产库里有声明了输入输出路由（`ioRoutes`）的创建方式时（例如生图、生成模型插件），顶栏「新建」菜单提供「新建画布」（Day-0 空白画布 `/libraries/:lib/canvas/new`）与各创建方式；资产详情页「关系」标签页同步升级为统一血缘创作画布（自动还原上下游关系与 `.bmeta` 出处提示词，支持 `v1/v2` 分支、动态模型参数面板、交互式局部编辑与一键切回传统只读关系图）。只有不带路由的创建方式时（例如建模插件的起粗模），「新建」菜单里只有「上传文件…」和各创建方式，没有「新建画布」，详情页第二个标签仍叫「关系」，显示原来的关系图（ADR-131）。未启用创建插件时保持第一期界面不变。全局 `Space` 快速预览同时支持正式资产与 `waiting-pick` 多候选预览（胶片条、RGB/R/G/B/A 通道、3×3 无缝平铺、四格拆解与红线批注），详见 [`generation-pipelines.md`](generation-pipelines.md)。
 
 安装了创建插件时，从顶栏的「新建」菜单或右键菜单选择一个创建方式：
 
@@ -605,5 +605,5 @@ metadata:
 - 新手引导（导览、各页提示、新文件提示）：[`onboarding.md`](onboarding.md)。
 - 界面调用的接口：[`api-and-agent.md`](api-and-agent.md)。
 - 完整性问题的类型与处理：[`sync-and-integrity.md`](sync-and-integrity.md)。
-- 决策：ADR-005、ADR-006、ADR-007、ADR-013、ADR-016、ADR-018、ADR-019、ADR-020、ADR-021、ADR-022、ADR-023、ADR-024、ADR-025、ADR-026、ADR-032、ADR-033、ADR-035、ADR-037、ADR-038、ADR-039、ADR-040、ADR-041、ADR-042、ADR-047、ADR-054、ADR-056、ADR-064、ADR-067、ADR-068、ADR-070、ADR-073、ADR-080、ADR-081、ADR-082、ADR-083、ADR-084、ADR-099、ADR-102、ADR-103。
+- 决策：ADR-005、ADR-006、ADR-007、ADR-013、ADR-016、ADR-018、ADR-019、ADR-020、ADR-021、ADR-022、ADR-023、ADR-024、ADR-025、ADR-026、ADR-032、ADR-033、ADR-035、ADR-037、ADR-038、ADR-039、ADR-040、ADR-041、ADR-042、ADR-047、ADR-054、ADR-056、ADR-064、ADR-067、ADR-068、ADR-070、ADR-073、ADR-080、ADR-081、ADR-082、ADR-083、ADR-084、ADR-099、ADR-102、ADR-103、ADR-131。
 - 已有答案的原待解决项：关系图节点很多时的折叠见上文「关系图」；校验队列的快捷键照 copy.md，见上文「校验队列」；空状态文案见上文「状态呈现」。

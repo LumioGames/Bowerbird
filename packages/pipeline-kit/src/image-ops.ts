@@ -181,6 +181,18 @@ export async function compositeMaskedEdit(
   return new Uint8Array(await sharp(out, { raw: { width, height, channels: 4 } }).png().toBuffer())
 }
 
+/**
+ * Decode a picture into 8-bit RGBA pixels, rows top to bottom, turned the way a browser shows it (its EXIF
+ * orientation applied): grey becomes RGB, 16-bit becomes 8-bit, a picture without alpha gets alpha 255. For measuring
+ * pixels on the server (the modeling plugin's turnaround checks). Up to 32 megapixels, like `normalizeImagePng`.
+ */
+export async function decodeRgba(bytes: Uint8Array): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+  const { data, info } = await sharp(bytes, { limitInputPixels: 32_000_000 })
+    .autoOrient().toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  if (info.channels !== 4) throw new Error(`解码出 ${info.channels} 个通道，应当是 RGBA 4 个`)
+  return { width: info.width, height: info.height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
+}
+
 export interface CroppedView {
   view: ViewName
   bytes: Uint8Array

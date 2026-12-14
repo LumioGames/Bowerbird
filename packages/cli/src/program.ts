@@ -297,6 +297,8 @@ function parseIntOpt(v: string, name: string): number {
 const kebab = (s: string) => s.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
 const camel = (s: string) => s.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())
 const collect = (v: string, prev: string[] = []) => [...prev, ...v.split(',').map(x => x.trim()).filter(Boolean)]
+/** `名=值` items (`ArgSpec.pairs`): a comma starts the next one only when `名=` follows it, so a value may hold commas. */
+const collectPairs = (v: string, prev: string[] = []) => [...prev, ...v.split(/,(?=[^,=]+=)/).map(x => x.trim()).filter(Boolean)]
 
 /** A JSON value on the command line: inline, or `@<file>` to read it from a file. */
 function jsonArg(cwd: string) {
@@ -336,7 +338,10 @@ function optionOf(a: ArgSpec, cwd: string): Option {
   switch (a.kind) {
     case 'boolean': o = new Option(`--${flag}`, a.description); break
     case 'number': o = new Option(`--${flag} <n>`, a.description).argParser(v => parseIntOpt(v, flag)); break
-    case 'strings': o = new Option(`--${flag} <value>`, a.description + '（可重复或用逗号分隔）').argParser(collect); break
+    case 'strings': o = a.pairs
+      ? new Option(`--${flag} <value>`, a.description + '（可重复；一次给几项用逗号隔开，值里可以有逗号）').argParser(collectPairs)
+      : new Option(`--${flag} <value>`, a.description + '（可重复或用逗号分隔）').argParser(collect)
+      break
     case 'json': o = new Option(`--${flag} <json>`, a.description + '（@文件 从文件读）').argParser(jsonArg(cwd)); break
     case 'enum': o = new Option(`--${flag} <value>`, a.description).choices([...(a.choices ?? [])]); break
     default: o = new Option(`--${flag} <value>`, a.description)

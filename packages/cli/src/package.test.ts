@@ -1,5 +1,5 @@
 /**
- * The published `bowerbird` package (packages/bowerbird): manifest, dependency coverage of the six built-in
+ * The published `bowerbird` package (packages/bowerbird): manifest, dependency coverage of the ten built-in
  * plugins, and the prepack staging that copies the plugins and the web shell into it.
  * (Kept under packages/cli/src so the workspace's vitest config picks it up.)
  */
@@ -44,23 +44,28 @@ describe('bowerbird package manifest', () => {
     }
     expect(read(path.join(REPO, 'packages/web/package.json')).private).toBe(true)
   })
-  it('lists the eight built-in plugins (6 core + 2 optional generation) and nothing else', () => {
+  it('lists the ten built-in plugins (7 always on + 3 optional: gen-image, gen-model, modeling) and nothing else', () => {
     const dirs = fs.readdirSync(path.join(REPO, 'plugins')).filter(d => fs.existsSync(path.join(REPO, 'plugins', d, 'package.json')))
     expect([...BUILTIN_PLUGINS].sort()).toEqual(dirs.sort())
-    expect(BUILTIN_PLUGINS).toHaveLength(9)
+    expect(BUILTIN_PLUGINS).toHaveLength(10)
   })
   it('covers every third-party runtime dependency of the internal packages and built-in plugins with the same version', () => {
     expect(checkDependencies({ repo: REPO, pkgDir: PKG })).toEqual([])
   })
 })
 
-/** Bare module specifiers a plugin's server code loads at run time (type-only imports excluded). */
+/**
+ * Bare module specifiers a plugin's server code loads at run time (type-only imports excluded). `src/web/` and
+ * `src/sandbox-worker/` are skipped: esbuild bundles each into one file for the browser (`dist/web.js`,
+ * `dist/sandbox-worker.js`) and the server process never loads them, so what they import is not a dependency.
+ */
 function serverRuntimeImports(pluginDir: string): Set<string> {
+  const BROWSER_ONLY = new Set(['web', 'sandbox-worker'])
   const out = new Set<string>()
   const walk = (dir: string) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name)
-      if (e.isDirectory()) { if (e.name !== 'web' && e.name !== '__tests__') walk(p); continue }
+      if (e.isDirectory()) { if (!BROWSER_ONLY.has(e.name) && e.name !== '__tests__') walk(p); continue }
       if (!/\.(ts|mts)$/.test(e.name) || /\.(test|d)\.ts$/.test(e.name)) continue
       const src = fs.readFileSync(p, 'utf8')
       const re = /(?:^|[\s;])(?:import|export)\s+(type\s+)?(?:[^'";]*?\sfrom\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g
@@ -136,7 +141,7 @@ describe('build tools are not installed with bowerbird', () => {
   })
   it('npm install bowerbird pulls in no build tools and no React', () => {
     const closure = installClosure()
-    for (const banned of ['esbuild', 'tailwindcss', '@tailwindcss/cli', 'react', 'react-dom', 'radix-ui', 'motion', 'three', 'markdown-it']) {
+    for (const banned of ['esbuild', 'tailwindcss', '@tailwindcss/cli', 'react', 'react-dom', 'radix-ui', 'motion', 'three', 'markdown-it', 'sucrase']) {
       expect(closure.has(banned), banned).toBe(false)
     }
     expect(closure.has('sharp')).toBe(true)
@@ -163,7 +168,8 @@ describe('prepack staging', () => {
   const tmps: string[] = []
   afterEach(() => { for (const t of tmps.splice(0)) fs.rmSync(t, { recursive: true, force: true }) })
 
-  function fakeRepo(opts: { webBuilt?: boolean; cliBuilt?: boolean; builtExcept?: string } = {}) {
+  const WORKER = 'self.onmessage = () => {}\n'
+  function fakeRepo(opts: { webBuilt?: boolean; cliBuilt?: boolean; builtExcept?: string; workerBuilt?: boolean } = {}) {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-stage-'))
     tmps.push(repo)
     const write = (rel: string, data: string | object) => {
@@ -201,6 +207,10 @@ describe('prepack staging', () => {
         write(`plugins/${p}/dist/server.js.map`, '{}')
         if (p !== 'search-keyword') write(`plugins/${p}/dist/web.js`, 'export default {}')
         if (p === 'model') write(`plugins/${p}/dist/hdri/studio.hdr`, 'HDR')
+        if (p === 'modeling' && opts.workerBuilt !== false) {
+          write(`plugins/${p}/dist/sandbox-worker.js`, WORKER)
+          write(`plugins/${p}/dist/sandbox-worker.js.map`, '{}')
+        }
       }
       write(`plugins/${p}/src/server.ts`, '')
     }
@@ -212,7 +222,7 @@ describe('prepack staging', () => {
     return { repo, pkgDir }
   }
 
-  it('bundles the internal runtime and stages the six plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
+  it('bundles the internal runtime and stages the ten plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
     const { repo, pkgDir } = fakeRepo()
     fs.mkdirSync(path.join(pkgDir, 'plugins/stale'), { recursive: true })
     const r = await stage({ repo, pkgDir })
@@ -235,18 +245,24 @@ describe('prepack staging', () => {
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/dist/server.d.ts'))).toBe(false)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/image/src'))).toBe(false)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/model/dist/hdri/studio.hdr'))).toBe(true)
+    // the modeling sandbox's Worker ships next to the web bundle, as built and without its map (ADR-126)
+    expect(fs.readFileSync(path.join(pkgDir, 'plugins/modeling/dist/sandbox-worker.js'), 'utf8')).toBe(WORKER)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/modeling/dist/sandbox-worker.js.map'))).toBe(false)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/modeling/dist/web.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/index.html'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/assets/app-1.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/forge'))).toBe(false)
     expect([...r.externalPackages].sort()).toEqual(['commander', 'sharp'])
   })
-  it('refuses to stage unbuilt plugins, an unbuilt web shell, or an unbuilt CLI runtime', async () => {
+  it('refuses to stage unbuilt plugins, a missing sandbox Worker, an unbuilt web shell, or an unbuilt CLI runtime', async () => {
     const a = fakeRepo({ builtExcept: 'model' })
     await expect(stage(a)).rejects.toThrow(/plugins\/model.*pnpm build/)
     const b = fakeRepo({ webBuilt: false })
     await expect(stage(b)).rejects.toThrow(/packages\/web\/dist.*pnpm build/)
     const c = fakeRepo({ cliBuilt: false })
     await expect(stage(c)).rejects.toThrow(/packages\/cli\/dist\/main\.js.*pnpm build/)
+    const d = fakeRepo({ workerBuilt: false })
+    await expect(stage(d)).rejects.toThrow('plugins/modeling/dist/sandbox-worker.js is missing — run pnpm build')
   })
 })
 

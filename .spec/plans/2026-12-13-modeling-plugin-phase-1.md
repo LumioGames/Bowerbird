@@ -108,7 +108,7 @@ status: in_progress
   - M1 的样例 `imported.model.ts` 被样例生成脚本原样放进了样例库，旁边没有 `base.glb`，在库里一直是「处理失败」。进了 S4a。
   - 「运行超时后页面仍能响应」那条用例。进了 S3c。
 - 查出来、这一期不在插件里解决、要用户定的两处（都在 Z1 的「待解决」里）：
-  - 启用建模插件以后，详情页的「关系」标签变成「画布」，画布右边是生图的参数面板，对只装了建模插件的库没有用处。规则在外壳里（`packages/core` 算 `hasCreators`，`packages/web/src/detail/DetailPage.tsx` 用它）。
+  - 启用建模插件以后，详情页的「关系」标签变成「画布」，画布右边是生图的参数面板，对只装了建模插件的库没有用处。已定（ADR-131）：外壳按「有没有声明了路由的创建方式」判断，见 S4a 第 5 条。
   - 校验只在登记、内容变化、归属关系变化、插件启停时重跑。先上传图、后标格子、再写清单，校验结果一直是旧的。要改的是内核里改元数据的那一处，第一期约定不动内核。
 
 ## 波次总览
@@ -1076,6 +1076,8 @@ M1 的样例 `packages/modeling-kernel/fixtures/imported.model.ts` 引 `./base.g
    - `bb build modeling/imported.model.ts`：输出里有「已登记 modeling/imported.glb」；成品有到源的来源关系（角色 `model-source`）；源有到 `modeling/base.glb` 的来源关系（角色「数据文件」）。
    - 编辑器里打开这份源：`[data-model-editor]` 的 `data-run` 是 `ok`，大纲里有 `body`、`grip`、`grip_left`。
 4. 现有的建模浏览器测试里，凡是数样例库里资产个数、失败个数的，跟着改。
+5. 画布标签（ADR-131）：`packages/web/src/detail/DetailPage.tsx` 里标签名、`canvasMode`、取血缘数据、「返回创作画布」按钮都改用已经算好的 `hasCanvasCreators`（声明了 `ioRoutes` 的创建方式），不再用 `hasCreators`；相应的网页单测跟着改。`m-modeling-import.spec.ts` 里核对只装建模插件的样例库，源的详情页第二个标签叫「关系」。
+6. `fixtures/scripts/generate-modeling.mjs`：`writeModeling` 不交回 `.bmeta` 的路径（它们不是资产，`startModeling()` 按交回的个数等资产登记），注释跟着改。D2 已经做了的就不重复。
 
 **验收**：`npx vitest run --project node --project web fixtures packages/modeling-kernel` 通过；`pnpm --filter @bowerbird/e2e typecheck` 通过；调度方在测试机上跑 `m-modeling-import` 和原来那五组。
 

@@ -384,3 +384,40 @@ describe('先查再分配：count 写得离谱的 accessor、挂在几个父节�
     expect(e.message).toContain('环')
   })
 })
+
+describe('byteStride 照 glTF：是 4 的倍数，不小于一个元素的字节数', () => {
+  // 三个顶点的位置（每个 12 个字节）按 stride 隔开放，缓冲区视图正好装得下：只看 stride 本身，不会碰上越界
+  const strided = (stride: number): Uint8Array => {
+    const length = stride * 2 + 12
+    const bin = new Uint8Array((length + 3) & ~3)
+    const dv = new DataView(bin.buffer)
+    ;[[0, 0, 0], [1, 0, 0], [0, 1, 0]].forEach((p, i) => p.forEach((v, k) => dv.setFloat32(i * stride + k * 4, v, true)))
+    return packGlb({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: 'tri', mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: length, byteStride: stride }],
+      buffers: [{ byteLength: bin.length }]
+    }, bin)
+  }
+
+  it('stride 16：照读', () => {
+    expect(Array.from(readGlb(strided(16)).nodes[0]!.primitives[0]!.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0])
+  })
+
+  it('stride 8，比一个位置（12 个字节）短：IMPORT-001，说出元素有几个字节、stride 是多少', () => {
+    const e = thrown(() => readGlb(strided(8)))
+    expect(e.code).toBe('IMPORT-001')
+    expect(e.message).toContain('12 个字节')
+    expect(e.message).toContain('byteStride（8）')
+  })
+
+  it('stride 14，不是 4 的倍数：IMPORT-001', () => {
+    const e = thrown(() => readGlb(strided(14)))
+    expect(e.code).toBe('IMPORT-001')
+    expect(e.message).toContain('byteStride 是 14，不是 4 的正整数倍')
+  })
+})

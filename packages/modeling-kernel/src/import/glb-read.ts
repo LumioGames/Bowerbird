@@ -12,8 +12,9 @@
  *   for importGlb to warn about (ADR-130). A `data:` URL that cannot be decoded, or an image with neither a
  *   `bufferView` nor a `uri`, is still refused.
  * - Accessors of every component type (normalised integers too, as KHR_mesh_quantization writes them), with a byte
- *   stride, sparse ones on top of their base. Every count is checked against the bytes behind it before anything is
- *   allocated, so a count written as a billion is refused, not allocated.
+ *   stride (a multiple of 4, no shorter than an element, as glTF 2.0 asks), sparse ones on top of their base. Every
+ *   count is checked against the bytes behind it before anything is allocated, so a count written as a billion is
+ *   refused, not allocated.
  * - Each node has at most one parent (glTF 2.0); a node reached a second time is refused, not read again.
  * - Triangle strips and fans become triangles (in the order glTF 2.0 gives); points and lines are no surface and are
  *   left out.
@@ -427,6 +428,7 @@ class Reader {
     if (a.bufferView !== undefined) {
       const view = this.view(a.bufferView, what)
       const stride = view.stride ?? elem
+      if (stride < elem) fail(`底模的${named}一个元素有 ${elem} 个字节，比它的缓冲区视图的 byteStride（${stride}）还长`)
       const offset = a.byteOffset === undefined ? 0 : indexOf(a.byteOffset)
       if (offset === undefined) fail(`底模的${what}的 byteOffset 不是不小于 0 的整数`)
       if (count > 0 && offset + stride * (count - 1) + elem > view.bytes.length) {
@@ -488,7 +490,9 @@ class Reader {
       fail(`底模的第 ${String(i)} 个缓冲区视图越界：超出了它的缓冲区（${buffer.length} 个字节）`)
     }
     const stride = v.byteStride === undefined ? undefined : indexOf(v.byteStride)
-    if (v.byteStride !== undefined && (stride === undefined || stride === 0)) fail(`底模的第 ${String(i)} 个缓冲区视图的 byteStride 不是正整数`)
+    if (v.byteStride !== undefined && (stride === undefined || stride === 0 || stride % 4 !== 0)) {
+      fail(`底模的第 ${String(i)} 个缓冲区视图的 byteStride 是 ${String(v.byteStride)}，不是 4 的正整数倍`)
+    }
     return { bytes: buffer.subarray(offset, offset + length), stride }
   }
 

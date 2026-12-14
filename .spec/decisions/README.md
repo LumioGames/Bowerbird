@@ -164,3 +164,4 @@
 | [ADR-127](ADR-127-sandbox-network-block-enforced-and-self-checked.md) | 沙箱的断网在命令行里也要生效：`bb render`、`bb build` 的浏览器不再关掉页面的内容安全策略；Worker 运行源之前先自检断网，没生效就以 `sandbox-unsafe` 报错、不运行 | 生效（提议） |
 | [ADR-128](ADR-128-model-source-imports-are-source-relations.md) | 模型源对它引用的文件（别的源、贴图、底模）记成来源关系加角色，按路径精确配，不是引用关系；被引用的文件改了，引用它的源标「上游已更新」，成品不标落后 | 生效（提议） |
 | [ADR-129](ADR-129-product-is-determined-by-source-alone.md) | 成品只由源的内容决定：按源里写的默认参数运行到底；编辑器保存时不取屏幕上的回放和试的参数，`bb build` 对模型源不接受参数 | 生效（提议） |
+| [ADR-130](ADR-130-imported-whole-or-parts-and-lost-textures-warn.md) | 导入的底模：装配体和它的部件只能选一种用法（拆开用或整件用），两头都用的写法报错；带不过来的贴图只提醒，不拦导入 | 生效（提议） |

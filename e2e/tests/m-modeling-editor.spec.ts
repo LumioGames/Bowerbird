@@ -36,9 +36,9 @@ async function openStool(page: Page): Promise<void> {
   await expect(editor(page)).toHaveAttribute('data-run', 'ok', { timeout: 60_000 })
 }
 
-/** Pixels of the viewport's canvas that are not transparent. */
+/** Pixels of the viewport's canvas that are not transparent (not the reference overlay's canvas, D2). */
 async function drawnPixels(page: Page): Promise<number> {
-  return page.locator('[data-model-viewport] canvas').evaluate((c: HTMLCanvasElement) => {
+  return page.locator('[data-model-viewport] canvas:not([data-reference-overlay])').evaluate((c: HTMLCanvasElement) => {
     const copy = document.createElement('canvas')
     copy.width = c.width
     copy.height = c.height

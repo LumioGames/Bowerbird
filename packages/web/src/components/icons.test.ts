@@ -16,9 +16,12 @@ const pascal = (n: string) => n.split('-').map(s => s[0]!.toUpperCase() + s.slic
 
 /**
  * Words that are Lucide names but used as data, never as icons: a scene track's `component` field (ADR-115), the
- * `merge` choice of a metadata conflict (IssuesPage).
+ * `merge` choice of a metadata conflict (IssuesPage); in the modeling plugin, the `import` link error code
+ * (sandbox-worker/link.ts), the `files` field of a source's info (server/source.ts), the `italic` class
+ * (web/panels/Outliner.tsx), the `anchor` node kind drawn by the plugin's own icon table (web/panels/icons.tsx,
+ * web/sandbox/protocol.ts) and the `orbit` view setting (web/scene/stage.ts, web/reference/overlay.ts).
  */
-const NOT_ICONS = new Set(['component', 'merge'])
+const NOT_ICONS = new Set(['component', 'merge', 'import', 'files', 'italic', 'anchor', 'orbit'])
 
 function namesIn(dir: string, out = new Set<string>()): Set<string> {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

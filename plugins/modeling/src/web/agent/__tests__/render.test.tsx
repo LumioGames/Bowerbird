@@ -7,11 +7,19 @@ import type { FileSource, RenderSink, ShellApi } from '@bowerbird/plugin-sdk/web
 import { writeGlb } from '@bowerbird/modeling-kernel/glb/write'
 import { runSource } from '../../sandbox/run'
 import { renderSheet, renderView } from '../../scene'
+import { compareParts } from '../../reference/compare'
+import { loadReference, type Reference } from '../../reference/load'
+import { layReference } from '../../reference/overlay'
+import { pngPixels } from '../../reference/pixels'
 import { buildSource, renderSource, renderSourceStream } from '../render'
 import { asset, bytesOf, furniture, ok, SOURCE } from './fixtures'
 
 vi.mock('../../sandbox/run', () => ({ runSource: vi.fn() }))
 vi.mock('../../scene', () => ({ renderSheet: vi.fn(), renderView: vi.fn() }))
+vi.mock('../../reference/load', async orig => ({ ...(await orig<typeof import('../../reference/load')>()), loadReference: vi.fn() }))
+vi.mock('../../reference/compare', () => ({ compareParts: vi.fn() }))
+vi.mock('../../reference/overlay', () => ({ layReference: vi.fn() }))
+vi.mock('../../reference/pixels', () => ({ pngPixels: vi.fn() }))
 
 const TEXT = "import { defineModel } from 'bowerbird:modeling'\n"
 const shell = { library: { id: 'lib-1' }, locale: 'zh-CN' } as unknown as ShellApi
@@ -25,6 +33,28 @@ const PNG = new Blob(['png'], { type: 'image/png' })
 const run = vi.mocked(runSource)
 const sheet = vi.mocked(renderSheet)
 const view = vi.mocked(renderView)
+const load = vi.mocked(loadReference)
+const compare = vi.mocked(compareParts)
+const lay = vi.mocked(layReference)
+const pixels = vi.mocked(pngPixels)
+const LAID = new Blob(['laid'], { type: 'image/png' })
+const RGBA = { width: 2, height: 2, rgba: new Uint8ClampedArray(16) }
+
+/** A reference as loadReference gives it: a turnaround with a front and a side cell, an ID map listing seat and leg. */
+function reference(over: Partial<Reference> = {}): Reference {
+  const views = {
+    front: { cell: { x: 0, y: 0, w: 100, h: 100 }, figure: { x: 20, y: 10, w: 60, h: 80 }, parts: {}, unlisted: 0, figurePixels: 4800 },
+    side: { cell: { x: 100, y: 0, w: 100, h: 100 }, figure: null, parts: {}, unlisted: 0, figurePixels: 0 }
+  }
+  const sheetOf = (path: string) => ({ asset: { id: path, path } as never, image: {} as ImageBitmap, grid: { rows: 1, cols: 2, cells: ['front', 'side'] as Array<'front' | 'side'> }, measure: { views } })
+  return {
+    target: { w: 1.25, h: 1.05, d: 0.4 },
+    turnaround: sheetOf('sheet/stool_turnaround.png'),
+    idMap: { ...sheetOf('sheet/stool_idmap.png'), parts: [{ color: '#D9482B', name: 'seat' }, { color: '#2B6FD9', name: 'leg' }], problems: [] },
+    ...over
+  }
+}
+const PART_COMPARE = { parts: { seat: {} }, missingInSource: [], missingInSheet: ['lamp', 'peg'] }
 const pick = vi.fn()
 const pickEdge = vi.fn()
 
@@ -40,6 +70,10 @@ beforeEach(() => {
   pick.mockReset().mockReturnValue({ part: 'seat', face: 4, faceNames: ['top'], step: 0, point: [0, 0.47, 0] })
   pickEdge.mockReset().mockReturnValue(null)
   view.mockReset().mockResolvedValue({ png: PNG, pick, pickEdge })
+  load.mockReset().mockResolvedValue(null)
+  compare.mockReset().mockResolvedValue(PART_COMPARE)
+  lay.mockReset().mockResolvedValue(LAID)
+  pixels.mockReset().mockResolvedValue(RGBA)
 })
 
 const opts = (params: Record<string, unknown> = {}, more: Partial<{ width: number; height: number; sizeGiven: boolean }> = {}) =>
@@ -75,7 +109,7 @@ describe('renderStream', () => {
     const report = await renderSourceStream(asset(), source, opts({ view: 'top', pick: [3, 4] }), sink().s)
     expect(report.data.pick).toBeNull()
     expect(report.lines.at(-1)).toBe('(3, 4) 上没有部件')
-    expect(Object.keys(report.data)).toEqual(['model', 'size', 'parts', 'steps', 'checks', 'pick', 'ms'])
+    expect(Object.keys(report.data)).toEqual(['model', 'size', 'parts', 'steps', 'checks', 'pick', 'compare', 'ms'])
     const replayed = await renderSourceStream(asset(), source, opts({ view: 'top', pick: [3, 4], step: 1 }), sink().s)
     expect(replayed.lines.slice(-2)).toEqual(['(3, 4) 上没有部件', '回放到 step=1（界面上的第 2 步），没有做悬空和穿插检查'])
   })
@@ -130,6 +164,74 @@ describe('renderStream', () => {
   })
 })
 
+describe('renderStream with the design sheet (D2)', () => {
+  it('no source relation to a sheet: one line says there is no comparison, data.compare is null, nothing compared', async () => {
+    const report = await renderSourceStream(asset(), source, opts(), sink().s)
+    expect(load).toHaveBeenCalledWith(shell, asset())
+    expect(compare).not.toHaveBeenCalled()
+    expect(report.data.compare).toBeNull()
+    expect(report.lines).toContain('没有对照：这份源没有指向四视图或 ID 图的来源关系')
+  })
+
+  it('the comparison: the model against the reference, each view drawn in part-ID colours at 1024 × 1024 and read back; its result is data.compare', async () => {
+    const ref = reference()
+    load.mockResolvedValue(ref)
+    compare.mockImplementation(async (_m, _r, render) => {
+      await expect(render('front', { seat: '#D9482B' })).resolves.toBe(RGBA)
+      return PART_COMPARE
+    })
+    const report = await renderSourceStream(asset(), source, opts({ view: 'front' }), sink().s)
+    expect(compare).toHaveBeenCalledWith(furniture(), ref, expect.any(Function))
+    expect(view).toHaveBeenLastCalledWith(furniture(), { shell, libraryId: 'lib-1', path: SOURCE, view: 'front', shading: 'id', width: 1024, height: 1024, idColors: { seat: '#D9482B' } })
+    expect(pixels).toHaveBeenCalledWith(PNG)
+    expect(report.data.compare).toEqual(PART_COMPARE)
+    expect(report.warnings).toContain('源里有、部件清单里没有的部件：lamp、peg')
+  })
+
+  it('a replay is not compared', async () => {
+    load.mockResolvedValue(reference())
+    const report = await renderSourceStream(asset(), source, opts({ step: 1 }), sink().s)
+    expect(compare).not.toHaveBeenCalled()
+    expect(report.data.compare).toBeNull()
+  })
+
+  it('shading=id with a parts list: the list\'s colours, on the sheet and on one view', async () => {
+    load.mockResolvedValue(reference())
+    await renderSourceStream(asset(), source, opts({ shading: 'id' }), sink().s)
+    expect(sheet).toHaveBeenCalledWith(furniture(), expect.objectContaining({ shading: 'id', idColors: { seat: '#D9482B', leg: '#2B6FD9' } }))
+    await renderSourceStream(asset(), source, opts({ shading: 'id', view: 'top' }), sink().s)
+    expect(view).toHaveBeenCalledWith(furniture(), expect.objectContaining({ view: 'top', shading: 'id', idColors: { seat: '#D9482B', leg: '#2B6FD9' } }))
+    // other shadings are not given colours
+    view.mockClear()
+    await renderSourceStream(asset(), source, opts({ view: 'top' }), sink().s)
+    expect(view.mock.calls[0]![1]).not.toHaveProperty('idColors')
+  })
+
+  it('overlay=reference: the turnaround\'s cell laid over the view the 3D view drew, and that is the frame', async () => {
+    const ref = reference()
+    load.mockResolvedValue(ref)
+    const { s, calls } = sink()
+    await renderSourceStream(asset(), source, opts({ view: 'front', overlay: 'reference', part: 'seat' }), s)
+    expect(lay).toHaveBeenCalledWith(PNG, { model: furniture(), view: 'front', width: 1024, height: 1024, only: 'seat', sheet: ref.turnaround, target: ref.target, opacity: 0.5 })
+    expect(calls[1]).toEqual(['frame', LAID, { time: 0 }])
+  })
+
+  it('overlay=reference without a turnaround, or without a drawn cell for that view: a sentence, nothing planned', async () => {
+    load.mockResolvedValue(reference({ turnaround: null }))
+    const { s, calls } = sink()
+    await expect(renderSourceStream(asset(), source, opts({ view: 'front', overlay: 'reference' }), s))
+      .rejects.toThrow('叠不了设计稿：这份源没有指向四视图的来源关系（角色 turnaround），或者它指着的图读不出来、没有标四视图的格子')
+    load.mockResolvedValue(null)
+    await expect(renderSourceStream(asset(), source, opts({ view: 'front', overlay: 'reference' }), s)).rejects.toThrow('叠不了设计稿：这份源没有指向四视图的来源关系')
+    load.mockResolvedValue(reference())
+    await expect(renderSourceStream(asset(), source, opts({ view: 'side', overlay: 'reference' }), s))
+      .rejects.toThrow('叠不了设计稿：四视图 sheet/stool_turnaround.png 的格子里没有侧面，或者那一格是空的')
+    await expect(renderSourceStream(asset(), source, opts({ view: 'top', overlay: 'reference' }), s)).rejects.toThrow('格子里没有顶面')
+    expect(calls).toEqual([])
+    expect(lay).not.toHaveBeenCalled()
+  })
+})
+
 describe('render', () => {
   it('the same way, the picture', async () => {
     await expect(renderSource(asset(), source, opts({ view: 'side' }))).resolves.toBe(PNG)
@@ -171,6 +273,38 @@ describe('build', () => {
       'bb build takes no parameters (got p.height, view): the product is built with the defaults written in the source. To change a value, change its default in the source\'s params and build again; to only look at it, use bb render --param p.<parameter name>=<value>'
     ))
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('compares too, as render does; the report has data.compare', async () => {
+    const ref = reference()
+    load.mockResolvedValue(ref)
+    const got = await buildSource(asset(), source, { params: {}, shell })
+    expect(compare).toHaveBeenCalledWith(furniture(), ref, expect.any(Function))
+    expect(got.summary.data.compare).toEqual(PART_COMPARE)
+    expect(got.outputs).toHaveLength(1)
+  })
+
+  it('a comparison that fails — the pictures cannot be had, read or drawn — still builds: the GLB is written, the reason is a warning', async () => {
+    const zhLine = (m: string) => `没有做逐件对照：${m}`
+    load.mockRejectedValue(new Error('读不出 sheet/stool_idmap.png'))
+    let got = await buildSource(asset(), source, { params: {}, shell })
+    expect(await bytesOf(got.outputs[0]!.data)).toEqual(writeGlb(furniture()))
+    expect(got.summary.warnings.at(-1)).toBe(zhLine('读不出 sheet/stool_idmap.png'))
+    expect(got.summary.data.compare).toBeNull()
+    expect(got.summary.lines.some(l => l.includes('对照'))).toBe(false)
+
+    load.mockResolvedValue(reference())
+    compare.mockImplementation(async (_m, _r, render) => { await render('front', {}); return PART_COMPARE })
+    view.mockRejectedValue(new Error('WebGL 用不了'))
+    got = await buildSource(asset(), source, { params: {}, shell })
+    expect(got.outputs).toHaveLength(1)
+    expect(got.summary.warnings.at(-1)).toBe(zhLine('WebGL 用不了'))
+
+    view.mockResolvedValue({ png: PNG, pick, pickEdge })
+    pixels.mockRejectedValue(new Error('解不开这张图'))
+    got = await buildSource(asset(), source, { params: {}, shell })
+    expect(got.outputs).toHaveLength(1)
+    expect(got.summary.warnings.at(-1)).toBe(zhLine('解不开这张图'))
   })
 
   it('names the GLB after the source', async () => {

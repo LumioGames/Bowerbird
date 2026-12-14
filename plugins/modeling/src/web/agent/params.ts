@@ -1,9 +1,9 @@
 /**
  * What `bb render` (MCP `bb_render`) may ask of a model source, from its `--param`s (modeling-plugin.md「给 Agent 的」):
- * `view`, `shading`, `part`, `step`, `pick`, `p.<name>`. `overlay` is for a later card (D2): asked for now, it is
- * refused. A value comes as the command line parsed it — a number when it reads as one (`step=3`), text otherwise
- * (`pick=512,512`) — or as JSON from MCP. A parameter it does not know, or a value that does not fit, is an error whose
- * sentence names the parameter and what it may be; nothing is guessed. `bb build` takes none (ADR-129).
+ * `view`, `shading`, `part`, `step`, `pick`, `overlay`, `p.<name>`. A value comes as the command line parsed it — a
+ * number when it reads as one (`step=3`), text otherwise (`pick=512,512`) — or as JSON from MCP. A parameter it does not
+ * know, or a value that does not fit, is an error whose sentence names the parameter and what it may be; nothing is
+ * guessed. `bb build` takes none (ADR-129).
  */
 import { t } from '../i18n'
 import type { Shading, ViewKey } from '../scene'
@@ -21,12 +21,20 @@ export interface AgentRequest {
   step: number | null
   /** A pixel of the one view: a cross is drawn there and the report says what is under it. Never with the sheet. */
   pick: { x: number; y: number } | null
+  /**
+   * `reference`: the turnaround's cell for the one view laid over it, half see-through, lined up as the model viewer
+   * lines a model up with a turnaround (reference/align.ts). Only with front, side, back or top.
+   */
+  overlay: 'reference' | null
   /** Parameter values for this run (`p.<name>`), instead of the source's defaults. */
   params: Record<string, number>
 }
 
 const VIEWS: readonly AgentView[] = ['sheet', 'front', 'side', 'back', 'top', 'persp']
 const SHADINGS: readonly Shading[] = ['preview', 'solid', 'wire', 'id']
+const OVERLAYS = ['reference'] as const
+/** The views a design sheet has a cell for. */
+const SHEET_VIEWS: readonly AgentView[] = ['front', 'side', 'back', 'top']
 const PARAM_PREFIX = 'p.'
 
 /** The text of a value as it came, for the error's sentence. */
@@ -74,10 +82,10 @@ function partOf(value: unknown): string {
 
 /**
  * The render `params` asks for. Without `view` it is the sheet; `part` alone is a perspective close-up; `pick` needs
- * one view. Throws a sentence for anything else.
+ * one view; `overlay` one orthographic view. Throws a sentence for anything else.
  */
 export function parseAgentParams(params: Record<string, unknown>): AgentRequest {
-  const out: AgentRequest = { view: 'sheet', shading: 'preview', part: null, step: null, pick: null, params: {} }
+  const out: AgentRequest = { view: 'sheet', shading: 'preview', part: null, step: null, pick: null, overlay: null, params: {} }
   let viewGiven = false
   for (const [key, value] of Object.entries(params)) {
     if (key.startsWith(PARAM_PREFIX)) {
@@ -91,11 +99,12 @@ export function parseAgentParams(params: Record<string, unknown>): AgentRequest 
       case 'part': out.part = partOf(value); break
       case 'step': out.step = stepOf(value); break
       case 'pick': out.pick = pickOf(value); break
-      case 'overlay': throw new Error(t('agent.param.overlay'))
+      case 'overlay': out.overlay = choice('overlay', value, OVERLAYS); break
       default: throw new Error(t('agent.param.unknown', { name: key }))
     }
   }
   if (out.pick && (!viewGiven || out.view === 'sheet')) throw new Error(t('agent.param.pickView'))
+  if (out.overlay && (!viewGiven || !SHEET_VIEWS.includes(out.view))) throw new Error(t('agent.param.overlayView'))
   if (out.part !== null) {
     if (out.view === 'sheet' && viewGiven) throw new Error(t('agent.param.partSheet'))
     if (!viewGiven) out.view = 'persp'

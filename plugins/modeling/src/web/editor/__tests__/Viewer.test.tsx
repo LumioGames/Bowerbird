@@ -16,6 +16,7 @@ import { runModel } from '@bowerbird/modeling-kernel/run/run-model'
 import { forgetFolders } from '@bowerbird/three-kit/web/lookdev/catalog'
 import stool from '../../../../../../packages/modeling-kernel/fixtures/stool.model'
 import type { ModelStage, PickHit } from '../../scene'
+import type { Reference } from '../../reference/load'
 import { cleanup, fire, render } from '../../panels/__tests__/render'
 
 const FIXTURES = path.resolve(import.meta.dirname, '../../../../../../packages/modeling-kernel/fixtures')
@@ -47,7 +48,7 @@ vi.mock('../../scene', async orig => ({
   ...(await orig<typeof import('../../scene')>()),
   createModelStage: vi.fn(async (): Promise<ModelStage> => ({
     setModel(m) { stage.model = m; stage.told.push('model') },
-    setShading(s) { stage.told.push('shading:' + s) },
+    setShading(s, colors) { stage.told.push('shading:' + s + (colors ? ' ' + JSON.stringify(colors) : '')) },
     setVisible(v) { stage.told.push('visible:' + (v ? [...v].sort().join(',') : 'all')) },
     setHighlight(h) { stage.told.push('highlight:' + JSON.stringify(h)) },
     view(k) { stage.told.push('view:' + k) },
@@ -57,6 +58,18 @@ vi.mock('../../scene', async orig => ({
     toPng: async () => new Blob(),
     dispose() {}
   }))
+}))
+
+/** The design sheet the source points at (loadReference stood in for); the overlay's drawing recorded. */
+const sheetRef = { value: null as Reference | null }
+vi.mock('../../reference/load', async orig => ({
+  ...(await orig<typeof import('../../reference/load')>()),
+  loadReference: vi.fn(async () => sheetRef.value)
+}))
+const drawn: Array<{ sheet: unknown; view: string; opacity: number; ruler: boolean }> = []
+vi.mock('../../reference/overlay', () => ({
+  drawReference: vi.fn((_canvas: unknown, o: { sheet: unknown; view: string; opacity: number; ruler: boolean }) => { drawn.push({ sheet: o.sheet, view: o.view, opacity: o.opacity, ruler: o.ruler }) }),
+  clearReference: vi.fn()
 }))
 
 const { Viewer } = await import('../Viewer')
@@ -92,9 +105,9 @@ function relationTo(sourceId: string, stale: boolean) {
   return { type: 'source', from: 'glb1', to: sourceId, target: null, targetName: null, targetInTrash: false, role: 'model-source', broken: false, stale }
 }
 
-function makeShell(lib: Lib, asset: AssetDetail) {
+function makeShell(lib: Lib, asset: AssetDetail, initial: Record<string, unknown> = {}) {
   const listeners = new Set<(c: AssetChangeEvent) => void>()
-  const stored = new Map<string, unknown>()
+  const stored = new Map<string, unknown>(Object.entries(initial))
   const toast = vi.fn()
   const api = {
     assets: {
@@ -148,10 +161,10 @@ async function waitUntil(fn: () => void): Promise<void> {
 
 const ASSET = { id: 'src1', name: FILE, path: FILE, tech: { hasModel: true } } as unknown as AssetDetail
 
-async function open(over: { lib?: Partial<Lib>; asset?: Partial<AssetDetail>; props?: Partial<ViewerProps>; version?: FileSource['version'] } = {}) {
+async function open(over: { lib?: Partial<Lib>; asset?: Partial<AssetDetail>; props?: Partial<ViewerProps>; version?: FileSource['version']; stored?: Record<string, unknown> } = {}) {
   const lib: Lib = { disk: TEXT, glb: null, notes: [], ...over.lib }
   const asset = { ...ASSET, ...over.asset } as AssetDetail
-  const s = makeShell(lib, asset)
+  const s = makeShell(lib, asset, over.stored)
   const r = render(
     <ShellContext.Provider value={s.shell}>
       <Viewer asset={asset} source={source(lib, over.version ?? null)} {...over.props} />
@@ -166,6 +179,8 @@ async function open(over: { lib?: Partial<Lib>; asset?: Partial<AssetDetail>; pr
 }
 
 beforeEach(() => {
+  sheetRef.value = null
+  drawn.length = 0
   vi.mocked(runSource).mockClear()
   runs.length = 0
   stage.told = []
@@ -338,5 +353,84 @@ describe('the editor', () => {
     await act(() => new Promise(res => setTimeout(res, 50)))
     expect(runs).toEqual([])
     expect(runSource).not.toHaveBeenCalled()
+  })
+})
+
+describe('the reference (D2)', () => {
+  const cell = (x: number) => ({ cell: { x, y: 0, w: 100, h: 100 }, figure: { x: x + 20, y: 10, w: 60, h: 80 }, parts: {}, unlisted: 0, figurePixels: 4800 })
+  const sheetOf = (id: string) => ({
+    asset: { id, path: `sheet/${id}.png` } as AssetDetail, image: {} as ImageBitmap,
+    grid: { rows: 1, cols: 2, cells: ['front', 'side'] as Array<'front' | 'side'> }, measure: { views: { front: cell(0), side: cell(100) } }
+  })
+  const REF: Reference = {
+    target: { w: 0.32, h: 0.45, d: 0.32 },
+    turnaround: sheetOf('turn'),
+    idMap: { ...sheetOf('idmap'), parts: [{ color: '#D9482B', name: 'seat' }, { color: '#2B6FD9', name: 'leg' }], problems: [] }
+  }
+  const radio = (root: ParentNode, name: string) => root.querySelector<HTMLElement>(`[role="radio"][aria-label="${name}"]`)!
+  const viewport = (v: { container: HTMLElement }) => v.container.querySelector<HTMLElement>('[data-model-viewport]')!
+
+  it('only on an orthographic view, and only when the source points at a sheet', async () => {
+    const none = await open()
+    fire.click(radio(viewport(none), '正'))
+    expect(viewport(none).dataset.view).toBe('front')
+    expect(none.container.querySelector('[data-reference-switch]')).toBeNull()
+    cleanup()
+
+    sheetRef.value = REF
+    const v = await open()
+    expect(v.container.querySelector('[data-reference-switch]')).toBeNull()
+    fire.click(radio(viewport(v), '正'))
+    await v.until(() => expect(v.container.querySelector('[data-reference-switch]')).not.toBeNull())
+    const sw = v.container.querySelector('[data-reference-switch]')!
+    expect([...sw.querySelectorAll('[role="radio"]')].map(e => e.getAttribute('aria-label'))).toEqual(['关', '四视图', 'ID 图'])
+    expect(viewport(v).dataset.reference).toBeUndefined()
+    expect(drawn).toEqual([])
+  })
+
+  it('the turnaround laid over the view, with its rulers; the opacity slider; both remembered', async () => {
+    sheetRef.value = REF
+    const v = await open()
+    fire.click(radio(viewport(v), '侧'))
+    await v.until(() => expect(v.container.querySelector('[data-reference-switch]')).not.toBeNull())
+    fire.click(radio(v.container.querySelector('[data-reference-switch]')!, '四视图'))
+    await v.until(() => expect(viewport(v).dataset.reference).toBe('turnaround'))
+    expect(v.stored.get('editor.reference')).toBe('turnaround')
+    await v.until(() => expect(drawn.at(-1)).toEqual({ sheet: REF.turnaround, view: 'side', opacity: 0.5, ruler: true }))
+    const slider = v.container.querySelector<HTMLInputElement>('[data-reference-opacity]')!
+    fire.input(slider, '0.3')
+    expect(v.stored.get('editor.referenceOpacity')).toBe(0.3)
+    await v.until(() => expect(drawn.at(-1)!.opacity).toBe(0.3))
+    // shading is left as it was
+    expect(viewport(v).dataset.shading).toBe('solid')
+    // in perspective the sheet is not shown (and the switch is gone)
+    fire.click(radio(viewport(v), '透视'))
+    await v.until(() => expect(viewport(v).dataset.reference).toBeUndefined())
+    expect(v.container.querySelector('[data-reference-switch]')).toBeNull()
+  })
+
+  it('the ID map: the view goes to part ID in the list\'s colours', async () => {
+    sheetRef.value = REF
+    const v = await open()
+    fire.click(radio(viewport(v), '正'))
+    await v.until(() => expect(v.container.querySelector('[data-reference-switch]')).not.toBeNull())
+    fire.click(radio(v.container.querySelector('[data-reference-switch]')!, 'ID 图'))
+    await v.until(() => expect(viewport(v).dataset.reference).toBe('id-map'))
+    expect(viewport(v).dataset.shading).toBe('id')
+    expect(v.stored.get('editor.shading')).toBe('id')
+    await v.until(() => expect(stage.told).toContain('shading:id {"seat":"#D9482B","leg":"#2B6FD9"}'))
+    expect(drawn.at(-1)).toMatchObject({ sheet: REF.idMap, view: 'front' })
+  })
+
+  it('what was chosen last time comes back, on a view that sheet has a cell for', async () => {
+    sheetRef.value = REF
+    const v = await open({ stored: { 'editor.reference': 'turnaround', 'editor.referenceOpacity': 0.8 } })
+    // the sheet has no top cell: the switch is there, nothing is laid over
+    fire.click(radio(viewport(v), '顶'))
+    await v.until(() => expect(v.container.querySelector('[data-reference-switch]')).not.toBeNull())
+    expect(viewport(v).dataset.reference).toBeUndefined()
+    fire.click(radio(viewport(v), '正'))
+    await v.until(() => expect(viewport(v).dataset.reference).toBe('turnaround'))
+    await v.until(() => expect(drawn.at(-1)).toMatchObject({ opacity: 0.8, view: 'front' }))
   })
 })

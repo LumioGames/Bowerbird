@@ -42,14 +42,14 @@ const PANEL_ID = 'w2-detail-panel'
 const DFOLD = { marks: 1, pos: 2, tight: 3, wrap: 4, wrapFold: 5 } as const
 const tabDomId = (tab: string) => `w2-detail-tab-${tab.replace(/[^\w-]/g, '_')}`
 
-/** Tabs (pages.md 详情页 / ADR-108): 查看 / 关系(or 画布 when creator plugins enabled) / 版本 / 校验; a design object adds 总览 first and 查看 becomes 文档; plugin tabs follow. */
-export function tabsFor(asset: Pick<AssetDetail, 'memberCount' | 'relations' | 'versions'>, pluginTabs: Array<{ id: string; title: string; pluginId: string }> = [], hasCreators = false): DetailTab[] {
+/** Tabs (pages.md 详情页 / ADR-108, ADR-131): 查看 / 关系(or 画布 when a creator with I/O routes is enabled) / 版本 / 校验; a design object adds 总览 first and 查看 becomes 文档; plugin tabs follow. */
+export function tabsFor(asset: Pick<AssetDetail, 'memberCount' | 'relations' | 'versions'>, pluginTabs: Array<{ id: string; title: string; pluginId: string }> = [], hasCanvasCreators = false): DetailTab[] {
   const obj = asset.memberCount > 0
   const rel = asset.relations.outgoing.length + asset.relations.incoming.length
   const base: DetailTab[] = [
     ...(obj ? [{ id: 'obj', title: t('detail.tab.obj'), count: asset.memberCount }] : []),
     { id: 'view', title: t(obj ? 'detail.tab.doc' : 'detail.tab.view') },
-    { id: 'rel', title: hasCreators ? t('detail.tab.canvas') : t('detail.tab.rel'), count: rel },
+    { id: 'rel', title: hasCanvasCreators ? t('detail.tab.canvas') : t('detail.tab.rel'), count: rel },
     { id: 'ver', title: t('detail.tab.ver'), count: asset.versions.length },
     { id: 'rev', title: t('detail.tab.rev') }
   ]
@@ -74,7 +74,8 @@ export function DetailPage() {
   const libQ = useQuery({ queryKey: qk.library(lib), queryFn: () => api.libraries.get(lib), enabled: !!lib })
   const hasCreators = Boolean(libQ.data?.hasCreators)
   const creators = useQuery({ queryKey: qk.creators(lib), queryFn: () => api.creators.list(lib), enabled: hasCreators })
-  const hasCanvasCreators = creators.data?.creators.some(c => c.ioRoutes?.length)
+  // ADR-131: the creation canvas only when a creator declares I/O routes; others (blockout…) leave「关系」as it is
+  const hasCanvasCreators = Boolean(creators.data?.creators.some(c => c.ioRoutes?.length))
   const [preferClassicGraph, setPreferClassicGraph] = React.useState(false)
   const reg = usePluginRegistry()
   const inspectorOpen = useInspectorOpen()
@@ -96,16 +97,16 @@ export function DetailPage() {
   const asset = q.data
   React.useEffect(() => { markFormatSeen(asset?.format) }, [asset?.format])
   const pluginTabs = asset ? reg.ui.detailTabs.filter(d => safeApplies(d.pluginId, d.appliesTo, asset)) : []
-  const tabs = asset ? tabsFor(asset, pluginTabs, hasCreators) : []
+  const tabs = asset ? tabsFor(asset, pluginTabs, hasCanvasCreators) : []
   const wanted = params.get('tab')
   const tab = tabs.find(x => x.id === wanted)?.id ?? (hasCanvasCreators && !wanted ? 'rel' : tabs[0]?.id ?? 'view')
-  const canvasMode = tab === 'rel' && hasCreators && !preferClassicGraph
+  const canvasMode = tab === 'rel' && hasCanvasCreators && !preferClassicGraph
   const { setCanvasInspector } = useShellHosts()
   React.useLayoutEffect(() => {
     setCanvasInspector?.(canvasMode)
     return () => setCanvasInspector?.(false)
   }, [canvasMode, setCanvasInspector])
-  const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, Boolean(id && hasCreators && tab === 'rel'))
+  const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, Boolean(id && hasCanvasCreators && tab === 'rel'))
 
   /* the viewer's temporary state lives in the query string: read from the live location, written with replace so there is no history entry and nothing remounts */
   const live = React.useRef({ search: location.search, state, navigate })
@@ -243,7 +244,7 @@ export function DetailPage() {
             />
           ) : (
             <div className="relative flex size-full min-h-0 flex-1 flex-col">
-              {hasCreators && (
+              {hasCanvasCreators && (
                 <div className="absolute top-3 right-3 z-10">
                   <Btn size="sm" variant="primary" icon="waypoints" onClick={() => setPreferClassicGraph(false)}>返回创作画布</Btn>
                 </div>

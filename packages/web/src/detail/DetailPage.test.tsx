@@ -7,6 +7,7 @@ vi.mock('../components/Banner', async () => await import('../pages/shared/test/c
 vi.mock('../components/EmptyState', async () => await import('../pages/shared/test/components'))
 vi.mock('../components/marks', async () => await import('../pages/shared/test/components'))
 vi.mock('../components/AssetThumb', async () => await import('../pages/shared/test/components'))
+vi.mock('../canvas/CreationCanvas', () => ({ CreationCanvas: () => <div data-testid="creation-canvas" /> }))
 
 import * as React from 'react'
 import { DetailPage } from './DetailPage'
@@ -116,6 +117,37 @@ describe('keyboard and roles (a11y)', () => {
     expect(node.getAttribute('tabindex')).toBe('0')
     fireEvent.keyDown(node, { key: 'Enter' })
     await waitFor(() => expect(loc()).toBe(`/libraries/lib1/asset/${B.id}?tab=rel`))
+  })
+})
+
+describe('the creation canvas only with a routed creator (ADR-131)', () => {
+  const routed = { id: 'bowerbird.gen-image:generate', pluginId: 'bowerbird.gen-image', pluginName: '生图与贴图', displayName: '生成图片', params: {}, inputs: [],
+    ioRoutes: [{ id: 'text-to-image', accepts: [], produces: 'image', modeLabel: '文生图' }] }
+  const unrouted = { id: 'bowerbird.modeling:blockout', pluginId: 'bowerbird.modeling', pluginName: '建模', displayName: '起粗模', params: {}, inputs: [] }
+  const open = (search: string) => renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${A.id}`, search, state: { from, trail: [] } }])
+
+  it('creators without I/O routes only: the second tab is「关系」, the relation graph shows, no「返回创作画布」, no lineage fetched', async () => {
+    fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
+    fakeApi.creators.list.mockResolvedValue({ creators: [unrouted] })
+    open('?tab=rel')
+    await screen.findByRole('button', { name: '建立关系…' })
+    await waitFor(() => expect(fakeApi.creators.list).toHaveBeenCalled())
+    expect(screen.getAllByRole('tab')[1]!.textContent).toMatch(/^关系/)
+    expect(screen.queryByTestId('creation-canvas')).toBeNull()
+    expect(screen.queryByRole('button', { name: '返回创作画布' })).toBeNull()
+    // the relation graph asks for its own lineage; the canvas's (depth 3, both ways) is not asked for
+    expect(fakeApi.assets.lineage).not.toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ depth: 3, direction: 'both' }))
+  })
+
+  it('a creator with I/O routes: the second tab is「画布」, opened by default, the canvas with the lineage', async () => {
+    fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
+    fakeApi.creators.list.mockResolvedValue({ creators: [unrouted, routed] })
+    open('')
+    await screen.findByTestId('creation-canvas')
+    const second = screen.getAllByRole('tab')[1]!
+    expect(second.textContent).toMatch(/^画布/)
+    expect(second.getAttribute('aria-selected')).toBe('true')
+    expect(fakeApi.assets.lineage).toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ depth: 3, direction: 'both' }))
   })
 })
 

@@ -5,6 +5,12 @@
  * zooms, a double click goes back to the default framing. A click picks a part (or nothing); hovering names the face
  * under the pointer, or with Alt held the edge near it. A failed run keeps the last good picture under a veil with the
  * error's sentence. Sizes and pick coordinates handed to the stage are canvas pixels (CSS pixels × the pixel ratio).
+ *
+ * The reference (modeling-plugin.md「编辑器 · 参考图」): when the source points at a design sheet, the orthographic views
+ * get a「参考」switch — off, the turnaround, the ID map — and an opacity slider; the chosen sheet's cell for the view is
+ * laid over the model on a canvas of its own (reference/overlay.ts: target size, bottom edges and centres lined up,
+ * with the view's rulers), following the zoom. The viewport is marked `data-reference="turnaround|id-map"` while it
+ * shows. Part ID draws in the parts list's colours when there is a list.
  */
 import * as React from 'react'
 import type { BuiltModel } from '@bowerbird/modeling-kernel/contract'
@@ -13,10 +19,25 @@ import { pixelRatio } from '@bowerbird/three-kit/web/three/hub'
 import { Seg } from '@bowerbird/three-kit/web/viewer/ui'
 import { createModelStage, type ModelStage, type PickHit, type Shading, type ViewKey } from '../scene'
 import { defaultOrbit, frameOf, type Orbit } from '../scene/framing'
+import { sheetCell } from '../reference/align'
+import type { Reference } from '../reference/load'
+import { clearReference, drawReference } from '../reference/overlay'
 import { useT } from '../i18n'
 
 export const VIEWS: readonly ViewKey[] = ['persp', 'front', 'side', 'back', 'top']
 export const SHADINGS: readonly Shading[] = ['solid', 'wire', 'preview', 'id']
+export type ReferenceMode = 'off' | 'turnaround' | 'id-map'
+export const REFERENCE_MODES: readonly ReferenceMode[] = ['off', 'turnaround', 'id-map']
+
+/** The design sheet the source points at, which of it is laid over the orthographic views, and how see-through. */
+export interface ViewportReference {
+  ref: Reference
+  mode: ReferenceMode
+  /** 0 to 1. */
+  opacity: number
+  onMode(mode: ReferenceMode): void
+  onOpacity(opacity: number): void
+}
 
 /** Where an orthographic view looks from, as an orbit's angles (scene/framing.ts: yaw 0 from +Z, π/2 from +X). */
 const FROM: Record<Exclude<ViewKey, 'persp'>, { yaw: number; pitch: number }> = {
@@ -54,12 +75,16 @@ export interface ViewportProps {
   status: string | null
   /** Things put on the right of the row (the source panel's switch). */
   tools?: React.ReactNode
+  /** The design sheet; null or absent: no「参考」switch. */
+  reference?: ViewportReference | null
+  /** Part ID's colours by part name (the parts list's); null or absent: the stage's own. */
+  idColors?: Readonly<Record<string, string>> | null
 }
 
 interface Drag { id: number; x: number; y: number; moved: boolean; start: Orbit }
 interface Hover { x: number; y: number; text: string }
 
-export function Viewport({ shell, path, model, view, shading, onView, onShading, visible, highlight, onPick, error, status, tools }: ViewportProps) {
+export function Viewport({ shell, path, model, view, shading, onView, onShading, visible, highlight, onPick, error, status, tools, reference = null, idColors = null }: ViewportProps) {
   const tr = useT()
   const boxRef = React.useRef<HTMLDivElement>(null)
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
@@ -77,6 +102,9 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
   const drag = React.useRef<Drag | null>(null)
   const latest = React.useRef({ model, view, onPick, onView })
   latest.current = { model, view, onPick, onView }
+  const overlayRef = React.useRef<HTMLCanvasElement>(null)
+  /** Draws the reference over the view as things are now (also after a zoom and a resize); set below. */
+  const redraw = React.useRef<() => void>(() => {})
 
   /* the stage: made once for this source (the shell object may change, its library does not); disposed with the view */
   React.useEffect(() => {
@@ -104,7 +132,7 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
     }
   }, [libraryId, path])
 
-  React.useEffect(() => { stage?.setShading(shading) }, [stage, shading])
+  React.useEffect(() => { stage?.setShading(shading, shading === 'id' && idColors ? idColors : undefined) }, [stage, shading, idColors])
   React.useEffect(() => { stage?.setModel(model) }, [stage, model])
   React.useEffect(() => { stage?.setVisible(visible) }, [stage, visible, model])
   React.useEffect(() => { stage?.setHighlight(highlight) }, [stage, highlight, model])
@@ -119,6 +147,7 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
       const ratio = pixelRatio()
       size.current = { w: Math.max(1, width), h: Math.max(1, height), ratio }
       stageRef.current?.resize(Math.round(width * ratio), Math.round(height * ratio))
+      redraw.current()
     })
     ro.observe(el)
     return () => ro.disconnect()
@@ -136,6 +165,7 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
   const look = (key: ViewKey, o: Orbit | null) => {
     orbit.current = o
     stageRef.current?.view(key, o ?? undefined)
+    redraw.current()
   }
 
   /** A pointer position in canvas pixels, and in CSS pixels within the box. */
@@ -214,6 +244,25 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
     return () => el.removeEventListener('wheel', onWheel)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* the reference: which sheets there are, which is shown over this view */
+  const modes = reference ? REFERENCE_MODES.filter(m => m === 'off' || (m === 'turnaround' ? !!reference.ref.turnaround : !!reference.ref.idMap)) : []
+  const mode: ReferenceMode = reference && modes.includes(reference.mode) ? reference.mode : 'off'
+  const sheet = reference && mode !== 'off' ? (mode === 'turnaround' ? reference.ref.turnaround : reference.ref.idMap) : null
+  const ortho = view !== 'persp' ? view : null
+  const showing = !!(model && ortho && sheet && sheetCell(sheet, ortho))
+  redraw.current = () => {
+    const c = overlayRef.current
+    if (!c) return
+    if (!showing || !model || !ortho || !sheet || !reference) { clearReference(c); return }
+    const { w, h, ratio } = size.current
+    drawReference(c, {
+      model, view: ortho, width: Math.round(w * ratio), height: Math.round(h * ratio), orbit: orbit.current,
+      sheet, target: reference.ref.target, opacity: reference.opacity, ruler: true
+    })
+  }
+  const opacity = reference?.opacity ?? 0
+  React.useEffect(() => { redraw.current() }, [showing, model, ortho, sheet, opacity])
+
   const chooseView = (v: ViewKey) => {
     if (v === view) { look(v, null); return }
     orbit.current = null
@@ -221,12 +270,25 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
   }
 
   return (
-    <section data-model-viewport data-view={view} data-shading={shading} aria-label={tr('editor.viewport')} className="flex h-full min-h-0 min-w-0 flex-col bg-surface-canvas">
+    <section data-model-viewport data-view={view} data-shading={shading} data-reference={showing ? mode : undefined} aria-label={tr('editor.viewport')} className="flex h-full min-h-0 min-w-0 flex-col bg-surface-canvas">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-hairline px-2 py-1">
         <Seg<ViewKey> size="sm" label={tr('editor.views')} value={view} onChange={chooseView}
           items={VIEWS.map(v => ({ value: v, label: tr(`editor.view.${v}`), title: tr(`editor.view.${v}`) }))} />
         <Seg<Shading> size="sm" label={tr('editor.shadings')} value={shading} onChange={onShading}
           items={SHADINGS.map(s => ({ value: s, label: tr(`editor.shading.${s}`), title: tr(`editor.shading.${s}`) }))} />
+        {reference && ortho && modes.length > 1 && (
+          <span data-reference-switch className="flex shrink-0 items-center gap-1.5">
+            <span className="text-[11px] text-ink-3">{tr('editor.reference')}</span>
+            <Seg<ReferenceMode> size="sm" label={tr('editor.reference')} value={mode} onChange={reference.onMode}
+              items={modes.map(m => ({ value: m, label: tr(`editor.reference.${m}`), title: tr(`editor.reference.${m}`) }))} />
+            {mode !== 'off' && (
+              <input type="range" data-reference-opacity min={0} max={1} step={0.05} value={reference.opacity}
+                aria-label={tr('editor.referenceOpacity')} title={tr('editor.referenceOpacity')}
+                onChange={e => reference.onOpacity(Number(e.currentTarget.value))}
+                className="h-1 w-20 cursor-pointer accent-current text-ink-2" />
+            )}
+          </span>
+        )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {status && <span data-status className="text-[11px] text-ink-3">{status}</span>}
           <span aria-hidden title={tr('editor.viewHint')} className="grid size-5 cursor-help place-items-center rounded-full text-[11px] text-ink-3 hover:text-ink-1">?</span>
@@ -239,6 +301,7 @@ export function Viewport({ shell, path, model, view, shading, onView, onShading,
         onPointerLeave={() => setHover(null)}
         onDoubleClick={() => look(latest.current.view, null)}>
         <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
+        <canvas ref={overlayRef} data-reference-overlay aria-hidden hidden={!showing} className="pointer-events-none absolute inset-0 block h-full w-full" />
         {broken && (
           <p data-viewport-broken className="absolute inset-x-6 top-1/2 -translate-y-1/2 text-center text-xs text-ink-3">{tr('editor.noWebgl')}</p>
         )}

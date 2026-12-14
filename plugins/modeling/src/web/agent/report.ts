@@ -1,9 +1,10 @@
 /**
  * The report `bb render` and `bb build` print for a model source (modeling-plugin.md「给 Agent 的」报告): the overall
  * size against the design object's target size, each part (full name, material, width × height × depth, faces), what
- * is under the picked pixel, and the checks — parts that touch nothing, pairs that go into each other. Text lines for
- * people and agents, the same in `data` for `--json`. Metres, four decimals. Information, not a verdict: it changes no
- * review status. A replay (`step`) shows parts not yet assembled, so it is not checked.
+ * is under the picked pixel, the checks — parts that touch nothing, pairs that go into each other — and the
+ * part-by-part comparison with the design sheet (reference/compare.ts; its worst view per part). Text lines for people
+ * and agents, the same in `data` for `--json`. Metres, four decimals. Information, not a verdict: it changes no review
+ * status. A replay (`step`) shows parts not yet assembled, so it is neither checked nor compared.
  */
 import type { AssetDetail } from '@bowerbird/schema'
 import type { Locale } from '@bowerbird/schema/locale'
@@ -12,6 +13,8 @@ import type { Box3, ModelError, PartStats, RunOutcome, SourceSite } from '@bower
 import { floatingParts, intersectingParts, partStats } from '@bowerbird/modeling-kernel/analyze/parts'
 import { translate, type Key } from '../i18n'
 import type { EdgeHit, PickHit } from '../scene'
+import type { PartCompare, PartDelta } from '../reference/compare'
+import { SHEET_VIEWS, type SheetViewKey } from '../../shared/views'
 
 /** At most this many parts get a line of their own. */
 export const MAX_PART_LINES = 30
@@ -26,6 +29,11 @@ export interface ReportInput {
   pick: { at: { x: number; y: number }; hit: PickHit | null; edge: EdgeHit | null } | null
   /** The step the run was replayed to (`StepRecord.index`, from 0); null: the whole run. */
   step: number | null
+  /**
+   * The part-by-part comparison with the design sheet; null: the source points at no sheet (with the whole run, one
+   * line says so). Always in `data`, null when there is none.
+   */
+  compare: PartCompare | null
   locale: Locale
 }
 
@@ -44,6 +52,59 @@ export function sizeOf(box: Box3): Size {
   return { w: round4(box.max[0] - box.min[0]), h: round4(box.max[1] - box.min[1]), d: round4(box.max[2] - box.min[2]) }
 }
 
+/** A share in per cent, one decimal, signed. */
+const signedPercent = (n: number): string => { const r = Math.round(n * 10) / 10; return `${r > 0 ? '+' : ''}${(r === 0 ? 0 : r).toFixed(1)}%` }
+
+/** The view a part is most off in: the least overlap, then the larger size difference, then sheet order. */
+function worstView(views: Partial<Record<SheetViewKey, PartDelta>>): [SheetViewKey, PartDelta] | null {
+  let worst: [SheetViewKey, PartDelta] | null = null
+  const off = (d: PartDelta) => Math.max(Math.abs(d.dwPercent), Math.abs(d.dhPercent))
+  for (const k of SHEET_VIEWS) {
+    const d = views[k]
+    if (!d) continue
+    if (!worst || d.iou < worst[1].iou || (d.iou === worst[1].iou && off(d) > off(worst[1]))) worst = [k, d]
+  }
+  return worst
+}
+
+/** The comparison's lines and warnings. */
+function compareLines(compare: PartCompare | null, tr: (key: Key, params?: Record<string, string | number>) => string, lines: string[], warnings: string[]): void {
+  if (!compare) { lines.push(tr('agent.compare.none')); return }
+  const sep = tr('agent.sep')
+  const names = Object.keys(compare.parts)
+  if (!names.length) {
+    lines.push(tr('agent.compare.empty'))
+  } else {
+    lines.push(tr('agent.compare.head', { n: names.length }))
+    for (const part of names.slice(0, MAX_PART_LINES)) {
+      const worst = worstView(compare.parts[part]!)
+      if (!worst) { lines.push(tr('agent.compare.partNone', { part })); continue }
+      const [view, d] = worst
+      lines.push(tr('agent.compare.part', {
+        part, view: tr(`reference.view.${view}` as Key),
+        dx: signed(d.dx), dy: signed(d.dy), dw: signed(d.dw), dh: signed(d.dh),
+        dwp: signedPercent(d.dwPercent), dhp: signedPercent(d.dhPercent), iou: d.iou.toFixed(3)
+      }))
+    }
+    if (names.length > MAX_PART_LINES) lines.push(tr('agent.moreParts', { n: names.length - MAX_PART_LINES }))
+  }
+  if (compare.missingInSource.length) warnings.push(tr('agent.compare.missingInSource', { names: compare.missingInSource.join(sep) }))
+  if (compare.missingInSheet.length) warnings.push(tr('agent.compare.missingInSheet', { names: compare.missingInSheet.join(sep) }))
+}
+
+/**
+ * A report whose comparison could not be made (a picture not had or not read, a view not drawn): the line that says
+ * there is no sheet is taken out (there is one), and why there is no comparison is a warning. `data.compare` stays null.
+ */
+export function compareFailed(report: RenderSummary, locale: Locale, reason: string): RenderSummary {
+  const none = translate(locale, 'agent.compare.none')
+  return {
+    ...report,
+    lines: report.lines.filter(l => l !== none),
+    warnings: [...report.warnings, translate(locale, 'agent.compare.failed', { reason })]
+  }
+}
+
 const roundBox = (b: Box3): Box3 => ({ min: [round4(b.min[0]), round4(b.min[1]), round4(b.min[2])], max: [round4(b.max[0]), round4(b.max[1]), round4(b.max[2])] })
 
 /** `<file>:<line>`, as an agent would open it. */
@@ -55,7 +116,7 @@ export function runErrorSentence(error: ModelError): string {
 }
 
 export function buildReport(input: ReportInput): RenderSummary {
-  const { asset, outcome, pick, step, locale } = input
+  const { asset, outcome, pick, step, compare, locale } = input
   const tr = (key: Key, params?: Record<string, string | number>) => translate(locale, key, params)
   const sep = tr('agent.sep')
   const model = outcome.model
@@ -96,6 +157,7 @@ export function buildReport(input: ReportInput): RenderSummary {
     data.checks = { floating, intersecting }
     for (const part of floating) warnings.push(tr('agent.floating', { part }))
     for (const [a, b] of intersecting) warnings.push(tr('agent.intersecting', { a, b }))
+    compareLines(compare, tr, lines, warnings)
   } else {
     data.checks = null
   }
@@ -118,6 +180,7 @@ export function buildReport(input: ReportInput): RenderSummary {
     }
   }
 
+  data.compare = step === null ? compare : null
   data.ms = { run: outcome.ms }
   // `step` as given (from 0, as StepRecord.index), and the editor's step (from 1)
   if (step !== null) lines.push(tr('agent.replay', { step, n: step + 1 }))

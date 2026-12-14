@@ -1,7 +1,8 @@
 /**
  * readGlb (import/glb-read.ts): a GLB written by writeGlb read back — nodes, meshes, materials and the image bytes;
  * node matrices from TRS, triangle strips and fans, files without indices or normals, interleaved and normalised
- * accessors, data: buffers; skins and animations marked; compressed files and broken files refused with a sentence.
+ * accessors, data: buffers; skins and animations marked; compressed files and broken files refused with a sentence;
+ * textures whose image cannot come along left out and listed (ADR-130).
  */
 import { describe, expect, it } from 'vitest'
 import type { BuiltModel } from '../../contract.js'
@@ -71,6 +72,7 @@ describe('读回 writeGlb 写出的模型', () => {
     expect(brass.normalImage).toEqual({ index: 0, mime: 'image/png', data: PNG_2X2 })
     expect(scene.hadSkin).toBe(false)
     expect(scene.hadAnimation).toBe(false)
+    expect(scene.lostImages).toEqual([])
   })
 
   it('底色从线性换回 sRGB：256 级灰度逐级读回原值', () => {
@@ -259,5 +261,51 @@ describe('读不了的底模', () => {
 
   it('矩阵的单位节点不写 matrix：读成单位矩阵', () => {
     expect(readGlb(glbOf([{ name: 'a' }])).nodes[1]!.matrix).toEqual([...IDENTITY])
+  })
+})
+
+describe('带不过来的贴图（ADR-130）：不要这张贴图，记进 lostImages', () => {
+  /** Two materials sharing one colour map (image 0); the second also uses it as its normal map. */
+  const shared = (data: Uint8Array = PNG_2X2): Uint8Array => glbOf([{ name: 'a', material: 0 }, { name: 'b', material: 1 }], {
+    materials: [mat('wood', { color: '#8a5a2b', roughness: 0.7, colorImage: 0 }), mat('steel', { metallic: 1, colorImage: 0, normalImage: 0 })],
+    images: [{ path: 'a.png', mime: 'image/png', data }]
+  })
+
+  it('图片在 GLB 外面：材质没有这张贴图、数值照旧；几处用到同一张也只记一次', () => {
+    const scene = readGlb(patchGlb(shared(), json => { delete json.images[0].bufferView; json.images[0].uri = 'tex/a.png' }))
+    expect(scene.materials.map(m => [m.name, m.color, m.roughness, m.metallic, m.colorImage, m.normalImage])).toEqual([
+      ['wood', '#8a5a2b', 0.7, 0, null, null],
+      ['steel', '#8c8c8c', 0.8, 1, null, null]
+    ])
+    expect(scene.lostImages).toEqual([{ index: 0, uri: 'tex/a.png' }])
+  })
+
+  it('图片不是 PNG、JPEG 或 WebP：同样不要，uri 为 null', () => {
+    const scene = readGlb(shared(new TextEncoder().encode('KTX2 or so, not a picture we read')))
+    expect(scene.materials.map(m => m.colorImage)).toEqual([null, null])
+    expect(scene.lostImages).toEqual([{ index: 0, uri: null }])
+  })
+
+  it('WebP 的那张在外面、贴图自己的 source 在 GLB 里：用 GLB 里的那张，不记', () => {
+    const scene = readGlb(patchGlb(shared(), json => {
+      json.images.push({ uri: 'a.webp' })
+      json.textures[0].extensions = { EXT_texture_webp: { source: 1 } }
+    }))
+    expect(scene.materials[0]!.colorImage).toEqual({ index: 0, mime: 'image/png', data: PNG_2X2 })
+    expect(scene.lostImages).toEqual([])
+  })
+
+  it('只经别的扩展指向图片、那张不是 PNG、JPEG 或 WebP：记那张的下标', () => {
+    const scene = readGlb(patchGlb(shared(new TextEncoder().encode('DDS ')), json => {
+      json.textures[0] = { extensions: { MSFT_texture_dds: { source: 0 } } }
+    }))
+    expect(scene.materials[0]!.colorImage).toBe(null)
+    expect(scene.lostImages).toEqual([{ index: 0, uri: null }])
+  })
+
+  it('贴图一张图片都没指：照旧 IMPORT-001', () => {
+    const e = thrown(() => readGlb(patchGlb(shared(), json => { json.textures[0] = {} })))
+    expect(e.code).toBe('IMPORT-001')
+    expect(e.message).toContain('没有指向任何图片')
   })
 })

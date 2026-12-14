@@ -5,8 +5,12 @@
  * no cameras, lights or morph targets; skins and animations are only noticed (`hadSkin`, `hadAnimation`), the meshes
  * are read as they are.
  *
- * - The JSON chunk and the BIN chunk. A buffer given as a `data:` URL is decoded; a buffer or an image kept in another
+ * - The JSON chunk and the BIN chunk. A buffer or an image given as a `data:` URL is decoded; a buffer kept in another
  *   file is refused, since the sandbox reads no files (IMPORT-001).
+ * - A texture whose image cannot come along — kept in another file, or not PNG, JPEG or WebP — is left out: the
+ *   material keeps its colour, roughness and metallic without that map, and the image is listed in `lostImages`
+ *   for importGlb to warn about (ADR-130). A `data:` URL that cannot be decoded, or an image with neither a
+ *   `bufferView` nor a `uri`, is still refused.
  * - Accessors of every component type (normalised integers too, as KHR_mesh_quantization writes them), with a byte
  *   stride, sparse ones on top of their base.
  * - Triangle strips and fans become triangles (in the order glTF 2.0 gives); points and lines are no surface and are
@@ -54,11 +58,18 @@ export interface ImportedNode {
   readonly primitives: readonly ImportedPrimitive[]   // 没有网格、或网格里没有三角形时为空
 }
 
+/** An image a material wanted but that cannot come along: kept in the file `uri`, or (`uri` null) not PNG, JPEG or WebP. */
+export interface LostImage {
+  readonly index: number                  // 在 GLB 的 images 里的下标
+  readonly uri: string | null             // 图片在 GLB 外面时是它写的 uri；图片类型不认时为 null
+}
+
 export interface ImportedScene {
   readonly nodes: readonly ImportedNode[] // 场景里的节点，先序：父节点在前，子节点按文件里的先后
   readonly materials: readonly ImportedMaterial[]     // 图元用到的材质，按第一次用到的先后
   readonly hadSkin: boolean
   readonly hadAnimation: boolean
+  readonly lostImages: readonly LostImage[]           // 材质要用、却带不过来的图片，按第一次遇到的先后，每张一次
 }
 
 type Json = { readonly [key: string]: unknown }
@@ -273,7 +284,8 @@ function nodeMatrix(n: Json, what: string): number[] {
 class Reader {
   private readonly buffers = new Map<number, Uint8Array>()
   private readonly meshes = new Map<number, readonly ImportedPrimitive[]>()
-  private readonly images = new Map<number, ImportedImage | null>()
+  private readonly images = new Map<number, ImportedImage | LostImage>()
+  private readonly lost: LostImage[] = []
   private readonly materialSlot = new Map<number, number>()
   private readonly materials: ImportedMaterial[] = []
 
@@ -314,7 +326,8 @@ class Reader {
       nodes: Object.freeze(nodes.map(n => Object.freeze(n))),
       materials: Object.freeze([...this.materials]),
       hadSkin: skinned,
-      hadAnimation: list(this.json.animations).length > 0
+      hadAnimation: list(this.json.animations).length > 0,
+      lostImages: Object.freeze([...this.lost])
     })
   }
 
@@ -511,38 +524,48 @@ class Reader {
     return this.materials.length - 1
   }
 
-  /** The texture's image: its WebP source (EXT_texture_webp), its own source, then a KTX2 one — the first that is PNG, JPEG or WebP. */
-  private texture(i: unknown, what: string): ImportedImage {
+  /**
+   * The texture's image: its WebP source (EXT_texture_webp), its own source, a KTX2 one, then those of any other
+   * extension — the first that is PNG, JPEG or WebP and inside the GLB. When none is, the texture is left out (null)
+   * and the images it tried are listed in `lostImages`. A texture that names no image at all is refused.
+   */
+  private texture(i: unknown, what: string): ImportedImage | null {
     const t = this.item('textures', i, what)
     const ext = isObj(t.extensions) ? t.extensions : {}
-    const sources = [isObj(ext.EXT_texture_webp) ? ext.EXT_texture_webp.source : undefined, t.source, isObj(ext.KHR_texture_basisu) ? ext.KHR_texture_basisu.source : undefined]
+    const sourceOf = (key: string): unknown => (isObj(ext[key]) ? (ext[key] as Json).source : undefined)
+    const known = ['EXT_texture_webp', 'KHR_texture_basisu']
+    const sources = [sourceOf('EXT_texture_webp'), t.source, sourceOf('KHR_texture_basisu'), ...Object.keys(ext).filter(k => !known.includes(k)).sort().map(sourceOf)]
+    const tried: LostImage[] = []
     for (const s of sources) {
       if (s === undefined) continue
       const img = this.image(s, what)
-      if (img !== null) return img
+      if ('data' in img) return img
+      tried.push(img)
     }
-    return fail(`底模的${what}不是 PNG、JPEG 或 WebP 图片`, '把贴图换成 PNG、JPEG 或 WebP 再导出')
+    if (tried.length === 0) fail(`底模的${what}没有指向任何图片`, '把贴图换成 PNG、JPEG 或 WebP 再导出')
+    for (const l of tried) if (!this.lost.includes(l)) this.lost.push(l)
+    return null
   }
 
-  /** The image's bytes (a copy); null when they are not PNG, JPEG or WebP. */
-  private image(i: unknown, from: string): ImportedImage | null {
+  /** The image's bytes (a copy); a LostImage when it is kept in another file or is not PNG, JPEG or WebP. */
+  private image(i: unknown, from: string): ImportedImage | LostImage {
     const k = indexOf(i)
     if (k !== undefined && this.images.has(k)) return this.images.get(k)!
     const im = this.item('images', i, from)
-    let data: Uint8Array
-    if (im.bufferView !== undefined) data = this.view(im.bufferView, `第 ${k} 张图片`).bytes
-    else if (typeof im.uri === 'string') {
-      const decoded = im.uri.startsWith('data:') ? dataUrl(im.uri) : null
-      if (decoded === null) {
-        fail(
-          im.uri.startsWith('data:') ? `底模的第 ${k} 张图片的 data: 地址读不出来` : `底模的第 ${k} 张图片引用了外部文件 ${im.uri}`,
-          '导出时把贴图打包进 GLB 再导入'
-        )
-      }
-      data = decoded
-    } else fail(`底模的第 ${k} 张图片没有数据（既没有 bufferView 也没有 uri）`)
-    const mime = imageMime(data)
-    const out = mime === null ? null : Object.freeze({ index: k!, mime, data: data.slice() })
+    let out: ImportedImage | LostImage
+    if (im.bufferView === undefined && typeof im.uri === 'string' && !im.uri.startsWith('data:')) {
+      out = Object.freeze({ index: k!, uri: im.uri })
+    } else {
+      let data: Uint8Array
+      if (im.bufferView !== undefined) data = this.view(im.bufferView, `第 ${k} 张图片`).bytes
+      else if (typeof im.uri === 'string') {
+        const decoded = dataUrl(im.uri)
+        if (decoded === null) fail(`底模的第 ${k} 张图片的 data: 地址读不出来`, '导出时把贴图打包进 GLB 再导入')
+        data = decoded
+      } else fail(`底模的第 ${k} 张图片没有数据（既没有 bufferView 也没有 uri）`)
+      const mime = imageMime(data)
+      out = mime === null ? Object.freeze({ index: k!, uri: null }) : Object.freeze({ index: k!, mime, data: data.slice() })
+    }
     this.images.set(k!, out)
     return out
   }

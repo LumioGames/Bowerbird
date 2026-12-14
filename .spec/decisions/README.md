@@ -165,3 +165,4 @@
 | [ADR-128](ADR-128-model-source-imports-are-source-relations.md) | 模型源对它引用的文件（别的源、贴图、底模）记成来源关系加角色，按路径精确配，不是引用关系；被引用的文件改了，引用它的源标「上游已更新」，成品不标落后 | 生效（提议） |
 | [ADR-129](ADR-129-product-is-determined-by-source-alone.md) | 成品只由源的内容决定：按源里写的默认参数运行到底；编辑器保存时不取屏幕上的回放和试的参数，`bb build` 对模型源不接受参数 | 生效（提议） |
 | [ADR-130](ADR-130-imported-whole-or-parts-and-lost-textures-warn.md) | 导入的底模：装配体和它的部件只能选一种用法（拆开用或整件用），两头都用的写法报错；带不过来的贴图只提醒，不拦导入 | 生效（提议） |
+| [ADR-131](ADR-131-canvas-only-with-routed-creators.md) | 详情页只在有声明了输入输出路由的创建方式时显示创作画布；只有起粗模这类创建方式时第二个标签仍叫「关系」 | 生效（提议） |

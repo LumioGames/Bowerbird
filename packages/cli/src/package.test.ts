@@ -1,5 +1,5 @@
 /**
- * The published `bowerbird` package (packages/bowerbird): manifest, dependency coverage of the six built-in
+ * The published `bowerbird` package (packages/bowerbird): manifest, dependency coverage of the ten built-in
  * plugins, and the prepack staging that copies the plugins and the web shell into it.
  * (Kept under packages/cli/src so the workspace's vitest config picks it up.)
  */
@@ -222,7 +222,7 @@ describe('prepack staging', () => {
     return { repo, pkgDir }
   }
 
-  it('bundles the internal runtime and stages the six plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
+  it('bundles the internal runtime and stages the ten plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
     const { repo, pkgDir } = fakeRepo()
     fs.mkdirSync(path.join(pkgDir, 'plugins/stale'), { recursive: true })
     const r = await stage({ repo, pkgDir })

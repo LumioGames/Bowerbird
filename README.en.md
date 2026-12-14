@@ -127,7 +127,7 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 
 ### Plugins
 
-The kernel knows no file format, AI service or version-control system; all of those are plugins. The six built-in plugins (image, video, audio, 3D model, document, keyword search) use the same API as third-party ones, across twelve extension points: formats, viewers, compare views, thumbnails, enrichers, validators, search, creators, actions, version stores, access control and UI slots. See [plugin development](docs/plugin-development.md).
+The kernel knows no file format, AI service or version-control system; all of those are plugins. The ten built-in plugins (image, video, audio, 3D model, 3D scene, document and keyword search always on; image and texture generation, Tripo3D model generation and modeling optional, enabled per library) use the same API as third-party ones, across twelve extension points: formats, viewers, compare views, thumbnails, enrichers, validators, search, creators, actions, version stores, access control and UI slots. See [plugin development](docs/plugin-development.md).
 
 ## Deployment
 
@@ -167,7 +167,7 @@ pnpm serve:xingluo                        # generate a copy of the sample librar
 | `packages/cli`, `packages/mcp` | `bb` CLI, the capability table shared by the CLI and MCP, MCP server |
 | `packages/plugin-sdk`, `packages/plugin-build` | Plugin SDK and plugin build tool |
 | `packages/bowerbird` | The npm package users install, with the built-in plugins and the built web shell |
-| `plugins/` | The six built-in plugins |
+| `plugins/` | The ten built-in plugins; image and texture generation, Tripo3D model generation and modeling are optional |
 | `fixtures/` | Generators for the sample libraries, 100k-asset generator, test-only plugin |
 | `design/` | Interactive prototype and design system |
 | `.spec/` | Feature design docs and decision records (ADRs) |

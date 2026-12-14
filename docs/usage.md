@@ -17,7 +17,7 @@ bb serve ~/Art/星落
 npx bowerbird serve ~/Art/星落
 ```
 
-`bowerbird` 是自包含的单包发布：里面带着内核、服务、命令行、MCP、网页外壳和六个内置插件（图片、视频、音频、3D 模型、文档、关键词搜索），不依赖额外的 `@bowerbird/*` 作用域包。安装只包含运行要用的东西：网页外壳与插件的网页部分都已构建好，不带构建工具，也不装 React。写插件才需要构建工具 `@bowerbird/plugin-build`，见 [插件开发](plugin-development.md)。
+`bowerbird` 是自包含的单包发布：里面带着内核、服务、命令行、MCP、网页外壳和十个内置插件（图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；生图与贴图、Tripo3D 生成模型、建模三个可选，按资产库启用），不依赖额外的 `@bowerbird/*` 作用域包。安装只包含运行要用的东西：网页外壳与插件的网页部分都已构建好，不带构建工具，也不装 React。写插件才需要构建工具 `@bowerbird/plugin-build`，见 [插件开发](plugin-development.md)。
 
 ### 发布到 npm 之前：用本地打包的安装
 
@@ -37,7 +37,7 @@ npm install <源码目录>/.tmp/pack/bowerbird-*.tgz
 npx bb serve ~/Art/星落
 ```
 
-打 `bowerbird` 包时会自动把运行时包、构建好的六个内置插件与网页外壳打包并复制进去，所以先要 `pnpm build`。
+打 `bowerbird` 包时会自动把运行时包、构建好的十个内置插件与网页外壳打包并复制进去，所以先要 `pnpm build`。
 
 ### 从源码直接运行
 

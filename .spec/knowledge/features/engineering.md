@@ -246,7 +246,7 @@ bowerbird/
 - `fixtures/xingluo/`：「星落镇」样例资产库，是原型数据的副本，含断链、重复身份、冲突副本等情况。
 - `fixtures/upload-batch/`：上传用的一批文件。
 - `fixtures/plugins/forge`：只用于测试的创建插件，假的 AI 生成，不联网，不发布。
-- `fixtures/scripts/generate-modeling.mjs`：建模的样例，把内核包 `packages/modeling-kernel/fixtures/` 里的模型源写到资产库的 `modeling/` 下；不要 ffmpeg，也不用先构建，建模的浏览器测试把它写进新建的资产库。
+- `fixtures/scripts/generate-modeling.mjs`：建模的样例。把内核包 `packages/modeling-kernel/fixtures/` 里的模型源写到资产库的 `modeling/` 下；再在 `modeling/sheet/` 下写一套程序画的设计稿：设计对象文档、四视图、ID 图三个资产，旁边各有一份 `.bmeta`，`.bmeta` 不算资产。不要 ffmpeg，也不用先构建，建模的浏览器测试把它写进新建的资产库。
 - 十万资产的性能样例库由 `pnpm perf` 生成。
 - 全部样例都由 `fixtures/scripts/` 里的脚本生成，可以随源码一起分发；不手改生成的文件。
 - 服务要跑在 `copy-library.mjs` 复制出的副本上，不直接打开提交进仓库的样例库。

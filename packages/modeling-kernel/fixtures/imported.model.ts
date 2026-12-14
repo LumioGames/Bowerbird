@@ -1,5 +1,5 @@
-// 导入底模的样例。底模 ./base.glb 不进仓库，测试里用 writeGlb 现写一个：
-// 两个带网格的节点 Body（网格里带一块悬空的碎片）和 Handle。
+// 导入底模的样例。底模 ./base.glb 不进仓库：两个带网格的节点 Body（网格里带一块悬空的碎片）和 Handle。
+// 样例库里的 modeling/base.glb 由样例生成脚本写（fixtures/scripts/lib/modeling.mjs 的 baseGlb），内核的单测用 writeGlb 现写。
 import { defineModel, defineMaterial, importGlb, dropLoose, scaleTo, rename, material, copy, mirror, assembly } from 'bowerbird:modeling'
 
 const brass = defineMaterial('brass', { color: '#b5a642', roughness: 0.3, metallic: 1 })

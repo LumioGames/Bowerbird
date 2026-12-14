@@ -12,10 +12,16 @@
  * elsewhere is read again, or — with unsaved changes here — asked about. A past version is read-only; a source with no
  * default model shows only the source and says it is only for other sources to use.
  *
+ * The design sheet the source points at (reference/load.ts: the turnaround and the ID map) is read when the editor
+ * opens, and again when the source's relations or either picture change; the viewport's「参考」switch lays it over the
+ * orthographic views. Which sheet and how see-through are remembered in `shell.storage`; choosing the ID map turns the
+ * view to part ID, drawn in the parts list's colours.
+ *
  * Marks for the browser tests: the root `data-model-editor` with `data-run="ok|error|running"`; the viewport
- * `data-view`, `data-shading`.
+ * `data-view`, `data-shading`, `data-reference`.
  */
 import * as React from 'react'
+import type { AssetDetail } from '@bowerbird/schema'
 import { Button, cn, useShell, type ViewerProps } from '@bowerbird/plugin-sdk/web'
 import type { BuiltModel, ParamsSpec, PartStats, SourceSite } from '@bowerbird/modeling-kernel/contract'
 import { partStats } from '@bowerbird/modeling-kernel/analyze/parts'
@@ -24,13 +30,17 @@ import { Icon } from '@bowerbird/three-kit/web/icons'
 import { Outliner, Properties, SourcePanel, StepList } from '../panels'
 import { runSource } from '../sandbox/run'
 import type { PickHit, Shading, ViewKey } from '../scene'
+import { ID_MAP_ROLE, listColors, loadReference, TURNAROUND_ROLE, type Reference } from '../reference/load'
 import { useT, type T } from '../i18n'
 import { createEditorStore, INITIAL_STATE, type EditorDeps, type EditorState, type EditorStore, type Notice } from './state'
 import { productPath, productState, readDiskText, saveSourceText, writeProduct } from './product'
-import { SHADINGS, Viewport } from './Viewport'
+import { REFERENCE_MODES, SHADINGS, Viewport, type ReferenceMode } from './Viewport'
 
 const STORE_SOURCE_OPEN = 'editor.sourceOpen'
 const STORE_SHADING = 'editor.shading'
+const STORE_REFERENCE = 'editor.reference'
+const STORE_REFERENCE_OPACITY = 'editor.referenceOpacity'
+const DEFAULT_REFERENCE_OPACITY = 0.5
 const NO_PARAMS: ParamsSpec = Object.freeze({})
 
 function useEditorState(store: EditorStore | null): EditorState {
@@ -51,6 +61,12 @@ export function visibleParts(model: BuiltModel | null, hidden: ReadonlySet<strin
     out.add(n.path)
   }
   return out
+}
+
+/** What of the source says which design sheet it has: its source relations to sheets, and its target size. */
+function referenceKey(asset: AssetDetail): string {
+  const rels = (asset.relations?.outgoing ?? []).filter(r => r.type === 'source' && (r.role === TURNAROUND_ROLE || r.role === ID_MAP_ROLE))
+  return JSON.stringify([rels.map(r => [r.role, r.to, r.toHash ?? null]), asset.targetSize ?? null])
 }
 
 /** What the viewport lights: the faces the step replayed to made (on the first part that has some), else the selection. */
@@ -156,6 +172,44 @@ export function Viewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const setShading = (s: Shading) => { setShadingState(s); shell.storage.set(STORE_SHADING, s) }
   const [sourceOpen, setSourceOpen] = React.useState(() => shell.storage.get<boolean>(STORE_SOURCE_OPEN) !== false)
   const toggleSource = (open = !sourceOpen) => { setSourceOpen(open); shell.storage.set(STORE_SOURCE_OPEN, open) }
+
+  /* the design sheet: read for the editor (not for quick looks), again when the source's relations or a sheet change */
+  const [sheet, setSheet] = React.useState<Reference | null>(null)
+  const [sheetAsk, setSheetAsk] = React.useState(0)
+  const sheetKey = referenceKey(asset)
+  React.useEffect(() => {
+    if (!full) { setSheet(null); return }
+    let live = true
+    loadReference(shellRef.current, assetRef.current)
+      .then(r => { if (live) setSheet(r) })
+      .catch(e => { if (live) { console.warn('[bowerbird.modeling] the design sheet could not be read', e); setSheet(null) } })
+    return () => { live = false }
+  }, [full, asset.id, sheetKey, sheetAsk])
+  React.useEffect(() => {
+    const ids = new Set([sheet?.turnaround?.asset.id, sheet?.idMap?.asset.id].filter((id): id is string => !!id))
+    if (!ids.size) return
+    return shell.onAssetChange(ch => { if (ch.kind === 'updated' && ids.has(ch.id)) setSheetAsk(n => n + 1) })
+  }, [sheet, shell])
+  const [referenceMode, setReferenceModeState] = React.useState<ReferenceMode>(() => {
+    const m = shell.storage.get<ReferenceMode>(STORE_REFERENCE)
+    return m && REFERENCE_MODES.includes(m) ? m : 'off'
+  })
+  const [referenceOpacity, setReferenceOpacityState] = React.useState<number>(() => {
+    const o = shell.storage.get<number>(STORE_REFERENCE_OPACITY)
+    return typeof o === 'number' && o >= 0 && o <= 1 ? o : DEFAULT_REFERENCE_OPACITY
+  })
+  const setReferenceMode = (m: ReferenceMode) => {
+    setReferenceModeState(m)
+    shell.storage.set(STORE_REFERENCE, m)
+    // the ID map is looked at part by part: the view in part ID
+    if (m === 'id-map') setShading('id')
+  }
+  const setReferenceOpacity = (o: number) => {
+    const v = Math.max(0, Math.min(1, Number.isFinite(o) ? o : DEFAULT_REFERENCE_OPACITY))
+    setReferenceOpacityState(v)
+    shell.storage.set(STORE_REFERENCE_OPACITY, v)
+  }
+  const idColors = React.useMemo(() => listColors(sheet), [sheet])
 
   /* bringing a line of the source into view: null first, so the same line can be asked for again */
   const [scrollLine, setScrollLine] = React.useState<number | null>(null)
@@ -298,6 +352,8 @@ export function Viewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const viewport = (
     <Viewport shell={shell} path={asset.path} model={model} view={view} shading={shading} onView={setView} onShading={setShading}
       visible={visible} highlight={highlight} onPick={onPick} error={error?.message ?? null} status={status}
+      idColors={idColors}
+      reference={sheet ? { ref: sheet, mode: referenceMode, opacity: referenceOpacity, onMode: setReferenceMode, onOpacity: setReferenceOpacity } : null}
       tools={full ? (
         <button type="button" data-source-toggle aria-expanded={sourceOpen} onClick={() => toggleSource()}
           title={tr(sourceOpen ? 'editor.source.hide' : 'editor.source.show')} aria-label={tr(sourceOpen ? 'editor.source.hide' : 'editor.source.show')}

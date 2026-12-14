@@ -7,7 +7,7 @@ import { parseAgentParams, parseBuildParams } from '../params'
 
 describe('parseAgentParams', () => {
   it('nothing given: the sheet in the preview look, the whole model, no replay, no pick, the source\'s own values', () => {
-    expect(parseAgentParams({})).toEqual({ view: 'sheet', shading: 'preview', part: null, step: null, pick: null, params: {} })
+    expect(parseAgentParams({})).toEqual({ view: 'sheet', shading: 'preview', part: null, step: null, pick: null, overlay: null, params: {} })
   })
 
   it('view: sheet, front, side, back, top, persp; anything else names the values', () => {
@@ -49,12 +49,19 @@ describe('parseAgentParams', () => {
     expect(() => parseAgentParams({ 'p.': 1 })).toThrow('参数 p. 后面要写源里声明的参数名')
   })
 
-  it('overlay is not there yet', () => {
-    expect(() => parseAgentParams({ overlay: 'reference' })).toThrow('overlay 还没有')
+  it('overlay: reference, with one orthographic view; anything else names the value; the sheet, the perspective view or no view is wrong', () => {
+    for (const v of ['front', 'side', 'back', 'top']) expect(parseAgentParams({ overlay: 'reference', view: v })).toMatchObject({ overlay: 'reference', view: v })
+    expect(parseAgentParams({ overlay: 'reference', view: 'front', part: 'lid.band', shading: 'id' })).toMatchObject({ overlay: 'reference', part: 'lid.band', shading: 'id' })
+    expect(() => parseAgentParams({ overlay: 'sheet', view: 'front' })).toThrow('参数 overlay 只能是 reference，实际是 sheet')
+    const only = '参数 overlay=reference 要和 view=front、side、back、top 之一一起给：设计稿是一格一格的正交视图，拼图和透视图上叠不了'
+    expect(() => parseAgentParams({ overlay: 'reference' })).toThrow(only)
+    expect(() => parseAgentParams({ overlay: 'reference', view: 'sheet' })).toThrow(only)
+    expect(() => parseAgentParams({ overlay: 'reference', view: 'persp' })).toThrow(only)
+    expect(() => parseAgentParams({ overlay: 'reference', part: 'seat' })).toThrow(only)
   })
 
   it('a parameter it does not know names itself and the ones it takes', () => {
-    expect(() => parseAgentParams({ zoom: 2 })).toThrow('不认识参数 zoom：能给的有 view、shading、part、step、pick、p.<参数名>')
+    expect(() => parseAgentParams({ zoom: 2 })).toThrow('不认识参数 zoom：能给的有 view、shading、part、step、pick、overlay、p.<参数名>')
     expect(() => parseAgentParams({ frames: 24 })).toThrow('不认识参数 frames')
   })
 })

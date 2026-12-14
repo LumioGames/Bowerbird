@@ -8,12 +8,13 @@ import { defineMessages, pageLocale, translate as lookUp, useMessages } from '@b
 import { EN as AGENT_EN, ZH as AGENT_ZH } from './agent/i18n'
 import { EN as EDITOR_EN, ZH as EDITOR_ZH } from './editor/i18n'
 import { EN as PANELS_EN, ZH as PANELS_ZH } from './panels/i18n'
+import { EN as REFERENCE_EN, ZH as REFERENCE_ZH } from './reference/i18n'
 import { EN as SANDBOX_EN, ZH as SANDBOX_ZH } from './sandbox/i18n'
 import { EN as SCENE_EN, ZH as SCENE_ZH } from './scene/i18n'
 
-const ZH = { ...SANDBOX_ZH, ...SCENE_ZH, ...PANELS_ZH, ...AGENT_ZH, ...EDITOR_ZH }
+const ZH = { ...SANDBOX_ZH, ...SCENE_ZH, ...PANELS_ZH, ...AGENT_ZH, ...EDITOR_ZH, ...REFERENCE_ZH }
 export type Key = keyof typeof ZH
-const EN: Record<Key, string> = { ...SANDBOX_EN, ...SCENE_EN, ...PANELS_EN, ...AGENT_EN, ...EDITOR_EN }
+const EN: Record<Key, string> = { ...SANDBOX_EN, ...SCENE_EN, ...PANELS_EN, ...AGENT_EN, ...EDITOR_EN, ...REFERENCE_EN }
 
 export const DICTS: { readonly 'zh-CN': Record<Key, string>; readonly en: Record<Key, string> } = { 'zh-CN': ZH, en: EN }
 export const messages = defineMessages<Key>(DICTS)

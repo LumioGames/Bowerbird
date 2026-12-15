@@ -1,4 +1,4 @@
-import type { AssetDetail } from '@bowerbird/schema'
+import { toAssetSummary, type AssetDetail } from '@bowerbird/schema'
 import type { CanvasSeed } from './navigation'
 import {
   assetMedia, blankNode, currentCandidate, kindFromFormat, defaultNodeSize, uid,
@@ -30,7 +30,7 @@ export function seedBoard(lib: string, board: CanvasBoardState, seed: CanvasSeed
   if (!source) {
     const kind = kindFromFormat(asset.format)
     source = {
-      id: uid('asset'), title: asset.name, kind, ...assetMedia(lib, asset), ...defaultNodeSize(kind),
+      id: uid('asset'), title: asset.name, kind, ...assetMedia(lib, toAssetSummary(asset)), ...defaultNodeSize(kind),
       x: Math.max(48, ...nodes.map(n => n.x + n.w + 64)), y: 56
     }
     nodes.push(source)

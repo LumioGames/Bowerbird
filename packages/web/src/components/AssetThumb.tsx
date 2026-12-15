@@ -18,7 +18,7 @@ import { pluginText } from '../plugins/text'
  */
 export type ThumbKind = 'ready' | 'processing' | 'render' | 'failed' | 'unknown' | 'plugin' | 'doc' | 'missing' | 'none'
 
-export function thumbKind(a: AssetSummary): ThumbKind {
+export function thumbKind(a: Omit<AssetSummary, 'discarded'>): ThumbKind {
   if (a.missingPlugin) return 'plugin'
   if (a.flags.includes('missing')) return 'missing'
   if (a.thumbState === 'failed' || a.flags.includes('failed')) return a.thumbnail ? 'ready' : 'failed'
@@ -60,7 +60,7 @@ export function DocCard({ title, excerpt, large }: { title?: string; excerpt?: s
   )
 }
 
-export function AssetThumb({ asset: a, size, fit = 'contain', className, arrive }: { asset: AssetSummary; size?: number; fit?: 'cover' | 'contain'; className?: string; arrive?: boolean }) {
+export function AssetThumb({ asset: a, size, fit = 'contain', className, arrive }: { asset: Omit<AssetSummary, 'discarded'>; size?: number; fit?: 'cover' | 'contain'; className?: string; arrive?: boolean }) {
   const kind = thumbKind(a)
   const rendering = useIsRendering(a.id)
   const progress = useProgress(a.id)

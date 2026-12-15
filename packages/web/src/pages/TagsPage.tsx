@@ -1,3 +1,4 @@
+import { discardCount } from '../lib/discard-count'
 import * as React from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -88,7 +89,7 @@ export function TagsPage() {
   useInspectorTarget({ kind: 'none' }, [])
   const back = () => { if (location.key !== 'default') navigate(-1); else navigate(`/libraries/${encodeURIComponent(lib)}`) }
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['lib', lib] }) }
-  const human = (q.data?.tags ?? []).filter(x => x.count > 0)
+  const human = (q.data?.tags ?? []).filter(x => x.count > 0 || x.discardedCount)
   const ai = (q.data?.tags ?? []).filter(x => x.aiCount > 0).sort((a, b) => b.aiCount - a.aiCount)
   const groups = q.data?.groups ?? []
   const list = sortTags(human, sort)
@@ -211,6 +212,7 @@ export function TagsPage() {
                 {tag.aliases?.length ? <small>{t('tags.aliases', { list: tag.aliases.join('、') })}</small> : null}
                 <Grow />
                 <Num className={cn(tag.count <= FEW && 'w2-tg__few')}>{tag.count}</Num>
+                {tag.discardedCount ? <small className="block text-ink-3">{discardCount('tag', tag.discardedCount)}</small> : null}
                 <Menu align="end" trigger={<Btn size="sm" variant="ghost" iconOnly icon="ellipsis" data-onboard="tags.more" aria-label={t('tags.more', { tag: tag.name })} />} items={() => moreItems(tag)} />
               </div>
             ))}
@@ -225,6 +227,7 @@ export function TagsPage() {
             <div className="w2-tags">
               {ai.map(tag => (
                 <Tag key={tag.name} ai>{tag.name}<small>{tag.aiCount}</small>
+                  {tag.discardedCount ? <small>{discardCount('tag', tag.discardedCount)}</small> : null}
                   <button type="button" aria-label={t('rq.adopt', { tag: tag.name })} title={t('tags.adoptTip')} onClick={() => void adopt(tag)}><Icon name="check" size={12} /></button>
                 </Tag>
               ))}

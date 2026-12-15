@@ -1,3 +1,4 @@
+import { toSummary } from '../flows/cache'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { BowerbirdApiError } from '@bowerbird/schema'
@@ -41,7 +42,7 @@ describe('review queue rules', () => {
     // the sample's hero_run.skel: unknown format because its plugin is missing →「缺少插件」, not「无法显示」
     expect(heldWhy(summary({ id: gid(9), name: 'hero_run.skel', format: 'unknown', missingPlugin: { id: 'community.spine' } }))).toBe('plugin')
     expect(heldWhy(summary({ id: gid(9), name: 'x', issueLevel: 'error' }))).toBe('error')
-    const s = splitQueue([P1, P2, H1], P2.id)
+    const s = splitQueue([toSummary(P1), toSummary(P2), H1], P2.id)
     expect(s.queue.map(a => a.id)).toEqual([P2.id, P1.id])
     expect(s.held).toEqual([{ asset: H1, why: 'missing' }])
   })

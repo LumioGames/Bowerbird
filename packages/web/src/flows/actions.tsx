@@ -1,3 +1,4 @@
+import { cleanDiscarded } from './clean-discarded'
 import * as React from 'react'
 import { BowerbirdApiError, type AssetDetail, type AssetSummary, type ReviewStatus, type Stage } from '@bowerbird/schema'
 import { Textarea } from '@bowerbird/plugin-sdk/web'
@@ -148,11 +149,11 @@ function RejectDialog({ name, onDone }: { name: string; onDone: (note?: string) 
 export async function editTags(ids: string[], edit: { add?: string[]; remove?: string[] }, opts: { toast?: boolean } = {}): Promise<void> {
   const { qc, lib } = rt()
   const add = edit.add ?? [], remove = edit.remove ?? []
-  const apply = (a: AssetSummary): AssetSummary => ({ ...a, tags: [...a.tags.filter(x => !remove.includes(x)), ...add.filter(x => !a.tags.includes(x))] })
+  const apply = <T extends AssetSummary | AssetDetail>(a: T): T => ({ ...a, tags: [...a.tags.filter(x => !remove.includes(x)), ...add.filter(x => !a.tags.includes(x))] })
   const had = new Map(findSummaries(qc, lib, ids).map(a => [a.id, a.tags]))
   try {
     const res = await optimistic<unknown>(
-      () => patchAssets(qc, lib, ids, a => apply(a) as typeof a),
+      () => patchAssets(qc, lib, ids, apply),
       () => (ids.length === 1 ? api.assets.patch(lib, ids[0]!, { tags: { add, remove } }).then(r => [r]) : api.assets.batch(lib, { ids, patch: { tags: { add, remove } } }))
     )
     invalidateLibrary('tags', 'vocabulary', 'views')
@@ -396,9 +397,14 @@ async function sendTrash(ids: string[], force: boolean): Promise<{ done: string[
  * without force, and whatever the server still finds referenced is asked about again — listing the referrers — before
  * it is sent with force (copy.md 删除与回收站, ADR-047).
  */
-export async function trashAssets(ids: string[]): Promise<void> {
+export async function trashAssets(ids: string[], assets?: AssetSummary[]): Promise<void> {
   const { lib, qc, info } = rt()
   if (!ids.length) return
+  const selected = assets ?? findSummaries(qc, lib, ids)
+  if (selected.length === ids.length && selected.every(a => a.discarded)) {
+    await cleanDiscarded(ids)
+    return
+  }
   const days = info?.settings?.trashDays ?? 7
   const known = await knownReferrers(ids)
   const ok = await openDialog<boolean>(close => <TrashConfirm ids={ids} referrers={known?.referrers ?? null} days={days} onDone={v => close(v)} />)

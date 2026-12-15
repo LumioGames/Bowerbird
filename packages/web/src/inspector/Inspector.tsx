@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
 import { Icon } from '../components/Icon'
-import { findSummaries } from '../flows/cache'
+import { findSummaries, toSummary } from '../flows/cache'
 import { SingleInspector } from './Single'
 import { BatchInspector } from './Batch'
 import { FolderInspector, ViewInspector } from './Place'
@@ -46,7 +46,7 @@ function ManyAssets({ lib, ids }: { lib: string; ids: string[] }) {
   const cached = findSummaries(qc, lib, ids)
   const missing = ids.filter(id => !cached.some(a => a.id === id))
   const extra = useQuery({ queryKey: ['lib', lib, 'insp-batch', missing], queryFn: () => Promise.all(missing.slice(0, 200).map(id => api.assets.get(lib, id))), enabled: missing.length > 0 })
-  const assets: AssetSummary[] = [...cached, ...(extra.data ?? [])]
+  const assets: AssetSummary[] = [...cached, ...(extra.data ?? []).map(a => toSummary(a))]
   return <BatchInspector assets={assets} ids={ids} />
 }
 

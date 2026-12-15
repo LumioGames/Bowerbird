@@ -189,9 +189,9 @@ export function FolderInspector({ lib, path }: { lib: string; path: string }) {
 
 export function ViewInspector({ lib, name }: { lib: string; name: string }) {
   const views = useQuery({ queryKey: qk.views(lib), queryFn: () => api.views.list(lib) })
-  const builtin = ['all', 'untagged', 'pending'].includes(name)
+  const builtin = ['all', 'untagged', 'pending', 'discarded'].includes(name)
   const smart = builtin ? null : views.data?.views.find(v => v.name === name) ?? null
-  const loc: Loc = name === 'all' ? { type: 'all' } : name === 'untagged' || name === 'pending' ? { type: 'view', id: name } : { type: 'smart', name }
+  const loc: Loc = name === 'all' ? { type: 'all' } : name === 'untagged' || name === 'pending' || name === 'discarded' ? { type: 'view', id: name } : { type: 'smart', name }
   const lf = locationFilter(loc, smart)
   const title = builtin ? t('view.' + name) : name
   const s = useSummary(lib, lf.filter, lf.q)

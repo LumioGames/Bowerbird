@@ -86,3 +86,9 @@ describe('tags page: groups', () => {
     expect((await picked)?.name).toBe('标签_38')
   })
 })
+
+it('shows discarded usage even on a tag with no active uses', async () => {
+  fakeApi.tags.list.mockResolvedValue({ tags: [tag({ name: '草图', count: 0, discardedCount: 3 })], groups: [] })
+  renderRoutes(page, ['/libraries/lib1/tags'])
+  expect((await screen.findByText('另有 3 个废弃资产在用')).closest('[data-tag]')?.textContent).toContain('草图0')
+})

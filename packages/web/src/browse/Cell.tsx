@@ -131,12 +131,13 @@ export const Cell = React.memo(function Cell(p: CellProps) {
         )}
         style={{ height: p.thumbHeight ?? undefined, aspectRatio: p.thumbHeight == null ? '1' : undefined }}
       >
-        <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
+        <div className={cn('absolute inset-0 overflow-hidden rounded-[inherit]', a.discarded && 'brightness-50')}>
           {useGridCell
             ? <PluginSlot pluginId={fv!.pluginId} component={fv!.view.GridCell!} props={{ asset: a, size: p.thumbHeight ?? 168, hover, thumbnail: a.thumbnail }}
                 fallback={() => <AssetThumb asset={a} fit={p.fit} />} />
             : <AssetThumb asset={a} fit={p.fit} arrive={p.arrive} />}
         </div>
+        {a.discarded && <span className="bb-discard-badge">{t('view.discarded')}</span>}
         <div className="pointer-events-none absolute top-1 left-1 flex gap-0.5"><StageMark stage={a.stage} corner /></div>
         <div className="pointer-events-none absolute top-1 right-1 flex gap-0.5"><ReviewMark review={a.review} corner /></div>
         {(a.issueLevel === 'error' || a.issueLevel === 'warning') && (

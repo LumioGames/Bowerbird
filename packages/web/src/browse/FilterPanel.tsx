@@ -143,6 +143,7 @@ export function FilterPanel(p: FilterPanelProps) {
       <Range label={t('fp.width')} k="width" unit="px" filter={f} onChange={x => set(x)} />
       <Range label={t('fp.height')} k="height" unit="px" filter={f} onChange={x => set(x)} />
       <div><H>{t('fp.human')}</H><div className="flex h-[22px] items-center"><Switch checked={!!f.humanTagsOnly} aria-label={t('fp.humanAria')} onCheckedChange={v => set({ ...f, humanTagsOnly: v || undefined })} /></div></div>
+      <div><H>{t('view.discarded')}</H><FilterChip pressed={f.discarded === 'only'} onClick={() => set({ ...f, discarded: f.discarded === 'only' ? undefined : 'only' })}>is:discarded</FilterChip></div>
       <div><H>{t('fp.aux')}</H><div className="flex h-[22px] items-center"><Switch checked={!!f.includeAuxiliary} aria-label={t('fp.auxAria')} onCheckedChange={v => set({ ...f, includeAuxiliary: v || undefined })} /></div></div>
       <div className="flex flex-[1_0_100%] items-center gap-2 pt-2 shadow-[inset_0_1px_0_var(--line-hairline)]">
         <span className="text-[12px] tabular-nums text-ink-3">{p.total != null ? t('fp.results', { n: fmtInt(p.total) }) : ''}</span>

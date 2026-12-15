@@ -5,7 +5,7 @@ import {
 
 /**
  * The browse page's query lives in the address (web-shell.md「前端状态」: shareable, back/forward work):
- *   folder=<path> | view=<untagged|pending> | smart=<name>   — where we are
+ *   folder=<path> | view=<untagged|pending|discarded> | smart=<name>   — where we are
  *   q=<text syntax>                                           — the conditions (chips) + free words, round-tripped
  *                                                               through the schema's parseQueryText / formatQueryText
  *   tags=any · human=1 · aux=1                                — the three filter-panel switches the syntax cannot say
@@ -15,7 +15,7 @@ import {
  */
 export type Loc =
   | { type: 'all' }
-  | { type: 'view'; id: 'untagged' | 'pending' }
+  | { type: 'view'; id: 'untagged' | 'pending' | 'discarded' }
   | { type: 'folder'; path: string }
   | { type: 'smart'; name: string }
 
@@ -53,7 +53,7 @@ export function stateFromParams(sp: URLSearchParams, now: Date = minuteNow()): B
   const folder = sp.get('folder'), view = sp.get('view'), smart = sp.get('smart')
   if (folder != null) loc = { type: 'folder', path: folder }
   else if (smart) loc = { type: 'smart', name: smart }
-  else if (view === 'untagged' || view === 'pending') loc = { type: 'view', id: view }
+  else if (view === 'untagged' || view === 'pending' || view === 'discarded') loc = { type: 'view', id: view }
   const extras: Extras = {}
   if (parsed.when) extras.when = parsed.when
   if (parsed.createdWhen) extras.createdWhen = parsed.createdWhen
@@ -155,7 +155,7 @@ export function addConditions(base: Filter, add: Filter): Filter {
     }
   }
   if (add.tech) out.tech = { ...(out.tech ?? {}), ...Object.fromEntries(Object.entries(add.tech).map(([k, c]) => [k, { ...(out.tech?.[k] ?? {}), ...c }])) }
-  for (const k of ['folder', 'by', 'modifiedBy', 'batch', 'relation', 'modified', 'created', 'hasIssues', 'humanTagsOnly', 'includeAuxiliary'] as const) {
+  for (const k of ['folder', 'by', 'modifiedBy', 'batch', 'relation', 'modified', 'created', 'hasIssues', 'humanTagsOnly', 'includeAuxiliary', 'discarded'] as const) {
     if (add[k] !== undefined) (out as Record<string, unknown>)[k] = add[k]
   }
   return tidy(out)
@@ -234,11 +234,13 @@ export function removeChip(s: Pick<BrowseState, 'filter' | 'extras'>, chip: Quer
     case 'tag': if (f.tags) { f.tags.all = drop(f.tags.all, value); f.tags.any = drop(f.tags.any, value) } break
     case '-tag': if (f.tags) f.tags.none = drop(f.tags.none, value); break
     case 'is':
-      if (value === 'issue') delete f.hasIssues
+      if (value === 'discarded') delete f.discarded
+      else if (value === 'issue') delete f.hasIssues
       else f.issue = drop(f.issue, (value === 'stale' ? 'stale-upstream' : 'missing-file') as never)
       break
     case '-is':
-      if (value === 'issue') delete f.hasIssues
+      if (value === 'discarded') delete f.discarded
+      else if (value === 'issue') delete f.hasIssues
       else not.issue = drop(not.issue, value === 'stale' ? 'stale-upstream' : 'missing-file')
       break
     case 'folder': delete f.folder; break
@@ -272,7 +274,9 @@ export function removeChip(s: Pick<BrowseState, 'filter' | 'extras'>, chip: Quer
 export function locationFilter(loc: Loc, smart?: SmartView | null): { filter: Filter; q?: string } {
   switch (loc.type) {
     case 'all': return { filter: {} }
-    case 'view': return { filter: loc.id === 'untagged' ? { untagged: true } : { review: ['pending'] } }
+    case 'view':
+      if (loc.id === 'discarded') return { filter: smart?.query.filter ?? { discarded: 'only', includeAuxiliary: true } }
+      return { filter: loc.id === 'untagged' ? { untagged: true } : { review: ['pending'] } }
     case 'folder': return { filter: loc.path ? { folder: loc.path } : {} }
     case 'smart': {
       const p = parseQueryText(smart?.query.q ?? '', minuteNow())

@@ -3,13 +3,15 @@
  * pipeline, and the LibraryHandle for the plugin host. Writes go through the library lock, update the sidecar and
  * the index together, leave one `write` line in the run log (ADR-024) and emit the matching event.
  */
+import { checkSetting, settingValue } from '../plugins/settings.js'
+import type { Setting } from '../plugins/manifest.js'
 import { msg } from './messages.en.js'
 import { spawn } from 'node:child_process'
 import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
-  formatMessage, joinMessages, localizeMessage, materializeMessage, messageOf, type Locale, type RenderResultFields,
+  formatMessage, joinMessages, localizeMessage, materializeMessage, messageOf, type Locale, type LocalizedMessage, type RenderResultFields,
   BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type CleanDiscardedRequest, type CleanDiscardedResponse, type IssuesQuery, type IssuesResponse,
@@ -320,6 +322,10 @@ export class LibraryServiceImpl implements LibraryService {
   private actor(ctx: CallContext): string { return ctx.actor || UNNAMED_ACTOR }
   private requireQuery(): QueryEngine { if (!this.query) throw new CoreError('internal', 'query engine not ready'); return this.query }
   private requirePipeline(): Pipeline { if (!this.pipeline) throw new CoreError('internal', 'pipeline not ready'); return this.pipeline }
+  private pluginText(id: string, text: string) {
+    return this._plugins?.manifestText?.(id, text) ?? text
+  }
+
   plugins(): LibraryPlugins { if (!this._plugins) throw new CoreError('internal', 'plugins not ready'); return this._plugins }
 
   private row404(id: Guid): AssetRow {
@@ -426,12 +432,14 @@ export class LibraryServiceImpl implements LibraryService {
     return {
       id: this.id, name: this.libName(), root: this.paths.root, state,
       formatVersion: lib?.bb ?? null,
-      settings: lib?.settings ?? null,
+      settings: lib?.settings.plugins ? { ...lib.settings, plugins: Object.fromEntries(
+        Object.keys(lib.settings.plugins).map(id => [id, this.libraryValues(id)])
+      ) } : lib?.settings ?? null,
       requiredPlugins: Object.entries(lib?.plugins ?? {}).map(([id, range]) => ({ id, range, installed: enabled.has(id) || known.has(id), enabled: enabled.has(id) })),
       stats: { assets: st.n, bytes: st.b, issues: iss.n, issueAssets: iss.a },
       counts,
       isLocal: ctx.isLocal,
-      versionStore: vs ? { id: vs.pluginId, displayName: vs.displayName } : null,
+      versionStore: vs ? { id: vs.pluginId, displayName: localizeMessage(this.pluginText(vs.pluginId, vs.displayName), ctx.locale) } : null,
       hasCreators: (plugins?.creators().length ?? 0) > 0,
       firstOpen: state === 'uninitialized' ? await this.firstOpen(ctx.locale) : null,
       scan: { ...this.scanner.progress },
@@ -469,7 +477,7 @@ export class LibraryServiceImpl implements LibraryService {
       files, folders,
       unsupported: [...unsupported].sort((a, b) => b[1] - a[1]).map(([ext, count]) => {
         const m = ext ? this._plugins?.missingPluginFor(ext) : null
-        return { ext: ext || formatMessage(msg`(无后缀)`, locale), count, ...(m ? { hint: formatMessage(msg`${m.displayName ?? m.id}（${m.id} ${m.range}）`, locale) } : {}) }
+        return { ext: ext || formatMessage(msg`(无后缀)`, locale), count, ...(m ? { hint: formatMessage(msg`${m.displayName ? this.pluginText(m.id, m.displayName) : m.id}（${m.id} ${m.range}）`, locale) } : {}) }
       })
     }
     this.firstOpenCache = { at: this.now(), locale, value }
@@ -549,7 +557,7 @@ export class LibraryServiceImpl implements LibraryService {
     for (const f of this._plugins?.formats() ?? []) {
       if (seen.has(f.contribution.id)) continue
       seen.add(f.contribution.id)
-      formats.push({ id: f.contribution.id, displayName: f.contribution.displayName, plugin: f.pluginId, count: formatCounts.get(f.contribution.id) ?? 0 })
+      formats.push({ id: f.contribution.id, displayName: localizeMessage(this.pluginText(f.pluginId, f.contribution.displayName), opts.locale), plugin: f.pluginId, count: formatCounts.get(f.contribution.id) ?? 0 })
     }
     formats.push({ id: 'unknown', displayName: formatMessage(msg`未知格式`, opts.locale), plugin: null, count: formatCounts.get('unknown') ?? 0 })
     const relationTypes: Vocabulary['relationTypes'] = BUILTIN_RELATIONS.map(r => ({ ...r, name: formatMessage(r.name, opts.locale), inverseName: formatMessage(r.inverseName, opts.locale) }))
@@ -567,7 +575,7 @@ export class LibraryServiceImpl implements LibraryService {
       tags: (db.prepare('SELECT tag name, COUNT(DISTINCT asset_id) count FROM tags WHERE ai = 0 AND asset_id NOT IN (SELECT id FROM assets WHERE discarded = 1) GROUP BY tag ORDER BY count DESC, tag').all() as Array<{ name: string; count: number }>),
       methods: (db.prepare('SELECT method id, COUNT(*) count FROM assets WHERE method IS NOT NULL AND discarded = 0 GROUP BY method ORDER BY count DESC').all() as Array<{ id: string; count: number }>),
       actors: (db.prepare('SELECT created_by id, COUNT(*) count FROM assets WHERE discarded = 0 GROUP BY created_by ORDER BY count DESC').all() as Array<{ id: string; count: number }>),
-      templates: (this._plugins?.templates() ?? []).map(t => ({ id: t.template.id, displayName: t.template.displayName, plugin: t.pluginId })),
+      templates: (this._plugins?.templates() ?? []).map(t => ({ id: t.template.id, displayName: localizeMessage(this.pluginText(t.pluginId, t.template.displayName), opts.locale), plugin: t.pluginId })),
       designObjects,
       ...(opts.conventions ? { conventions: await this.conventions() } : {})
     }
@@ -1523,7 +1531,7 @@ export class LibraryServiceImpl implements LibraryService {
 
   /* ───────────── content ───────────── */
 
-  async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext, opts: { ifHash?: string } = {}): Promise<AssetDetail> {
+  async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | LocalizedMessage | undefined, ctx: CallContext, opts: { ifHash?: string } = {}): Promise<AssetDetail> {
     // ADR-095: wait for what the version store is already doing (a first copy of a large library takes minutes)
     // before taking the library lock, so other writes are not held up; what still waits is handed over inside
     await this.committer.settled()
@@ -1537,7 +1545,7 @@ export class LibraryServiceImpl implements LibraryService {
    * Replace content (sync-and-integrity.md「替换内容」): GUID kept, new hash and version record, review back to pending
    * (effective), pipeline reruns, source downstream becomes stale, uses referrers redo thumbnails.
    */
-  private async doReplaceContent(rowIn: AssetRow, file: UploadSource, note: string | undefined, by: string, extra?: { restoredFrom?: number; ifHash?: string }): Promise<boolean> {
+  private async doReplaceContent(rowIn: AssetRow, file: UploadSource, note: string | LocalizedMessage | undefined, by: string, extra?: { restoredFrom?: number; ifHash?: string }): Promise<boolean> {
     if (rowIn.bundle) throw new CoreError('validation_failed', msg`包式资产不能用单个文件替换内容`)
     // ADR-095: hand the version store what is still waiting in the commit window, so the content about to be
     // overwritten is saved before it is gone (register, replace, restore within five seconds of each other)
@@ -1571,9 +1579,10 @@ export class LibraryServiceImpl implements LibraryService {
       return false
     }
     const at = nowIso()
+    const description = typeof note === 'object' ? { note: note.source, noteI18n: note } : note ? { note } : {}
     const next: Bmeta = {
       ...meta, hash,
-      versions: [...(meta.versions ?? []), { hash, size: st?.size ?? 0, at, by, ...(note ? { note } : {}), ...(extra?.restoredFrom ? { restoredFrom: extra.restoredFrom } : {}) }],
+      versions: [...(meta.versions ?? []), { hash, size: st?.size ?? 0, at, by, ...description, ...(extra?.restoredFrom ? { restoredFrom: extra.restoredFrom } : {}) }],
       modified: { at, by }
     }
     await this.core.writeMeta(row.path, next, { missing: false })
@@ -1942,12 +1951,17 @@ export class LibraryServiceImpl implements LibraryService {
       const restoredFrom = typeof (v as Record<string, unknown>).restoredFrom === 'number' ? (v as Record<string, unknown>).restoredFrom as number : undefined
       out.push({ ...v, n: i + 1, current: i === list.length - 1, hasContent, ...(restoredFrom ? { restoredFrom } : {}) })
     }
-    return { versions: out, ...(!vs && this.defaultStoreInfo()), store: vs ? { id: vs.pluginId, displayName: vs.displayName } : null }
+    return { versions: out, ...(!vs && this.defaultStoreInfo()), store: vs ? this.storeName(vs.pluginId, vs.displayName) : null }
+  }
+
+  private storeName(id: string, displayName: string) {
+    const displayNameI18n = this._plugins?.manifestText?.(id, displayName)
+    return { id, displayName, ...(displayNameI18n && { displayNameI18n }) }
   }
 
   private defaultStoreInfo() {
     const plugin = this.o.pluginHost.list(this.handle).find(p => p.builtin && p.defaultVersionStore)
-    return plugin ? { defaultStore: { id: plugin.id, displayName: plugin.displayName } } : {}
+    return plugin ? { defaultStore: this.storeName(plugin.id, plugin.displayName) } : {}
   }
 
   /**
@@ -1966,7 +1980,7 @@ export class LibraryServiceImpl implements LibraryService {
       if (st.ready && st.protectsOverwrite && vs.store.beforeOverwrite && !this.readOnly) status.protectsOverwrite = true
     } catch (e) { statusError = e instanceof Error ? e.message : String(e) }
     return {
-      store: { id: vs.pluginId, displayName: vs.displayName }, unused: [...(vs.conflicts ?? [])], status,
+      store: this.storeName(vs.pluginId, vs.displayName), unused: [...(vs.conflicts ?? [])], status,
       ...(statusError ? { statusError } : {}), failed, canSync: typeof vs.store.sync === 'function' && !this.readOnly
     }
   }
@@ -1978,7 +1992,7 @@ export class LibraryServiceImpl implements LibraryService {
   async syncVersionStore(ctx: CallContext): Promise<SyncResponse> {
     const vs = this._plugins?.versionStore()
     if (!vs) throw new CoreError('unsupported', msg`同步需要版本插件`)
-    if (typeof vs.store.sync !== 'function') throw new CoreError('unsupported', msg`${vs.displayName} 不同步`)
+    if (typeof vs.store.sync !== 'function') throw new CoreError('unsupported', msg`${this.pluginText(vs.pluginId, vs.displayName)} 不同步`)
     if (this.readOnly) throw new CoreError('read_only', msg`资产库是只读的`)
     await this.committer.flush()
     let r: SyncResponse
@@ -2000,7 +2014,7 @@ export class LibraryServiceImpl implements LibraryService {
     else await this.applyVersionStore()
     await this.committer.settled()
     const f = this.committer.failure
-    if (f) throw new CoreError('conflict', msg`还是没能存成版本：${f.error}`)
+    if (f) throw new CoreError('conflict', msg`还是没能存成版本：${f.errorI18n ?? f.error}`)
     this.core.integrity.resolve(issueId.versionCommit())
   }
 
@@ -2026,7 +2040,7 @@ export class LibraryServiceImpl implements LibraryService {
     const data = new Uint8Array(await new Response(stream).arrayBuffer())
     await this.committer.settled() // as in replaceContent (ADR-095)
     return this.write('asset.version.restore', ctx, { id, hash }, async () => {
-      await this.doReplaceContent(this.row404(id), { kind: 'bytes', name: row.name, data }, `恢复为 v${n}`, this.actor(ctx), { restoredFrom: n })
+      await this.doReplaceContent(this.row404(id), { kind: 'bytes', name: row.name, data }, materializeMessage(msg`恢复为 v${n}`), this.actor(ctx), { restoredFrom: n })
       const meta = this.store.metaOf(id)!
       const staleDownstream = this.store.incoming(id).filter(r => this.core.tracksVersion(r.type)).length
       return { asset: await this.detail(id), version: meta.versions?.length ?? 0, staleDownstream }
@@ -3264,7 +3278,25 @@ export class LibraryServiceImpl implements LibraryService {
   async cleanCache(all: boolean): Promise<CacheCleanResponse> { return this.requirePipeline().cleanCache(all) }
 
   async pluginLibrarySettings(pluginId: string): Promise<Record<string, unknown>> {
-    return { ...((this.core.lib?.settings?.plugins ?? {})[pluginId] ?? {}) }
+    return this.libraryValues(pluginId)
+  }
+
+  private settingProps(pluginId: string): Record<string, Setting> {
+    try { return (this.o.pluginHost.settingsSchema(pluginId)?.properties ?? {}) as Record<string, Setting> }
+    catch { return {} }
+  }
+
+  private libraryValues(pluginId: string) {
+    const props = this.settingProps(pluginId)
+    const values = { ...this.core.lib?.settings?.plugins?.[pluginId] }
+    for (const [key, value] of Object.entries(values)) {
+      const p = props[key]
+      if (p?.scope !== 'library') continue
+      const valid = settingValue(p, value)
+      if (valid === undefined) delete values[key]
+      else values[key] = valid
+    }
+    return values
   }
 
   /**
@@ -3272,12 +3304,14 @@ export class LibraryServiceImpl implements LibraryService {
    * (credentials among them) never enter the library (ADR-016 §9, engineering.md「配置」).
    */
   private checkLibrarySettings(pluginId: string, values: Record<string, unknown>): void {
-    let schema: Record<string, unknown> | null = null
-    try { schema = this.o.pluginHost.settingsSchema(pluginId) } catch { schema = null }
-    const props = ((schema?.properties ?? {}) as Record<string, { scope?: string }>)
+    const props = this.settingProps(pluginId)
     const bad = Object.keys(values).filter(k => props[k]?.scope !== 'library')
     if (bad.length) {
       throw new CoreError('validation_failed', msg`这些设置不随资产库保存：${joinMessages(bad, msg`、`)}（只在本机保存，或插件没有声明）`, { plugin: pluginId, keys: bad })
+    }
+    for (const [key, value] of Object.entries(values)) {
+      const p = props[key]!
+      if (value !== null || !p.writeOnly) checkSetting(key, p, value)
     }
   }
 
@@ -3878,7 +3912,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     const id = 'plugin-missing:version-store'
     if (vs?.conflicts?.length) {
-      const messageI18n = materializeMessage(msg`同时启用了多个版本插件，只用「${vs.displayName}」，${joinMessages(vs.conflicts, msg`、`)} 不生效。停用多余的版本插件后这条提示会消失。`)
+      const messageI18n = materializeMessage(msg`同时启用了多个版本插件，只用「${this.pluginText(vs.pluginId, vs.displayName)}」，${joinMessages(vs.conflicts, msg`、`)} 不生效。停用多余的版本插件后这条提示会消失。`)
       this.core.integrity.raise({
         id, type: 'plugin-missing', assetId: null,
         details: {

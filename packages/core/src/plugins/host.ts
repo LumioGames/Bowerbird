@@ -4,6 +4,7 @@
  * per library; activates per library; installs, updates and removes; machine-scoped settings.
  */
 import { spawn } from 'node:child_process'
+import { checkSetting, settingValue } from './settings.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,7 +12,7 @@ import { decodeMessage, encodeMessage, formatMessage, type Locale } from '@bower
 import { msg } from '../messages.en.js'
 import type { DiagnosticReport, MachineConfig, PluginInfo } from '@bowerbird/schema'
 import { CoreError, type LibraryHandle, type LibraryPlugins, type PluginHost, type PluginHostOptions } from '../contracts.js'
-import { contributedKeys, pluginContributionKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, settingsProps } from './manifest.js'
+import { contributedKeys, pluginContributionKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, manifestText, settingsProps } from './manifest.js'
 import { LibraryPluginsImpl, type HostInternals, type KnownPlugin } from './library-plugins.js'
 import { findOnPath } from './context.js'
 import { setDefaultEnabled } from './default-version-store.js'
@@ -434,8 +435,8 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       const stored = (config().plugins?.[id] ?? {}) as Record<string, unknown>
       const out: Record<string, unknown> = {}
       for (const [key, p] of Object.entries(props)) {
-        if (p.scope !== 'machine') continue
-        const v = stored[key] !== undefined ? stored[key] : p.default
+        if (p.scope === 'library') continue
+        const v = settingValue(p, stored[key])
         if (v !== undefined) out[key] = v
       }
       return out
@@ -446,8 +447,9 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       const props = settingsProps(k.manifest)
       for (const key of Object.keys(values)) {
         const p = props[key]
-        if (!p) throw new CoreError('validation_failed', msg`插件 ${k.displayName} 没有设置项「${key}」`, { key })
-        if (p.scope !== 'machine') throw new CoreError('validation_failed', msg`「${key}」随资产库保存，要在资产库的插件设置里修改`, { key })
+        if (!p || !Object.hasOwn(props, key)) throw new CoreError('validation_failed', msg`插件 ${manifestText(k.manifest, k.displayName)} 没有设置项「${key}」`, { key })
+        if (p.scope === 'library') throw new CoreError('validation_failed', msg`「${key}」随资产库保存，要在资产库的插件设置里修改`, { key })
+        if (values[key] != null) checkSetting(key, p, values[key])
       }
       const cfg = config()
       const next: Record<string, unknown> = { ...((cfg.plugins?.[id] ?? {}) as Record<string, unknown>) }
@@ -471,7 +473,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       if (!lp || !lp.active.has(id)) {
         return {
           state: 'unconfigured',
-          summary: formatMessage(msg`${k.displayName} 尚未在当前资产库启用`, locale),
+          summary: formatMessage(msg`${manifestText(k.manifest, k.displayName)} 尚未在当前资产库启用`, locale),
           steps: [{ id: 'enabled', label: formatMessage(msg`插件启用状态`, locale), status: 'warn', detail: formatMessage(msg`请先在当前资产库启用该插件后再运行诊断`, locale) }]
         }
       }

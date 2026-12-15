@@ -15,7 +15,7 @@ export const ID2 = '01936b2a-0000-7000-8000-000000000002'
 export function summary(over: Partial<AssetSummary> = {}): AssetSummary {
   return {
     id: ID1, name: 'chest.png', path: 'props/chest.png', format: 'image', plugin: 'bowerbird.image', stage: 'production',
-    review: 'pending', tags: ['宝箱'], autoTags: [], description: null, flags: [], thumbnail: null, thumbState: 'ready',
+    review: 'pending', discarded: false, tags: ['宝箱'], autoTags: [], description: null, flags: [], thumbnail: null, thumbState: 'ready',
     aspect: 1, badge: '1024×1024', issueLevel: null, issueCount: 0, size: 10, modified: '2026-11-25T00:00:00.000Z',
     created: '2026-11-25T00:00:00.000Z', createdBy: 'user:unnamed', bundle: false, auxiliary: false, memberCount: 0,
     cellText: null, missingPlugin: null, ...over
@@ -24,7 +24,7 @@ export function summary(over: Partial<AssetSummary> = {}): AssetSummary {
 
 export function detail(over: Partial<AssetDetail> = {}): AssetDetail {
   return {
-    ...summary(),
+    ...summary(), discarded: null,
     hash: 'sha256:00', descriptionFull: null, auto: null, fields: {}, reviewVerdict: null, versions: [], views: null,
     thumbnailManual: false, provenance: null, modifiedBy: null, tech: {}, analysis: {}, unresolvedRefs: [], checks: [],
     relations: { outgoing: [], incoming: [] }, issues: [], bundleFiles: null, targetSize: null, stages: [],
@@ -79,7 +79,7 @@ export function createFakeHub(opts: FakeOptions = {}): FakeHub {
   const libId = opts.libraryId ?? LIB
   const info = (ctx: CallContext): LibraryInfo => ({
     id: libId, name: '星落', root, state: 'ready', formatVersion: 1, settings: null, requiredPlugins: [],
-    stats: { assets: 1, bytes: 10, issues: 0, issueAssets: 0 }, counts: { all: 1, untagged: 0, pending: 1, issues: 0, trash: 0 },
+    stats: { assets: 1, bytes: 10, issues: 0, issueAssets: 0 }, counts: { all: 1, untagged: 0, pending: 1, issues: 0, discarded: 0, trash: 0 },
     isLocal: ctx.isLocal, versionStore: null, hasCreators: false, firstOpen: null,
     scan: { running: false, phase: 'idle', done: 0, total: 0 }, lanOpen: false, address: 'http://127.0.0.1:7420'
   })
@@ -145,7 +145,8 @@ export function createFakeHub(opts: FakeOptions = {}): FakeHub {
     views: async () => [],
     putView: async () => [],
     deleteView: async () => [],
-    issues: async () => ({ issues: [], assets: {}, assetCount: 0, total: 0 }),
+    issues: async () => ({ issues: [], assets: {}, assetCount: 0, total: 0, hiddenDiscarded: 0 }),
+    cleanDiscarded: async (q: { dryRun?: boolean }) => ({ dryRun: !!q.dryRun, trashed: 0, rewired: 0, skipped: 0, reasons: [], batch: null }),
     resolveIssue: async (id: string) => ({ resolved: [id], failed: [] }),
     resolveIssues: async () => ({ resolved: [], failed: [] }),
     relocateCandidates: async () => ({ candidates: [] }),

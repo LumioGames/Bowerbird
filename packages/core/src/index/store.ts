@@ -13,7 +13,7 @@ import { FLAG, ISSUE_RANK } from './ddl.js'
 export interface AssetRow {
   id: string; path: string; folder: string; name: string; stem: string; ext: string; format: string; plugin: string | null
   hash: string; size: number; mtime_ms: number; meta_mtime_ms: number; stage: string; review: string; review_status: string | null
-  bundle: number; auxiliary: number; missing: number; sidecar: number; created_at: string; created_by: string; modified_at: string
+  bundle: number; auxiliary: number; discarded: number; missing: number; sidecar: number; created_at: string; created_by: string; modified_at: string
   modified_by: string | null; description: string | null; auto_description: string | null; method: string | null; batch: string | null
   thumb_state: string; thumb_key: string | null; thumb_manual: number; aspect: number | null; badge: string | null
   cell_title: string | null; cell_excerpt: string | null; flags: number; issue_level: number; issue_count: number
@@ -151,14 +151,14 @@ export class IndexStore {
     const thumbManual = meta.thumbnail ? 1 : 0
     this.tx(() => {
       this.prep(`INSERT INTO assets (id, path, folder, name, stem, ext, hash, size, mtime_ms, meta_mtime_ms, stage, review, review_status,
-          bundle, auxiliary, missing, sidecar, created_at, created_by, modified_at, modified_by, description, auto_description, method, batch,
+          bundle, auxiliary, discarded, missing, sidecar, created_at, created_by, modified_at, modified_by, description, auto_description, method, batch,
           thumb_manual, thumb_state, meta_json, seq)
         VALUES (@id, @path, @folder, @name, @stem, @ext, @hash, @size, @mtime, @metaMtime, @stage, @review, @reviewStatus,
-          @bundle, @auxiliary, @missing, @sidecar, @createdAt, @createdBy, @modifiedAt, @modifiedBy, @description, @autoDescription, @method, @batch,
+          @bundle, @auxiliary, @discarded, @missing, @sidecar, @createdAt, @createdBy, @modifiedAt, @modifiedBy, @description, @autoDescription, @method, @batch,
           @thumbManual, @thumbState, @metaJson, 1)
         ON CONFLICT(id) DO UPDATE SET path=excluded.path, folder=excluded.folder, name=excluded.name, stem=excluded.stem, ext=excluded.ext,
           hash=excluded.hash, size=excluded.size, mtime_ms=excluded.mtime_ms, meta_mtime_ms=excluded.meta_mtime_ms, stage=excluded.stage,
-          review=excluded.review, review_status=excluded.review_status, bundle=excluded.bundle, auxiliary=excluded.auxiliary,
+          review=excluded.review, review_status=excluded.review_status, bundle=excluded.bundle, auxiliary=excluded.auxiliary, discarded=excluded.discarded,
           missing=excluded.missing, sidecar=excluded.sidecar, created_at=excluded.created_at, created_by=excluded.created_by,
           modified_at=excluded.modified_at, modified_by=excluded.modified_by, description=excluded.description,
           auto_description=excluded.auto_description, method=excluded.method, batch=excluded.batch,
@@ -166,7 +166,7 @@ export class IndexStore {
           thumb_manual=excluded.thumb_manual, meta_json=excluded.meta_json, seq=assets.seq+1`).run({
         id: meta.id, path, folder: dirOf(path), name, stem: base, ext: ext.toLowerCase(), hash: meta.hash, size: a.size,
         mtime: a.mtimeMs, metaMtime: a.metaMtimeMs, stage: meta.stage, review: effectiveReview(meta), reviewStatus: meta.review?.status ?? null,
-        bundle, auxiliary: meta.auxiliary ? 1 : 0, missing: a.missing ? 1 : 0, sidecar: a.sidecar === false ? 0 : 1,
+        bundle, auxiliary: meta.auxiliary ? 1 : 0, discarded: meta.discarded ? 1 : 0, missing: a.missing ? 1 : 0, sidecar: a.sidecar === false ? 0 : 1,
         createdAt: meta.created.at, createdBy: meta.created.by, modifiedAt: modifiedAtOf(meta),
         modifiedBy: a.sidecar === false ? null : (meta.modified?.by ?? meta.created.by), description: meta.description ?? null,
         autoDescription: meta.auto?.description ?? null, method: meta.provenance?.method ?? null, batch: meta.provenance?.batch ?? null,
@@ -340,7 +340,7 @@ export function rowToSummary(store: IndexStore, row: AssetRow, thumbnailUrl: (id
   const ready = row.thumb_state === 'ready'
   return {
     id: row.id, name: row.name, path: row.path, format: row.format, plugin: row.plugin,
-    stage: row.stage as AssetSummary['stage'], review: row.review as AssetSummary['review'], tags, autoTags,
+    stage: row.stage as AssetSummary['stage'], review: row.review as AssetSummary['review'], discarded: !!row.discarded, tags, autoTags,
     description: firstSentence(row.description ?? row.auto_description), flags: flagNames(row.flags),
     thumbnail: ready ? thumbnailUrl(row.id, row.thumb_manual ? `m${row.seq}` : row.thumb_key) : null,
     thumbState: row.thumb_state as AssetSummary['thumbState'], aspect: row.aspect, badge: row.badge,

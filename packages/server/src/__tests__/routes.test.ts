@@ -117,6 +117,11 @@ describe('validation', () => {
     await app.inject({ method: 'GET', url: `${L}/assets/${ID1}/lineage` })
     expect(fake.last('lineage')!.args[1]).toEqual({ direction: 'up', types: ['source', 'reference'], depth: 5 })
   })
+  it('passes the discarded issue opt-in to the service', async () => {
+    const { app, fake } = await setup()
+    await app.inject({ method: 'GET', url: `${L}/issues?includeDiscarded=true` })
+    expect(fake.last('issues')!.args[0]).toEqual({ includeDiscarded: true })
+  })
   it('parses issue filters', async () => {
     const { app, fake } = await setup()
     const res = await app.inject({ method: 'GET', url: `${L}/issues?type=missing-file,broken-reference&level=error` })

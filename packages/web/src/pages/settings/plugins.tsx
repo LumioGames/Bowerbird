@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DiagnosticReport, DiagnosticStep, LibraryInfo, PluginInfo } from '@bowerbird/schema'
+import { EXTENSION_POINT_KEYS, type DiagnosticReport, type DiagnosticStep, type LibraryInfo, type PluginInfo } from '@bowerbird/schema'
 import { cn, Switch } from '@bowerbird/plugin-sdk/web'
 import { api, apiFetch } from '../../lib/api'
 import { t } from '../../lib/i18n'
@@ -21,6 +21,12 @@ import { VersionStoreCard } from './version-store'
 
 export type PluginState = 'enabled' | 'disabled' | 'failed' | 'missing'
 const STATE_CLASS: Record<PluginState, string> = { enabled: 'ok', disabled: 'off', failed: 'bad', missing: 'warn' }
+
+function pluginTags(p: PluginInfo): string[] {
+  // Multiple handlers (e.g. models and animations) can claim the same extension.
+  if (p.formats.length) return [...new Set(p.formats.flatMap(f => f.extensions.map(x => x.slice(1).toUpperCase())))]
+  return p.contributes.map(key => EXTENSION_POINT_KEYS.some(k => k === key) ? t(`set.p.point.${key}`) : key)
+}
 
 export function pluginIcon(p: Pick<PluginInfo, 'formats' | 'contributes' | 'id'>): string {
   if (p.formats[0]) return KIND_ICON[kindOf({ format: p.formats[0].id })] === 'file' ? 'puzzle' : KIND_ICON[kindOf({ format: p.formats[0].id })]
@@ -132,7 +138,7 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
                 <b>{pluginText(p.id, p.displayName)}{p.builtin && <Tag small>{p.optionalBuiltin ? t('set.p.optionalBuiltin') : t('set.p.builtin')}</Tag>}</b>
                 <small className="w2-mono">{p.id}{p.version ? ` · ${p.version}` : p.required ? ` · ${p.required}` : ''}</small>
                 {(p.formats.length > 0 || p.contributes.length > 0) && (
-                  <div className="w2-pl__caps">{(p.formats.length ? p.formats.flatMap(f => f.extensions.map(x => x.slice(1).toUpperCase())) : p.contributes).map(c => <span key={c}>{c}</span>)}</div>
+                  <div className="w2-pl__caps">{pluginTags(p).map(c => <span key={c}>{c}</span>)}</div>
                 )}
                 {p.extensionPoints && p.extensionPoints.length > 0 && <p className="w2-pl__why"><Icon name="puzzle" size={12} />{t('set.p.defines', { points: p.extensionPoints.map(e => `${p.id}:${e.id}`).join(', ') })}</p>}
                 {p.pluginContributions?.map(c => <p key={c.key} className="w2-pl__why"><Icon name="puzzle" size={12} />{t('set.p.contributesTo', { point: c.key, n: c.items.length })}</p>)}
@@ -292,20 +298,22 @@ interface GatewayProfileItem {
   models: string[]
 }
 
-const PROTOCOL_OPTIONS: Array<{ value: string; label: string }> = [
+const protocolOptions = () => [
   { value: 'openai-images', label: 'OpenAI Images (gpt-image-2.6 / 1.5)' },
-  { value: 'openai-compatible', label: 'OpenAI 兼容网关' },
+  { value: 'openai-compatible', label: t('set.gw.compatible') },
   { value: 'google-gemini', label: 'Google Gemini / Imagen' },
-  { value: 'diffusion-http', label: 'Diffusion 网关 (Flux / SDXL)' }
+  { value: 'diffusion-http', label: t('set.gw.diffusion') }
 ]
 
 function ProfilesEditor({
   pluginId,
   value,
+  defaults,
   onSave
 }: {
   pluginId: string
   value: GatewayProfileItem[]
+  defaults: GatewayProfileItem[]
   onSave: (next: GatewayProfileItem[]) => Promise<void>
 }) {
   const [items, setItems] = React.useState<GatewayProfileItem[]>(value)
@@ -330,7 +338,7 @@ function ProfilesEditor({
 
   const addProfile = () => {
     const id = `gw-${Date.now().toString(36)}`
-    setItems(prev => [...prev, { id, name: '自定义网关', protocol: 'openai-images', baseUrl: 'https://api.openai.com/v1', models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] }])
+    setItems(prev => [...prev, { id, name: t('set.gw.custom'), protocol: 'openai-images', baseUrl: 'https://api.openai.com/v1', models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'] }])
     setDirty(true)
   }
 
@@ -352,7 +360,7 @@ function ProfilesEditor({
       await onSave(payload)
       setDirty(false)
       setKeyEdits({})
-      toast({ kind: 'success', title: '已保存网关配置（密钥仅存本机）' })
+      toast({ kind: 'success', title: t('set.gw.saved') })
     } finally {
       setSaving(false)
     }
@@ -360,7 +368,7 @@ function ProfilesEditor({
 
   const testProfile = async (profileId: string) => {
     if (dirty) await commit()
-    setTesting(prev => ({ ...prev, [profileId]: '测试中…' }))
+    setTesting(prev => ({ ...prev, [profileId]: t('set.gw.testing') }))
     try {
       const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/test-profile`, {
         method: 'POST',
@@ -368,7 +376,7 @@ function ProfilesEditor({
         body: JSON.stringify({ profileId })
       })
       const data = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` })) as { ok?: boolean; message?: string }
-      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${data.message ?? '连通正常'}` : `✕ ${data.message ?? '连接失败'}` }))
+      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${pluginText(pluginId, data.message) ?? t('set.gw.connected')}` : `✕ ${pluginText(pluginId, data.message) ?? t('set.gw.failed')}` }))
     } catch (e) {
       setTesting(prev => ({ ...prev, [profileId]: `✕ ${errText(e)}` }))
     }
@@ -377,7 +385,7 @@ function ProfilesEditor({
   /** Ask the plugin for the model list this gateway reports (plugin route `list-models`); a failure is shown as it is. */
   const fetchModels = async (profileId: string) => {
     if (dirty) await commit()
-    setTesting(prev => ({ ...prev, [profileId]: '正在拉取模型清单…' }))
+    setTesting(prev => ({ ...prev, [profileId]: t('set.gw.fetching') }))
     try {
       const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/list-models`, {
         method: 'POST',
@@ -386,7 +394,7 @@ function ProfilesEditor({
       })
       const data = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` })) as { ok?: boolean; message?: string; models?: string[]; others?: string[] }
       setFetched(prev => ({ ...prev, [profileId]: data.ok ? { models: data.models ?? [], others: data.others ?? [] } : undefined }))
-      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${data.message ?? '已拉到模型清单'}` : `✕ ${data.message ?? '拉取模型清单失败'}` }))
+      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${pluginText(pluginId, data.message) ?? t('set.gw.fetched')}` : `✕ ${pluginText(pluginId, data.message) ?? t('set.gw.fetchFailed')}` }))
     } catch (e) {
       setFetched(prev => ({ ...prev, [profileId]: undefined }))
       setTesting(prev => ({ ...prev, [profileId]: `✕ ${errText(e)}` }))
@@ -411,6 +419,8 @@ function ProfilesEditor({
   return (
     <div className="flex flex-col gap-3 py-1" data-testid="profiles-editor">
       {items.map((it, idx) => {
+        // Translate only unchanged built-in names. Saving another field must preserve the stored name.
+        const name = defaults.some(d => d.id === it.id && d.name === it.name) ? pluginText(pluginId, it.name) : it.name
         const keyStored = isMaskedSecret(it.apiKey)
         const keyVal = keyEdits[it.id] ?? (typeof it.apiKey === 'string' ? it.apiKey : '')
         return (
@@ -418,23 +428,23 @@ function ProfilesEditor({
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <input
                 className="w2-st__in min-w-[140px] flex-1 font-medium"
-                value={it.name}
-                aria-label={`网关名称 ${idx + 1}`}
-                placeholder="网关名称"
+                value={name}
+                aria-label={t('set.gw.nameAt', { n: idx + 1 })}
+                placeholder={t('set.gw.name')}
                 onChange={e => patchItem(idx, { name: e.target.value })}
               />
               <select
                 className="w2-st__in"
                 value={it.protocol}
-                aria-label={`协议 ${it.name}`}
+                aria-label={t('set.gw.protocol', { name })}
                 onChange={e => patchItem(idx, { protocol: e.target.value })}
               >
-                {PROTOCOL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {protocolOptions().map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
-              <Btn size="sm" variant="ghost" onClick={() => void testProfile(it.id)}>测试连通</Btn>
-              <Btn size="sm" variant="ghost" onClick={() => void fetchModels(it.id)}>拉取模型清单</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => void testProfile(it.id)}>{t('set.gw.test')}</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => void fetchModels(it.id)}>{t('set.gw.fetch')}</Btn>
               {items.length > 1 && (
-                <Btn size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={`删除网关 ${it.name}`} onClick={() => removeProfile(idx)} />
+                <Btn size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={t('set.gw.remove', { name })} onClick={() => removeProfile(idx)} />
               )}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -448,19 +458,19 @@ function ProfilesEditor({
                 />
               </label>
               <label className="flex flex-col gap-1 text-[11px] text-ink-3">
-                <span>API Key（只在本机，不进资产库）</span>
+                <span>{t('set.gw.key')}</span>
                 <input
                   type="password"
                   autoComplete="new-password"
                   className="w2-st__in font-mono text-[12px]"
                   value={keyVal}
-                  placeholder={keyStored ? '已保存本机密钥（留空保持不变）' : 'sk-...'}
+                  placeholder={keyStored ? t('set.ps.savedKey') : 'sk-...'}
                   onChange={e => { setKeyEdits(prev => ({ ...prev, [it.id]: e.target.value })); setDirty(true) }}
                 />
               </label>
             </div>
             <label className="mt-2 flex flex-col gap-1 text-[11px] text-ink-3">
-              <span>可用模型（逗号分隔，例如 gpt-image-2.6-sunburst, gpt-image-2.6-flare；也可以点「拉取模型清单」从后端的清单里选）</span>
+              <span>{t('set.gw.models')}</span>
               <input
                 className="w2-st__in font-mono text-[12px]"
                 value={(it.models ?? []).join(', ')}
@@ -470,25 +480,25 @@ function ProfilesEditor({
             {fetched[it.id] && (
               <div className="mt-2 flex flex-col gap-1.5 text-[11px] text-ink-3" data-testid="fetched-models">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span>后端清单里的出图模型（点一下加入或移出，改完记得保存）：</span>
+                  <span>{t('set.gw.results')}</span>
                   {fetched[it.id]!.models.length > 0 && (
                     <button
                       type="button"
                       className="text-accent-ink hover:underline"
                       onClick={() => patchItem(idx, { models: [...new Set([...(it.models ?? []), ...fetched[it.id]!.models])] })}
                     >
-                      全部加入
+                      {t('set.gw.addAll')}
                     </button>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {fetched[it.id]!.models.map(id => modelChip(idx, it, id))}
-                  {fetched[it.id]!.models.length === 0 && <span>按名字没有认出出图模型</span>}
+                  {fetched[it.id]!.models.length === 0 && <span>{t('set.gw.noImages')}</span>}
                 </div>
                 {fetched[it.id]!.others.length > 0 && (
                   <>
                     <button type="button" className="self-start text-accent-ink hover:underline" onClick={() => setShowOthers(prev => ({ ...prev, [it.id]: !prev[it.id] }))}>
-                      {showOthers[it.id] ? '收起' : '显示'}其余 {fetched[it.id]!.others.length} 个（按名字看不像出图模型）
+                      {t(showOthers[it.id] ? 'set.gw.hideOthers' : 'set.gw.showOthers', { n: fetched[it.id]!.others.length })}
                     </button>
                     {showOthers[it.id] && <div className="flex flex-wrap gap-1.5">{fetched[it.id]!.others.map(id => modelChip(idx, it, id))}</div>}
                   </>
@@ -502,10 +512,10 @@ function ProfilesEditor({
         )
       })}
       <div className="flex items-center gap-2">
-        <Btn size="sm" icon="plus" onClick={addProfile}>新增网关</Btn>
+        <Btn size="sm" icon="plus" onClick={addProfile}>{t('set.gw.add')}</Btn>
         <span className="flex-1" />
         <Btn size="sm" variant="primary" disabled={!dirty || saving} onClick={() => void commit()}>
-          {saving ? '保存中…' : '保存网关配置'}
+          {saving ? t('set.gw.saving') : t('set.gw.save')}
         </Btn>
       </div>
     </div>
@@ -549,28 +559,28 @@ function LocalMcpScanCard({
     <Card>
       <div className="flex items-center justify-between gap-2 pb-2">
         <div>
-          <h3 className="w2-st__h3 m-0">复用本机已有 MCP 配置</h3>
-          <p className="m-0 mt-0.5 text-[12px] text-ink-3">只读扫描 Claude Code / Cursor / Codex 本机配置中的 Tripo MCP，不修改原文件、不自动安装外部工具</p>
+          <h3 className="w2-st__h3 m-0">{t('set.mcp.reuse')}</h3>
+          <p className="m-0 mt-0.5 text-[12px] text-ink-3">{t('set.mcp.scanHint')}</p>
         </div>
         <Btn size="sm" icon="scan-search" disabled={scanning} onClick={() => void scan()}>
-          {scanning ? '扫描中…' : '扫描本机 MCP'}
+          {scanning ? t('set.mcp.scanning') : t('set.mcp.scan')}
         </Btn>
       </div>
       {servers && (
         servers.length === 0
-          ? <p className="m-0 text-[12px] text-ink-3">未在本机常见客户端配置中发现 Tripo MCP 条目，可直接填写上方参数或使用远程 MCP / REST。</p>
+          ? <p className="m-0 text-[12px] text-ink-3">{t('set.mcp.noEntries')}</p>
           : (
             <div className="flex flex-col gap-2">
               {servers.map((s, i) => (
                 <div key={`${s.source}-${s.name}-${i}`} className="flex items-center gap-2 rounded-md border border-line-hairline bg-surface-well/60 px-3 py-2 text-[12px]">
                   <div className="min-w-0 flex-1">
                     <b className="font-medium text-ink-1">{s.name}</b>
-                    <span className="ml-2 text-ink-3">来自 {s.source}</span>
+                    <span className="ml-2 text-ink-3">{t('set.mcp.source', { source: s.source })}</span>
                     <div className="truncate font-mono text-[11px] text-ink-2">
                       {s.transport === 'mcp-http' ? s.url : `${s.command ?? ''} ${(s.args ?? []).join(' ')}`.trim()}
                     </div>
                   </div>
-                  <Btn size="sm" variant="primary" onClick={() => void onImport(s)}>填入配置</Btn>
+                  <Btn size="sm" variant="primary" onClick={() => void onImport(s)}>{t('set.mcp.import')}</Btn>
                 </div>
               ))}
             </div>
@@ -599,7 +609,7 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
       const r = await api.plugins.diagnose(pluginId, lib)
       setReport(r)
     } catch (e) {
-      setErr(errText(e))
+      setErr(pluginText(pluginId, errText(e)))
     } finally {
       setRunning(false)
     }
@@ -618,19 +628,19 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
     <Card>
       <div className="flex items-center justify-between gap-2 pb-2" data-testid="plugin-diagnostics">
         <div>
-          <h3 className="w2-st__h3 m-0">运行环境与连通诊断</h3>
-          <p className="m-0 mt-0.5 text-[12px] text-ink-3">分步检查配置、本机运行器、接口握手与凭据状态；缺失工具仅给安装指引，不静默安装</p>
+          <h3 className="w2-st__h3 m-0">{t('set.diag.title')}</h3>
+          <p className="m-0 mt-0.5 text-[12px] text-ink-3">{t('set.diag.hint')}</p>
         </div>
         <Btn size="sm" icon="activity" disabled={running} onClick={() => void run()}>
-          {running ? '检测中…' : '立即检测'}
+          {running ? t('set.diag.running') : t('set.diag.run')}
         </Btn>
       </div>
       {err && <p className="m-0 text-[12px] text-danger-ink">{err}</p>}
       {report && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2 text-[12px]">
-            <Tag small>{report.state === 'ready' ? '就绪' : '需要处理'}</Tag>
-            <span className="text-ink-2">{report.summary}</span>
+            <Tag small>{report.state === 'ready' ? t('set.diag.ready') : t('set.diag.attention')}</Tag>
+            <span className="text-ink-2">{pluginText(pluginId, report.summary)}</span>
           </div>
           {report.steps.map(step => {
             const st = DIAG_ICON[step.status] ?? DIAG_ICON.skipped
@@ -638,14 +648,14 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
               <div key={step.id} className="rounded-md border border-line-hairline bg-surface-well/50 px-3 py-2 text-[12px]">
                 <div className="flex items-center gap-2">
                   <span className={st.cls}><Icon name={st.icon} size={12} /></span>
-                  <b className="font-medium text-ink-1">{step.label}</b>
+                  <b className="font-medium text-ink-1">{pluginText(pluginId, step.label)}</b>
                   {step.latencyMs != null && <span className="ml-auto font-mono text-[11px] text-ink-3">{step.latencyMs} ms</span>}
                 </div>
-                {step.detail && <p className="m-0 mt-1 text-ink-2">{step.detail}</p>}
+                {step.detail && <p className="m-0 mt-1 text-ink-2">{pluginText(pluginId, step.detail)}</p>}
                 {step.remediationCmd && (
                   <div className="mt-2 flex items-center gap-2 rounded bg-surface-canvas px-2 py-1.5 font-mono text-[11px] text-ink-1">
-                    <code className="min-w-0 flex-1 overflow-x-auto">{step.remediationCmd}</code>
-                    <Btn size="sm" variant="ghost" icon="copy" onClick={() => void copyCmd(step.remediationCmd!)}>{t('set.copy')}</Btn>
+                    <code className="min-w-0 flex-1 overflow-x-auto">{pluginText(pluginId, step.remediationCmd)}</code>
+                    <Btn size="sm" variant="ghost" icon="copy" onClick={() => void copyCmd(pluginText(pluginId, step.remediationCmd!))}>{t('set.copy')}</Btn>
                   </div>
                 )}
               </div>
@@ -653,11 +663,11 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
           })}
           {report.discoveredTools && report.discoveredTools.length > 0 && (
             <div className="pt-1">
-              <div className="mb-1 text-[11px] text-ink-3">发现的 MCP 工具（{report.discoveredTools.length}）</div>
+              <div className="mb-1 text-[11px] text-ink-3">{t('set.diag.tools', { n: report.discoveredTools.length })}</div>
               <div className="flex flex-wrap gap-1.5">
                 {report.discoveredTools.map(tool => (
                   <span key={tool.name} className="rounded bg-fill-rest px-2 py-0.5 font-mono text-[11px] text-ink-1">
-                    {tool.name}{tool.role ? ` · ${tool.role}` : ''}
+                    {tool.name}{tool.role ? ` · ${pluginText(pluginId, tool.role)}` : ''}
                   </span>
                 ))}
               </div>
@@ -728,7 +738,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
         const columns = tableColumns(x)
         // a list of plain-text rows is a table; the gateway list has its own editor; anything else is shown, not edited
         const editor = columns ? <TableEditor columns={columns} value={list as TableRow[]} onSave={next => save(x, next)} />
-          : isGatewayList(x) ? <ProfilesEditor pluginId={pluginId} value={list as GatewayProfileItem[]} onSave={async next => { await save(x, next) }} />
+          : isGatewayList(x) ? <ProfilesEditor pluginId={pluginId} defaults={Array.isArray(x.default) ? x.default : []} value={list as GatewayProfileItem[]} onSave={async next => { await save(x, next) }} />
             : <><small className="w2-st__note">{t('set.tbl.readonly')}</small><pre className="w2-st__json"><Mono>{JSON.stringify(list, null, 2)}</Mono></pre></>
         return (
           <Card key={x.key}>
@@ -756,7 +766,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
               if (entry.args) patch.args = entry.args.join(' ')
             }
             await saveMany('machine', patch)
-            toast({ kind: 'success', title: `已填入来自 ${entry.source} 的 ${entry.name} 配置` })
+            toast({ kind: 'success', title: t('set.mcp.imported', { source: entry.source, name: entry.name }) })
           }}
         />
       )}
@@ -781,7 +791,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
             }
             else control = (
               <input className={cn('w2-st__in', (x.type === 'number' || x.type === 'integer') && 'w2-st__in--num')} type={x.secret ? 'password' : 'text'} aria-label={x.title}
-                value={draft[x.key] ?? (secretSet || v == null ? '' : String(v))} placeholder={secretSet ? '已保存本机密钥（留空保留）' : undefined}
+                value={draft[x.key] ?? (secretSet || v == null ? '' : String(v))} placeholder={secretSet ? t('set.ps.savedKey') : undefined}
                 aria-invalid={errs[x.key] ? true : undefined} autoComplete={x.secret ? 'new-password' : 'off'}
                 onChange={e => { setDraft(d => ({ ...d, [x.key]: e.target.value })); if (errs[x.key]) setErrs(s => ({ ...s, [x.key]: validateProp(x, e.target.value) })) }}
                 onBlur={() => commitText(x)} onKeyDown={e => { if (e.key === 'Enter') commitText(x) }} />

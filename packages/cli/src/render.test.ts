@@ -173,9 +173,9 @@ describe('render: arguments', () => {
   })
 
   it('a render that throws: 错误：<code>: <the plugin’s message>, exit 1, no file', async () => {
-    const r = await bb(['render', DETAIL.id], { renderer: async () => outcomeResult({ ok: false, code: 'render_failed', message: 'looks/clear.lookdev.json：shading.default.entry 找不到函数 cwShade', plugin: 'bowerbird.model' }) })
+    const r = await bb(['render', DETAIL.id], { renderer: async () => outcomeResult({ ok: false, code: 'render_failed', message: 'looks/project.lookdev.json：shading.default.entry 找不到函数 projectShade', plugin: 'bowerbird.model' }) })
     expect(r.code).toBe(1)
-    expect(r.err).toBe('错误：render_failed: looks/clear.lookdev.json：shading.default.entry 找不到函数 cwShade')
+    expect(r.err).toBe('错误：render_failed: looks/project.lookdev.json：shading.default.entry 找不到函数 projectShade')
     expect(fs.readdirSync(r.cwd)).toEqual([])
   })
 

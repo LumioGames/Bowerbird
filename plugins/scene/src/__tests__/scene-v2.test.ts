@@ -332,9 +332,9 @@ describe('key tracks', () => {
     expect(fails(track({ item: 'boy', property: 'visible', keys: [{ t: 0, value: true }, { t: 1, value: false, interp: 'smooth' }] }))).toMatchObject({ field: 'timeline.tracks[0].keys[1].interp', code: 'interp' })
   })
   it('lookdev tracks: a well-formed path and values of one type and shape', () => {
-    const lt = (keys: unknown[], p = 'background.params.cwTop') => track({ lookdev: p, keys })
+    const lt = (keys: unknown[], p = 'background.params.projectTop') => track({ lookdev: p, keys })
     expect(checkScene(lt([{ t: 0, value: '#FF0000' }, { t: 1, value: '#00ff00' }])).timeline!.tracks[0])
-      .toEqual({ kind: 'lookdev', path: 'background.params.cwTop', interp: 'linear', keys: [{ t: 0, value: '#FF0000' }, { t: 1, value: '#00ff00' }] })
+      .toEqual({ kind: 'lookdev', path: 'background.params.projectTop', interp: 'linear', keys: [{ t: 0, value: '#FF0000' }, { t: 1, value: '#00ff00' }] })
     expect(fails(lt([{ t: 0, value: [1, 2, 3] }, { t: 1, value: [1, 2] }]))).toMatchObject({ field: 'timeline.tracks[0].keys[1].value', code: 'type', detail: { expected: 'number[3]' } })
     expect(fails(lt([{ t: 0, value: 1 }, { t: 1, value: true }]))).toMatchObject({ field: 'timeline.tracks[0].keys[1].value', code: 'type', detail: { expected: 'number' } })
     expect(fails(lt([{ t: 0, value: '#FF0000' }, { t: 1, value: 2 }]))).toMatchObject({ field: 'timeline.tracks[0].keys[1].value', code: 'type', detail: { expected: '#RRGGBB' } })

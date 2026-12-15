@@ -28,7 +28,7 @@ bb serve <library-folder>             # Optional web UI on http://127.0.0.1:7420
 bb health --json                      # Integrity check + folder default hints
 bb vocabulary --json                  # Inspect library stages, tags, relations, folder defaults
 bb search <query> --json              # Structured search (e.g. stage:runtime format:model)
-bb create --json                      # List enabled creators (optional built-ins: bowerbird.gen-image, bowerbird.gen-model)
+bb create --json                      # List enabled creators (optional built-ins include bowerbird.gen-image, bowerbird.gen-model and bowerbird.modeling)
 bb apply <manifest.jsonl> --dry-run   # Preview wanted-state batch metadata writes
 bb apply <manifest.jsonl>             # Idempotently apply metadata manifest
 bb changes --by agent:<name>          # Review assets & files modified by this agent
@@ -36,7 +36,7 @@ bb changes --by agent:<name>          # Review assets & files modified by this a
 
 ### MCP Server Setup (`packages/mcp`)
 
-`bb mcp` serves 16 tools over stdio (`bb_search`, `bb_get`, `bb_trace`, `bb_add`, `bb_apply`, `bb_tag`, `bb_retarget`, `bb_export`, `bb_render`, `bb_health`, `bb_changes`, `bb_rescan`, `bb_create`, `bb_action`, `bb_vocabulary`, `bb_folder`). By design, MCP exposes **no delete tool**.
+`bb mcp` serves 19 tools over stdio (`bb_search`, `bb_get`, `bb_trace`, `bb_add`, `bb_apply`, `bb_tag`, `bb_retarget`, `bb_export`, `bb_render`, `bb_build`, `bb_health`, `bb_changes`, `bb_rescan`, `bb_version-store`, `bb_sync`, `bb_create`, `bb_action`, `bb_vocabulary`, `bb_folder`). By design, MCP exposes **no delete tool**.
 
 - **Claude Code**:
   ```bash

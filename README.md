@@ -118,7 +118,7 @@ bb serve ~/Art/星落
 |------|------|
 | HTTP 接口 | `/api/v1`，多资产库，统一的错误模型；SSE 事件流推送变化 |
 | MCP | 十九个工具：搜索、详情、追溯、登记、按结果写入、标签、更换关系对方、取文件、出图、生成成品、完整性、我改了什么、扫描、创建、动作、词表与规范、文件夹默认值、版本库状态、同步版本；没有删除 |
-| 命令行 | `bb search / get / trace / add / apply / tag / retarget / export / health / resolve / changes / rescan / rm / untrack / create / action / vocabulary / folder`，与 MCP 出自同一份定义；另有 `init / serve / plugin / mcp`；都支持 `--json`；服务没开时也能用 |
+| 命令行 | `bb search / get / trace / add / apply / tag / retarget / export / render / build / health / resolve / changes / rescan / version-store / sync / rm / untrack / create / action / vocabulary / folder` 与 MCP 共用能力表，另有 `init / serve / plugin / mcp`。都支持 `--json`，服务没开时也能用 |
 | 留痕 | 每次写操作记下执行者；Agent 搜索范围可限定为只看已通过的资产 |
 | 按结果写入 | 说出资产应该有的信息，只写有差别的部分：一份清单批量写，`--dry-run` 先看，重跑不会多写 |
 | 创建 | AI 服务以插件接入，产出带出处与来源关系登记进库 |
@@ -204,7 +204,7 @@ Bowerbird 已发布至 [npm（`bowerbird`）](https://www.npmjs.com/package/bowe
 
 在安装前，你可以前往 [Glama 上的 Bowerbird MCP 列表页](https://glama.ai/mcp/servers/LumioGames/Bowerbird)：
 
-- 浏览全部 16 个无删除风险工具的定义并查看质量评分；
+- 浏览全部 19 个 MCP 工具的定义并查看质量评分；
 - 使用 [MCP Inspector](https://glama.ai/mcp/inspector) 在线测试和检查 MCP 协议交互。
 
 通用 MCP 客户端配置示例（Claude Code / Codex / Cursor / OpenCode / DeepSeek Harness）：

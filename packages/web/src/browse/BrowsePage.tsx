@@ -7,7 +7,7 @@ import { Button } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
-import { fmtInt } from '../lib/format'
+import { fmtInt, fmtNewAssets } from '../lib/format'
 import { isMac } from '../lib/platform'
 import { usePrefs } from '../lib/prefs'
 import { useShortcut } from '../lib/shortcuts'
@@ -408,7 +408,7 @@ export function BrowsePage() {
             {incoming.length > 0 && (
               <button type="button" onClick={showIncoming}
                 className="sticky top-14 z-[4] mx-auto mb-2 flex h-7 cursor-default items-center gap-1.5 rounded-full border-0 bg-accent-fill px-3 text-[12px] font-semibold text-accent-on shadow-popover hover:brightness-105 animate-[bb-rise_var(--duration-settle)_var(--spring-settle)_both]">
-                <Icon name="arrow-up" size={12} />{t('grid.newAssets', { n: incoming.length })}
+                <Icon name="arrow-up" size={12} />{fmtNewAssets(incoming.length)}
               </button>
             )}
             {finishedOn && finishedHere && hidden > 0 && total > 0 && (

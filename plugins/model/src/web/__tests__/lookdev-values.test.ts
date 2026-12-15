@@ -37,7 +37,7 @@ const base = (): Raw => ({
       { type: 'tonemap', mode: 'agx' }
     ]
   },
-  background: { type: 'shader', shader: { file: 'sky.glsl', entry: 'sky', inputs: ['viewDir'], space: 'linear' }, params: { cwTop: '#3366ff', cwSun: { from: 'sun.direction' } } }
+  background: { type: 'shader', shader: { file: 'sky.glsl', entry: 'sky', inputs: ['viewDir'], space: 'linear' }, params: { projectTop: '#3366ff', projectSun: { from: 'sun.direction' } } }
 })
 
 const doc = (edit: (r: Raw) => void = () => {}): LookdevDoc => { const r = base(); edit(r); return checkLookdev(r) }
@@ -62,7 +62,7 @@ describe('uniformValues', () => {
     expect(v.get('post.steps[1].enabled')).toBe(true)
     expect(v.get('post.steps[3].params.pxEdgeDark')).toBe(0.4)
     expect(v.get('post.steps[3].params.pxEdgeColor')).toBe('#000000')
-    expect(v.get('background.params.cwTop')).toBe('#3366FF')
+    expect(v.get('background.params.projectTop')).toBe('#3366FF')
     expect(v.get('lights.sun.direction')).toEqual([0, 0, -1])
     expect(v.get('lights.sun.strength')).toBe(3)
     expect(v.get('lights.sun.shadow')).toBe(true)
@@ -103,8 +103,8 @@ describe('changedValues', () => {
     expect([...changedValues(a, b)]).toEqual(['post.steps[1].saturation'])
     const c = doc(r => { r.shading.default.params.tint = '#00ff00' })
     expect([...changedValues(a, c)]).toEqual(['shading.default.params.tint'])
-    const d = doc(r => { r.background.params.cwTop = '#000000' })
-    expect([...changedValues(a, d)]).toEqual(['background.params.cwTop'])
+    const d = doc(r => { r.background.params.projectTop = '#000000' })
+    expect([...changedValues(a, d)]).toEqual(['background.params.projectTop'])
   })
 
   it('nothing changed: nothing listed', () => {
@@ -113,7 +113,7 @@ describe('changedValues', () => {
 
   it('a { from } param changes with the light field it reads', () => {
     const a = doc(), b = doc(r => { r.lights[2].direction = [0.5, -0.5, -1] })
-    expect([...changedValues(a, b)].sort()).toEqual(['background.params.cwSun', 'lights.sun.direction', 'shading.default.params.sunDir'])
+    expect([...changedValues(a, b)].sort()).toEqual(['background.params.projectSun', 'lights.sun.direction', 'shading.default.params.sunDir'])
     // another field of the same light does not move the bound direction
     const c = doc(r => { r.lights[2].strength = 5 })
     expect([...changedValues(a, c)]).toEqual(['lights.sun.strength'])
@@ -152,7 +152,7 @@ describe('sameStructure', () => {
 
   it('what the built scene is made of needs a rebuild', () => {
     expect(same(r => { r.lights.reverse() })).toBe(false)
-    expect(same(r => { r.lights[2].id = 'key'; r.shading.default.params.sunDir = { from: 'key.direction' }; r.background.params.cwSun = { from: 'key.direction' } })).toBe(false)
+    expect(same(r => { r.lights[2].id = 'key'; r.shading.default.params.sunDir = { from: 'key.direction' }; r.background.params.projectSun = { from: 'key.direction' } })).toBe(false)
     expect(same(r => { r.lights[3].enabled = false })).toBe(false)
     expect(same(r => { r.lights[3].shadow = false })).toBe(false)
     expect(same(r => { r.lights[0].hdr = 'builtin:night' })).toBe(false)

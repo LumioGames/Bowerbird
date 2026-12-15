@@ -86,6 +86,7 @@
         "运行时限（秒）": "Run time limit (seconds)",
         "运行一次模型源最多等多久，到时还没做完就停下，报运行超时": "How long one run of a model source may take; a run still going then is stopped and reported as timed out",
         "粗模": "Blockout",
+        "ID 图": "ID map",
         "id-map": "ID map",
         "名字": "Name",
         "生成的模型源叫「名字.model.ts」；不填就用设计对象的文件名": "The model source is written as “name.model.ts”; left empty, the design object's file name is used",

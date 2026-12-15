@@ -20,7 +20,7 @@ import { makeFirstOpen } from './make-first-open.mjs'
 // @ts-expect-error — plain ESM script
 import { copyLibrary, FIXTURE_NOW } from './copy-library.mjs'
 // @ts-expect-error — plain ESM script
-import { walk } from './lib/util.mjs'
+import { fileHash, walk } from './lib/util.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const LIB = path.resolve(here, '../xingluo')
@@ -220,6 +220,8 @@ describe('helper scripts', () => {
     const dir = tmp('copy')
     const now = Date.UTC(2027, 2, 1)
     copyLibrary(dir, { force: true, rebaseTrash: true, now })
+    expect([...walk(dir)]).toEqual([...walk(LIB)])
+    expect(fs.readFileSync(path.join(dir, '.bowerbird/library.json'))).toEqual(read('.bowerbird/library.json'))
     const trashDir = path.join(dir, '.bowerbird/trash')
     const ages = fs.readdirSync(trashDir).map(id => {
       const before = JSON.parse(fs.readFileSync(path.join(LIB, '.bowerbird/trash', id, 'info.json'), 'utf8')).deletedAt
@@ -227,6 +229,40 @@ describe('helper scripts', () => {
       return [FIXTURE_NOW - Date.parse(before), now - Date.parse(after)]
     })
     for (const [a, b] of ages) expect(b).toBe(a)
+  })
+
+  it('copy-library --demo adds scenes, model sources and only the modeling plugin to the copy', () => {
+    const snapshot = () => [...walk(LIB)].map(p => [p, fileHash(path.join(LIB, p))])
+    const before = snapshot()
+    const dir = tmp('demo')
+    const result = spawnSync(process.execPath, [path.join(here, 'copy-library.mjs'), dir, '--demo', '--rebase-trash', '--force'])
+    expect(result.status, result.stderr.toString()).toBe(0)
+    expect(snapshot()).toEqual(before)
+
+    const files = [...walk(dir)] as string[]
+    expect(files).toContain('environments/intro_cutscene.mov')
+    expect(files).toEqual(expect.arrayContaining(before.map(([p]) => p)))
+    for (const sample of ['modeling/escape.model.ts', 'modeling/runaway.model.ts', 'rig/loose/nothing.glb']) {
+      expect(files).not.toContain(sample)
+      expect(files).not.toContain(sample + '.bmeta')
+    }
+    expect(files.filter(p => p.endsWith('.scene.json'))).toHaveLength(4)
+    expect(files).toEqual(expect.arrayContaining([
+      'rig/loose/crane@swing.glb', 'rig/loose/crane@turn.fbx',
+      'stage/route.scene.json', 'stage/looks/dusk.lookdev.json', 'stage/props/crate.glb', 'rig/puppet.glb',
+      'modeling/stool.model.ts', 'modeling/imported.model.ts', 'modeling/base.glb', 'modeling/sheet/chest_idmap.png'
+    ]))
+    const idMap = Bmeta.parse(JSON.parse(fs.readFileSync(path.join(dir, 'modeling/sheet/chest_idmap.png.bmeta'), 'utf8')))
+    expect(idMap.fields?.['bowerbird-modeling']?.parts).toHaveLength(3)
+    expect(idMap.relations).toContainEqual(expect.objectContaining({ type: 'source', role: 'turnaround' }))
+
+    const original = JSON.parse(read('.bowerbird/library.json').toString('utf8'))
+    const demo = JSON.parse(fs.readFileSync(path.join(dir, '.bowerbird/library.json'), 'utf8'))
+    const { version } = JSON.parse(fs.readFileSync(path.join(here, '../../plugins/modeling/package.json'), 'utf8'))
+    expect(demo.plugins).toEqual({ ...original.plugins, 'bowerbird.modeling': `^${version}` })
+    const report = verifyLibrary(dir)
+    expect(report.errors).toEqual([])
+    expect(report.issues).toEqual(verifyLibrary(LIB).issues)
   })
 
   it('generate-100k is deterministic, all contents differ, and the sidecars verify', () => {

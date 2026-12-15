@@ -74,7 +74,7 @@ describe('cache key render-input line', () => {
 })
 
 describe('render inputs in the pipeline (ADR-075 §11)', () => {
-  const look = 'looks/clear.lookdev.json'
+  const look = 'looks/project.lookdev.json'
   const model = (inputs: (() => RenderInput[]) | null, calls: string[] = []): FormatDef => ({
     id: 'model', ext: ['.glb'], thumbnail: 'browser',
     handler: inputs ? { renderInputs: async f => { calls.push(f.path); return inputs() } } : {}

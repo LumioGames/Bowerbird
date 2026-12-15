@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineServerPlugin } from '@bowerbird/plugin-sdk'
 import { declsFromContributions } from './server/components.js'
+import { sceneCreator } from './server/creator.js'
 import { sceneHandler, type SceneHandlerContext } from './server/scene.js'
 import { modelSettings } from './server/settings.js'
 import { upgradeAction } from './server/upgrade.js'
@@ -27,6 +28,7 @@ export default defineServerPlugin({
       components: () => declsFromContributions(ctx.contributions('bowerbird.scene:components'), { ownDir: OWN_DIR, warn })
     }
     ctx.register.format(sceneHandler(handler))
+    ctx.register.creator(sceneCreator)
     ctx.register.action(upgradeAction(handler))
   }
 })

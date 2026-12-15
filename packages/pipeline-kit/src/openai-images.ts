@@ -2,7 +2,7 @@
  * OpenAI Images API client (`POST /images/generations` & `POST /images/edits`) for GPT-Image 2.6 / 1.5 and
  * compatible gateways (e.g. `https://api.openai.com/v1`, `https://api.lumio.games/v1`).
  *
- * Incorporates verified production rules from official OpenAI docs & ClearwaterDays gen-image:
+ * Incorporates verified production rules from the official OpenAI docs and the image generation workflow of an in-house game project:
  * - Models: `gpt-image-2.6-sunburst` (base/detail), `gpt-image-2.6-flare` (fast), `gpt-image-1.5`
  * - 2.6 omits `input_fidelity` (always high fidelity) and has no per-image `role` API field
  * - Static size rules: multiples of 16, aspect ratio 1:3..3:1, max edge 3840, total pixels 655,360..8,294,400 (4K)

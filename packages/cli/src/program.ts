@@ -372,7 +372,7 @@ async function pickLibrary(hub: Hub, given: string | undefined, cwd: string): Pr
   const libs = hub.libraries()
   const localRoot = libraryRootOf(cwd)
   if (given) {
-    // When running inside a working copy of the named library (e.g. `--library 澄湖日记` inside a git worktree),
+    // When running inside a working copy of the named library (e.g. `--library 示例资产库` inside a git worktree),
     // bind to THIS working copy instead of the main checkout (ADR-101).
     if (localRoot) {
       const local = readLibraryMeta(localRoot)

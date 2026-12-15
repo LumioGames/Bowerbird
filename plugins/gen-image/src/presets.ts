@@ -1,5 +1,5 @@
 /**
- * Game art image generation presets incorporating verified prompt suffixes from ClearwaterDays/gen-image
+ * Game art image generation presets incorporating verified prompt suffixes from the image generation workflow of an in-house game project
  * plus Bowerbird-native sketch & 2×2 turnaround presets.
  */
 import type { ViewGrid } from '@bowerbird/schema'

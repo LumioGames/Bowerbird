@@ -1,4 +1,5 @@
 import type { AssetSummary, Lineage, LineageEdge, Provenance, RelationView } from '@bowerbird/schema'
+import { who } from '../pages/shared/text'
 
 /**
  * The relation graph's model (web-shell.md 关系图): centred on one asset, left to right in production order.
@@ -17,6 +18,7 @@ export const GROUP_MEMBERS = 6
 
 export interface GraphInput {
   center: AssetSummary
+  methodNames?: ReadonlyMap<string, string>
   /** Lineage up, types [source, reference], deep enough to reach the top. */
   up?: Pick<Lineage, 'nodes' | 'edges' | 'missing' | 'provenance'> | null
   /** Lineage down, types [source, reference], depth = opts.down + 1 (one level more, to know what can still be opened). */
@@ -107,11 +109,13 @@ type Tr = (key: string, p?: Record<string, string | number>) => string
 
 const edgeKey = (type: string, from: string, to: string, slot?: string) => `${type}|${from}|${to}|${slot ?? ''}`
 
-export function methodLabel(method: string, tr: Tr): string { return METHOD_KEYS[method] ? tr(METHOD_KEYS[method]!) : method }
+export function methodLabel(method: string, tr: Tr, names?: ReadonlyMap<string, string>): string {
+  return names?.get(method) ?? (METHOD_KEYS[method] ? tr(METHOD_KEYS[method]!) : method)
+}
 
 /** Second line for an upstream edge: how the downstream asset was made and by whom (its provenance), else the type. */
-export function sourceSub(prov: Provenance | undefined, tr: Tr, type = 'source'): string {
-  return prov ? `${methodLabel(prov.method, tr)} · ${prov.by}` : tr(type === 'reference' ? 'w2.rel.type.reference' : 'w2.rel.type.source')
+export function sourceSub(prov: Provenance | undefined, tr: Tr, type = 'source', names?: ReadonlyMap<string, string>): string {
+  return prov ? `${methodLabel(prov.method, tr, names)} · ${who(prov.by)}` : tr(type === 'reference' ? 'w2.rel.type.reference' : 'w2.rel.type.source')
 }
 /** Second line for a uses edge: the note and the slot written in the file (ADR-018). */
 /** Under a used asset's node: what it is for — the relation's note (「基础色」, graph.js), else its slot; the full
@@ -166,7 +170,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
         link({ type: e.type, from: mk.key, to: a, rel: relOf(e), broken: true, stale: false })
         continue
       }
-      const n = add({ key: t.id, kind: 'asset', asset: t, col: -(d + 1), lane: 'main', sub: sourceSub(provs[e.from], tr, e.type) })
+      const n = add({ key: t.id, kind: 'asset', asset: t, col: -(d + 1), lane: 'main', sub: sourceSub(provs[e.from], tr, e.type, input.methodNames) })
       n.col = Math.min(n.col, -(d + 1))
       /* a reference never tracks the other side's version (ADR-073): never「上游已更新」 */
       link({ type: e.type, from: t.id, to: a, rel: relOf(e), broken: false, stale: e.type === 'source' && e.stale })
@@ -203,7 +207,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
         continue
       }
       for (const k of ks) {
-        add({ key: k.a.id, kind: 'asset', asset: k.a, col: d + 1, lane: 'main', sub: sourceSub(provs[k.a.id], tr, k.e.type) })
+        add({ key: k.a.id, kind: 'asset', asset: k.a, col: d + 1, lane: 'main', sub: sourceSub(provs[k.a.id], tr, k.e.type, input.methodNames) })
         link({ type: k.e.type, from: a, to: k.a.id, rel: relOf(k.e), broken: false, stale: k.e.type === 'source' && k.e.stale })
         descend(k.a.id, d + 1)
       }
@@ -216,14 +220,13 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   for (const r of input.relations.outgoing) {
     if (isUpstreamType(r.type)) continue
     if (r.type === 'belongs' ? !types.belongs : !types.uses) continue
-    if (r.type === 'belongs') {
-      if (!r.target) continue
+    if (r.type === 'belongs' && r.target && !r.broken) {
       const o = r.target
       const b = nodes.get(o.id) ?? add({ key: o.id, kind: 'asset', asset: o, col: 0, lane: 'top', sub: tr('rel.designObject') })
       link({ type: 'belongs', from: centerId, to: b.key, rel: rv(r), broken: false, stale: false, vertical: b.lane === 'top' })
       continue
     }
-    /* uses and plugin relation types */
+    /* uses, plugin relation types and missing targets (including a missing design object) */
     if (!r.target || r.broken) {
       const mk = add({ key: `miss:${centerId}:${r.to}:${r.slot ?? ''}`, kind: 'missing', name: r.targetName ?? r.to, inTrash: r.targetInTrash, col: -1, lane: 'uses' })
       link({ type: r.type, from: mk.key, to: centerId, rel: rv(r), broken: true, stale: false })

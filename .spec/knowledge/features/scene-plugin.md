@@ -1,6 +1,6 @@
 ---
 name: scene-plugin
-description: 场景插件——场景改成引擎式的物体树挂组件（version 3），单独成内置插件 bowerbird.scene，组件扩展点，层级、检查器与停靠的时间轴；改场景结构、写组件插件或做时间轴时查
+description: 场景插件——bowerbird.scene 的 version 3 物体树与组件、旧版升级、组件扩展点、层级、检查器和时间轴，改场景结构、写组件插件或做时间轴时查
 metadata:
   type: doc
   status: 已交付
@@ -8,13 +8,7 @@ metadata:
 
 # 场景插件：物体挂组件与时间轴
 
-作者看了第一期的场景以后提了三条：
-
-1. 底部时间条太抽象：全是白条，轨道没有名字，不能放大，看不出哪段在放什么动作，还压在画面上。
-2. 场景要像引擎：一个个物体，物体上挂组件，镜头、灯、画面设定也是物体。现在的几张平铺的表、靠路径字符串改值，太难用。
-3. 场景应该是一个单独的插件，默认就装，在插件页里能看到、能配置。
-
-这份文档把三条合成一个设计。场景的「装下一整个镜头」、打开即所见、`bb render` 的行为（[`scenes.md`](scenes.md)）都不变，变的是**文件的结构**、**代码归哪个插件**、**查看器的样子**。定稿实现以后并回 `scenes.md`，本文删除。
+内置插件 `bowerbird.scene` 负责读写 `*.scene.json`。本文定义 version 3 的文件结构、旧版升级规则和查看器交互。[3D 场景](scenes.md)介绍打开与播放、出图和默认预览设定。
 
 ## 背景 / 目标
 
@@ -37,10 +31,12 @@ metadata:
   "coordinates": "gltf",
   "defaults": { "camera": "镜头/wide", "time": 0, "size": [1944, 1104] },
   "objects": [
-    { "name": "画面", "components": { "volume": { "lookdev": "sample-hd2.lookdev.json", "set": { "resolution.height": 368 } } } },
+    { "name": "画面", "components": { "volume": { "lookdev": "day.lookdev.json", "set": { "resolution.height": 368 } } } },
     { "name": "boy", "position": [-3.05, 0.046, -3.44], "rotation": [0, -54.32, 0], "scale": 0.9509,
       "components": { "model": { "file": "../models/boy.glb" }, "animator": {} } },
     { "name": "镜头", "children": [
+      { "name": "wide", "position": [-2.75, 6, 7.49],
+        "components": { "camera": { "projection": "ortho", "height": 3.64, "target": [-2.75, 0, -2.9] } } },
       { "name": "follow", "position": [-2.25, 6.48, 8.27],
         "components": {
           "camera": { "projection": "ortho", "height": 2.76, "target": [-2.25, 0.48, -2.12] },
@@ -52,14 +48,14 @@ metadata:
     "tracks": [
       { "object": "boy", "property": "position", "keys": [{ "t": 0, "value": [-3.05, 0.046, -3.44] }] },
       { "object": "boy", "component": "animator", "clips": [{ "clip": "walk", "from": 0, "to": 18.533, "sample": 12 }] },
-      { "object": "镜头/follow", "component": "camera", "property": "target", "interp": "step", "keys": [] }
+      { "object": "镜头/follow", "component": "camera", "property": "target", "interp": "step", "keys": [{ "t": 4.5, "value": [-2, 0.48, -2.12] }] }
     ],
     "shots": [{ "name": "跟拍", "camera": "镜头/follow", "from": 4.5, "to": 12 }]
   }
 }
 ```
 
-顶层只剩 `bowerbird`、`version`、`name`、`coordinates`、`defaults`、`objects`、`timeline`。`coordinates`、`defaults`（`camera` 改写物体路径）、时间轴的 `duration`、`fps` 和关键帧的写法（`t`、`value`、`interp`）、动作片段的字段，都和 version 2 一样。
+顶层字段为 `bowerbird`、`version`、`name`、`coordinates`、`defaults`、`objects`、`timeline`。默认镜头 `defaults.camera` 指向带 `camera` 组件的物体，打开时刻、播放范围与出图尺寸见[默认视图](scenes.md#默认视图-defaults)。
 
 #### 物体
 
@@ -82,7 +78,7 @@ metadata:
 | 组件 | 字段 | 说明 |
 |------|------|------|
 | `model` 模型 | `file`（必填） | 资产库里的模型文件，相对场景文件读（同 version 2 成员的 `file`） |
-| `animator` 动作 | `clip`、`clipFile`、`speed`、`sample`、`inPlace` | 物体上必须同时有 `model`。不受时间轴控制时按 `clip` 循环播（同 version 2 成员的 `clip`）；有动作轨道时听轨道的。`inPlace` 的算法见 `scenes.md`「动作轨道」 |
+| `animator` 动作 | `clip`、`clipFile`、`speed`、`sample`、`inPlace` | 物体上必须同时有 `model`。不受时间轴控制时按 `clip` 循环播（同 version 2 成员的 `clip`）；有动作轨道时听轨道的。`inPlace` 的算法见[动作轨道](scenes.md#动作轨道) |
 | `camera` 镜头 | `projection`、`fov` 或 `height`、`near`、`far`、`target` | 位置是物体的位置。写了 `target` 就看向它（场景坐标），不写就按物体的朝向看（物体的 -Z，同 glTF） |
 | `light` 灯 | 同 LookDev 的光，去掉 `id` 和 `position` | 灯的 `id` 就是物体名，点光、聚光的位置是物体的位置；太阳、聚光的 `direction` 仍写在组件里（一个方向比一组欧拉角好写） |
 | `volume` 画面 | `lookdev`、`set` | 画面设定，见下 |
@@ -91,17 +87,19 @@ metadata:
 
 照 Unity 的 Volume、UE 的 PostProcessVolume：画面设定（LookDev 的光、着色、后期、背景、分辨率）是一个组件。
 
-- **挂在不是镜头的物体上**：全局画面，整个场景只能有一个。`lookdev` 写底子（规则同 version 2 的 `lookdev.base`），`set` 按路径改底子里的值（同 version 2 的 `lookdev.set`）。没有全局画面的场景用默认预览设定（`scenes.md`「默认预览设定」，不变）。
+- **挂在不是镜头的物体上**：全局画面，整个场景只能有一个。`lookdev` 可写内置名（如 `builtin:studio`）、资产库中的 `*.lookdev.json` 或 `插件标识:名字`。文件路径相对场景文件解析，以 `/` 或 `lib:` 开头时从资产库根目录算。没有全局画面时用[默认预览设定](scenes.md#默认预览设定)。
 - **挂在镜头上**：只在从这个镜头出画面时生效，例如跟拍时换小一档的内部分辨率。不写 `lookdev` 时以全局画面为底；写了就整份换掉。
 - **底子里的灯是全局画面物体的子物体**：在层级里显示为「来自画面设定」。文件里写一个同名的子物体（带 `light` 组件）就是改这盏灯，只写改了的字段；`visible: false` 关掉它。场景里别处的灯是新加的，要写全字段。所有灯的名字在场景里唯一，自定义着色经 `from` 按这个名字接光（同 LookDev）。
 - 同一个值几处都改时：时间轴的关键帧 → 镜头上的画面 → 全局画面的 `set` 和灯物体 → 底子。
 
-`set` 里的路径（`post.steps[1].params.pxEdgeDark`）保留：它记的是「对一份外部文件的改动」，Unity 的预制体改动也是这样按属性路径记的。不同的是，人在检查器里看到的是字段，不用读、也不用写路径。
+`set` 按路径改底子里的值。层级用 `.` 分隔，灯按 `id` 查找（如 `lights.sun.direction`），`post.steps` 和 `shading.rules` 可按序号查找（如 `post.steps[1].params.edgeDark`）。路径必须存在，值可以是数、布尔、数值数组或 `#RRGGBB`，类型和形状须与底子一致。
 
 #### 时间轴
 
-- **关键帧轨道**：`object`（物体路径）、`component`（不写就是变换）、`property`，加上 `interp`、`keys`（写法同 version 2）。同一个物体的同一个组件的同一个属性只能有一条轨道。
-- **动作轨道**：`{ "object": "boy", "component": "animator", "clips": [...] }`，片段的字段同 version 2 的 `actions`。
+`timeline.duration` 以秒为单位，`fps` 默认 30，最高 240。关键帧的插值和动作片段的播放规则见[场景播放](scenes.md#时间轴播放)。
+
+- **关键帧轨道**：`object`（物体路径）、`component`（不写就是变换）、`property`，加上 `keys` 和可选的 `interp`。同一个物体的同一个组件的同一个属性只能有一条轨道。
+- **动作轨道**：`{ "object": "boy", "component": "animator", "clips": [...] }`，每段写 `clip`、`from`、`to`，可选 `clipFile`、`offset`、`speed`、`loop`、`sample`、`inPlace`。按起始时刻排序，各段不重叠。
 - **能打关键帧的属性**由组件类型声明：
   - 变换：`position`、`rotation`、`scale`、`visible`；
   - 镜头：`target`、`fov`、`height`；
@@ -117,7 +115,7 @@ metadata:
 
 规则同 version 2，version 3 的文件报的位置改成物体路径和组件；version 1、2 的文件照旧说文件自己的字段：`lookdev.base`、`lookdev.set["路径"]`、`lookdev.lights[i]` 和 `lookdev.lights[i].字段`（i 是在文件 `lookdev.lights` 里的位置）、`timeline.tracks[i]`（version 2 的 lookdev 轨道）、`timeline.shots[i].set["路径"]`（这一刻在播的分镜）、只有 version 1 才有的问题说 `lookdev`；只由轨道或分镜的 `set` 点到的灯，说那条轨道或那个分镜。服务端检查、`bb check`、出图、查看器、缩略图、悬停说法一样。version 3 的例子：
 
-- 「share.scene.json 的 镜头/follow 上的 volume.set["resolution.height"]：底子 sample-hd2.lookdev.json 里没有这个值」；
+- 「demo.scene.json 的 镜头/follow 上的 volume.set["resolution.height"]：底子 day.lookdev.json 里没有这个值」；
 - 「轨道 boy · animator：物体 boy 上没有 model 组件」；
 - 「名字 tree 对应 2 个物体：环境/tree、码头/tree，写路径」；
 - 「组件 community.audio:emitter 来自没启用的插件 community.audio」（提醒，不是错误：文件照常打开，这个组件不起作用，保存时原样保留）。
@@ -140,13 +138,13 @@ metadata:
 - **升级动作** `bowerbird.scene:upgrade`：网页里选中场景（可以多选）在「⋯」里点，`bb action bowerbird.scene:upgrade`、MCP 同一个动作。先列出每个文件会怎么变（参数 `showJson` 为真时附上升级后的完整内容），`confirm` 为真才写；写由内核做（动作交回新内容，见 ADR-118），和网页里替换内容一样留执行者、记版本、发改动事件，GUID 不变。动作把读到的内容的哈希一起交回，文件在预览和写回之间被改过，那个文件不写，说明重新运行。已经是 version 3 的跳过并说明。
 - **网页里保存旧版本的场景**：改的东西旧版本写得下（拖动物体、镜头、存为场景默认）就照原版本写，version 1 改默认镜头或画面设定写成 version 2；写不下（拖动「画面」「镜头」分组、加了子物体、挂了新组件）才升到 version 3，并提示一次（ADR-113 第 4 条）。转换写不下的东西报错、不写。
 - **网页里保存镜头**：镜头的位置按它父物体此刻的变换换算成相对父物体的值再写；父物体这一刻被轨道控制时不让存，说明原因。
-- 生成场景的脚本（例如澄湖日记的 `look-share.mjs`）继续写 version 2 不受影响，什么时候改写 version 3 由项目自己定。
+- 已有脚本可以继续生成 version 2 文件，按需改用 version 3。
 
 ### 插件怎么分
 
-现状：场景的格式、查看器、时间条、出图、缩略图都在 `bowerbird.model` 里，和模型、动作共用一套三维代码，查看器的一个文件里对场景分支了十几处。插件之间现在**不能互相依赖、不能定义自己的扩展点、不共用 three.js**（每个插件各打包一份，ADR-030），ADR-086 当初就因此没把动作拆成单独的插件。
+拆分前，`bowerbird.model` 同时负责模型、动作和场景。插件各自打包 three.js（ADR-030），当初也因此没有把动作单独拆分（ADR-086）。
 
-**采用「甲：场景插件 + 共用三维底座」**：
+**当前分工（方案甲）**
 
 | 放在哪 | 管什么 |
 |--------|--------|
@@ -166,7 +164,7 @@ metadata:
 没采用的：
 
 - **乙：场景插件当三维宿主，模型插件挂在它下面**。三维引擎、LookDev、预览设定都归场景插件，打开一个 glb 等于打开「只有一个物体的场景」，模型插件只认文件、往场景里加模型和动作组件。最像引擎，组件插件第一天就能画东西；但要做插件依赖（启用顺序、不能单独停用被依赖的、版本检查）和插件之间共用 three.js（推翻 ADR-030），预览设定要从 `bowerbird.model` 搬到 `bowerbird.scene`（读的时候兼容旧位置，保存时改写）。甲的文件格式、组件扩展点和界面都不用改就能走到乙，所以先做甲，等有第三方组件真要画三维的东西时再评估。
-- **丙：不拆，模型插件的设置页分成「模型」「场景」两块**。最省事，但插件页上还是一个插件，组件也没法由别的插件加，不满足作者的第三条。
+- **丙：不拆，模型插件的设置页分成「模型」「场景」两块**。最省事，但插件页上还是一个插件，组件也没法由别的插件加，无法单独配置场景插件。
 
 ### 组件扩展点
 
@@ -212,7 +210,14 @@ metadata:
 
 预览设定和缩略图档位留在 `bowerbird.model`：它们管的是「这个库的 3D 东西默认长什么样」，模型和场景一起用。写了全局画面的场景，缩略图总是按场景画（ADR-114 第 3 条，不变）。
 
-插件页里场景插件一行显示版本、「内置」、格式 `JSON（*.scene.json）`、自带的五种组件、别的插件加的组件、「读取：3D model 的设置」；点「插件设置」到上表。和其余内置插件一样常开，不能停用（见「待解决」）。
+插件页里场景插件一行显示版本、「内置」、格式 `JSON（*.scene.json）`、自带的五种组件、别的插件加的组件、「读取：3D model 的设置」；点「插件设置」到上表。场景插件常开，不能停用（见「待解决」）。
+
+### 新建场景与添加物体
+
+- **新建 → 新建场景**（创建方式 `bowerbird.scene:scene`）：无需输入资产。名字默认是「新场景」，文件保存在当前文件夹，扩展名为 `.scene.json`。新场景采用 glTF 坐标，默认透视镜头 `Camera` 看向原点，全局画面 `Volume` 使用默认预览设定。
+- **大纲 → 添加 → 模型…**：在资产选择器中选中一个模型，立即在根层原点创建物体并选中它。要再加一个，重新点「添加 → 模型…」。物体名取自模型文件名，去掉最后一个扩展名，重名从「 2」起编号。`components.model.file` 写相对场景文件的路径。提示条里的「撤销」只撤回这次添加。场景文件有后续改动时拒绝撤销。
+- **大纲 → 添加 → 镜头**：打开保存当前镜头的面板。画面工具栏的镜头菜单也能打开同一面板。
+- 模型右键菜单没有「放进场景…」动作。要把库里的模型放进已有场景，先打开目标场景，再从大纲添加。
 
 ### 查看器：层级、检查器、时间轴
 
@@ -259,6 +264,6 @@ metadata:
 
 ## 相关
 
-- [`scenes.md`](scenes.md)（version 1、2 的写法、打开即所见、出图、默认预览设定）、[`plugin-system.md`](plugin-system.md)（扩展点、清单）、[`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`engineering.md`](engineering.md)（包的依赖方向）
+- [`scenes.md`](scenes.md)（打开即所见、时间轴播放、出图、默认预览设定）、[`plugin-system.md`](plugin-system.md)（扩展点、清单）、[`builtin-plugins.md`](builtin-plugins.md)「3D 模型」、[`engineering.md`](engineering.md)（包的依赖方向）
 - ADR：[ADR-115](../../decisions/ADR-115-scene-objects-with-components.md)、[ADR-116](../../decisions/ADR-116-scene-plugin-and-component-extension-point.md)、[ADR-117](../../decisions/ADR-117-scene-viewer-hierarchy-inspector-timeline.md)；先前的 [ADR-030](../../decisions/ADR-030-plugin-web-shared-runtime.md)、[ADR-086](../../decisions/ADR-086-animation-format-in-the-model-plugin.md)、[ADR-113](../../decisions/ADR-113-scene-is-a-complete-shot.md)、[ADR-114](../../decisions/ADR-114-one-preview-look-everywhere.md)
 - 代码：`plugins/scene/src/shared/v3/`（格式、转换、回写、合成画面的输入、按时刻求值）、`plugins/scene/src/shared/read.ts`、`plugins/scene/src/web/runtime/`、`plugins/scene/src/web/viewer/`、`plugins/scene/src/web/workspace/`（大纲、细节、时间轴）、`plugins/scene/src/server/`（读、校验、组件扩展点、升级动作）、`packages/three-kit/`

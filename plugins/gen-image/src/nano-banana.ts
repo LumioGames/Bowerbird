@@ -1,7 +1,7 @@
 /**
  * Google Nano Banana 3 (`gemini-nano-banana-3`) through the Gemini Interactions API (ADR-110).
  *
- * The request and reply shapes follow the calls made with a real key on 2026-12-08 in ClearwaterDays' gen-image script:
+ * The request and reply shapes follow the calls made with a real key on 2026-12-08 by the image generation script of an in-house game project:
  * `POST {baseUrl}/interactions` with `x-goog-api-key` and `Api-Revision`; images inline as base64; `store: false`, so
  * every call stands alone and the reply carries no id. Only this model takes this road: whether the other Gemini image
  * models accept the same request has not been tried, so they stay on `generateContent`.

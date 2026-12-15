@@ -57,6 +57,11 @@ const failureFields = {
   failureReason: z.string().optional()
 }
 
+const incomingFailureFields = {
+  ...failureFields,
+  errorI18n: failureFields.errorI18n.catch(undefined)
+}
+
 export const Issue = z.object({
   /** Stable id derived from the cause, so the same cause keeps the same id. */
   id: z.string(),
@@ -68,7 +73,7 @@ export const Issue = z.object({
   /** Library-relative path involved (missing file, orphan sidecar, conflict copy). */
   path: z.string().optional(),
   /** Type-specific facts for the UI text, e.g. { toName, fromVersion, toVersion, plugin, range, stage, error, otherId }. */
-  details: z.looseObject(failureFields).default({}),
+  details: z.looseObject(incomingFailureFields).default({}),
   foundAt: IsoTime
 })
 export type Issue = z.infer<typeof Issue>
@@ -346,11 +351,11 @@ export const JobInfo = z.object({
   status: JobStatus,
   progress: z.number().min(0).max(1).optional(),
   message: z.string().optional(),
-  messageI18n: LocalizedMessage.optional(),
+  messageI18n: LocalizedMessage.optional().catch(undefined),
   /** A follow-up the plugin asks the user for (e.g. pick candidates). */
   action: JobAction.optional(),
   error: z.string().optional(),
-  ...failureFields,
+  ...incomingFailureFields,
   /** Whether retrying can help (e.g. an undecodable codec cannot). */
   retryable: z.boolean().optional(),
   attempts: z.number().int(),

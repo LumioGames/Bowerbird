@@ -43,6 +43,7 @@ export function matchLocale(tags: readonly string[]): Locale | null {
 export function parseAcceptLanguage(header?: string | null): Locale | undefined {
   if (!header) return SOURCE_LOCALE
   const explicit = new Set<Locale>()
+  let unsupported = false
   let best: Locale | undefined
   let weight = 0, wildcard: number | undefined
   for (const item of header.split(',')) {
@@ -51,7 +52,7 @@ export function parseAcceptLanguage(header?: string | null): Locale | undefined 
     const q = Number(match[2] ?? 1)
     if (match[1] === '*') { wildcard = Math.max(wildcard ?? 0, q); continue }
     const locale = matchLocale([match[1]!])
-    if (!locale) continue
+    if (!locale) { unsupported = true; continue }
     explicit.add(locale)
     if (q > weight) { best = locale; weight = q }
   }
@@ -61,7 +62,8 @@ export function parseAcceptLanguage(header?: string | null): Locale | undefined 
     if (other) return other
   }
   if (best || wildcard === 0) return best
-  return [SOURCE_LOCALE, DEFAULT_LOCALE].find(id => !explicit.has(id))
+  if (unsupported && !explicit.has(DEFAULT_LOCALE)) return DEFAULT_LOCALE
+  return LOCALE_IDS.find(id => !explicit.has(id))
 }
 
 /** Where to look a string up, in order: the language itself, then English, then Chinese. */

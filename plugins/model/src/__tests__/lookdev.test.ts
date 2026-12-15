@@ -21,10 +21,10 @@ function fails(doc: unknown): LookdevError {
   throw new Error('accepted')
 }
 
-/** The ClearwaterDays day look, migrated as the user docs show (docs/lookdev.md). */
-const clearwater = {
+/** The daytime look from an in-house game project, migrated as the user docs show (docs/lookdev.md). */
+const dayLook = {
   ...base,
-  name: '澄湖 · 白天晴天',
+  name: '白天晴天',
   space: 'gamma',
   coordinates: 'gltf',
   lights: [
@@ -33,14 +33,14 @@ const clearwater = {
   ],
   shading: {
     default: {
-      shader: { file: 'cw-look.glsl', entry: 'cwShade', inputs: ['baseColor', 'normal', 'viewDir'], space: 'gamma' },
+      shader: { file: 'project-look.glsl', entry: 'projectShade', inputs: ['baseColor', 'normal', 'viewDir'], space: 'gamma' },
       params: {
-        cwHemiSky: { from: 'sky.sky' }, cwHemiGround: { from: 'sky.ground' }, cwHemiI: { from: 'sky.strength' },
-        cwSunColor: { from: 'sun.color' }, cwSunI: { from: 'sun.strength' }, cwSunDir: { from: 'sun.direction' },
-        cwDiffuse: [0.92, 0.92, 0.948], cwEmissive: 0.18, cwSpecular: 0.08, cwSpecPower: 24
+        projectHemiSky: { from: 'sky.sky' }, projectHemiGround: { from: 'sky.ground' }, projectHemiI: { from: 'sky.strength' },
+        projectSunColor: { from: 'sun.color' }, projectSunI: { from: 'sun.strength' }, projectSunDir: { from: 'sun.direction' },
+        projectDiffuse: [0.92, 0.92, 0.948], projectEmissive: 0.18, projectSpecular: 0.08, projectSpecPower: 24
       }
     },
-    rules: [{ match: { file: 'boat*' }, params: { cwDiffuse: [1, 1, 1.03], cwEmissive: 0.22 } }]
+    rules: [{ match: { file: 'boat*' }, params: { projectDiffuse: [1, 1, 1.03], projectEmissive: 0.22 } }]
   },
   post: {
     preset: 'babylon',
@@ -51,18 +51,18 @@ const clearwater = {
       colorCurvesEnabled: true, globalSaturation: 10, sharpenEnabled: true, edgeAmount: 0.18
     }
   },
-  background: { type: 'shader', shader: { file: 'cw-sky.glsl', entry: 'cwSky', inputs: ['viewDir'], space: 'gamma' } }
+  background: { type: 'shader', shader: { file: 'project-sky.glsl', entry: 'projectSky', inputs: ['viewDir'], space: 'gamma' } }
 }
 
 describe('checking a document', () => {
-  it('accepts the migrated ClearwaterDays look and fills defaults', () => {
-    const d = checkLookdev(clearwater)
+  it('accepts the migrated daytime look and fills defaults', () => {
+    const d = checkLookdev(dayLook)
     expect(d.space).toBe('gamma')
     expect(d.lights.map(l => l.id)).toEqual(['sky', 'sun'])
     expect(d.lights[1]).toMatchObject({ enabled: true, follow: 'world', shadow: false })
     expect('preset' in d.post && d.post.values.bloomThreshold).toBe(0.99)
     expect('preset' in d.post && d.post.values.fxaaEnabled).toBe(PRESET_VALUES.babylon.fxaaEnabled!.def)
-    expect(referencedFiles(d).sort()).toEqual(['cw-look.glsl', 'cw-sky.glsl'])
+    expect(referencedFiles(d).sort()).toEqual(['project-look.glsl', 'project-sky.glsl'])
   })
 
   it('names the field that is wrong, and why', () => {
@@ -83,10 +83,10 @@ describe('checking a document', () => {
   })
 
   it('checks light bindings against the lights of the document', () => {
-    const doc = structuredClone(clearwater)
-    doc.shading.default.params.cwSunDir = { from: 'moon.direction' }
-    expect(fails(doc)).toMatchObject({ field: 'shading.default.params.cwSunDir.from', code: 'unknownLight' })
-    doc.shading.default.params.cwSunDir = { from: 'sky.direction' }
+    const doc = structuredClone(dayLook)
+    doc.shading.default.params.projectSunDir = { from: 'moon.direction' }
+    expect(fails(doc)).toMatchObject({ field: 'shading.default.params.projectSunDir.from', code: 'unknownLight' })
+    doc.shading.default.params.projectSunDir = { from: 'sky.direction' }
     expect(fails(doc)).toMatchObject({ code: 'unknownLightField' })
   })
 
@@ -184,7 +184,7 @@ describe('checking a document', () => {
 
 describe('paths, settings', () => {
   it('resolves paths against the document, `/` from the library root', () => {
-    expect(resolvePath('art/look/day.lookdev.json', 'cw.glsl')).toBe('art/look/cw.glsl')
+    expect(resolvePath('art/look/day.lookdev.json', 'project.glsl')).toBe('art/look/project.glsl')
     expect(resolvePath('art/look/day.lookdev.json', '../hdr/sky.hdr')).toBe('art/hdr/sky.hdr')
     expect(resolvePath('art/look/day.lookdev.json', '/env/a.hdr')).toBe('env/a.hdr')
   })
@@ -240,7 +240,7 @@ describe('coordinates and units', () => {
 
 describe('thumbnails (ADR-075 §11)', () => {
   it('drop the background and the screen-wide steps', () => {
-    const t = forThumbnail(clearwater)
+    const t = forThumbnail(dayLook)
     expect(t.background).toEqual({ type: 'transparent' })
     expect((t.post as { values: Record<string, unknown> }).values).toMatchObject({ bloomEnabled: false, sharpenEnabled: false, vignetteEnabled: false, exposure: 1.1 })
     const s = forThumbnail({ ...base, post: { steps: [{ type: 'bloom' }, { type: 'exposure', ev: 1 }, { type: 'vignette' }, { type: 'tonemap' }] } })
@@ -250,7 +250,7 @@ describe('thumbnails (ADR-075 §11)', () => {
 
   it('depend on the preview look and its files only when thumbnails are not the studio', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-lookdev-'))
-    fs.writeFileSync(path.join(dir, 'day.lookdev.json'), JSON.stringify({ ...clearwater, shading: { ...clearwater.shading, default: { ...clearwater.shading.default, params: { ...clearwater.shading.default.params, cwRamp: { texture: '../tex/ramp.png' } } } } }))
+    fs.writeFileSync(path.join(dir, 'day.lookdev.json'), JSON.stringify({ ...dayLook, shading: { ...dayLook.shading, default: { ...dayLook.shading.default, params: { ...dayLook.shading.default.params, projectRamp: { texture: '../tex/ramp.png' } } } } }))
     const files: Record<string, string> = { 'look/day.lookdev.json': path.join(dir, 'day.lookdev.json') }
     // as the kernel reads them (core settingsReader): a key the manifest declares `scope: library` comes from the
     // library's values, else its default; any other key is not the library's (read on this machine, here: nothing)
@@ -277,9 +277,9 @@ describe('thumbnails (ADR-075 §11)', () => {
       { value: 'thumbnails:preview' },
       { value: 'look:lib:look/day.lookdev.json' },
       { path: 'look/day.lookdev.json' },
-      { path: 'look/cw-look.glsl' },
+      { path: 'look/project-look.glsl' },
       { path: 'tex/ramp.png' },
-      { path: 'look/cw-sky.glsl' }
+      { path: 'look/project-sky.glsl' }
     ])
   })
 })

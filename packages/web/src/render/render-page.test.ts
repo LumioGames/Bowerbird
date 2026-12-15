@@ -126,9 +126,9 @@ describe('render page (bb render, ADR-077)', () => {
   })
 
   it('what render throws comes back as its message; an API error keeps its code', async () => {
-    const thrown = deps({ Viewer, render: async () => { throw new Error('looks/clear.lookdev.json：lights[0].strength 要是数字') } })
+    const thrown = deps({ Viewer, render: async () => { throw new Error('looks/project.lookdev.json：lights[0].strength 要是数字') } })
     expect(await runRender(q(), thrown)).toEqual({
-      ok: false, code: 'render_failed', message: 'looks/clear.lookdev.json：lights[0].strength 要是数字', format: 'model', plugin: 'bowerbird.model'
+      ok: false, code: 'render_failed', message: 'looks/project.lookdev.json：lights[0].strength 要是数字', format: 'model', plugin: 'bowerbird.model'
     })
     const gone = deps({ Viewer }, { assetError: new BowerbirdApiError(404, 'not_found', '没有这个资产') })
     expect(await runRender(q(), gone)).toEqual({ ok: false, code: 'not_found', message: '没有这个资产' })

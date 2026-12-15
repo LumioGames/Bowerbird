@@ -153,7 +153,7 @@
 | [ADR-116](ADR-116-scene-plugin-and-component-extension-point.md) | 场景拆成常开的内置插件 `bowerbird.scene`，三维底座做成共用包 `@bowerbird/three-kit`；插件可以自定义扩展点、声明只读别的插件的设置；组件扩展点 | 生效（甲） |
 | [ADR-117](ADR-117-scene-viewer-hierarchy-inspector-timeline.md) | 场景查看器改成层级、检查器加停靠在画面下的时间轴，轨道按物体分组、按缩放决定画法；自己写，不嵌 AGPL 的 Theatre.js | 生效（W2 ＋ 时间轴 A） |
 | [ADR-118](ADR-118-actions-hand-content-back-to-the-kernel.md) | 动作可以交回选中资产的新内容，由内核按「替换内容」写（写锁、执行者、版本、通知）；插件不直接写资产库文件 | 生效 |
-| [ADR-119](ADR-119-lore-plugin-cli-offline-or-server.md) | Lore 版本插件经命令行（`--json`）接 Lore，只读与托管两种方式同 Git LFS 插件；托管工作区按设置本机离线建或建在使用者给的服务器上，连不上不退回离线；指纹另算 SHA-256，同批内容相同的删除与新增配成改名 | 生效（提议） |
+| [ADR-119](ADR-119-lore-plugin-cli-offline-or-server.md) | Lore 版本插件经命令行（`--json`）接 Lore，只读与托管两种方式同 Git LFS 插件；托管工作区按设置本机离线建或建在使用者给的服务器上，连不上不退回离线；指纹另算 SHA-256，同批内容相同的删除与新增配成改名 | 生效 |
 | [ADR-120](ADR-120-version-commits-seen-and-merges-settled.md) | 没交成的提交留着再交，并登记成库级问题「改动没存成版本」；版本库的状态与同步进内核接口、命令行与 MCP；扫描器发现的移动两头都交；合并留下两边的记录可以选一边或合并两份，Lore 插件随后告诉 Lore 已解决 | 生效 |
 | [ADR-121](ADR-121-model-source-is-code-glb-is-product.md) | 模型的源是一份代码（`*.model.ts`），只编辑源；GLB 是随源生成的成品，单向；只导出 GLB，别的格式交给 Blender | 生效 |
 | [ADR-122](ADR-122-model-source-runs-only-in-browser-sandbox.md) | 模型源用 TypeScript 写，只在浏览器的沙箱（不带同源权限的框架里的 Worker，不许联网）里运行，服务进程不运行它；补充 ADR-012 的信任那一条 | 生效 |

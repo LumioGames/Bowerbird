@@ -141,7 +141,7 @@ describe('formats read as text (ADR-093)', () => {
     expect(formatOfName('dialogue.xml')).toEqual({ kind: 'source', label: 'XML', lang: 'xml' })
   })
   it('goes by the last extension, whatever its case; documents keep their kinds', () => {
-    expect(kindOfName('CW-LOOK.GLSL')).toBe('source')
+    expect(kindOfName('PROJECT-LOOK.GLSL')).toBe('source')
     expect(kindOfName('day.lookdev.json')).toBe('json')
     expect(kindOfName('notes.yaml.txt')).toBe('text')
     expect(kindOfName('chest.md')).toBe('markdown')
@@ -159,7 +159,7 @@ describe('formats read as text (ADR-093)', () => {
     expect(labelOf('html', 'shop_v2')).toBe('HTML') // a bundle folder
     expect(labelOf('text', 'changelog.txt')).toBe('TXT')
     expect(labelOf('json', 'day.lookdev.json')).toBe('JSON')
-    expect(labelOf('source', 'cw-look.glsl')).toBe('GLSL')
+    expect(labelOf('source', 'project-look.glsl')).toBe('GLSL')
   })
 })
 

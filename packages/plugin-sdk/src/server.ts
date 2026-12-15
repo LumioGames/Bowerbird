@@ -342,13 +342,15 @@ export function jobMessage(source: string, translations: LocalizedMessage['trans
 
 /** The host reads errorI18n structurally, including errors thrown by a separately bundled plugin. */
 export class LocalizedError extends Error {
-  constructor(readonly errorI18n: LocalizedMessage, options?: ErrorOptions) {
+  readonly retryable?: boolean
+  constructor(readonly errorI18n: LocalizedMessage, options?: ErrorOptions & { retryable?: boolean }) {
     super(errorI18n.source, options)
     this.name = 'LocalizedError'
+    this.retryable = options?.retryable
   }
 }
 
-export interface ActionContext { target?: AssetInfo; actor: string; log: Logger; signal: AbortSignal }
+export interface ActionContext { locale?: Locale; target?: AssetInfo; actor: string; log: Logger; signal: AbortSignal }
 export interface ActionResult {
   /** New assets, registered by the kernel one by one. */
   assets?: RegisterRequest[]

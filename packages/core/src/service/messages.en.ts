@@ -1,6 +1,7 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '目标的格式变了，没有写': 'The target format changed. Nothing was written.',
   '{0} 的记录刚被别处改过，请再试一次': 'The record for {0} just changed elsewhere. Try again.',
   '经由已清理的 {0}': 'Via discarded asset {0} (moved to trash)',
   '已废弃 · {0}': 'Discarded · {0}',

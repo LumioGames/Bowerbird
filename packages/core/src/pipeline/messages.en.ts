@@ -1,6 +1,7 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '插件 {0} 的动作 {1} 声明的目标不合要求': 'Action {1} in plugin {0} declares an invalid target.',
   '「{0}」：{1}': '“{0}”: {1}',
   '「{0}」需要一个目标资产': '“{0}” requires a target asset.',
   '目标资产在回收站里：{0}': 'Target asset {0} is in the trash.',

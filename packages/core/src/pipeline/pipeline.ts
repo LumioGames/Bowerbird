@@ -1413,7 +1413,13 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   }
 
   function actionTarget({ pluginId, action }: { pluginId: string; action: Action }, id?: Guid, locale?: Locale): AssetSummary | undefined {
-    if (!action.target) return
+    if (action.target === undefined) return
+    const spec = action.target
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec) || !Array.isArray(spec.formats) ||
+      !spec.formats.length || !Array.from(spec.formats).every(v => typeof v === 'string' && v.trim()) ||
+      (spec.title !== undefined && typeof spec.title !== 'string')) {
+      throw new CoreError('validation_failed', msg`插件 ${pluginId} 的动作 ${action.id} 声明的目标不合要求`)
+    }
     if (!id) throw new CoreError('validation_failed', msg`「${actionText(pluginId, action.title, locale)}」需要一个目标资产`)
     const target = query.summaries([id])[0]
     if (!target) {
@@ -1447,15 +1453,16 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
   function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string, target?: AssetSummary): void {
     // Snapshot the authorized ids before handing mutable objects to plugin code.
+    const guard = target ? { id: target.id, formats: [...entry.action.target!.formats] } : undefined
     const writable = [...selection, ...(target ? [target] : [])].map(a => ({ ...a }))
     const ctl = new AbortController()
     const { register } = registrar(jobId, entry, actor, ctl.signal, { provenance: { method: `${entry.pluginId}/${entry.action.id}` } })
     const actionLog = opts.log.child(`plugin.${entry.pluginId}`)
     const done = waitForSlot(entry.pluginId, ctl.signal)
-      .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { ...(target ? { target } : {}), actor, log: actionLog, signal: ctl.signal })))
+      .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { ...(p.locale ? { locale: p.locale } : {}), ...(target ? { target } : {}), actor, log: actionLog, signal: ctl.signal })))
       .then(async result => {
         for (const output of result?.assets ?? []) await register(output)
-        const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], writable, actor, ctl.signal)
+        const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], writable, actor, ctl.signal, guard)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
         const output = result?.message == null ? null : pluginMessage(result.message)
@@ -1469,7 +1476,8 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       .catch((e: unknown) => {
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
-        update(jobId, { status: 'failed', error: encodeMessage(shuttingDown ? msg`服务停止，任务中断` : messageOf(e)), retryable: 1 })
+        const permanent = !shuttingDown && e instanceof Error && 'retryable' in e && e.retryable === false
+        update(jobId, { status: 'failed', error: encodeMessage(shuttingDown ? msg`服务停止，任务中断` : messageOf(e)), retryable: permanent ? 0 : 1 })
       })
       .finally(() => { creates.delete(jobId); emitJob(jobId) })
     creates.set(jobId, { ctl, done })
@@ -1481,7 +1489,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
    * authorized set) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
    */
   async function commitReplacements(jobId: string, title: string, entries: readonly ActionReplacement[], writable: AssetSummary[],
-    actor: string, signal: AbortSignal): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
+    actor: string, signal: AbortSignal, guard?: { id: Guid; formats: string[] }): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
     const lines: TaskMessage[] = []
     const failed: TaskMessage[] = []
     if (!entries.length) return { lines, failed }
@@ -1499,8 +1507,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (!deps.replaceContent) { fail(msg`没有写回 ${asset.path}：当前内核版本不支持替换内容`); continue }
       try {
         const data = typeof r.data === 'string' ? new TextEncoder().encode(r.data) : r.data
-        await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, r.ifHash !== undefined ? { ifHash: r.ifHash } : undefined)
-        lines.push(msg`已写回 ${asset.path}`)
+        const isTarget = guard?.id === asset.id
+        const options = { ...(r.ifHash !== undefined ? { ifHash: r.ifHash } : {}), ...(isTarget ? { targetFormats: guard.formats } : {}) }
+        const written = await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, options)
+        lines.push(msg`已写回 ${isTarget ? written.path : asset.path}`)
         const row = getJob(jobId)
         const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
         if (!outs.includes(asset.id)) update(jobId, { outputs_json: JSON.stringify([...outs, asset.id]) })

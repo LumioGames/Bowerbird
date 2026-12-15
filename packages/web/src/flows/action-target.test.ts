@@ -39,6 +39,21 @@ it('picks once before the form and opens the target on completion', async () => 
   expect(mocks.navigate).toHaveBeenCalledWith('/libraries/lib/asset/dest', expect.anything())
 })
 
+it.each([599, 600])('shows start only if still running at 600 ms (finished at %i)', async ms => {
+  vi.useFakeTimers()
+  try {
+    mocks.pick.mockResolvedValue({ id: 'dest' })
+    mocks.run.mockResolvedValue({ id: 'job', status: 'running' })
+    await runPluginAction({ ...action, params: {} }, ['a'])
+    vi.advanceTimersByTime(ms)
+    expect(mocks.toast).toHaveBeenCalledTimes(ms === 600 ? 1 : 0)
+    emitLibraryEvent('job.updated', { id: 'job', status: 'done', message: 'OK' })
+    vi.advanceTimersByTime(1000)
+    expect(mocks.toast).toHaveBeenCalledTimes(ms === 600 ? 2 : 1)
+    expect(mocks.toast.mock.lastCall![0].action.label).toBe('打开')
+  } finally { vi.useRealTimers() }
+})
+
 it('stops on picker cancellation and falls back to the action title', async () => {
   mocks.pick.mockResolvedValue(null)
   await runPluginAction({ ...action, target: { formats: ['scene'] } }, ['a'])
@@ -66,12 +81,14 @@ it.each([['en', 'New scene'], ['zh-CN', '新场景']] as const)('prefills creato
   try {
     mocks.form.mockImplementationOnce(open => {
       const dialog = render(open(vi.fn()))
-      expect(dialog.getByDisplayValue(name)).toBeTruthy()
+      expect(dialog.getAllByRole('textbox').map(el => (el as HTMLInputElement).value)).toEqual([name, '新场景', 'untouched'])
+      expect(dialog.getByRole('combobox')).toHaveProperty('value', '新场景')
       expect(dialog.getByDisplayValue('untouched')).toBeTruthy()
     })
     await startCreator({
       id: pluginId + ':scene', pluginId, pluginName: 'Scene', displayName: 'Scene', inputs: [],
-      params: { properties: { name: { type: 'string', default: '新场景' }, other: { type: 'string', default: 'untouched' } } }
+      params: { properties: { name: { type: 'string', default: '新场景' }, fixed: { type: 'string', const: '新场景', default: '新场景' },
+        mode: { type: 'string', enum: ['a', '新场景'], default: '新场景', 'x-widget': 'select' }, other: { type: 'string', default: 'untouched' } } }
     })
     expect(mocks.form).toHaveBeenCalledOnce()
   } finally {

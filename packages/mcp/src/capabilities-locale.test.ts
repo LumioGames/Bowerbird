@@ -45,6 +45,7 @@ function context(local = false): CapContext {
       defaults: async () => ({ path: '道具', changes: [], assets: 1, effective: { from: {} }, libraryStage: 'production' })
     },
     creators: { run: async () => job, list: async () => ({ creators: [] }) },
+    plugins: { list: async () => ({ plugins: [] }) },
     actions: { forSelection: async () => ({ actions: [] }), run: async () => job }
   } as unknown as ApiClient
   const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000200000003', 'hex')
@@ -200,6 +201,10 @@ it('uses each plugin’s own translations for lists and forms, preserving origin
 it.each([['zh-CN', '目标=', '查看进度'], ['en', 'Target=', 'Check progress']] as const)('resolves the action target in %s', async (locale, label, progress) => {
   const ctx = context()
   const selected = '00000000-0000-7000-8000-000000000002'
+  const item = { id: 'test:place', title: 'Place', pluginId: 'test', pluginName: 'Test' }
+  ctx.client.actions.forSelection = async () => ({ actions: [{ ...item, target: { formats: ['scene', 'doc'] } }] })
+  const list = await capability('action')!.run({ ...ctx, locale }, { refs: [selected] })
+  expect(list.text).toContain(locale === 'en' ? 'Target required: scene|doc' : '需要目标：scene|doc')
   ctx.client.actions.run = async (_, action, body) => {
     expect(action).toBe('test:place')
     expect(body).toEqual({ ids: [selected], target: id })
@@ -207,5 +212,12 @@ it.each([['zh-CN', '目标=', '查看进度'], ['en', 'Target=', 'Check progress
   }
   const result = await capability('action')!.run({ ...ctx, locale }, { action: 'test:place', refs: [selected], target: locale === 'en' ? asset.path : id })
   expect(result.text).toContain(label + id)
+  ctx.client.actions.forSelection = async () => ({ actions: [item] })
+  ctx.client.actions.run = async (_, __, body) => {
+    expect(body).toEqual({ ids: [selected] })
+    return job as never
+  }
+  const plain = await capability('action')!.run({ ...ctx, locale }, { action: item.id, refs: [selected], target: id })
+  expect(plain.text).not.toContain(label)
   expect(result.text).toContain(progress)
 })

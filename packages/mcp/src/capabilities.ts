@@ -1085,7 +1085,9 @@ export const CAPABILITIES: Capability[] = [
         return { text: actionsText(actions, ctx.locale), data: actions }
       }
       const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
-      const target = str(a.target) ? await ref(ctx, lib, str(a.target)!) : undefined
+      const requested = str(a.target)
+      const declaration = requested && (await ctx.client.actions.forSelection(lib, ids)).actions.find(item => item.id === a.action)?.target
+      const target = requested && declaration ? await ref(ctx, lib, requested) : undefined
       const job = await ctx.client.actions.run(lib, str(a.action)!, { ids, ...(target ? { target } : {}), ...(Object.keys(params).length ? { params } : {}) })
       const status = target ? msg`${jobText(job, ctx.locale)} 目标=${target}` : jobText(job, ctx.locale)
       return { text: formatMessage(msg`${status}\n查看进度：create --job ${job.id}`, ctx.locale), data: job }

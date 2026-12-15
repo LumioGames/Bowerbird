@@ -64,6 +64,13 @@ it.skipIf(!built)('completes an empty scene render and protects a concurrent edi
     await vi.waitFor(async () => expect((await lib.job(job.id)).status).toBe('failed'), { timeout: 5000 })
     expect((await lib.job(job.id)).error).toContain('在动作读取以后改过了')
     expect(fs.readFileSync(file, 'utf8')).toBe(changed)
+    fs.writeFileSync(file, JSON.stringify({
+      bowerbird: 'scene', version: 1, items: [{ file: 'tree.glb' }], cameras: { main: { position: [0, 2, 5], target: [0, 0, 0] } }
+    }))
+    const legacy = await lib.runAction!('bowerbird.scene:place', req, ctx)
+    await vi.waitFor(async () => expect(await lib.job(legacy.id)).toMatchObject({
+      status: 'failed', retryable: false, error: expect.stringContaining('升级到 version 3'), outputs: []
+    }), { timeout: 5000 })
     for (const [locale, name] of [['en', 'New scene'], ['zh-CN', '新场景']] as const) {
       const created = await lib.startCreate('bowerbird.scene:scene', { inputs: [], params: {} }, { ...ctx, locale })
       await vi.waitFor(async () => expect((await lib.job(created.id)).status).toBe('done'), { timeout: 5000 })

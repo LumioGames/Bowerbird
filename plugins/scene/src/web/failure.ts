@@ -12,7 +12,7 @@ import { SceneError } from '../shared/scene/format'
 import { SceneFormatError } from '../shared/v3/errors'
 import type { Key, T } from './i18n'
 
-export { BlankRenderError, describeFailure, LookSettingsError, NoWebGLError, RenderFailure, toRenderFailure } from '@bowerbird/three-kit/web/failure'
+export { describeFailure, LookSettingsError, NoWebGLError, RenderFailure, toRenderFailure } from '@bowerbird/three-kit/web/failure'
 export type { FailureText } from '@bowerbird/three-kit/web/failure'
 
 function sceneReason(e: SceneError, tr: T): string {
@@ -32,13 +32,16 @@ export function describeSceneError(e: SceneDocError | SceneMemberError | SceneEr
   })
 }
 
-type SceneFailure = SceneDocError | SceneMemberError | SceneError | SceneLookDocError | SceneFormatError
+export class SceneContextLost extends Error {}
+
+type SceneFailure = SceneContextLost | SceneDocError | SceneMemberError | SceneError | SceneLookDocError | SceneFormatError
 
 function isSceneFailure(e: unknown): e is SceneFailure {
-  return e instanceof SceneDocError || e instanceof SceneMemberError || e instanceof SceneError || e instanceof SceneLookDocError || e instanceof SceneFormatError
+  return e instanceof SceneContextLost || e instanceof SceneDocError || e instanceof SceneMemberError || e instanceof SceneError || e instanceof SceneLookDocError || e instanceof SceneFormatError
 }
 
 function describeScene(e: SceneFailure, tr: T): FailureText {
+  if (e instanceof SceneContextLost) return { title: tr('scene.err.contextLost'), detail: '' }
   // the sentence again in `tr`'s language (the error keeps the one it was made with as its message)
   if (e instanceof SceneLookDocError) return { title: tr('scene.err.title'), detail: new SceneLookDocError(e.source, e.problem, tr).message }
   // a version 3 file that does not check: the reader's sentence (it names the file, the object and the field)
@@ -47,6 +50,7 @@ function describeScene(e: SceneFailure, tr: T): FailureText {
 }
 
 function retryableScene(e: SceneFailure): boolean {
+  if (e instanceof SceneContextLost) return true
   // the render worker calls without a shell: a scene taken before the page's components remembered one
   // (lookdev/shell.ts) loads once they have
   if (e instanceof SceneMemberError) return e.code === 'noShell' ? true : e.retryable

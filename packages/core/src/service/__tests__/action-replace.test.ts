@@ -147,6 +147,54 @@ describe('ActionResult.replace', () => {
 
 describe('action target', () => {
   const key = 'test.tools:rewrite'
+  it.each([{}, { formats: 'document' }, { formats: [] }, { formats: [''] }, { formats: [42] }, { formats: ['doc'], title: 1 }])('rejects malformed target %j', async target => {
+    const t = await rig(() => ({}), target as never)
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    await t.svc.applyIdentify(req.target, { format: 'doc', pluginId: 'test.doc', pluginVersion: '1.0.0', thumbnail: 'server' })
+    await expect(t.svc.runAction!(key, req, ctx)).rejects.toThrow('插件 test.tools 的动作 rewrite 声明的目标不合要求')
+  })
+
+  async function changeFormat(t: TestLib, id: string) {
+    await t.svc.move(id, { name: 'changed.png' }, ctx)
+    await t.svc.applyIdentify(id, { format: 'image', pluginId: 'test.image', pluginVersion: '1.0.0', thumbnail: 'server' })
+  }
+
+  it.each(['changed.png', 'moved.txt', 'trash'])('checks the current target under the write lock: %s', async name => {
+    let trashId = ''
+    const t = await rig(async (_, id): Promise<ActionResult> => {
+      if (name === 'trash') trashId = (await t.svc.trash(id!, { force: true }, ctx)).trashId
+      else if (name === 'changed.png') await changeFormat(t, id!)
+      else await t.svc.move(id!, { name }, ctx)
+      return { replace: [{ id: id!, data: 'B' }] }
+    }, { formats: ['unknown'] })
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    const j = await finished(t, await t.svc.runAction!(key, req, ctx))
+    if (name === 'moved.txt') {
+      expect(j.message).toBe('已写回 moved.txt')
+      expect(t.read(name)).toBe('B')
+    } else {
+      expect(j.status).toBe('failed')
+      if (trashId) await t.svc.restore(trashId, false, ctx)
+      else expect(j.error).toContain('目标的格式变了，没有写')
+      expect(t.read(trashId ? 'target.txt' : name)).toBe('A')
+    }
+  })
+
+  it.each(['不存在', '回收站', '格式'])('revalidates the target on retry: %s', async reason => {
+    let runs = 0
+    const t = await rig(() => { runs++; throw new Error('retry') }, { formats: ['unknown'] })
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    const j = await finished(t, await t.svc.runAction!(key, req, ctx))
+    if (reason === '格式') await changeFormat(t, req.target)
+    else {
+      const { trashId } = await t.svc.trash(req.target, { force: true }, ctx)
+      if (reason === '不存在') await t.svc.purge(trashId, ctx)
+    }
+    await t.svc.retryJobs({ jobIds: [j.id] }, ctx)
+    expect((await finished(t, j)).error).toContain(reason)
+    expect(runs).toBe(1)
+  })
+
   it('validates a required target before starting and exposes the declaration', async () => {
     const target = { formats: ['scene'], title: 'Pick' }
     const t = await rig(() => ({}), target)

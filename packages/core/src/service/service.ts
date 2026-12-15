@@ -1493,12 +1493,16 @@ export class LibraryServiceImpl implements LibraryService {
 
   /* ───────────── content ───────────── */
 
-  async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext, opts: { ifHash?: string } = {}): Promise<AssetDetail> {
+  async replaceContent(id: Guid, file: { name: string; data: Uint8Array } | { name: string; tmpPath: string }, note: string | undefined, ctx: CallContext, opts: { ifHash?: string; targetFormats?: readonly string[] } = {}): Promise<AssetDetail> {
     // ADR-095: wait for what the version store is already doing (a first copy of a large library takes minutes)
     // before taking the library lock, so other writes are not held up; what still waits is handed over inside
     await this.committer.settled()
     return this.write('asset.content', ctx, { id }, async () => {
-      await this.doReplaceContent(this.row404(id), fileOf(file)!, note, this.actor(ctx), opts.ifHash !== undefined ? { ifHash: opts.ifHash } : undefined)
+      const current = this.row404(id)
+      if (opts.targetFormats && !opts.targetFormats.includes(current.format)) {
+        throw new CoreError('conflict', msg`目标的格式变了，没有写`)
+      }
+      await this.doReplaceContent(current, fileOf(file)!, note, this.actor(ctx), opts.ifHash !== undefined ? { ifHash: opts.ifHash } : undefined)
       return this.detail(id)
     })
   }

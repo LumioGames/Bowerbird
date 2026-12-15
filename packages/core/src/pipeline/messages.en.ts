@@ -1,6 +1,7 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '「{0}」：{1}': '“{0}”: {1}',
   '「{0}」需要一个目标资产': '“{0}” requires a target asset.',
   '目标资产在回收站里：{0}': 'Target asset {0} is in the trash.',
   '目标资产的格式是 {0}，需要 {1}': 'Target asset format is {0}. Expected {1}.',

@@ -107,9 +107,11 @@ export function useDialogCreatorResults(lib: string) {
   }
 }
 
-function defaults(schema: Schema): Record<string, unknown> {
+function defaults(schema: Schema, creatorPluginId?: string): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, s] of Object.entries(schema.properties ?? {})) if (s.default !== undefined) out[k] = s.default
+  for (const [k, s] of Object.entries(schema.properties ?? {})) {
+    if (s.default !== undefined) out[k] = creatorPluginId && typeof s.default === 'string' ? pluginText(creatorPluginId, s.default) : s.default
+  }
   return out
 }
 
@@ -120,7 +122,7 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
   // the plugin's names, form and input roles in the shell's language (its manifest translations)
   const schema = React.useMemo(() => pluginSchema(c.pluginId, c.params as Schema), [c])
   const name = pluginText(c.pluginId, c.displayName)
-  const [vals, setVals] = React.useState<Record<string, unknown>>(() => defaults(schema))
+  const [vals, setVals] = React.useState<Record<string, unknown>>(() => defaults(schema, c.pluginId))
   const [ins, setIns] = React.useState<Record<string, AssetSummary>>(() => {
     const input = creatorInputFor(c, preselected)
     return input ? { [input.role]: preselected[0]! } : {}

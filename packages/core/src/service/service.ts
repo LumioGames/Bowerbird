@@ -252,6 +252,7 @@ export class LibraryServiceImpl implements LibraryService {
     void this.applyVersionStore()
     this.query = this.o.createQueryEngine({ db: this.o.db, plugins: this._plugins, thumbnailUrl: this.thumbUrl, log: this.log.child('query') })
     this.pipeline = this.o.createPipeline({
+      pluginInfo: id => this.o.pluginHost.list(this.handle).find(p => p.id === id),
       db: this.o.db, library: this.handle, plugins: this._plugins, query: this.query, deps: this.deps, events: this.o.events, log: this.log.child('pipeline')
     })
     const pipeline = this.pipeline

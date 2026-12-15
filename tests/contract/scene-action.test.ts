@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createHub } from '@bowerbird/core'
 import { makeGlb } from '@bowerbird/plugin-sdk/testing'
-import type { ActionRunRequest } from '@bowerbird/schema'
+import { formatMessage, messageOf, type ActionRunRequest } from '@bowerbird/schema'
 
 const plugins = path.resolve(import.meta.dirname, '../../plugins')
 const built = ['model', 'scene'].every(p => fs.existsSync(path.join(plugins, p, 'dist/server.js')))
@@ -33,6 +33,14 @@ it.skipIf(!built)('completes an empty scene render and protects a concurrent edi
     const list = await assets()
     const target = list.find(a => a.format === 'scene')!.id
     const req: ActionRunRequest = { target, ids: [list.find(a => a.format === 'model')!.id] }
+    for (const [locale, title, picker] of [
+      ['en', 'Add to scene…', 'Choose a scene'], ['ja', 'シーンに追加…', 'シーンを選択'], ['ko', '씬에 추가…', '씬 선택']
+    ] as const) {
+      const run = (target?: string) => lib.runAction!('bowerbird.scene:place', { ids: req.ids, target }, { ...ctx, locale })
+        .catch(e => formatMessage(messageOf(e), locale))
+      await expect(run()).resolves.toBe(`“${title}” requires a target asset.`)
+      await expect(run(req.ids[0])).resolves.toContain(`“${picker}”`)
+    }
     // The worker returns an opaque image (empty-thumbnail.test.ts). Submit both variants to the real pipeline.
     await vi.waitFor(async () => {
       const task = await lib.renderNext([target])
@@ -56,6 +64,11 @@ it.skipIf(!built)('completes an empty scene render and protects a concurrent edi
     await vi.waitFor(async () => expect((await lib.job(job.id)).status).toBe('failed'), { timeout: 5000 })
     expect((await lib.job(job.id)).error).toContain('在动作读取以后改过了')
     expect(fs.readFileSync(file, 'utf8')).toBe(changed)
+    for (const [locale, name] of [['en', 'New scene'], ['zh-CN', '新场景']] as const) {
+      const created = await lib.startCreate('bowerbird.scene:scene', { inputs: [], params: {} }, { ...ctx, locale })
+      await vi.waitFor(async () => expect((await lib.job(created.id)).status).toBe('done'), { timeout: 5000 })
+      expect(fs.existsSync(path.join(root, name + '.scene.json'))).toBe(true)
+    }
   } finally {
     await hub.close()
     fs.rmSync(tmp, { recursive: true, force: true })

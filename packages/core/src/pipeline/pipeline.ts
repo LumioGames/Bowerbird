@@ -13,7 +13,7 @@ import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { v7 as uuidv7 } from 'uuid'
 import {
-  encodeMessage, joinMessages, localizeMessage, messageOf, messageSource, LocalizedMessage, type Locale, type MessageTemplate,
+  encodeMessage, joinMessages, localizeMessage, localizeText, messageOf, messageSource, LocalizedMessage, type Locale, type MessageTemplate,
   PIPELINE_STAGES, THUMB_VARIANTS, type AssetSummary, type CacheCleanResponse, type CacheResponse, type CandidateFileView,
   type CheckView, type CreateDelivery, type CreateRunRequest, type Guid, type JobCandidatesResponse, type JobInfo,
   type JobsResponse, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type ProvenanceInput,
@@ -1149,7 +1149,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  type CreateParams = CreateRunRequest
+  type CreateParams = CreateRunRequest & { locale?: Locale }
   const picks = new Lock()
   const picking = new Set<string>()
 
@@ -1308,6 +1308,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     const ctl = new AbortController()
     const delivery: CreateDelivery = p.delivery ?? 'auto'
     const request: CreateRequest = {
+      ...(p.locale ? { locale: p.locale } : {}),
       params: p.params,
       ...resolved,
       ...(p.folder !== undefined ? { folder: p.folder } : {}),
@@ -1403,29 +1404,38 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  interface ActionParams { ids: Guid[]; target?: Guid; params?: unknown }
+  interface ActionParams { ids: Guid[]; target?: Guid; params?: unknown; locale?: Locale }
 
-  function actionTarget(action: Action, id?: Guid): AssetSummary | undefined {
+  // The surrounding error may use an English fallback even when the plugin has a Japanese or Korean title.
+  function actionText(pluginId: string, text: string, locale: Locale = 'zh-CN'): string {
+    const info = opts.pluginInfo?.(pluginId)
+    return localizeText(text, locale, info?.l10n, info?.sourceLocale)
+  }
+
+  function actionTarget({ pluginId, action }: { pluginId: string; action: Action }, id?: Guid, locale?: Locale): AssetSummary | undefined {
     if (!action.target) return
-    if (!id) throw new CoreError('validation_failed', msg`「${action.title}」需要一个目标资产`)
+    if (!id) throw new CoreError('validation_failed', msg`「${actionText(pluginId, action.title, locale)}」需要一个目标资产`)
     const target = query.summaries([id])[0]
     if (!target) {
       if (prep('SELECT 1 FROM trash WHERE asset_id = ?').get(id)) throw new CoreError('validation_failed', msg`目标资产在回收站里：${id}`)
       throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
     }
     if (target.flags.includes('missing')) throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
-    if (!action.target.formats.includes(target.format)) throw new CoreError('validation_failed', msg`目标资产的格式是 ${target.format}，需要 ${action.target.formats.join(', ')}`)
+    if (!action.target.formats.includes(target.format)) {
+      const reason = msg`目标资产的格式是 ${target.format}，需要 ${action.target.formats.join(', ')}`
+      throw new CoreError('validation_failed', action.target.title ? msg`「${actionText(pluginId, action.target.title, locale)}」：${reason}` : reason)
+    }
     return target
   }
 
-  function actionSelection(entry: { action: Action }, ids: Guid[]): AssetSummary[] {
+  function actionSelection(entry: { pluginId: string; action: Action }, ids: Guid[], locale?: Locale): AssetSummary[] {
     const found = new Map(query.summaries(ids).map(s => [s.id, s]))
     const missing = ids.find(id => !found.has(id))
     if (missing) throw new CoreError('not_found', msg`资产不存在：${missing}`, { id: missing })
     const selection = ids.map(id => found.get(id)!)
     let ok = false
     try { ok = !!entry.action.appliesTo(selection) } catch (e) { log.warn('action appliesTo threw', { action: entry.action.id, error: errMessage(e) }) }
-    if (!ok) throw new CoreError('validation_failed', msg`「${entry.action.title}」不适用于所选资产`)
+    if (!ok) throw new CoreError('validation_failed', msg`「${actionText(entry.pluginId, entry.action.title, locale)}」不适用于所选资产`)
     return selection
   }
 
@@ -1519,8 +1529,8 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     let selection: AssetSummary[]
     let target: AssetSummary | undefined
     try {
-      selection = actionSelection(entry, p.ids ?? [])
-      target = actionTarget(entry.action, p.target)
+      selection = actionSelection(entry, p.ids ?? [], p.locale)
+      target = actionTarget(entry, p.target, p.locale)
     }
     catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
     update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, ...runReasonFields(r), progress: 0, message: null })
@@ -1814,6 +1824,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const at = now()
       const delivery: CreateDelivery = req.delivery ?? 'auto'
       const storedParams: CreateParams = {
+        ...(ctx.locale ? { locale: ctx.locale } : {}),
         params: req.params ?? null,
         inputs: req.inputs ?? [],
         ...(req.folder !== undefined ? { folder: req.folder } : {}),
@@ -1880,11 +1891,11 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const entry = resolveAction(actionId)
       if (!entry) throw new CoreError('not_found', msg`没有这个动作：${actionId}`)
       const ids = [...new Set(req.ids ?? [])]
-      const selection = actionSelection(entry, ids)
-      const target = actionTarget(entry.action, req.target)
+      const selection = actionSelection(entry, ids, ctx.locale)
+      const target = actionTarget(entry, req.target, ctx.locale)
       const id = uuidv7()
       const at = now()
-      const p: ActionParams = { ids, ...(target ? { target: target.id } : {}), ...(req.params !== undefined ? { params: req.params } : {}) }
+      const p: ActionParams = { ids, ...(ctx.locale ? { locale: ctx.locale } : {}), ...(target ? { target: target.id } : {}), ...(req.params !== undefined ? { params: req.params } : {}) }
       prep(`INSERT INTO jobs (id, kind, creator, plugin, status, priority, attempts, progress, params_json, by, created_at, updated_at, run_after)
         VALUES (?, 'action', ?, ?, 'running', ?, 0, 0, ?, ?, ?, ?, 0)`)
         .run(id, `${entry.pluginId}:${entry.action.id}`, entry.pluginId, PRIORITY.visible, JSON.stringify(p), ctx.actor, at, at)

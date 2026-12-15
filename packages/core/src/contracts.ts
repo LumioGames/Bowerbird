@@ -332,6 +332,7 @@ export interface Pipeline {
 }
 
 export interface PipelineOptions {
+  pluginInfo?(id: string): PluginInfo | undefined
   db: IndexDb
   library: LibraryHandle
   plugins: LibraryPlugins
@@ -442,7 +443,7 @@ export interface LibraryService {
 
   /** Actions applicable to a selection, and running one (plugin-system.md「动作」). Optional until implemented. */
   actions?(ids: Guid[]): Promise<import('@bowerbird/schema').ActionInfo[]>
-  runAction?(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo>
+  runAction?(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo>
   creators(): Promise<CreatorInfo[]>
   creatorSchema?(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema>
   startCreate(creatorId: string, req: CreateRunRequest, ctx: CallContext): Promise<JobInfo>

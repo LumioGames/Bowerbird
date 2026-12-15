@@ -1,16 +1,19 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { runPluginAction } from './creators'
+import { cleanup, render } from '@testing-library/react'
+import { setLocale } from '../lib/i18n'
+import { setPluginTexts } from '../plugins/text'
+import { runPluginAction, startCreator } from './creators'
 import { emitLibraryEvent } from '../lib/events'
 
 const mocks = vi.hoisted(() => ({
   pick: vi.fn(), form: vi.fn(), run: vi.fn(), toast: vi.fn(), navigate: vi.fn()
 }))
 vi.mock('../shell/picker', () => ({ pickAsset: mocks.pick }))
-vi.mock('../overlays/dialogs', () => ({ openDialog: mocks.form }))
+vi.mock('../overlays/dialogs', () => ({ openDialog: mocks.form, FormDialog: ({ children }: React.PropsWithChildren) => children }))
 vi.mock('../overlays/toast', () => ({ toast: mocks.toast, toastError: vi.fn() }))
 vi.mock('../shell/runtime', async original => ({
   ...await original<typeof import('../shell/runtime')>(),
-  rt: () => ({ lib: 'lib', navigate: mocks.navigate, qc: { invalidateQueries: vi.fn() } })
+  rt: () => ({ lib: 'lib', currentFolder: () => '', navigate: mocks.navigate, qc: { invalidateQueries: vi.fn() } })
 }))
 vi.mock('../lib/api', () => ({ api: { actions: { run: mocks.run }, jobs: { get: async () => ({ id: 'job', status: 'running' }) } } }))
 const action = {
@@ -50,4 +53,30 @@ it('shows the reason instead of an open button on failure', async () => {
   await runPluginAction({ ...action, params: {} }, ['a'])
   expect(mocks.form).not.toHaveBeenCalled()
   expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({ kind: 'error', title: 'Changed' })
+})
+
+it.each([['en', 'New scene'], ['zh-CN', '新场景']] as const)('prefills creator string defaults in %s', async (locale, name) => {
+  const pluginId = 'bowerbird.scene'
+  setPluginTexts([{
+    id: pluginId, packageName: pluginId, version: '1.0.0', displayName: 'Scene', builtin: true, status: 'enabled',
+    contributes: [], formats: [], hasWeb: true, settings: null, missingTools: [], consecutiveFailures: null,
+    update: null, source: 'builtin', l10n: { en: { 新场景: 'New scene' } }
+  }])
+  setLocale(locale)
+  try {
+    mocks.form.mockImplementationOnce(open => {
+      const dialog = render(open(vi.fn()))
+      expect(dialog.getByDisplayValue(name)).toBeTruthy()
+      expect(dialog.getByDisplayValue('untouched')).toBeTruthy()
+    })
+    await startCreator({
+      id: pluginId + ':scene', pluginId, pluginName: 'Scene', displayName: 'Scene', inputs: [],
+      params: { properties: { name: { type: 'string', default: '新场景' }, other: { type: 'string', default: 'untouched' } } }
+    })
+    expect(mocks.form).toHaveBeenCalledOnce()
+  } finally {
+    cleanup()
+    setPluginTexts([])
+    setLocale('zh-CN')
+  }
 })

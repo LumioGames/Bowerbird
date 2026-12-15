@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { Actor, CompareMode, CreateDelivery, Guid, Hash, IsoTime, JobStatus, MediaKind, PipelineStage, ReviewStatus, Stage, ThumbVariant, ViewGrid } from './primitives.js'
 import { AutoInfo, Discarded, FolderDefaults, LibrarySettings, Provenance, Review, VersionEntry } from './disk.js'
 import { IssueType, Query } from './query.js'
+import { localizeMessage } from './message-runtime.js'
 import { LocalizedMessage } from './messages.js'
 
 /* ───────────── issues ───────────── */
@@ -357,6 +358,9 @@ export type JobAction = z.infer<typeof JobAction>
 export const JobInfo = z.object({
   id: z.string(),
   kind: z.enum(['process', 'create', 'render', 'action']),
+  canvasId: z.string().optional(),
+  nodeId: z.string().optional(),
+  pickedAssets: z.record(z.string(), Guid).optional(),
   /** Action jobs: the action id (`pluginId:actionId`) and the selection it ran on. */
   actionId: z.string().optional(),
   stage: PipelineStage.optional(),
@@ -459,6 +463,29 @@ export const DynamicParamSchema = z.object({
 })
 export type DynamicParamSchema = z.infer<typeof DynamicParamSchema>
 
+/** Resolve the same defaults for a creator and its form, including defaults selected by an enum. */
+export function creatorParams(schema: DynamicParamSchema['schema'], supplied: Record<string, unknown>, locale?: string) {
+  type Field = { default?: unknown; enum?: unknown[]; 'x-defaultI18n'?: LocalizedMessage; 'x-defaults'?: Record<string, Record<string, unknown>> }
+  const fields = (schema.properties ?? {}) as Record<string, Field>
+  const values: Record<string, unknown> = {}
+  for (const [key, field] of Object.entries(fields)) {
+    if (field['x-defaultI18n']) values[key] = localizeMessage(field['x-defaultI18n'], locale)
+    else if (field.default !== undefined) values[key] = field.default
+  }
+  for (const [key, field] of Object.entries(fields)) {
+    const choice = String(supplied[key] ?? values[key])
+    if (!field['x-defaults'] || !Object.hasOwn(field['x-defaults'], choice)) continue
+    for (const [name, value] of Object.entries(field['x-defaults'][choice]!)) {
+      if (!Object.hasOwn(fields, name)) continue
+      const options = fields[name]!.enum
+      if (options && !options.includes(value)) {
+        if (options.includes('auto')) values[name] = 'auto'
+      } else values[name] = value
+    }
+  }
+  return { ...values, ...supplied }
+}
+
 /** One candidate staged in `waiting-pick` (ADR-106). */
 export const CandidateFileView = z.object({
   cid: z.string(),
@@ -468,6 +495,8 @@ export const CandidateFileView = z.object({
   kind: MediaKind,
   size: z.number().int().optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
+  pickedVersion: z.number().optional(),
+  current: z.boolean().optional(),
   pickedAssetId: Guid.optional()
 })
 export type CandidateFileView = z.infer<typeof CandidateFileView>
@@ -497,7 +526,7 @@ export const CanvasWorkspace = z.looseObject({
   focalAssetId: Guid.nullable().optional(),
   activeVersionId: z.string().optional(),
   updatedAt: IsoTime.optional(),
-  versions: z.array(z.record(z.string(), z.unknown())).default([])
+  versions: z.array(z.record(z.string(), z.unknown())).optional()
 })
 export type CanvasWorkspace = z.infer<typeof CanvasWorkspace>
 

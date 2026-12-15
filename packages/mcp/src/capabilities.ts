@@ -985,7 +985,7 @@ export const CAPABILITIES: Capability[] = [
       { name: 'creator', kind: 'string', positional: 'one', description: '创建方式标识（插件标识:方式）' },
       { name: 'param', kind: 'strings', pairs: true, description: '参数 名=值，可重复' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '参数（JSON 对象）' },
-      { name: 'input', kind: 'strings', description: '输入 角色=资产（GUID 或路径）或 角色=candidate://任务ID/候选ID，可重复' },
+      { name: 'input', kind: 'strings', description: '输入 角色=资产（GUID 或路径）或 角色=candidate://任务ID/候选ID，可重复。候选会在运行前定稿' },
       { name: 'folder', kind: 'string', description: '产出放到的文件夹' },
       { name: 'delivery', kind: 'enum', choices: ['auto', 'pick'] as const, description: '交付模式：auto 直接入库待审，pick 暂存候选待挑选' },
       { name: 'replace', kind: 'string', description: '替换已有资产的内容（GUID 或路径，保留原 GUID）' },
@@ -1047,7 +1047,8 @@ export const CAPABILITIES: Capability[] = [
         ...(replaceAssetId ? { replaceAssetId } : {}),
         ...(dryRun ? { dryRun: true } : {})
       })
-      const shouldWait = a.wait === true || dryRun || ctx.temporaryService
+      if (dryRun) return { text: formatMessage(job.messageI18n ?? job.message ?? '', ctx.locale), data: job }
+      const shouldWait = a.wait === true || ctx.temporaryService
       if (shouldWait) {
         const deadline = Date.now() + 6 * 60_000
         while ((job.status === 'queued' || job.status === 'running') && Date.now() < deadline) {

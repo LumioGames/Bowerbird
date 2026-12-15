@@ -21,7 +21,7 @@ it('translates the manifest, creator inputs, static and dynamic forms, routes an
     expect(l10n?.en?.[input.displayName!]).toBeTruthy()
   }
   const models = (creator!.params.properties as { model: { enum: string[] } }).model.enum
-  for (const modelId of models) {
+  for (const modelId of [...models, 'flux-1.1-pro']) {
     for (const inputCount of [0, 1]) {
       strings.push(...chinese(await creator!.getParams!({ modelId, inputCount, inputKinds: inputCount ? ['image'] : [] })))
     }

@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { qk } from '../lib/keys'
 
-export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc'
+export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc' | 'unknown'
 
 export interface CanvasCandidate {
   id: string
@@ -19,6 +19,7 @@ export interface CanvasCandidate {
   url: string
   meta?: Record<string, unknown>
   pickedAssetId?: string
+  pickedVersion?: number
   size?: number
   picked?: boolean
   pins?: Array<{ x: number; y: number; text: string }>
@@ -49,6 +50,8 @@ export interface CanvasNode {
   h: number
   /** Formal library asset ID once persisted / picked. Absent on Day-0 blank nodes or prompts. */
   assetId?: string
+  finalizedHere?: boolean
+  discarded?: boolean
   /** Keep the library's format and filename separate from the editable node title and coarse canvas kind. */
   format?: string
   assetName?: string
@@ -103,9 +106,27 @@ export function currentRound(node: CanvasNode) {
   return node.rounds?.[Math.min(node.activeRoundIndex ?? last, last)]
 }
 
+export function canReplace(node: CanvasNode, output?: string) {
+  return Boolean(node.assetId && (node.finalizedHere || node.isCenter) &&
+    (node.format ?? node.kind) === (output ?? node.kind) && node.kind !== 'unknown')
+}
+
+export function copyNode(src: CanvasNode, kind = src.kind): CanvasNode {
+  return { ...blankNode(kind, src.x + src.w + 70, src.y), title: t('canvas.copyName', { name: src.title }),
+    creatorId: src.creatorId, prompt: src.prompt, params: src.params }
+}
+
+export function pickedHere(node: CanvasNode, c?: CanvasCandidate) {
+  return Boolean(node.assetId && c?.picked && c.pickedAssetId === node.assetId)
+}
+
+export function versionLabel(node: CanvasNode, c: CanvasCandidate) {
+  return node.assetId && c.pickedAssetId === node.assetId && c.pickedVersion ? t(c.picked ? 'canvas.currentVersion' : 'canvas.oldVersion', { n: c.pickedVersion }) : undefined
+}
+
 export function currentCandidate(node: CanvasNode) {
   const round = currentRound(node)
-  return round?.candidates.find(c => c.id === (round.activeCandidateId ?? round.pickedCandidateId)) ?? round?.candidates[0]
+  return round?.candidates.find(c => c.id === (round.activeCandidateId ?? round.pickedCandidateId))
 }
 
 interface ConnectedInput {
@@ -116,6 +137,7 @@ interface ConnectedInput {
 }
 
 export function nodeCreator(node: Pick<CanvasNode, 'kind' | 'creatorId'>, creators: CreatorInfo[]) {
+  if (node.kind === 'unknown') return undefined
   if (node.creatorId) return creators.find(c => c.id === node.creatorId)
   return creators.find(c => c.ioRoutes?.some(route => route.produces === node.kind))
 }
@@ -126,7 +148,9 @@ export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], ed
   const creatorId = creator?.id ?? node?.creatorId ?? ''
   const inputs: ConnectedInput[] = []
   if (!node || !creator) return { creatorId, creator, inputs }
-  for (const edge of edges) {
+  const derive = node.assetId && !canReplace(node, creator.ioRoutes?.[0]?.produces)
+  const links: CanvasEdge[] = derive ? [{ id: 'self', from: node.id, to: node.id, relType: 'source' }, ...edges] : edges
+  for (const edge of links) {
     if (edge.to !== node.id) continue
     const source = nodes.find(n => n.id === edge.from)
     if (!source) continue
@@ -136,7 +160,7 @@ export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], ed
       continue
     }
     const candidate = currentCandidate(source)
-    const isAsset = source.assetId && !candidate
+    const isAsset = source.assetId
     const format = isAsset ? source.format : candidate?.kind ?? source.kind
     if (!format) continue
     const views = isAsset ? source.hasViews : Boolean(source.params?.grid)
@@ -159,7 +183,7 @@ export interface FormQuery { model: string; inputKinds: MediaKind[]; inputCount:
  */
 export function formQueryFor(node: CanvasNode, inputs: ConnectedInput[]): FormQuery {
   return {
-    model: String(node.params?.model ?? (node.kind === 'model' ? 'v3.1-20260211' : 'gpt-image-2.6-sunburst')),
+    model: String(node.params?.model ?? ''),
     inputKinds: inputs.flatMap(i => i.kind ? [i.kind] : []),
     inputCount: inputs.filter(i => i.kind === 'image').length + (node.assetId && node.kind === 'image' && node.localEdit ? 1 : 0)
   }
@@ -180,7 +204,14 @@ const CANVAS_PARAM_KEYS = new Set(['model', 'grid'])
  * or when it declares no fields, nothing can be told apart and everything stays.
  */
 export function formParams(params: Record<string, unknown> | undefined, form: DynamicParamSchema | null | undefined): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => CANVAS_PARAM_KEYS.has(key) || formDeclares(form, key)))
+  const fields = form?.schema.properties as Record<string, { 'x-showWhen'?: Record<string, unknown> }> | undefined
+  return Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => {
+    if (CANVAS_PARAM_KEYS.has(key)) return true
+    if (!formDeclares(form, key)) return false
+    const when = fields?.[key]?.['x-showWhen']
+    return !when || Object.entries(when).every(([field, value]) =>
+      Array.isArray(value) ? value.includes(params?.[field]) : value === params?.[field])
+  }))
 }
 
 /** Whether `key` is one of the form's fields. Without a server form, or one that declares no fields, everything counts. */
@@ -192,7 +223,9 @@ export function formDeclares(form: DynamicParamSchema | null | undefined, key: s
 /** Capture the exact upstream selections used for a round, including the order of references. */
 export function inputKey(inputs: ConnectedInput[]): string {
   return JSON.stringify(inputs.map(({ edge, source }) => {
-    const candidate = currentCandidate(source)
+    const candidate = source.assetId
+      ? source.rounds?.flatMap(round => round.candidates).find(c => c.picked && c.pickedAssetId === source.assetId)
+      : currentCandidate(source)
     return [edge.from, candidate?.jobId, candidate?.id ?? source.assetId, source.kind === 'prompt' ? source.prompt : undefined, edge.weight, edge.adapter]
   }))
 }
@@ -220,18 +253,10 @@ export function arrangeNodes(nodes: CanvasNode[], edges: CanvasEdge[]): CanvasNo
   return nodes.map(n => ({ ...n, ...positions.get(n.id)! }))
 }
 
-export interface CanvasVersionBranch {
-  id: string
-  label: string
-  finalized?: boolean
-  nodes: CanvasNode[]
-  edges: CanvasEdge[]
-}
-
 export interface CanvasBoardState {
   title: string
-  activeVersionId: string
-  versions: CanvasVersionBranch[]
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
 }
 
 export function uid(prefix = 'n'): string {
@@ -274,19 +299,20 @@ export function kindFromFormat(format: string | null | undefined): CanvasNodeKin
   if (format === 'video') return 'video'
   if (format === 'audio') return 'audio'
   if (format === 'doc') return 'doc'
-  return 'image'
+  return format === 'image' ? 'image' : 'unknown'
 }
 
 export function assetMedia(lib: string, asset: AssetSummary) {
   const missing = !asset.thumbnail && (asset.thumbState === 'none' || asset.thumbState === 'failed')
   return {
-    assetId: asset.id, assetName: asset.name, format: asset.format, hasViews: asset.hasViews, badge: asset.badge ?? undefined,
+    assetId: asset.id, discarded: Boolean(asset.discarded), assetName: asset.name, format: asset.format, hasViews: asset.hasViews, badge: asset.badge ?? undefined,
     imageUrl: missing ? undefined : api.assets.thumbnailUrl(lib, asset.id)
   }
 }
 
 export function blankNode(kind: CanvasNodeKind, x: number, y: number): CanvasNode {
   const titleMap: Record<CanvasNodeKind, string> = {
+    unknown: t('canvas.unsupportedKind'),
     prompt: t('rel.prompt'),
     image: t('canvas.blankImage'),
     model: t('canvas.blankModel'),
@@ -294,12 +320,7 @@ export function blankNode(kind: CanvasNodeKind, x: number, y: number): CanvasNod
     audio: t('canvas.blankAudio'),
     doc: t('canvas.designDoc')
   }
-  const defaultParams = kind === 'model'
-    ? { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true, n: 1 }
-    : kind === 'image'
-      ? { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, background: 'auto', outputFormat: 'png' }
-      : undefined
-  return { id: uid(kind), kind, x, y, ...defaultNodeSize(kind), title: titleMap[kind], prompt: '', params: defaultParams ?? {} }
+  return { id: uid(kind), kind, x, y, ...defaultNodeSize(kind), title: titleMap[kind], prompt: '', params: {} }
 }
 
 /** Build a clean Day-0 blank canvas with an empty image (or 3D) node ready for first-step creation. */
@@ -321,7 +342,7 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       x: 370,
       y: 150,
       ...defaultNodeSize('image'),
-      params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, kind: 'concept' }
+      params: { kind: 'concept' }
     }
     const nTurn: CanvasNode = {
       id: 'n-turnaround',
@@ -331,7 +352,7 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       y: 150,
       ...defaultNodeSize('image'),
       prompt: t('canvas.viewsPrompt'),
-      params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1536x1024', n: 1, kind: 'turnaround', grid: '2x2' }
+      params: { kind: 'turnaround', grid: '2x2' }
     }
     const nModel: CanvasNode = {
       id: 'n-model',
@@ -340,21 +361,16 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       x: 990,
       y: 150,
       ...defaultNodeSize('model'),
-      params: { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true }
+      params: {}
     }
     return {
       title: t('canvas.conceptBoard'),
-      activeVersionId: 'v1',
-      versions: [{
-        id: 'v1',
-        label: 'v1',
-        nodes: [nPrompt, nConcept, nTurn, nModel],
-        edges: [
-          { id: 'e-1', from: nPrompt.id, to: nConcept.id, relType: 'source' },
-          { id: 'e-2', from: nConcept.id, to: nTurn.id, relType: 'source' },
-          { id: 'e-3', from: nTurn.id, to: nModel.id, relType: 'source' }
-        ]
-      }]
+      nodes: [nPrompt, nConcept, nTurn, nModel],
+      edges: [
+        { id: 'e-1', from: nPrompt.id, to: nConcept.id, relType: 'source' },
+        { id: 'e-2', from: nConcept.id, to: nTurn.id, relType: 'source' },
+        { id: 'e-3', from: nTurn.id, to: nModel.id, relType: 'source' }
+      ]
     }
   }
 
@@ -367,20 +383,18 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       y: 160,
       ...defaultNodeSize('image'),
       prompt: t('canvas.texturePrompt'),
-      params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, kind: 'texture' }
+      params: { kind: 'texture' }
     }
     return {
       title: t('canvas.textureBoard'),
-      activeVersionId: 'v1',
-      versions: [{ id: 'v1', label: 'v1', nodes: [nTex], edges: [] }]
+      nodes: [nTex], edges: []
     }
   }
 
   const nImg = { ...blankNode('image', 280, 160), id: 'n-start' }
   return {
     title: t('canvas.newBoard'),
-    activeVersionId: 'v1',
-    versions: [{ id: 'v1', label: 'v1', nodes: [nImg], edges: [] }]
+    nodes: [nImg], edges: []
   }
 }
 
@@ -396,6 +410,7 @@ export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lin
   for (const r of [...asset.relations.outgoing, ...asset.relations.incoming]) {
     if (r.target) summaries.set(r.target.id, r.target)
   }
+  for (const [id, summary] of summaries) if (id !== asset.id && summary.discarded) summaries.delete(id)
   const nodes: CanvasNode[] = [...summaries.values()].map(s => {
     const kind = kindFromFormat(s.format)
     return {
@@ -413,14 +428,10 @@ export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lin
     seen.add(key)
     edges.push({ id: `edge:${key}`, from: `asset:${r.to}`, to: `asset:${r.from}`, relType: r.type, role: r.role })
   }
-  if (asset.provenance?.prompt) {
+  if (summaries.has(asset.id) && asset.provenance?.prompt) {
     const id = `prompt:${asset.id}`
     nodes.push({ id, kind: 'prompt', title: t('canvas.provenancePrompt'), x: 0, y: 0, ...defaultNodeSize('prompt'), prompt: asset.provenance.prompt })
     edges.push({ id: `e-prompt-${asset.id}`, from: id, to: `asset:${asset.id}`, relType: 'source' })
   }
-  const verLabel = `v${Math.max(1, asset.versions.length)}`
-  return {
-    title: asset.name, activeVersionId: verLabel,
-    versions: [{ id: verLabel, label: verLabel, nodes: arrangeNodes(nodes, edges), edges }]
-  }
+  return { title: asset.name, nodes: arrangeNodes(nodes, edges), edges }
 }

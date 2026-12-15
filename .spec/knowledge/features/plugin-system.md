@@ -460,6 +460,8 @@ export type IngestFn = (request: RegisterRequest) => Promise<AssetInfo>
 
 **创建**
 
+参数声明里，枚举字段可用 `x-defaults` 按选项为其他字段提供默认值，例如 `kind` 上的 `"x-defaults": { "icon": { "size": "1024x1024", "background": "transparent" } }`。画布表单和插件共用 `@bowerbird/schema` 的 `creatorParams(schema, supplied, locale)`。它先读字段的 `default` 或按语言读取 `x-defaultI18n`，再应用选项预设，最后以显式传入的值为准。预设只影响已声明字段，超出枚举时优先选 `auto`，没有该选项就保留字段默认值。
+
 ```ts
 export interface Creator {
   id: string
@@ -475,6 +477,8 @@ export interface Creator {
   }>
   /** 不用生成的表单，改为打开插件自己的页面（ui.pages 里的标识） */
   page?: string
+  /** 能提前确定时返回带点的产出扩展名，供替换预检使用 */
+  outputExtension?(params: unknown): string | undefined
   /** 执行一次创建 */
   run(request: CreateRequest, job: JobContext): Promise<void>
 }
@@ -505,8 +509,9 @@ export interface JobContext {
 - 一次运行可以登记零个、一个或多个产出。每个产出各写一份出处，共用一个批次号；没有任何产出的运行什么都不写，只留在任务日志里。插件没给出处时，内核写 `method = <插件标识>/<创建方式标识>` 与这次的参数，输入成为来源关系。
 - 创建方式经命令 `bb create` 与 MCP 工具 `bb_create` 出现，不必为插件单独补命令（ADR-071）。
 - 创建任务失败不自动重试，可以手动重试；取消后为 `cancelled`，之后再 `register` 会被拒绝；服务重启时进行中的记为失败（ADR-052）。
-- 没挑中的产出不登记。候选文件放在插件的临时目录 `tmpDir` 里，不进资产库，不跟着同步，可以随时清理；内核不管候选产出。
-- 需要使用者挑选时，`progress()` 带上 `action`，外壳在任务列表、顶栏后台处理与提示条上显示这个按钮，点了打开插件页面；挑中的由插件调用 `register` 登记。
+- 没挑中的产出不登记。候选文件放在插件的临时目录 `tmpDir` 里，不进资产库，不跟着同步。通过 `stageCandidates` 暂存的候选由内核管理，详见 [生成管线](generation-pipelines.md)。
+- 插件自行管理挑选界面时，`progress()` 带上 `action`，外壳在任务列表、顶栏后台处理与提示条上显示这个按钮，点了打开插件页面；挑中的由插件调用 `register` 登记。
+- 直接入库（`auto`）保留插件登记请求中的物料阶段。等待挑选（`pick`）时，内核定稿前去掉插件给的阶段。新资产采用文件夹与资产库默认值，替换保留原阶段（ADR-134）。
 - 需要自己界面的创建方式（例如无限画布）用界面扩展点登记页面，页面里调用的是同一个发起接口。
 - 插件创作的文件也是普通资产。例如画布插件把画布存成库里的一个文件，并作为格式插件认领它：新建走登记，之后每次保存走替换内容的接口。替换内容后出处原样保留（ADR-074）。
 - **默认版本存储**（ADR-135）。可选内置版本插件在清单顶层声明 `optionalBuiltin: true`、`defaultVersionStore: true` 和 `contributes.versionStore`。只要库的 `disabledDefaultPlugins` 没列出它，且没有别的插件成功注册版本存储，就自动启用。外壳按 `PluginInfo.defaultVersionStore` 判断是否自动让位。没有启用的存储时，版本列表与版本存储状态可通过 `defaultStore` 返回默认插件的标识和显示名，供外壳提示重新启用。

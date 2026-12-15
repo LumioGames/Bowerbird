@@ -1,3 +1,7 @@
+import { makeLib, cleanupTmp, ctx as user } from '../../service/__tests__/harness.js'
+import { createTestContext } from '@bowerbird/plugin-sdk/testing'
+import imagePlugin from '../../../../../plugins/gen-image/src/server.js'
+import { hashBytes } from '../../library/hash.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -19,6 +23,62 @@ afterEach(async () => {
 })
 
 describe('generation primitives: waiting-pick, candidates, checkpoint resume & canvas store', () => {
+  it('returns the image creator’s validation messages and rejects incompatible targets before launch', async () => {
+    const t = await makeLib({ realEngines: true })
+    const pluginId = 'bowerbird.gen-image'
+    const context = createTestContext({ pluginId })
+    try {
+      await imagePlugin.activate(context)
+      const creator = context.registered.creators[0]!
+      t.plugins.creators = () => [{ pluginId, pluginVersion: '1', pluginName: 'Image', creator }]
+      const key = pluginId + ':' + creator.id
+      for (const params of [{}, { prompt: 'oak', n: 9 }, { prompt: 'oak', size: '100x100' }]) {
+        const request = { params, inputs: [], dryRun: true }
+        const failure = await creator.run({ ...request, actor: user.actor }, {
+          id: 'check', signal: new AbortController().signal, progress() {}, async register() { throw new Error() }
+        }).catch(error => error)
+        for (const locale of ['zh-CN', 'en'] as const) {
+          await expect(t.svc.startCreate(key, request, { ...user, locale })).rejects.toMatchObject({
+            code: 'validation_failed', message: locale === 'en' ? failure.errorI18n.translations.en : failure.message
+          })
+        }
+      }
+      const target = (await t.svc.register({ fields: { folder: '' }, file: { name: 'target.glb', data: Buffer.from('model') } }, user)).asset!
+      await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak' }, replaceAssetId: target.id }, user))
+        .rejects.toMatchObject({ code: 'validation_failed', details: { reason: 'candidate-format' } })
+      for (const name of ['art.blend', 'art.jpg']) {
+        const asset = (await t.svc.register({ fields: { folder: '' }, file: { name, data: Buffer.from('old') } }, user)).asset!
+        await t.real!.idle()
+        await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak', outputFormat: 'png' }, replaceAssetId: asset.id }, user))
+          .rejects.toMatchObject({ code: 'validation_failed', details: { reason: 'candidate-format' } })
+      }
+      const jpeg = t.idOf('art.jpg')
+      await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak', outputFormat: 'jpeg' }, replaceAssetId: jpeg, dryRun: true }, user))
+        .resolves.toMatchObject({ status: 'done' })
+      creator.run = async () => { throw new TypeError('unexpected failure') }
+      await expect(t.svc.startCreate(key, { inputs: [], params: {}, dryRun: true }, user)).rejects.toThrow('unexpected failure')
+      expect((await t.svc.jobs()).creates).toEqual([])
+    } finally { await imagePlugin.deactivate?.(); await t.close(); cleanupTmp() }
+  })
+
+  it('allows matching unknown extensions but rejects a different extension or format', async () => {
+    const t = await makeLib({ realEngines: true })
+    try {
+      const target = (await t.svc.register({ fields: { folder: '' }, file: { name: 'art.blend', data: Buffer.from('original') } }, user)).asset!
+      await t.real!.idle()
+      const replace = (name: string) => t.svc.replaceAssetFromPlugin(target.id,
+        { file: { kind: 'bytes', name, data: Buffer.from('next') } },
+        { actor: user.actor, pluginId: 'test', pluginVersion: '1' })
+      await expect(replace('new.xyz')).rejects.toThrow('不会覆盖')
+      await expect(replace('new.png')).rejects.toThrow('不会覆盖')
+      const identify = t.plugins.identify.bind(t.plugins)
+      t.plugins.identify = async file => file.name === 'known.blend' ? { format: 'model', pluginId: 'test.model', pluginVersion: '1', thumbnail: 'none' as const } : identify(file)
+      await expect(replace('known.blend')).rejects.toThrow('不会覆盖')
+      await replace('new.blend')
+      expect(t.read(target.path)).toBe('next')
+    } finally { await t.close(); cleanupTmp() }
+  })
+
   it('stages candidates into waiting-pick, rejects path traversal, picks new or replaceAsset, and cleans up', async () => {
     const db = openMemoryIndexDb()
     const base = tmp()
@@ -88,7 +148,92 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     expect(fs.existsSync(candA)).toBe(true)
   })
 
-  it('resolves staged inputs by ID and registers only the selected ancestors once across overlapping picks', async () => {
+  it('keeps identity and records the creator, prompt and new provenance when finalizing another version', async () => {
+    const t = await makeLib({ realEngines: true })
+    try {
+      const pluginId = 'test.image'
+      const dir = path.join(t.svc.paths.tmpDir, pluginId)
+      fs.mkdirSync(dir, { recursive: true })
+      const tempPath = path.join(dir, 'new.png')
+      fs.writeFileSync(tempPath, 'new')
+      const seen: string[] = []
+      const creator: Creator = {
+        id: 'make', displayName: 'Paint', params: {}, inputs: [], acceptsCandidates: true,
+        async run(req, job) {
+          for (const input of req.sourceInputs ?? []) if ('candidate' in input) seen.push(fs.readFileSync(input.candidate.path, 'utf8'))
+          await job.stageCandidates!([{ cid: 'one', label: 'one', mime: 'image/png', kind: 'image', tempPath,
+            registerDefaults: { stage: 'runtime', provenance: { method: 'test.image/make', prompt: 'new scene' } } }])
+        }
+      }
+      t.plugins.creators = () => [{ pluginId, pluginVersion: '1', pluginName: 'Image', creator }]
+      t.plugins.manifestText = (_, source) => ({ source, translations: { en: 'Painting' } })
+      const asset = (await t.svc.register({ fields: { folder: '', provenance: { method: 'old' } },
+        file: { name: 'art.png', data: Buffer.from('old') } }, user)).asset!
+      await t.real!.idle()
+      const before = t.sidecar('art.png').versions!.length
+      const job = await t.svc.startCreate('test.image:make', { inputs: [], params: { prompt: 'new scene' }, delivery: 'pick' }, user)
+      await t.real!.idle()
+      const candidateRef = { jobId: job.id, cid: 'one' }
+      const edit = await t.svc.startCreate('test.image:make', { inputs: [{ role: 'base', candidateRef: { ...candidateRef, fileOnly: true } }], params: {}, delivery: 'pick' }, user)
+      await t.real!.idle()
+      await t.svc.pickJobCandidates(edit.id, { name: 'edit.png', cids: ['one'], discardOthers: false }, user)
+      expect(t.sidecar('edit.png').provenance?.params?.inputVersions).toEqual([{ role: 'base', candidateRef }])
+      expect(seen.splice(0)).toEqual(['new'])
+      for (const name of ['model.glb', 'photo.jpg']) {
+        const target = (await t.svc.register({ fields: { folder: '', provenance: { method: 'original' } }, file: { name, data: Buffer.from('original') } }, user)).asset!
+        await t.real!.idle()
+        const before = t.sidecar(name)
+        await expect(t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: target.id, discardOthers: false }, user))
+          .rejects.toThrow('不会覆盖')
+        expect(t.read(name)).toBe('original')
+        expect(t.sidecar(name)).toEqual(before)
+      }
+      const result = await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
+      expect(result.assets[0]).toMatchObject({ id: asset.id, stage: asset.stage, format: 'image' })
+      const meta = t.sidecar('art.png')
+      expect(meta.versions).toHaveLength(before + 1)
+      expect(meta.versions!.at(-1)?.note).toBe('Paint · new scene')
+      const noteI18n = { source: 'Paint · new scene', translations: { en: 'Painting · new scene' } }
+      expect(meta.versions!.at(-1)?.noteI18n).toEqual(noteI18n)
+      expect(meta.provenance?.noteI18n).toEqual(noteI18n)
+      expect(meta.provenance).toMatchObject({ method: 'test.image/make', prompt: 'new scene' })
+      const legacy = () => t.svc.store.prep('UPDATE jobs SET candidates_json = ? WHERE id = ?')
+        .run(JSON.stringify([{ cid: 'one', tempPath, pickedAssetId: asset.id, kind: 'image', label: 'one', mime: 'image/png' }]), job.id)
+      const stored = () => JSON.parse(t.svc.store.prep('SELECT candidates_json FROM jobs WHERE id = ?').pluck().get(job.id) as string)[0]
+      legacy()
+      expect((await t.svc.jobCandidates(job.id)).candidates[0]).toMatchObject({ current: true, pickedVersion: before + 1 })
+      expect(stored().pickedHash).toBe(hashBytes('new'))
+      legacy()
+      await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
+      expect(stored()).toMatchObject({ pickedHash: hashBytes('new'), pickedVersion: before + 1 })
+      expect(t.sidecar('art.png').versions).toHaveLength(before + 1)
+      legacy()
+      const advance = () => t.svc.replaceContent(asset.id, { name: 'art.png', data: Buffer.from('next') }, undefined, user)
+      await advance()
+      const useOld = () => t.svc.startCreate('test.image:make', { inputs: [{ role: 'base', candidateRef: { jobId: job.id, cid: 'one' } }], params: {}, delivery: 'pick' }, user)
+      const child = await useOld()
+      await t.real!.idle()
+      expect(seen).toEqual(['new'])
+      expect(t.read('art.png')).toBe('next')
+      const derived = await t.svc.pickJobCandidates(child.id, { name: 'derived.png', cids: ['one'], discardOthers: false }, user)
+      expect(derived.assets[0]!.format).toBe('image')
+      expect(t.sidecar(derived.assets[0]!.path).provenance?.params?.inputVersions).toEqual([{ role: 'base', id: asset.id, version: before + 1 }])
+      await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
+      expect(t.read('art.png')).toBe('new')
+      expect(t.sidecar('art.png').versions).toHaveLength(before + 3)
+      await advance()
+      fs.unlinkSync(tempPath)
+      await expect(useOld()).rejects.toThrow('候选文件已清理')
+      legacy()
+      const reused = await useOld()
+      expect(stored()).toMatchObject({ pickedHash: hashBytes('next'), pickedVersion: before + 4 })
+      expect((await t.svc.jobCandidates(job.id)).candidates[0]!.current).toBe(true)
+      expect(JSON.parse(t.svc.store.prep('SELECT params_json FROM jobs WHERE id = ?').pluck().get(reused.id) as string).inputs)
+        .toEqual([{ role: 'base', id: asset.id }])
+    } finally { await t.close(); cleanupTmp() }
+  })
+
+  it('finalizes inputs before running, previews without writes and reuses finalized assets', async () => {
     const db = openMemoryIndexDb()
     const base = tmp()
     const pluginId = 'bowerbird.gen-test'
@@ -97,8 +242,8 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     const creator: Creator = {
       id: 'make', displayName: 'Variants', params: {}, inputs: [], acceptsCandidates: true,
       async run(req, job) {
-        const source = req.sourceInputs?.[0]
-        if (source && 'candidate' in source) outputs.push(fs.readFileSync(source.candidate.path, 'utf8'))
+        if (req.dryRun) { job.progress(1, 'preview'); return }
+        if (req.inputs.length) outputs.push(req.inputs[0]!.asset.id)
         const dir = path.join(base, 'tmp', pluginId, job.id)
         fs.mkdirSync(dir, { recursive: true })
         await job.stageCandidates!(['first', 'second'].map(cid => {
@@ -114,21 +259,47 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     pipes.push(pipe)
     pipe.start()
     const ctx = { actor: 'user:studio', isLocal: true }
-    const parent = await pipe.startCreate(pluginId + ':make', { params: {}, inputs: [], delivery: 'pick' }, ctx)
+    const parent = await pipe.startCreate(pluginId + ':make', { params: {}, inputs: [], delivery: 'pick', folder: 'concepts' }, ctx)
     await pipe.idle()
-    const child = await pipe.startCreate(pluginId + ':make', { params: {}, delivery: 'pick',
-      inputs: [{ role: 'base', candidateRef: { jobId: parent.id, cid: 'second' } }] }, ctx)
-    await pipe.idle()
-    expect(outputs).toEqual(['second'])
-    await expect(pipe.discardCandidates!(parent.id)).rejects.toMatchObject({ code: 'conflict' })
+    const run = (cid: string, dryRun = false) => pipe.startCreate(pluginId + ':make', { params: {}, delivery: 'pick', dryRun,
+      inputs: [{ role: 'base', candidateRef: { jobId: parent.id, cid } }] }, ctx)
+    const preview = await run('second', true)
+    expect(preview.message).toContain('会先把候选 ' + parent.id + '/second 定稿')
+    expect(preview).not.toHaveProperty('id')
+    await expect(pipe.startCreate(pluginId + ':make', { params: {}, inputs: ['second', 'missing'].map(cid =>
+      ({ role: 'base', candidateRef: { jobId: parent.id, cid } })) }, ctx)).rejects.toThrow('候选不存在')
+    creator.inputs = [{ role: 'required', required: true }]
+    await expect(run('first')).rejects.toThrow('缺少输入')
+    creator.inputs = []
     expect(deps.registered).toHaveLength(0)
+    await expect(run('missing')).rejects.toThrow('候选不存在：missing')
+    expect(outputs).toEqual([])
+    const child = await run('second')
+    await pipe.idle()
+    const sourceId = pipe.candidates!(parent.id).candidates[1]!.pickedAssetId!
+    expect(child.message).toContain(sourceId)
+    db.prepare('UPDATE assets SET hash = ? WHERE id = ?').run(hashBytes(Buffer.from('second')), sourceId)
+    expect(outputs).toEqual([sourceId])
+    await run('second')
+    await pipe.idle()
+    expect(outputs).toEqual([sourceId, sourceId])
+    expect(deps.registered).toHaveLength(1)
+    expect(deps.registered[0]!.req).toMatchObject({ folder: 'concepts', provenance: { method: pluginId + '/make' } })
+    // A legacy job may still name another candidate. Upgrade it once before registering the output.
+    db.prepare("UPDATE jobs SET params_json = json_insert(params_json, '$.inputs[#]', json(?)) WHERE id = ?")
+      .run(JSON.stringify({ role: 'other', candidateRef: { jobId: parent.id, cid: 'first' } }), child.id)
     const pick = () => pipe.pickCandidates!(child.id, { cids: ['first'], discardOthers: false }, ctx)
     const [first, again] = await Promise.all([pick(), pick()])
     expect(again.assets[0]!.id).toBe(first.assets[0]!.id)
-    expect(deps.registered).toHaveLength(2)
+    expect(deps.registered).toHaveLength(3)
     const ancestors = pipe.candidates!(parent.id).candidates
-    expect(ancestors[0]!.pickedAssetId).toBeUndefined()
-    expect(deps.registered[1]!.ctx.inputs).toEqual([{ role: 'base', id: ancestors[1]!.pickedAssetId }])
+    expect(ancestors[0]!.pickedAssetId).toBeTruthy()
+    expect(deps.registered[2]!.ctx.inputs).toEqual([{ role: 'base', id: ancestors[1]!.pickedAssetId }, { role: 'other', id: ancestors[0]!.pickedAssetId }])
+    fs.unlinkSync(pipe.candidateFile!(parent.id, 'first').absPath)
+    await expect(run('first')).rejects.toThrow('候选文件已清理')
+    await pipe.discardCandidates!(parent.id)
+    await expect(run('first')).rejects.toThrow('该任务当前不处于等待挑选状态')
+    expect(outputs).toEqual([sourceId, sourceId])
   })
 
   it('resumes checkpointed external create jobs after restart without duplicating submission', async () => {
@@ -145,7 +316,7 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
 
     const creator: Creator = {
       id: 'model',
-      displayName: 'Model',
+      displayName: 'Model', acceptsCandidates: true,
       params: {},
       inputs: [],
       async run(_req, job) {
@@ -175,6 +346,14 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     await pipe1.stop()
     expect(pipe1.job(started.id)?.status).toBe('running')
 
+    const dir = path.join(base, 'tmp', pluginId)
+    fs.mkdirSync(dir, { recursive: true })
+    const tempPath = path.join(dir, 'legacy.png')
+    fs.writeFileSync(tempPath, 'legacy')
+    db.prepare(`INSERT INTO jobs (id, kind, creator, plugin, status, priority, attempts, progress, params_json, delivery, candidates_json, created_at, updated_at, run_after)
+      VALUES ('legacy','create',?,?,'waiting-pick',1,0,1,?,'pick',?,'2020-01-01','2020-01-01',0)`)
+      .run(pluginId + ':model', pluginId, JSON.stringify({ inputs: [] }), JSON.stringify([{ cid: 'old', tempPath, kind: 'image', mime: 'image/png', label: 'old' }]))
+    db.prepare('UPDATE jobs SET params_json = ? WHERE id = ?').run(JSON.stringify({ inputs: [{ role: 'base', candidateRef: { jobId: 'legacy', cid: 'old' } }] }), started.id)
     // Run 2: restarts pipeline on the same DB — should auto-resume from checkpoint
     const pipe2 = createPipelineImpl({ db, library: fakeHandle(base), plugins, query, deps, events, log: silentLogger, cleanIntervalMs: 0 })
     pipes.push(pipe2)
@@ -183,8 +362,16 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
 
     expect(submitCount).toBe(1)
     expect(resumeCount).toBe(1)
+    expect(pipe2.candidates!('legacy').candidates[0]?.pickedAssetId).toBeTruthy()
+    expect(deps.registered).toHaveLength(1)
     expect(pipe2.job(started.id)?.status).toBe('done')
     expect(pipe2.job(started.id)?.message).toContain('tripo_task_42')
+    db.prepare("UPDATE jobs SET status = 'failed', checkpoint_json = ?, params_json = ? WHERE id = ?")
+      .run(JSON.stringify({ remoteTaskId: 'retry' }), JSON.stringify({ inputs: [{ role: 'base', candidateRef: { jobId: 'legacy', cid: 'old' } }] }), started.id)
+    pipe2.retry({ jobIds: [started.id] })
+    await pipe2.idle()
+    expect(pipe2.job(started.id)?.message).toContain('retry')
+    expect(deps.registered).toHaveLength(1)
   })
 
   it('supports optionalBuiltin plugins: disabled by default, toggleable per library, and runs diagnose()', async () => {

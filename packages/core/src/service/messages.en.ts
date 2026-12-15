@@ -43,6 +43,7 @@ export const en = {
   '路径不存在：{0}': 'Path not found: {0}.',
   '未知格式': 'Unknown format',
   '登记被跳过': 'Registration was skipped.',
+  '候选是 {0} 格式（{1}），这个资产是 {2} 格式（{3}），不会覆盖': 'The candidate is {0} ({1}) and the asset is {2} ({3}). The asset will not be overwritten.',
   '替换已有资产内容需要提供新文件': 'Provide a new file to replace the contents of an existing asset.',
   '需要上传文件，或给出资产库内的路径': 'Upload a file or provide a path within the library.',
   '缺少文件名': 'The file name is missing.',

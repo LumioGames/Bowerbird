@@ -693,7 +693,7 @@ export class LibraryServiceImpl implements LibraryService {
     return this.write('asset.register', call, { plugin: ctx.pluginId, name: name ?? (file.kind === 'library' ? file.path : file.name) }, async () => {
       const src = fromFileInput(file, name)
       if (src.kind === 'library') fields.path = src.path
-      const response = await this.doRegister(fields, src.kind === 'library' ? null : src, call, { plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
+      const response = await this.doRegister(fields, src.kind === 'library' ? null : src, call, { candidatePick: ctx.candidatePick, plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
       if (!response.asset) throw new CoreError('conflict', msg`登记被跳过`)
       const info = summaryOf(this.vd, response.asset.id)!
       return { info }
@@ -716,7 +716,23 @@ export class LibraryServiceImpl implements LibraryService {
     await this.committer.settled()
     return this.write('asset.content', call, { id, plugin: ctx.pluginId }, async () => {
       const src = fromFileInput(file, name)
-      await this.doReplaceContent(this.row404(id), src, fields.provenance?.note, this.actor(call))
+      const row = this.row404(id)
+      const candidateName = file.kind === 'path' ? path.basename(file.path) : file.name
+      const ext = path.extname(candidateName).toLowerCase()
+      const targetExt = path.extname(row.path).toLowerCase()
+      const size = file.kind === 'path' ? (await fsp.stat(file.path)).size : file.data.length
+      const head = Buffer.alloc(Math.min(size, 65536))
+      if (file.kind === 'path') {
+        const fd = await fsp.open(file.path, 'r')
+        try { await fd.read(head, 0, head.length, 0) } finally { await fd.close() }
+      } else head.set(file.data.subarray(0, head.length))
+      const format = (await this._plugins?.identify({ absPath: file.kind === 'path' ? file.path : '', name: candidateName,
+        path: candidateName, ext, head, size, bundle: false }))?.format ?? 'unknown'
+      if (format !== row.format || ext !== targetExt) {
+        throw new CoreError('validation_failed', msg`候选是 ${format} 格式（${ext}），这个资产是 ${row.format} 格式（${targetExt}），不会覆盖`, { reason: 'candidate-format' })
+      }
+      const provenance: (ProvenanceInput & { noteI18n?: LocalizedMessage }) | undefined = fields.provenance
+      await this.doReplaceContent(row, src, provenance?.noteI18n ?? provenance?.note, this.actor(call))
       const item = this.itemOf(fields)
       if (Object.keys(item).length) {
         await this.applyOne({ ...item, id }, call, { dryRun: false, plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
@@ -738,7 +754,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
   }
 
-  private async doRegister(fields: RegisterFields, file: UploadSource | null, ctx: CallContext, o: { plugin?: string }): Promise<RegisterResponse> {
+  private async doRegister(fields: RegisterFields, file: UploadSource | null, ctx: CallContext, o: { plugin?: string; candidatePick?: boolean }): Promise<RegisterResponse> {
     const by = this.actor(ctx)
     const knownTags = this.store.knownTags()
     const item = this.itemOf(fields)
@@ -793,6 +809,11 @@ export class LibraryServiceImpl implements LibraryService {
     if (changes.length) await this.core.writeMeta(p, meta)
     else await this.core.indexOnly(p, meta)
     this.store.setFile(p, st.size, st.mtimeMs, hash)
+    // A second pick can replace this asset before the background pipeline runs.
+    const fileRef = o.candidatePick && this._plugins && await this.assetFile(meta.id)
+    const identified = fileRef && await this._plugins?.identify(fileRef)
+    if (identified) this.store.prep('UPDATE assets SET format=?, plugin=? WHERE id=?')
+      .run(identified.format, identified.pluginId, meta.id)
     if (changes.some(c => c.field === 'relations')) for (const r of meta.relations ?? []) this.relationPipeline(meta.id, r.type)
     await this.core.integrity.refresh([meta.id, ...(meta.relations ?? []).map(r => r.to)])
     this.core.hooks.enqueue(meta.id, 'all', { priority: 1, reason: 'registered' })
@@ -4028,7 +4049,7 @@ export function relKey(r: { type: string; to: string; slot?: string }): string {
  * The provenance a wanted state asks for (ADR-070): `by` / `at` are stamped now; a batch id not said again is kept;
  * the plugin that made the asset stays as long as the method does.
  */
-export function provenanceOf(input: ProvenanceInput, before: Provenance | undefined, by: string, plugin?: string): Provenance {
+export function provenanceOf(input: ProvenanceInput & { noteI18n?: LocalizedMessage }, before: Provenance | undefined, by: string, plugin?: string): Provenance {
   const keepPlugin = plugin ?? (before?.plugin && before.method === input.method ? before.plugin : undefined)
   const batch = input.batch ?? before?.batch
   return {
@@ -4039,7 +4060,8 @@ export function provenanceOf(input: ProvenanceInput, before: Provenance | undefi
     ...(input.params && Object.keys(input.params).length ? { params: input.params } : {}),
     ...(batch ? { batch } : {}),
     by, at: nowIso(),
-    ...(input.note ? { note: input.note } : {})
+    ...(input.note ? { note: input.note } : {}),
+    ...(input.noteI18n ? { noteI18n: input.noteI18n } : {})
   }
 }
 

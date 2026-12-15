@@ -201,7 +201,7 @@ export function fakeVersionStore(root: string): VersionStore & { commits: string
     history: async p => (snaps.get(p) ?? []).map(s => ({ id: s.id, at: s.at, actor: 'x', message: '', hash: s.hash })).reverse(),
     read: async (p, point) => {
       const s = (snaps.get(p) ?? []).find(x => x.id === point)!
-      return new Blob([s.data]).stream() as unknown as ReadableStream
+      return new Blob([new Uint8Array(s.data)]).stream() as unknown as ReadableStream
     },
     has: async (p, hash) => (snaps.get(p) ?? []).some(s => s.hash === hash)
   }

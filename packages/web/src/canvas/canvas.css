@@ -5,6 +5,7 @@
  */
 
 .bb-cv-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -25,42 +26,6 @@
   border-bottom: 1px solid var(--line-hairline);
   background: var(--surface-panel);
   z-index: 6;
-}
-
-.bb-cv-versions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--surface-well);
-  border: 1px solid var(--line-hairline);
-}
-
-.bb-cv-ver-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.bb-cv-ver-btn:hover {
-  color: var(--ink-1);
-  background: var(--fill-hover);
-}
-
-.bb-cv-ver-btn--active {
-  background: var(--surface-raised);
-  color: var(--ink-1);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .bb-cv-main {
@@ -457,6 +422,3 @@
 @media (hover: none) {
   .bb-cv-candidate-pick, .bb-cv-port { opacity: 1; }
 }
-
-.bb-cv-root[data-finalized] :is(.bb-cv-port, .bb-cv-candidate-pick, .bb-cv-rail, .bb-cv-node-actions) { display: none; }
-.bb-cv-root[data-finalized] .bb-cv-node-head { cursor: default; }

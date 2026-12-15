@@ -3,7 +3,6 @@ import { createMessageTag } from '@bowerbird/schema'
 export const en = {
   '(无)': 'no request ID',
   'Gemini HTTP {0}（{1}）': 'Gemini returned HTTP {0} ({1}).',
-  '团队聚合网关': 'Team gateway',
   'Imagen 文生图不接受参考图': 'Imagen text-to-image does not accept reference images.',
   '尚未配置 Gemini API Key': 'Set a Gemini API key before generating images.',
   '没有可用的生图网关配置': 'No image gateway is configured.',

@@ -11,6 +11,7 @@
  */
 import * as React from 'react'
 import { Link } from 'react-router'
+import { creatorParams } from '@bowerbird/schema'
 import { useQuery } from '@tanstack/react-query'
 import type { CreatorInfo, DynamicParamSchema } from '@bowerbird/schema'
 import { Button, Switch } from '@bowerbird/plugin-sdk/web'
@@ -18,7 +19,7 @@ import { t, useLocale } from '../lib/i18n'
 import { libPath } from '../shell/runtime'
 import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugins/text'
 import { Icon, kindIcon } from '../components/Icon'
-import { connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
+import { pickedHere, versionLabel, connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
 
 interface SchemaPropDef {
   type?: string
@@ -38,7 +39,7 @@ interface SchemaPropDef {
 /** Keep local editing available while the dynamic form loads. The creator owns the fallback fields too. */
 export function fallbackSchemaFor(node: Pick<CanvasNode, 'kind' | 'params'>, schema: CreatorInfo['params'] = {}): DynamicParamSchema {
   if (node.kind !== 'image') return { schema, refControlMode: 'none', editMaskMode: 'none' }
-  const model = String(node.params?.model ?? '')
+  const model = String(node.params?.model ?? (schema.properties as Record<string, SchemaPropDef> | undefined)?.model?.default ?? '')
   const diffusion = /flux|sdxl|sd3|diffusion/i.test(model)
   return {
     schema,
@@ -49,7 +50,7 @@ export function fallbackSchemaFor(node: Pick<CanvasNode, 'kind' | 'params'>, sch
 }
 
 export function DynamicInspector({
-  readOnly, generateButton,
+  generateButton,
   lib,
   node,
   nodes,
@@ -68,7 +69,6 @@ export function DynamicInspector({
   onPickCandidate,
   onOpenSettings
 }: {
-  readOnly: boolean
   generateButton: React.Ref<HTMLButtonElement>
   lib: string
   node: CanvasNode | null
@@ -85,7 +85,7 @@ export function DynamicInspector({
   onHoverEdge: (edgeId: string | null) => void
   onGenerate: (node: CanvasNode, effectiveSchema: DynamicParamSchema) => void
   onOpenLocalEdit: (node: CanvasNode, editMaskMode: DynamicParamSchema['editMaskMode']) => void
-  onPickCandidate: (node: CanvasNode, candidateId: string, replaceAssetId?: string) => void
+  onPickCandidate: (node: CanvasNode, candidateId: string) => void
   onOpenSettings: (pluginId?: string) => void
 }) {
   const locale = useLocale()
@@ -172,14 +172,14 @@ export function DynamicInspector({
   const schemaProps = ((dynSchema.schema as { properties?: Record<string, SchemaPropDef> })?.properties ?? {})
   // What another model's form left on the node is not this form's: it shows nothing and blocks nothing (ADR-112).
   // The follow-up controls below go by the same rule: a size of `custom` means nothing to a form without `customSize`.
-  const shownParams = formParams(currentParams, schemaQuery.data)
+  const shownParams = creatorParams(dynSchema.schema, formParams(currentParams, schemaQuery.data), locale)
   const declares = (key: string) => formDeclares(schemaQuery.data, key)
   const sizeVal = String(shownParams.size ?? schemaProps.size?.default ?? '1024x1024')
   const outputFormatVal = String(shownParams.outputFormat ?? schemaProps.outputFormat?.default ?? 'png')
   const showCustomSize = sizeVal === 'custom' && declares('customSize')
   const showCompression = (outputFormatVal === 'jpeg' || outputFormatVal === 'webp') && declares('outputCompression')
   const showGifFrames = outputFormatVal === 'gif' && declares('frameCount')
-  const customSizeVal = String(shownParams.customSize ?? '')
+  const customSizeVal = String(shownParams.customSize ?? schemaProps.customSize?.default ?? '')
   const customSizeErr = showCustomSize ? validateCustomSize(customSizeVal, outputFormatVal) : null
   const backgroundVal = String(shownParams.background ?? schemaProps.background?.default ?? 'auto')
   const bgFormatConflict = backgroundVal === 'transparent' && outputFormatVal !== 'png' && outputFormatVal !== 'webp'
@@ -266,14 +266,14 @@ export function DynamicInspector({
             {activeRound && activeRound.candidates.length > 0 && (
               <div className="mt-2 flex flex-col gap-1.5">
                 {activeRound.candidates.map((cand, idx) => {
-                  const picked = activeRound.pickedCandidateId === cand.id || cand.picked
+                  const picked = pickedHere(node, cand)
                   return (
                     <div key={cand.id} className="flex items-center gap-2 rounded-md border border-line-hairline bg-surface-well/50 p-1.5 text-[11px]">
                       {node.kind === 'image'
                         ? <img src={cand.url} alt={pluginText(activeRound.pluginId ?? pluginId, cand.name)} className="size-9 rounded object-cover" />
                         : <span className="grid size-9 place-items-center rounded bg-surface-panel font-mono text-[10px]">#{idx + 1}</span>}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-ink-1">{t('canvas.candidate', { n: idx + 1 })}</div>
+                        <div className="truncate font-medium text-ink-1">{t('canvas.candidate', { n: idx + 1 })} {!picked && versionLabel(node, cand)}</div>
                         <div className="truncate text-[10px] text-ink-3">
                           {cand.meta?.width && cand.meta?.height ? `${cand.meta.width}×${cand.meta.height}` : pluginText(activeRound.pluginId ?? pluginId, cand.name)}
                         </div>
@@ -282,9 +282,9 @@ export function DynamicInspector({
                         size="sm"
                         variant={picked ? 'primary' : 'ghost'}
                         disabled={Boolean(picked)}
-                        onClick={() => onPickCandidate(node, cand.id, node.isCenter ? node.assetId : undefined)}
+                        onClick={() => onPickCandidate(node, cand.id)}
                       >
-                        {picked ? t('canvas.picked') : node.isCenter && node.assetId ? t('canvas.replaceVersion') : t('canvas.addToLibrary')}
+                        {picked ? (versionLabel(node, cand) ?? t('canvas.picked')) : t('ql.pick')}
                       </Button>
                     </div>
                   )
@@ -294,6 +294,7 @@ export function DynamicInspector({
           </div>
         )}
 
+        {node.kind === 'unknown' && <p role="status">{t('canvas.unsupportedKind')}</p>}
         {/* Creator selector if multiple creators exist for this media kind */}
         {creators.length > 1 && (
           <div>
@@ -437,8 +438,7 @@ export function DynamicInspector({
         {Object.entries(schemaProps).map(([key, prop]) => {
           if (skipKeys.has(key)) return null
           const title = prop.title ?? key
-          const val = currentParams[key] ?? (key === 'negativePrompt' && typeof prop.default === 'string'
-            ? pluginText(pluginId, prop.default) : prop.default)
+          const val = shownParams[key]
 
           if (prop.type === 'boolean') {
             return (
@@ -499,7 +499,7 @@ export function DynamicInspector({
                 <textarea
                   className="bb-cv-textarea min-h-[60px]"
                   aria-label={title}
-                  placeholder={prop['x-placeholder'] ?? ''}
+                  placeholder={prop['x-placeholder'] ?? prop.description ?? ''}
                   value={val == null ? '' : String(val)}
                   onChange={e => setParam(key, e.target.value)}
                 />
@@ -521,7 +521,7 @@ export function DynamicInspector({
                   min={prop.minimum}
                   max={prop.maximum}
                   step={prop.step ?? (prop.type === 'integer' ? 1 : 0.1)}
-                  placeholder={prop['x-placeholder'] ?? ''}
+                  placeholder={prop['x-placeholder'] ?? prop.description ?? ''}
                   value={val == null ? '' : String(val)}
                   onChange={e => {
                     const raw = e.target.value.trim()
@@ -539,7 +539,7 @@ export function DynamicInspector({
                 type="text"
                 className="bb-cv-input"
                 aria-label={title}
-                placeholder={prop['x-placeholder'] ?? ''}
+                placeholder={prop['x-placeholder'] ?? prop.description ?? ''}
                 value={val == null ? '' : String(val)}
                 onChange={e => setParam(key, e.target.value)}
               />
@@ -575,13 +575,13 @@ export function DynamicInspector({
           <div>
             <div className="bb-cv-field-label">
               <span>{schemaProps.outputCompression?.title ?? t('canvas.compressionLabel')}</span>
-              <span className="font-mono text-[11px] text-ink-3">{Number(currentParams.outputCompression ?? 90)}</span>
+              <span className="font-mono text-[11px] text-ink-3">{String(shownParams.outputCompression ?? schemaProps.outputCompression?.default ?? '')}</span>
             </div>
             <input
               type="range"
               min={0}
               max={100}
-              value={Number(currentParams.outputCompression ?? 90)}
+              value={String(shownParams.outputCompression ?? schemaProps.outputCompression?.default ?? '')}
               aria-label={schemaProps.outputCompression?.title ?? t('canvas.compression')}
               onChange={e => setParam('outputCompression', Number(e.target.value))}
               className="w-full accent-[var(--accent-fill)]"
@@ -599,7 +599,7 @@ export function DynamicInspector({
                 className="bb-cv-input font-mono"
                 min={2}
                 max={16}
-                value={Number(currentParams.frameCount ?? 8)}
+                value={String(shownParams.frameCount ?? schemaProps.frameCount?.default ?? '')}
                 onChange={e => setParam('frameCount', Number(e.target.value))}
               />
             </div>
@@ -611,7 +611,7 @@ export function DynamicInspector({
                 min={20}
                 max={2000}
                 step={10}
-                value={Number(currentParams.frameDurationMs ?? 120)}
+                value={String(shownParams.frameDurationMs ?? schemaProps.frameDurationMs?.default ?? '')}
                 onChange={e => setParam('frameDurationMs', Number(e.target.value))}
               />
             </div>
@@ -640,7 +640,7 @@ export function DynamicInspector({
             className="flex-1"
             ref={generateButton}
             title={t('canvas.generateShortcut')}
-            disabled={readOnly || running || !creator || Boolean(customSizeErr) || bgFormatConflict}
+            disabled={running || !creator || Boolean(customSizeErr) || bgFormatConflict}
             onClick={() => onGenerate(node, dynSchema)}
           >
             <Icon name={running ? 'loader' : 'sparkles'} size={12} className={running ? 'bb-spin' : undefined} />

@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { ViewGrid } from '@bowerbird/schema'
 import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginContext } from '@bowerbird/plugin-sdk'
 import { msg } from './messages.en.js'
-import { materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
+import { creatorParams, materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
 import {
   cropTurnaroundViews, gatewayError, gatewayFailureMessage, gatewayKey, installCommandFor, invalidGatewayUrl, invalidMcpUrl, isGatewayUrl, isMcpUrl,
   locateExecutable, McpClientPool, redactGatewayText, scanLocalMcpConfigs, summarizeDiagnostics, type McpTransportConfig
@@ -84,8 +84,12 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   }
 }
 
+const DEFAULT_COUNT = 1
+
+const versions = ['v3.1-20260211', 'v3.0-20250812']
+const defaultVersion = (ctx: PluginContext) => ctx.settings.get<string>('modelVersion') ?? versions[0]!
+
 function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSchema {
-  const versions = ['v3.1-20260211', 'v3.0-20250812']
   return {
     endpointLabel: readTransport(ctx) === 'http-api' ? 'REST' : 'MCP',
     refControlMode: 'none',
@@ -100,7 +104,7 @@ function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSc
           title: '模型版本',
           enum: versions,
           enumNames: versions.map(v => 'Tripo3D ' + v.split('-')[0]),
-          default: ctx.settings.get<string>('modelVersion') ?? versions[0]
+          default: defaultVersion(ctx)
         } }),
         prompt: {
           type: 'string',
@@ -114,7 +118,7 @@ function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSc
           enum: [1, 2],
           enumNames: ['×1', '×2'],
           'x-widget': 'segmented',
-          default: 1
+          default: DEFAULT_COUNT
         },
         topology: {
           type: 'string',
@@ -220,15 +224,14 @@ export default defineServerPlugin({
         return buildModelSchema(ctx, query.inputKinds.includes('model'))
       },
       async run(request, job) {
-        const p = (request.params ?? {}) as ModelParams
+        const fromModel = (request.sourceInputs ?? request.inputs).some(input =>
+          ('candidate' in input ? input.candidate.kind : input.asset.format) === 'model')
+        const p = creatorParams(buildModelSchema(ctx, fromModel).schema, (request.params ?? {}) as Record<string, unknown>) as Required<ModelParams>
         const transport = readTransport(ctx)
-        const modelVersion = p.model ?? ctx.settings.get<string>('modelVersion') ?? 'v3.1-20260211'
-        const topology = p.topology ?? ctx.settings.get<'quad' | 'tri'>('topology') ?? 'quad'
-        const maxTriangles = Number(p.maxTriangles ?? ctx.settings.get<number>('maxTriangles') ?? 5000)
-        const retopo = p.retopo ?? ctx.settings.get<boolean>('retopo') ?? true
-        const pbrBake = p.pbrBake ?? ctx.settings.get<boolean>('pbrBake') ?? true
-        const autoRig = p.autoRig ?? ctx.settings.get<boolean>('autoRig') ?? false
-        const count = Number(p.n ?? 1)
+        const modelVersion = fromModel ? defaultVersion(ctx) : p.model
+        const { topology, retopo, pbrBake, autoRig } = p
+        const maxTriangles = Number(p.maxTriangles)
+        const count = Number(p.n)
         if (!Number.isInteger(count) || count < 1 || count > 2) throw new LocalizedError(materializeMessage(msg`模型候选数量必须为 1 或 2`))
         if (retopo && (!['quad', 'tri'].includes(topology) || !Number.isInteger(maxTriangles) || maxTriangles < 500 || maxTriangles > 50000)) {
           throw new LocalizedError(materializeMessage(msg`请检查拓扑和面数上限`))

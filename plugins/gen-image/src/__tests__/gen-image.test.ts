@@ -3,13 +3,85 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
-import { encodeMessage, localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
+import { creatorParams, encodeMessage, localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
 import manifest from '../../package.json'
 import { LocalizedError, type CandidateFile, type JobContext, type RegisterRequest } from '@bowerbird/plugin-sdk'
 import { createSolidPng, OpenAiImagesError } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
 
 const servers: http.Server[] = []
+
+it('sends the form defaults for every model, input mode and output format', async () => {
+  const profiles = manifest.bowerbird.contributes.settings.properties.profiles.default.map(profile => ({
+    ...profile, baseUrl: 'https://fixture.example/v1', apiKey: 'test-key'
+  }))
+  const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles } })
+  await plugin.activate(ctx)
+  const creator = ctx.registered.creators[0]!
+  const properties = creator.params.properties as Record<string, { enum: string[] }>
+  const file = path.join(ctx.tmpDir, 'ref.png')
+  fs.writeFileSync(file, await createSolidPng(16, 16, { r: 1, g: 2, b: 3 }))
+  const data = fs.readFileSync(file).toString('base64')
+  const gateway = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+    data: [{ b64_json: data }], candidates: [{ content: { parts: [{ inlineData: { data } }] } }],
+    status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'image', mime_type: 'image/png', data }] }]
+  }))
+  const reference = { role: 'base', candidate: { kind: 'image' as const, mime: 'image/png', name: 'ref.png', path: file } }
+  for (const model of [...properties.model!.enum, 'flux-1.1-pro']) {
+    for (const sourceInputs of [[], [reference]]) {
+      const { schema } = await creator.getParams!({ modelId: model, inputCount: sourceInputs.length, inputKinds: sourceInputs.map(() => 'image') })
+      const fields = schema.properties as Record<string, { enum?: string[] }>
+      if (fields.size) {
+        if (model === 'gpt-image-1.5') {
+          expect(fields.size.enum).toEqual(['auto', '1024x1024', '1536x1024', '1024x1536'])
+          expect(creatorParams(schema, { kind: 'panorama' }).size).toBe('auto')
+        }
+        for (const kind of fields.kind!.enum!) expect(fields.size.enum).toContain(creatorParams(schema, { kind }).size)
+      }
+      for (const outputFormat of fields.outputFormat?.enum ?? [undefined]) {
+        for (const kind of [undefined, 'icon']) {
+          if (kind && ['jpeg', 'gif'].includes(outputFormat ?? '')) continue
+          const params = { model, prompt: 'oak', ...(kind && { kind }), ...(outputFormat && { outputFormat }) }
+          const form = creatorParams(schema, params, 'en')
+          const send = async (values: Record<string, unknown>) => {
+            gateway.mockClear()
+            let staged: CandidateFile[] = []
+            await creator.run({ locale: 'en', inputs: [], sourceInputs, params: values, actor: 'test', delivery: 'pick' }, {
+              id: 'defaults', signal: new AbortController().signal, delivery: 'pick', register: vi.fn(),
+              progress() {}, async stageCandidates(items) { staged = items }
+            })
+            expect(staged[0]!.registerDefaults!.provenance!.params!.kind).toBe(form.kind)
+            return gateway.mock.calls.map(([, init]) => init!.body instanceof FormData
+              ? Object.fromEntries([...init!.body.entries()].filter(([, value]) => typeof value === 'string'))
+              : JSON.parse(String(init!.body)))
+          }
+          const sent = await send(params)
+          expect(sent).toEqual(await send(form))
+          const body = sent[0]!
+          if (fields.negativePrompt) expect(body.negative_prompt).toBe('blur, watermark, perspective distortion')
+          if (body.response_format) {
+            expect(body.response_format).toMatchObject({ image_size: String(form.res).toUpperCase(), background: form.background })
+            expect(body.generation_config.thinking_level).toBe(form.complexity)
+            expect(sent).toHaveLength(Number(form.n))
+          } else if (body.generationConfig) {
+            expect(body.generationConfig.imageConfig.aspectRatio).toBe(form.aspect)
+            expect(sent).toHaveLength(Number(form.n))
+          } else {
+            const names: Record<string, string> = { cfg: 'cfg_scale', negativePrompt: 'negative_prompt',
+              inputFidelity: 'input_fidelity', outputCompression: 'output_compression', frameCount: 'frame_count', frameDurationMs: 'frame_duration_ms' }
+            for (const key of Object.keys(fields)) {
+              if (form[key] == null || ['kind', 'prompt', 'customSize', 'compositeOutsideMask', 'denoise', 'outputFormat'].includes(key)) continue
+              if (key === 'outputCompression' && !['jpeg', 'webp'].includes(outputFormat ?? '')) continue
+              if (key.startsWith('frame') && outputFormat !== 'gif') continue
+              expect(String(body[names[key] ?? key]), model + '/' + key).toEqual(String(form[key]))
+            }
+            expect(body.output_format ?? 'png').toBe(outputFormat ?? 'png')
+          }
+        }
+      }
+    }
+  }
+})
 afterEach(async () => {
   vi.restoreAllMocks()
   await plugin.deactivate?.()
@@ -45,6 +117,21 @@ async function startFakeOpenAi(pngBytes: Buffer, inProcess = false): Promise<{ u
 }
 
 describe('bowerbird.gen-image plugin', () => {
+  it('ships only the official OpenAI and Google Gemini gateways', async () => {
+    const profiles = manifest.bowerbird.contributes.settings.properties.profiles.default
+    expect(profiles.map(({ id, baseUrl }) => [id, baseUrl])).toEqual([
+      ['openai-images', 'https://api.openai.com/v1'],
+      ['google-gemini', 'https://generativelanguage.googleapis.com/v1beta']
+    ])
+    for (const { baseUrl } of profiles) expect(baseUrl).not.toContain('lumio.games')
+
+    const ctx = createTestContext({ pluginId: manifest.bowerbird.id })
+    await plugin.activate(ctx)
+    expect(ctx.registered.creators[0]!.params.properties).toMatchObject({
+      model: { enum: profiles.flatMap(profile => profile.models) }
+    })
+  })
+
   it('keeps the original validation error and passes bilingual pipeline failures through unchanged', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
       { id: 'openai-images', name: 'Studio', protocol: 'openai-images', baseUrl: 'https://fixture.example/v1', apiKey: 'sk-fake', models: ['gpt-image-2.6-flare'] }
@@ -169,6 +256,7 @@ describe('bowerbird.gen-image plugin', () => {
     expect('cfg' in p26).toBe(false)
 
     const s15Edit = await creator.getParams!({ modelId: 'gpt-image-1.5', inputKinds: ['image'], inputCount: 1 })
+    expect(p26.n?.default).toBe(4)
     const p15 = s15Edit.schema.properties as Record<string, Record<string, unknown>>
     expect(p15.quality!.enum).toEqual(['auto', 'low', 'medium', 'high'])
     expect('complexity' in p15).toBe(false)

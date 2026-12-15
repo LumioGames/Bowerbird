@@ -283,6 +283,7 @@ export interface PipelineDeps {
  * run's `provenance` / `inputs` when the output does not say its own.
  */
 export interface PluginRegisterContext {
+  candidatePick?: boolean
   actor: string
   pluginId: string
   pluginVersion: string

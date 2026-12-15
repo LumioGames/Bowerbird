@@ -110,6 +110,19 @@ function candidateInput(ctx: TestContext, name: string, bytes: Buffer, mime = 'i
 }
 
 describe('gemini-nano-banana-3 · form and routing', () => {
+  it.each([
+    ['auto', undefined, 1], ['pick', 'asset', 1], ['pick', undefined, 4]
+  ] as const)('defaults to the right number of calls for %s, target %s', async (delivery, replaceAssetId, count) => {
+    const ctx = await activate()
+    let preview = ''
+    await ctx.registered.creators[0]!.run({ params: { prompt: 'oak' }, actor: 'agent:test', inputs: [], dryRun: true, delivery }, {
+      id: 'preview', delivery, replaceAssetId, signal: new AbortController().signal,
+      progress(_, value) { preview = messageSource(value ?? '') },
+      async register() { throw new Error('unexpected registration') }
+    })
+    expect(JSON.parse(preview).preview.calls).toBe(count)
+  })
+
   it('is offered by default and gets its own form: 14 aspect ratios, size tiers, thinking level, mask edit', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image' })
     await plugin.activate(ctx)
@@ -212,12 +225,13 @@ describe('gemini-nano-banana-3 · request', () => {
     })
   })
 
-  it('sends only what was asked for: no aspect, size tier, background or thinking level unless given', async () => {
+  it('uses the form defaults for the art type, resolution and thinking level', async () => {
     const sent = fakeGemini(async () => imageReply([await createSolidPng(8, 8, { r: 0, g: 0, b: 0 })]))
     const ctx = await activate()
     await run(ctx, { params: { model: MODEL, prompt: 'anything', aspect: 'auto', background: 'auto' } })
     expect(sent[0]!.body).toEqual({
-      model: MODEL, input: [{ type: 'text', text: 'anything.' }], response_format: { type: 'image', mime_type: 'image/png' }, store: false
+      model: MODEL, input: [{ type: 'text', text: 'anything.' }], generation_config: { thinking_level: 'medium' },
+      response_format: { type: 'image', mime_type: 'image/png', aspect_ratio: '3:2', image_size: '1K' }, store: false
     })
   })
 
@@ -229,8 +243,8 @@ describe('gemini-nano-banana-3 · request', () => {
     const dry = JSON.parse((await run(ctx, { params, dryRun: true })).message)
     expect(dry.preview.ignoredParams).toEqual(['size', 'quality', 'moderation', 'outputFormat', 'seed'])
     const { candidates } = await run(ctx, { params })
-    expect(Object.keys(sent[0]!.body).sort()).toEqual(['input', 'model', 'response_format', 'store'])
-    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(Object.keys(sent[0]!.body).sort()).toEqual(['generation_config', 'input', 'model', 'response_format', 'store'])
+    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K', aspect_ratio: '3:2', background: 'opaque' })
     expect(candidates[0]!.meta!.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/已忽略.*size、quality、moderation、outputFormat、seed/)]))
     // what was not sent is not recorded as used either
     const recorded = candidates[0]!.registerDefaults!.provenance!.params as Record<string, unknown>
@@ -247,7 +261,7 @@ describe('gemini-nano-banana-3 · request', () => {
       { id: 'openai', name: 'OpenAI', protocol: 'openai-images', baseUrl: 'https://api.openai.example/v1', apiKey: 'sk-test', models: ['gpt-image-2.6-flare'] }
     ] })
     await run(ctx, { params: { model: 'gemini-2.5-flash-image', prompt: 'x', aspect: 'auto' } })
-    expect(sent).toHaveLength(1)
+    expect(sent).toHaveLength(4)
     expect(sent[0]!.url.href).toBe(`${BASE}/models/gemini-2.5-flash-image:generateContent`)
     expect(sent[0]!.headers.has('api-revision')).toBe(false)
     expect(sent[0]!.body.generationConfig.imageConfig.aspectRatio).toBe('1:1')
@@ -437,8 +451,8 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     const base = candidateInput(ctx, 'padded.png', await createSolidPng(32, 32, { r: 255, g: 255, b: 255, alpha: 1 }))
     expect(base.candidate.path && fs.readFileSync(base.candidate.path)[25]).toBe(6)
     const { candidates } = await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base] })
-    expect(sent).toHaveLength(1)
-    expect(candidates).toHaveLength(1)
+    expect(sent).toHaveLength(4)
+    expect(candidates).toHaveLength(4)
   })
 
   it('sends no background next to a mask and says the result will not be transparent', async () => {
@@ -449,11 +463,11 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     // the icon preset asks for a transparent background on its own
     const params = { model: MODEL, prompt: 'x', kind: 'icon', maskPngBase64: MASK_B64 }
     const dry = JSON.parse((await run(ctx, { params, sourceInputs: [base], dryRun: true })).message)
-    expect(dry.preview.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(dry.preview.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
     expect(dry.preview.ignoredParams).toEqual(['background'])
 
     const { candidates } = await run(ctx, { params, sourceInputs: [base] })
-    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
     const warnings = candidates[0]!.meta!.warnings as string[]
     expect(warnings).toEqual(expect.arrayContaining([expect.stringContaining('带遮罩时出不了透明底')]))
     // and nothing complains that the opaque result is not transparent
@@ -462,7 +476,7 @@ describe('gemini-nano-banana-3 · masked edit', () => {
 
     // an explicit opaque is not sent either; the result is opaque anyway, so there is nothing to warn about
     const opaque = await run(ctx, { params: { ...params, background: 'opaque' }, sourceInputs: [base] })
-    expect(sent[1]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(sent[1]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
     expect((opaque.candidates[0]!.meta!.warnings as string[]).some(w => w.includes('透明底'))).toBe(false)
   })
 
@@ -510,7 +524,7 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
     expect(text).toContain('invalid_request: response_format.image_size must be one of 1K, 2K, 4K, 8K')
     expect(text).not.toContain(KEY)
     expect(text).toContain('[redacted]')
-    expect(sent).toHaveLength(1)
+    expect(sent).toHaveLength(4)
   })
 
   it('discards long unexpected replies on both success and failure', async () => {

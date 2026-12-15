@@ -11,6 +11,7 @@
  */
 import type { DynamicParamSchema } from '@bowerbird/schema'
 import type { DynamicParamQuery } from '@bowerbird/plugin-sdk'
+import manifest from '../package.json' with { type: 'json' }
 import { isGptImage15, isGptImage26 } from '@bowerbird/pipeline-kit'
 import { IMAGE_KIND_PRESETS } from './presets.js'
 import { isNanoBanana3, NANO_BANANA_ASPECTS, NANO_BANANA_RES } from './nano-banana.js'
@@ -47,6 +48,8 @@ export function findProfileForModel(profiles: ImageGatewayProfile[], modelId: st
     ?? profiles[0]
 }
 
+export const DEFAULT_COUNT = 4
+
 export function buildDynamicImageSchema(
   query: DynamicParamQuery,
   profiles: ImageGatewayProfile[],
@@ -62,6 +65,7 @@ export function buildDynamicImageSchema(
   const isGem = !isDiff && !is26 && !is15 && isGeminiModel(model, profile)
 
   const kindKeys = Object.keys(IMAGE_KIND_PRESETS)
+  const sizes = is15 ? ['1024x1024', '1536x1024', '1024x1536'] : [...new Set(kindKeys.map(key => IMAGE_KIND_PRESETS[key]!.defaultSize))]
   const kindNames = kindKeys.map(k => IMAGE_KIND_PRESETS[k]!.label)
 
   const properties: Record<string, unknown> = {
@@ -82,7 +86,11 @@ export function buildDynamicImageSchema(
       title: '美术类型',
       enum: kindKeys,
       enumNames: kindNames,
-      default: 'concept'
+      default: 'concept',
+      'x-defaults': Object.fromEntries(kindKeys.map(key => {
+        const preset = IMAGE_KIND_PRESETS[key]!
+        return [key, { size: preset.defaultSize, background: preset.defaultBackground }]
+      }))
     },
     n: {
       type: 'integer',
@@ -90,7 +98,7 @@ export function buildDynamicImageSchema(
       enum: [1, 2, 4],
       enumNames: ['×1', '×2', '×4'],
       'x-widget': 'segmented',
-      default: 1
+      default: DEFAULT_COUNT
     }
   }
 
@@ -98,13 +106,15 @@ export function buildDynamicImageSchema(
     properties.size = {
       type: 'string',
       title: '尺寸',
-      enum: ['1024x1024', '1536x1024', '1024x1536', '2048x1536'],
-      default: '1536x1024'
+      enum: [...sizes, '2048x1536'],
+      default: IMAGE_KIND_PRESETS.concept!.defaultSize
     }
+    const negative = '模糊, 水印, 透视畸变'
     properties.negativePrompt = {
       type: 'string',
       title: '负向提示词',
-      default: '模糊, 水印, 透视畸变'
+      default: negative,
+      'x-defaultI18n': { source: negative, translations: { en: manifest.bowerbird.l10n.en[negative] } }
     }
     properties.cfg = {
       type: 'number',
@@ -116,7 +126,7 @@ export function buildDynamicImageSchema(
     properties.seed = {
       type: 'integer',
       title: 'Seed',
-      default: 61904
+      description: '留空时每次随机生成 Seed'
     }
     properties.denoise = {
       type: 'number',
@@ -155,7 +165,7 @@ export function buildDynamicImageSchema(
       enum: ['auto', 'opaque', 'transparent'],
       enumNames: ['auto', '不透明', '透明'],
       'x-widget': 'segmented',
-      default: 'auto'
+      default: IMAGE_KIND_PRESETS.concept!.defaultBackground
     }
     properties.complexity = {
       type: 'string',
@@ -197,13 +207,9 @@ export function buildDynamicImageSchema(
   properties.size = {
     type: 'string',
     title: '尺寸 (size)',
-    enum: is26
-      ? ['auto', '1024x1024', '1536x1024', '1024x1536', 'custom']
-      : ['auto', '1024x1024', '1536x1024', '1024x1536'],
-    enumNames: is26
-      ? ['auto', '1024x1024', '1536x1024', '1024x1536', '自定义 宽x高']
-      : ['auto', '1024x1024', '1536x1024', '1024x1536'],
-    default: 'auto'
+    enum: ['auto', ...sizes, ...(is26 ? ['custom'] : [])],
+    enumNames: ['auto', ...sizes, ...(is26 ? ['自定义 宽x高'] : [])],
+    default: IMAGE_KIND_PRESETS.concept!.defaultSize
   }
   if (is26) {
     properties.customSize = {
@@ -240,7 +246,7 @@ export function buildDynamicImageSchema(
     enum: ['auto', 'opaque', 'transparent'],
     enumNames: ['auto', '不透明', '透明'],
     'x-widget': 'segmented',
-    default: 'auto'
+    default: IMAGE_KIND_PRESETS.concept!.defaultBackground
   }
 
   properties.outputFormat = {

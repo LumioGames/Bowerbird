@@ -262,21 +262,17 @@ describe('canvas workspace (ADR-133)', () => {
     expect(fakeApi.canvases.put.mock.calls[1]![2].folder).toBe('props')
   })
 
-  it('leaves a finalized branch unchanged and connects the asset itself even when its node previews a candidate', () => {
+  it('keeps existing nodes and connects the asset itself even when its node previews a candidate', () => {
     const draft = buildBoardFromLineage('lib1', source)
-    const original = draft.versions[0]!
-    original.finalized = true
-    original.nodes[0]!.rounds = [{ id: 'round', label: 'Round', createdAt: '2026-10-01T00:00:00Z', candidates: [
+    draft.nodes[0]!.rounds = [{ id: 'round', label: 'Round', createdAt: '2026-10-01T00:00:00Z', candidates: [
       { id: 'preview', jobId: 'job', name: 'Preview', mime: 'image/png', url: '/preview' }
     ] }]
-    const before = structuredClone(original)
+    const before = structuredClone(draft)
     const next = seedBoard('lib1', draft, { nodeId: 'new', creatorId: model.id, output: 'model', role: 'picture' }, source)
-    expect(next.versions[0]).toEqual(before)
-    const active = next.versions.find(v => v.id === next.activeVersionId)!
-    expect(active.finalized).toBeFalsy()
-    const edge = active.edges.find(e => e.to === 'new')!
-    expect(edge.from).not.toBe(original.nodes[0]!.id)
-    expect(active.nodes.find(n => n.id === edge.from)?.assetId).toBe(source.id)
+    expect(draft).toEqual(before)
+    const edge = next.edges.find(e => e.to === 'new')!
+    expect(edge.from).toBe(draft.nodes[0]!.id)
+    expect(next.nodes.find(n => n.id === edge.from)?.assetId).toBe(source.id)
   })
 
   it.each(['derive image', 'direct'])('centers the full graph at the largest fitting scale on %s entry', async via => {
@@ -343,7 +339,7 @@ describe('canvas workspace (ADR-133)', () => {
     expect(world.style.transform).toBe(zoomed)
     fireEvent.click(screen.getByRole('button', { name: '返回' }))
     await waitFor(() => expect(fakeApi.canvases.put).toHaveBeenCalled())
-    const branch = fakeApi.canvases.put.mock.calls[0]![2].versions[0]
+    const branch = fakeApi.canvases.put.mock.calls[0]![2]
     expect(branch.nodes[0].id).toBe('n-start')
     expect(branch.edges).toMatchObject([{ from: branch.nodes[1].id, to: branch.nodes[2].id, role: 'picture' }])
     expect(branch.nodes[1].assetId).toBe(source.id)

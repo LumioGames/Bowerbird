@@ -166,16 +166,16 @@ describe('model list · failures are reported, never papered over', () => {
     expect(JSON.stringify(body)).not.toContain(GOOGLE_KEY)
   })
 
-  it('takes the key out before cutting a long error page short, so a cut through the key cannot leave most of it', async () => {
+  it('redacts a long error page and keeps the explanation after the old length limit', async () => {
     // an error page echoing the request header, with the key lying across the 300th character
-    const text = `${'x'.repeat(288)}${OPENAI_KEY} ${'y'.repeat(200)}`
+    const text = `${'x'.repeat(288)}${OPENAI_KEY} ${'y'.repeat(200)} /file?signature=private denied`
     expect(text.indexOf(OPENAI_KEY)).toBeLessThan(300)
     expect(text.indexOf(OPENAI_KEY) + OPENAI_KEY.length).toBeGreaterThan(300)
     fakeBackend(() => new Response(text, { status: 502 }))
     const ctx = await activate()
     const { body } = await listModels(ctx, { profileId: 'openai' })
     expect(body.ok).toBe(false)
-    expect(body.message).toContain('[redacted]')
+    expect(body.message).toContain('/file?[redacted] denied')
     for (let n = 6; n <= OPENAI_KEY.length; n++) expect(JSON.stringify(body), `first ${n} characters of the key`).not.toContain(OPENAI_KEY.slice(0, n))
   })
 

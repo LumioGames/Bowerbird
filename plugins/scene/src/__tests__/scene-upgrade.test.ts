@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { ActionResult } from '@bowerbird/plugin-sdk'
+import { localizeMessage, messageSource } from '@bowerbird/schema'
 import { readScene } from '../shared/read'
 import { describeUpgrade, type LegacySceneJson } from '../shared/v3/index'
 import { upgradeAction, planUpgrade } from '../server/upgrade'
@@ -89,18 +90,20 @@ describe('preview (no confirm)', () => {
     const r = await action.run([f] as never, undefined, actx)
     expect(fs.readFileSync(f.abs, 'utf8')).toBe(before)
     expect(r.replace).toBeUndefined()
-    expect(r.message).toContain('预览，没有写任何文件')
-    expect(r.message).toContain(`${f.path}（version 2 → 3）`)
+    const message = messageSource(r.message!)
+    expect(message).toContain('预览，没有写任何文件')
+    expect(localizeMessage(r.message!, 'en')).toContain('Upgrade to version 3 (preview). No files were written.')
+    expect(message).toContain(`${f.path}（version 2 → 3）`)
     // the heading once per file, not again as the first change line (C4)
-    expect(r.message!.split('version 2 → 3').length - 1).toBe(1)
-    expect(r.message).toMatch(/升级后 \d+(\.\d)? (字节|KB)，\d+ 行/)
-    expect(r.message).toContain('分镜')
+    expect(message.split('version 2 → 3').length - 1).toBe(1)
+    expect(message).toMatch(/升级后 \d+(\.\d)? (字节|KB)，\d+ 行/)
+    expect(message).toContain('分镜')
     // the whole file only when asked for (finding 16)
-    expect(r.message).not.toContain('升级后的完整内容')
-    expect(r.message).not.toContain('"version": 3')
+    expect(message).not.toContain('升级后的完整内容')
+    expect(message).not.toContain('"version": 3')
     // `{ confirm: false }` is the same
     const again = await action.run([f] as never, { confirm: false }, actx)
-    expect(again.message).toBe(r.message)
+    expect(messageSource(again.message!)).toBe(message)
   })
 
   it('showJson: the whole upgraded file too, still nothing written', async () => {
@@ -109,8 +112,9 @@ describe('preview (no confirm)', () => {
     const r = await action.run([f] as never, { showJson: true }, actx)
     expect(fs.readFileSync(f.abs, 'utf8')).toBe(before)
     expect(r.replace).toBeUndefined()
-    expect(r.message).toContain('升级后的完整内容')
-    expect(r.message).toContain('"version": 3')
+    const message = messageSource(r.message!)
+    expect(message).toContain('升级后的完整内容')
+    expect(message).toContain('"version": 3')
     expect(Object.keys((action.params as { properties: object }).properties)).toEqual(['confirm', 'showJson'])
   })
 
@@ -145,8 +149,9 @@ describe('confirm', () => {
     expect(r.replace![0]).toMatchObject({ id: f.id, note: '升级到 version 3（原来是 version 2）' })
     // the hash of the bytes the action read: the kernel writes only while the file is still those (C5)
     expect(r.replace![0]!.ifHash).toBe('sha256:' + createHash('sha256').update(fs.readFileSync(f.abs)).digest('hex'))
-    expect(r.message).toContain(`写回 ${f.path}（version 2 → 3）`)
-    expect(r.message).not.toContain('升级后的完整内容')
+    const message = messageSource(r.message!)
+    expect(message).toContain(`写回 ${f.path}（version 2 → 3）`)
+    expect(message).not.toContain('升级后的完整内容')
     commit(r)
     const text = fs.readFileSync(f.abs, 'utf8')
     const written = JSON.parse(text)
@@ -169,8 +174,9 @@ describe('confirm', () => {
   it('a version 3 file is skipped with a line saying so, and is not handed over', async () => {
     const f = sceneFile({ bowerbird: 'scene', version: 3, objects: [{ name: 'a', components: { model: { file: 'a.glb' } } }] })
     const r = await action.run([f] as never, { confirm: true }, actx)
-    expect(r.message).toContain(`跳过 ${f.path}`)
-    expect(r.message).toContain('已经是 version 3')
+    const message = messageSource(r.message!)
+    expect(message).toContain(`跳过 ${f.path}`)
+    expect(message).toContain('已经是 version 3')
     expect(r.replace).toBeUndefined()
   })
 
@@ -179,9 +185,10 @@ describe('confirm', () => {
     const bad = sceneFile('{ not json')
     const v3 = sceneFile({ bowerbird: 'scene', version: 3, objects: [] })
     const r = await action.run([good, bad, v3] as never, { confirm: true }, actx)
-    expect(r.message).toContain(`写回 ${good.path}`)
-    expect(r.message).toContain(`失败 ${bad.path}`)
-    expect(r.message).toContain(`跳过 ${v3.path}`)
+    const message = messageSource(r.message!)
+    expect(message).toContain(`写回 ${good.path}`)
+    expect(message).toContain(`失败 ${bad.path}`)
+    expect(message).toContain(`跳过 ${v3.path}`)
     expect(r.replace!.map(e => e.id)).toEqual([good.id])
     commit(r)
     expect(JSON.parse(fs.readFileSync(good.abs, 'utf8')).version).toBe(3)
@@ -204,7 +211,7 @@ describe('a shot change on a path the base does not name', () => {
   it('is carried over like any other, with no parameter to accept a loss', async () => {
     const f = sceneFile(v2({ 'bloom.threshold': 0.5 }))
     const r = await action.run([f] as never, { confirm: true }, actx)
-    expect(r.message).toContain(`写回 ${f.path}`)
+    expect(messageSource(r.message!)).toContain(`写回 ${f.path}`)
     commit(r)
     const written = JSON.parse(fs.readFileSync(f.abs, 'utf8'))
     expect(written.timeline.tracks).toContainEqual({ object: '画面', component: 'volume', property: 'bloom.threshold', interp: 'step', keys: [{ t: 0, value: 0.5 }, { t: 2, value: null }] })

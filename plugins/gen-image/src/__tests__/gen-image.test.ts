@@ -3,10 +3,10 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
-import { localizeText } from '@bowerbird/schema'
+import { encodeMessage, localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
 import manifest from '../../package.json'
-import type { CandidateFile, JobContext, RegisterRequest } from '@bowerbird/plugin-sdk'
-import { createSolidPng } from '@bowerbird/pipeline-kit'
+import { LocalizedError, type CandidateFile, type JobContext, type RegisterRequest } from '@bowerbird/plugin-sdk'
+import { createSolidPng, OpenAiImagesError } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
 
 const servers: http.Server[] = []
@@ -45,6 +45,64 @@ async function startFakeOpenAi(pngBytes: Buffer, inProcess = false): Promise<{ u
 }
 
 describe('bowerbird.gen-image plugin', () => {
+  it('keeps the original validation error and passes bilingual pipeline failures through unchanged', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
+      { id: 'openai-images', name: 'Studio', protocol: 'openai-images', baseUrl: 'https://fixture.example/v1', apiKey: 'sk-fake', models: ['gpt-image-2.6-flare'] }
+    ] } })
+    await plugin.activate(ctx)
+    const run = (params: Record<string, unknown>) => ctx.registered.creators[0]!.run(
+      { params: { model: 'gpt-image-2.6-flare', ...params }, inputs: [], actor: 'agent:test' },
+      { id: 'failure', signal: new AbortController().signal, progress() {}, register: vi.fn() })
+    const missing = await run({}).catch(e => e)
+    expect(missing).toBeInstanceOf(LocalizedError)
+    expect(missing.message).toBe('请填写提示词')
+    expect(localizeMessage(missing.errorI18n, 'ko')).toBe('Enter a prompt.')
+    const badSize = await run({ prompt: 'x', size: '1000x1000' }).catch(e => e)
+    expect(badSize.message).toBe('尺寸 1000x1000 的宽高必须为 16 的倍数')
+    expect(badSize.errorI18n.translations.en).toContain('multiples of 16')
+    const detail = 'Provider 拒绝 {0} $&\nTry later.'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      error: { code: 'bad_key', message: detail }
+    }, { status: 401, headers: { 'x-request-id': 'req-42' } }))
+    const failure = await run({ prompt: 'x' }).catch(e => e)
+    expect(failure).toBeInstanceOf(OpenAiImagesError)
+    expect(failure).toMatchObject({ status: 401, code: 'bad_key', requestId: 'req-42' })
+    expect(failure.message).toBe(`HTTP 401（request id: req-42）bad_key: ${detail}`)
+    expect(failure.errorI18n.source).toBe(failure.message)
+    expect(failure.errorI18n.translations.en).toContain(detail)
+    expect(failure.errorI18n.translations.en).toContain('req-42')
+  })
+
+  it('keeps the Gemini gateway reason intact in both languages and removes credentials', async () => {
+    const model = 'gemini-2.5-flash-image'
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [{
+      id: 'test', name: 'Test', protocol: 'google-gemini', baseUrl: 'https://fixture.example/v1', apiKey: 'machine-key', models: [model]
+    }] } })
+    await plugin.activate(ctx)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      error: { message: 'Denied {0} $& 拒绝 machine-key' }
+    }, { status: 403 }))
+    const failure = await ctx.registered.creators[0]!.run({ params: { model, prompt: 'oak' }, inputs: [], actor: 'test' },
+      { id: 'denied', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+    expect(failure).toBeInstanceOf(LocalizedError)
+    expect(failure.message).toBe('Gemini HTTP 403（(无)）\nDenied {0} $& 拒绝 [redacted]')
+    expect(failure.errorI18n.translations.en).toBe('Gemini returned HTTP 403 (no request ID).\nDenied {0} $& 拒绝 [redacted]')
+  })
+
+  it('reports automatic registration in both languages', async () => {
+    const fake = await startFakeOpenAi(await createSolidPng(16, 16, { r: 1, g: 2, b: 3 }), true)
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
+      { id: 'openai-images', name: 'Studio', protocol: 'openai-images', baseUrl: fake.url, apiKey: 'sk-fake', models: ['gpt-image-2.6-sunburst'] }
+    ] } })
+    await plugin.activate(ctx)
+    const progress = vi.fn()
+    await ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'x' }, actor: 'agent:test' },
+      { id: 'auto', signal: new AbortController().signal, progress, register: vi.fn() })
+    expect(progress).toHaveBeenLastCalledWith(1, {
+      source: '已生成并登记 1 张图片', translations: { en: 'Generated images added to the library (1)' }
+    })
+  })
+
   it('returns accurate dynamic schemas per model (gpt-image-2.6 vs 1.5 vs flux-1.1-pro)', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image' })
     await plugin.activate(ctx)
@@ -171,15 +229,16 @@ describe('bowerbird.gen-image plugin', () => {
     let dryMsg = ''
     await creator.run(
       { params: { model: 'gpt-image-2.6-flare', prompt: 'oak chest', kind: 'turnaround', size: '1024x1024', quality: 'low', complexity: 'medium' }, inputs: [], dryRun: true, actor: 'agent:test' },
-      { id: 'job_dry', signal: new AbortController().signal, progress(_v, m) { dryMsg = m ?? '' }, async register() { throw new Error('no') } }
+      { id: 'job_dry', signal: new AbortController().signal, progress(_v, m) { expect(typeof m).toBe('string'); dryMsg = m as string }, async register() { throw new Error('no') } }
     )
     expect(fake.received).toHaveLength(0)
+    expect(JSON.parse(dryMsg)).toMatchObject({ dryRun: true, profile: 'OpenAI Fake', preview: { endpoint: 'generations' } })
     expect(dryMsg).toContain('gpt-image-2.6-flare')
     expect(dryMsg).toContain('hand-painted stylized PBR')
 
     // 2. Real call in pick mode stages candidate with png-inspect dimensions & turnaround ViewGrid
     let staged: CandidateFile[] = []
-    const messages: string[] = []
+    const messages: Array<string | LocalizedMessage> = []
     const job: JobContext = {
       id: 'job_pick',
       delivery: 'pick',
@@ -194,7 +253,10 @@ describe('bowerbird.gen-image plugin', () => {
     expect(staged).toHaveLength(1)
     const english = (text: string) => localizeText(text, 'en', manifest.bowerbird.l10n)
     expect(english(staged[0]!.label)).toBe('2×2 turnaround sheet #1')
-    expect(messages.map(english)).toEqual([
+    expect(messages.map(m => messageSource(encodeMessage(m)))).toEqual([
+      '正在调用 gpt-image-2.6-sunburst（OpenAI Fake）…', '已收到 1 张图，正在体检并暂存…', '已生成 1 张候选，待画布挑选'
+    ])
+    expect(messages.map(m => localizeMessage(m, 'en'))).toEqual([
       'Calling gpt-image-2.6-sunburst (OpenAI Fake)…',
       'Checking and staging images (1)…',
       'Candidates ready to pick on the canvas (1)'

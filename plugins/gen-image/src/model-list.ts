@@ -10,6 +10,7 @@
  * Neither list says what a model can do, so image models are told apart by name: a guess, which is why the rest of
  * the list is returned too. A failure is reported as it is; nothing falls back to a built-in list.
  */
+import { redactGatewayText } from '@bowerbird/pipeline-kit'
 import type { ImageGatewayProfile } from './schema.js'
 
 /** Names that image models carry. Text, embedding, audio and video models do not match. */
@@ -35,7 +36,7 @@ export async function listGatewayModels(
   opts: { fetch?: typeof fetch; timeoutMs?: number } = {}
 ): Promise<ModelListResult> {
   const apiKey = (profile.apiKey ?? '').trim()
-  const redact = (text: string) => (apiKey ? text.replaceAll(apiKey, '[redacted]') : text)
+  const redact = (text: string) => redactGatewayText(text, apiKey)
   const google = profile.protocol === 'google-gemini'
   let base: URL
   try {
@@ -71,8 +72,7 @@ export async function listGatewayModels(
       if (!res.ok) {
         const err = json?.error
         const label = [err?.type ?? err?.status, err?.code].filter(v => v !== undefined && v !== '').join(' ')
-        // The key is taken out of the whole text before it is cut: a cut through the middle of a key would leave most of it.
-        const detail = err?.message ? `${label ? `${label}: ` : ''}${err.message}` : redact(text).slice(0, 300)
+        const detail = err?.message ? `${label ? `${label}: ` : ''}${err.message}` : text
         return { ok: false, status: res.status, message: redact(`拉取模型清单失败：HTTP ${res.status}${detail ? `，${detail}` : ''}`) }
       }
       const items = google ? json?.models : json?.data

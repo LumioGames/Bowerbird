@@ -511,7 +511,6 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-    devDependencies:
       '@bowerbird/schema':
         specifier: workspace:*
         version: link:../../packages/schema
@@ -524,7 +523,6 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-    devDependencies:
       '@bowerbird/schema':
         specifier: workspace:*
         version: link:../../packages/schema
@@ -596,6 +594,9 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@bowerbird/three-kit':
         specifier: workspace:*
         version: link:../../packages/three-kit
@@ -603,9 +604,6 @@ importers:
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -639,6 +637,9 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@bowerbird/three-kit':
         specifier: workspace:*
         version: link:../../packages/three-kit
@@ -646,9 +647,6 @@ importers:
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)

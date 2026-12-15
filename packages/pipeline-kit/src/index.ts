@@ -1,3 +1,4 @@
+export * from './gateway-text.js'
 export * from './openai-images.js'
 export * from './png-inspect.js'
 export * from './image-ops.js'

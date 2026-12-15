@@ -4,7 +4,7 @@
  * registers `<name>.model.ts` belonging to the design object; the three ways it fails.
  */
 import { afterAll, describe, expect, it } from 'vitest'
-import type { AssetDetail } from '@bowerbird/schema'
+import { localizeMessage, messageSource, type AssetDetail } from '@bowerbird/schema'
 import type { AssetInfo, CreateRequest } from '@bowerbird/plugin-sdk'
 import type { PartEntry } from '../../../shared/parts.js'
 import { measureSheet } from '../../../shared/sheet-measure.js'
@@ -290,7 +290,9 @@ describe('blockout creator', () => {
         expect(j.registered).toEqual([])
         expect(j.replaced).toEqual([])
       }
-      expect(replacing.messages.at(-1)).toBe('试运行：会替换 work/old_chest.model.ts，3 个部件')
+      const message = replacing.messages.at(-1)!
+      expect(messageSource(message)).toBe('试运行：会替换 work/old_chest.model.ts，3 个部件')
+      expect(localizeMessage(message, 'en')).toBe('Dry run. Would replace work/old_chest.model.ts with 3 parts.')
     })
   })
 

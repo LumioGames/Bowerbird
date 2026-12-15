@@ -6,6 +6,7 @@
  */
 import zlib from 'node:zlib'
 import sharp from 'sharp'
+import { GenerationError } from './openai-images.js'
 
 /** Alpha >= 250 counts as opaque solid (verified on gpt-image-2.6 where solid objects often have alpha 253–254). */
 export const SOLID_ALPHA = 250
@@ -37,7 +38,7 @@ export function analyzePng(input: Uint8Array, opts: { expectTransparent?: boolea
   const channels = ({ 0: 1, 2: 3, 4: 2, 6: 4 } as Record<number, number>)[colorType]
   if (depth !== 8 || interlace !== 0 || !channels || width <= 0 || height <= 0) return null
 
-  if (width * height > 32_000_000) throw new Error('PNG 超过体检尺寸上限')
+  if (width * height > 32_000_000) throw new GenerationError('PNG 超过体检尺寸上限', 'The PNG is too large to inspect.')
   const idat: Buffer[] = []
   for (let p = 8; p + 12 <= buf.length;) {
     const len = buf.readUInt32BE(p)
@@ -50,11 +51,11 @@ export function analyzePng(input: Uint8Array, opts: { expectTransparent?: boolea
   const stride = width * channels
   const length = (stride + 1) * height
   const raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: length })
-  if (raw.length !== length) throw new Error('PNG 像素数据不完整')
+  if (raw.length !== length) throw new GenerationError('PNG 像素数据不完整', 'The PNG pixel data is incomplete.')
   const px = Buffer.alloc(stride * height)
   for (let y = 0; y < height; y++) {
     const f = raw[y * (stride + 1)]
-    if (f === undefined || f > 4) throw new Error('PNG 像素滤波无效')
+    if (f === undefined || f > 4) throw new GenerationError('PNG 像素滤波无效', 'The PNG uses an invalid pixel filter.')
     const src = y * (stride + 1) + 1
     const dst = y * stride
     for (let x = 0; x < stride; x++) {
@@ -126,9 +127,9 @@ export async function inspectGeneratedPng(bytes: Uint8Array, opts: { expectTrans
   const direct = analyzePng(bytes, opts)
   if (direct) return direct
   const decoded = sharp(bytes, { limitInputPixels: 32_000_000 })
-  if ((await decoded.metadata()).format !== 'png') throw new Error('网关返回的文件并非 PNG')
+  if ((await decoded.metadata()).format !== 'png') throw new GenerationError('网关返回的文件并非 PNG', 'The gateway returned a file in a format other than PNG.')
   const normalized = await decoded.toColourspace('srgb').png({ palette: false, progressive: false }).toBuffer()
   const result = analyzePng(normalized, opts)
-  if (!result) throw new Error('无法读取 PNG 像素')
+  if (!result) throw new GenerationError('无法读取 PNG 像素', 'Could not read the PNG pixels.')
   return result
 }

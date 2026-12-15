@@ -4,7 +4,8 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext, type TestContext } from '@bowerbird/plugin-sdk/testing'
-import type { CandidateFile, CreateRequest, JobContext } from '@bowerbird/plugin-sdk'
+import { LocalizedError, type CandidateFile, type CreateRequest, type JobContext } from '@bowerbird/plugin-sdk'
+import { messageSource } from '@bowerbird/schema'
 import { alphaMaskToBinaryMask, createSolidPng, normalizeImagePng } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
 import { callNanoBanana, isNanoBanana3, nanoBananaMaskMargin, NANO_BANANA_ASPECTS } from '../nano-banana.js'
@@ -94,7 +95,7 @@ async function run(ctx: TestContext, request: Partial<CreateRequest>): Promise<{
   let message = ''
   const job: JobContext = {
     id: `job-${Math.random().toString(36).slice(2)}`, delivery: 'pick', signal: new AbortController().signal,
-    progress(_v, m) { message = m ?? '' },
+    progress(_v, m) { message = messageSource(m ?? '') },
     async stageCandidates(items) { candidates = items },
     async register() { throw new Error('unexpected registration') }
   }
@@ -387,7 +388,12 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     for (const base of [clear, glass]) {
       for (const dryRun of [true, false]) {
         const failure = await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base], dryRun }).catch(e => e as Error)
-        expect(failure).toBeInstanceOf(Error)
+        expect(failure).toBeInstanceOf(LocalizedError)
+        const en = (failure as LocalizedError).errorI18n.translations.en!
+        expect(en).toContain(base.candidate.name)
+        expect(en).toContain('100.0%')
+        expect(en.includes('untested')).toBe(base === glass)
+        expect(en).not.toMatch(/\p{Script=Han}/u)
         const text = (failure as Error).message
         expect(text).toContain(`底图「${base.candidate.name}」有透明或半透明的像素（100.0%）`)
         expect(text).toContain('只接受完全不透明的底图')
@@ -402,12 +408,15 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     const corner = candidateInput(ctx, 'corner.png', rgbaPng(32, 32, (x, y) => (x < 4 && y < 4 ? 0 : 255)))
     const edge = candidateInput(ctx, 'edge.png', rgbaPng(32, 32, (x, y) => (x === 9 && y === 3 ? 254 : 255)))
     const refusal = async (base: ReturnType<typeof candidateInput>) =>
-      ((await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base], dryRun: true }).catch(e => e as Error)) as Error).message
-    expect(await refusal(corner)).toContain('有透明或半透明的像素（1.6%）')
-    expect(await refusal(corner)).toContain('实测接口遇到带透明像素的底图会直接拒绝')
+      await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base], dryRun: true }).catch(e => e) as LocalizedError
+    const solid = await refusal(corner)
+    expect(solid.message).toContain('有透明或半透明的像素（1.6%）')
+    expect(solid.message).toContain('实测接口遇到带透明像素的底图会直接拒绝')
     // 1 pixel in 1024 is not shown as 0.0%
-    expect(await refusal(edge)).toContain('有透明或半透明的像素（不到 0.1%）')
-    expect(await refusal(edge)).toContain('只有半透明像素的没有测过')
+    const translucent = await refusal(edge)
+    expect(translucent.message).toContain('有透明或半透明的像素（不到 0.1%）')
+    expect(translucent.message).toContain('只有半透明像素的没有测过')
+    expect(translucent.errorI18n.translations.en).toContain('less than 0.1%')
     // the same picture without that pixel goes through
     const whole = candidateInput(ctx, 'whole.png', rgbaPng(32, 32, () => 255))
     const fine = JSON.parse((await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [whole], dryRun: true })).message)
@@ -490,7 +499,11 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
     ))
     const ctx = await activate()
     const failure = await run(ctx, { params: { model: MODEL, prompt: 'x' } }).catch(e => e as Error)
-    expect(failure).toBeInstanceOf(Error)
+    expect(failure).toBeInstanceOf(LocalizedError)
+    const translated = (failure as LocalizedError).errorI18n.translations.en!
+    expect(translated).toContain('req_abc')
+    expect(translated).toContain('invalid_request: response_format.image_size must be one of 1K, 2K, 4K, 8K (key [redacted])')
+    expect(translated).not.toContain(KEY)
     const text = (failure as Error).message
     expect(text).toContain('Gemini HTTP 400')
     expect(text).toContain('req_abc')
@@ -500,9 +513,9 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('takes the key out before cutting a long reply short, so a cut through the key cannot leave most of it', async () => {
+  it('redacts long replies and keeps the explanation after the old length limit', async () => {
     // a proxy's error page echoing the request header, with the key lying across the 500th / 300th character
-    const page = (cut: number) => `${'x'.repeat(cut - 12)}x-goog-api-key: ${KEY} ${'y'.repeat(200)}`.slice('x-goog-api-key: '.length)
+    const page = (cut: number) => `${'x'.repeat(cut - 12)}x-goog-api-key: ${KEY} ${'y'.repeat(200)} Bearer private denied`.slice('x-goog-api-key: '.length)
     const ctx = await activate()
     // 404: not retried, so nothing waits out the back-off
     for (const [status, cut] of [[404, 500], [200, 300]] as const) {
@@ -514,7 +527,7 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
       fakeGemini(() => new Response(text, { status }))
       const failure = await callNanoBanana({ url: `${BASE}/interactions`, apiKey: KEY, body: {}, retryDelayMs: 1, maxRetries: 0 }).catch(e => e as Error)
       const message = (failure as Error).message
-      expect(message).toContain('[redacted]')
+      expect(message).toContain('Bearer [redacted] denied')
       for (let n = 6; n <= KEY.length; n++) expect(message, `first ${n} characters of the key`).not.toContain(KEY.slice(0, n))
       // and through the creator, as the user gets it
       const viaJob = await run(ctx, { params: { model: MODEL, prompt: 'x' } }).catch(e => e as Error)
@@ -528,7 +541,9 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
       : Response.json({ status: 'completed', steps: [{ type: 'thought', content: [{ type: 'image', data: 'AAAA' }] }, { type: 'model_output', content: [{ type: 'text', text: 'I can only describe that.' }] }] }))
     const ctx = await activate()
     await expect(run(ctx, { params: { model: MODEL, prompt: 'x' } })).rejects.toThrow(/Gemini HTTP 404：<html>Bad Gateway upstream<\/html>/)
-    await expect(run(ctx, { params: { model: MODEL, prompt: 'x' } })).rejects.toThrow(/没有返回图片（状态 completed），模型只回了文字：I can only describe that\./)
+    const noImage = await run(ctx, { params: { model: MODEL, prompt: 'x' } }).catch(e => e)
+    expect(noImage.message).toMatch(/没有返回图片（状态 completed），模型只回了文字：I can only describe that\./)
+    expect(noImage.errorI18n.translations.en).toBe('Gemini returned no image (status completed). The model returned only text. I can only describe that.')
 
     vi.restoreAllMocks()
     fakeGemini(() => new Response('<html>Sign in to continue</html>', { status: 200 }))

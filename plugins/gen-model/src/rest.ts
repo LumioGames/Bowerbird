@@ -1,6 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { normalizeImagePng } from '@bowerbird/pipeline-kit'
+import { LocalizedError } from '@bowerbird/plugin-sdk'
+import { materializeMessage } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
+import { gatewayError, gatewayFailureMessage, normalizeImagePng } from '@bowerbird/pipeline-kit'
 
 const DEFAULT_BASE = 'https://openapi.tripo3d.ai/v3'
 
@@ -16,10 +19,10 @@ export class TripoRest {
       ...init,
       headers: { Authorization: 'Bearer ' + this.key, ...init?.headers },
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(60_000)])
-    })
-    if (!res.ok) throw new Error(`Tripo ${route} 请求失败（HTTP ${res.status}）`)
-    const reply = await res.json() as { code?: number; data?: Record<string, unknown> }
-    if (reply.code || !reply.data) throw new Error(`Tripo ${route} 响应无效（${reply.code ?? 'data'}）`)
+    }).catch(e => { throw gatewayError(e, this.key) })
+    if (!res.ok) throw new LocalizedError(await gatewayFailureMessage(msg`Tripo ${route} 请求失败（HTTP ${res.status}）`, res, this.key))
+    const reply = await res.json().catch(e => { throw gatewayError(e, this.key) }) as { code?: number; data?: Record<string, unknown> }
+    if (reply.code || !reply.data) throw new LocalizedError(await gatewayFailureMessage(msg`Tripo ${route} 响应无效（${reply.code ?? 'data'}）`, reply, this.key))
     return reply.data
   }
 
@@ -31,7 +34,7 @@ export class TripoRest {
     const ext = path.extname(file).slice(1).toLowerCase()
     let type = ext === 'jpg' ? 'jpeg' : ext
     const formats = model ? ['glb', 'fbx', 'obj', 'stl'] : ['png', 'jpeg', 'webp']
-    if (!formats.includes(type)) throw new Error('Tripo 不支持此输入文件格式')
+    if (!formats.includes(type)) throw new LocalizedError(materializeMessage(msg`Tripo 不支持此输入文件格式`))
     let name = path.basename(file)
     let blob: Blob
     if (type === 'webp') {
@@ -42,12 +45,12 @@ export class TripoRest {
     } else {
       blob = await fs.openAsBlob(file, { type: model ? 'application/octet-stream' : 'image/' + type })
     }
-    if (blob.size > (model ? 150 : 20) * 1024 * 1024) throw new Error('文件超过 Tripo 上传大小限制')
+    if (blob.size > (model ? 150 : 20) * 1024 * 1024) throw new LocalizedError(materializeMessage(msg`文件超过 Tripo 上传大小限制`))
     const form = new FormData()
     form.append('file', blob, name)
     const data = await this.request('/files', { method: 'POST', body: form })
     const token = data.file_token
-    if (typeof token !== 'string' || !token) throw new Error('Tripo 未返回上传标识')
+    if (typeof token !== 'string' || !token) throw new LocalizedError(materializeMessage(msg`Tripo 未返回上传标识`))
     return { type, file_token: token }
   }
 
@@ -62,7 +65,7 @@ export class TripoRest {
       // Tripo accepts front, left, back, right. A top view cannot fill the right slot.
       const v = views as Record<string, string> | undefined
       const slots = v ? [v.front, v.side, v.back, undefined] : images as string[]
-      if (!slots[0] || slots.filter(Boolean).length < 2) throw new Error('多视图需要正面和至少一个侧面或背面')
+      if (!slots[0] || slots.filter(Boolean).length < 2) throw new LocalizedError(materializeMessage(msg`多视图需要正面和至少一个侧面或背面`))
       const uploaded = await Promise.all(Array.from({ length: 4 }, (_, i) => slots[i] ? this.upload(slots[i]!) : undefined))
       body.inputs = uploaded.map(f => f?.file_token ?? '')
     }
@@ -75,7 +78,7 @@ export class TripoRest {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     })
-    if (typeof data.task_id !== 'string' || !data.task_id) throw new Error('Tripo 未返回任务 ID')
+    if (typeof data.task_id !== 'string' || !data.task_id) throw new LocalizedError(materializeMessage(msg`Tripo 未返回任务 ID`))
     return data.task_id
   }
 

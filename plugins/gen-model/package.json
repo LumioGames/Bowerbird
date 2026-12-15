@@ -227,9 +227,7 @@
   },
   "dependencies": {
     "@bowerbird/pipeline-kit": "workspace:*",
-    "@bowerbird/plugin-sdk": "workspace:*"
-  },
-  "devDependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*",
     "@bowerbird/schema": "workspace:*"
   }
 }

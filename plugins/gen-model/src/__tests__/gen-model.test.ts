@@ -3,9 +3,9 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
-import { localizeText } from '@bowerbird/schema'
+import { localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
 import manifest from '../../package.json'
-import type { CandidateFile, JobContext } from '@bowerbird/plugin-sdk'
+import { LocalizedError, type CandidateFile, type JobContext } from '@bowerbird/plugin-sdk'
 import { createSolidPng } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
 
@@ -17,6 +17,60 @@ afterEach(async () => {
 })
 
 describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
+  it('keeps the preview as JSON and reports submission, polling and registration in both languages', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
+    await plugin.activate(ctx)
+    const creator = ctx.registered.creators[0]!
+    const request = { inputs: [], params: { prompt: 'chest' }, actor: 'user:test' }
+    const progress = vi.fn()
+    const job = { id: 'auto', signal: new AbortController().signal, progress, register: vi.fn() }
+    const gateway = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: 'running', progress: 50 } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: 'success', glb_base64: 'Z2xURg==' } }))
+    await creator.run({ ...request, dryRun: true }, job)
+    expect(gateway).not.toHaveBeenCalled()
+    const preview = progress.mock.calls[0]![1]
+    expect(typeof preview).toBe('string')
+    expect(JSON.parse(preview)).toMatchObject({ dryRun: true, transport: 'http-api', tool: 'text_to_model', inputCount: 0 })
+    progress.mockClear()
+    await creator.run(request, job)
+    expect(progress.mock.calls.map(([, m]) => m)).toEqual([
+      { source: '正在提交 Tripo 任务 (1/1)…', translations: { en: 'Submitting Tripo job (1/1)…' } },
+      { source: 'Tripo 建模中 (1/1)…', translations: { en: 'Generating Tripo model (1/1)…' } },
+      { source: '已生成并登记 1 个 3D 模型', translations: { en: 'Generated 3D models added to the library (1)' } }
+    ])
+  })
+
+  it('retains validation and Tripo REST failure details', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
+    await plugin.activate(ctx)
+    const run = (prompt: string) => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt }, actor: 'user:test' },
+      { id: 'error', signal: new AbortController().signal, progress() {}, register: vi.fn() })
+    const failure = await run('').catch(e => e)
+    expect(failure).toBeInstanceOf(LocalizedError)
+    expect(failure.message).toBe('文生 3D 需要填写提示词或连接输入图')
+    expect(failure.errorI18n.translations.en).toContain('connect an input image')
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 403 }))
+    const denied = await run('chest').catch(e => e)
+    expect(denied).toBeInstanceOf(LocalizedError)
+    expect(denied.message).toBe('Tripo /generation/text-to-model 请求失败（HTTP 403）')
+    expect(denied.errorI18n.translations.en).toBe('The Tripo request to /generation/text-to-model failed (HTTP 403).')
+    const detail = '账户受限 {0} $&. Key test-key Bearer other /file?sig=hidden'
+    fetch.mockResolvedValueOnce(Response.json({ message: detail }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ code: 401, message: detail }))
+      .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: 'failed', error: { message: detail } } }))
+    for (const source of ['请求失败（HTTP 403）', '响应无效（401）', '任务无法继续（failed）']) {
+      const error = await run('chest').catch(e => e)
+      expect(error.message).toContain(source)
+      for (const text of [error.message, error.errorI18n.translations.en]) {
+        expect(text).toContain('账户受限 {0} $&. Key [redacted] Bearer [redacted] /file?[redacted]')
+        expect(text).not.toContain('test-key')
+      }
+    }
+  })
+
   it('diagnoses missing local runner with explicit OS remediation command without installing', async () => {
     const ctx = createTestContext({
       pluginId: 'bowerbird.gen-model',
@@ -203,7 +257,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const checkpoints: Record<string, unknown>[] = []
     let staged: CandidateFile[] = []
 
-    const messages: string[] = []
+    const messages: Array<string | LocalizedMessage> = []
     const job: JobContext = {
       id: 'job_tripo_1',
       delivery: 'pick',
@@ -229,7 +283,10 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     expect(staged.map(c => c.meta?.remoteTaskId)).toEqual(['tripo_1', 'tripo_2'])
     const english = (text: string) => localizeText(text, 'en', manifest.bowerbird.l10n)
     expect(staged.map(c => english(c.label))).toEqual(['Model #1', 'Model #2'])
-    expect(messages.map(english)).toEqual([
+    expect(messages.map(messageSource)).toEqual([
+      '正在提交 Tripo 任务 (1/2)…', '正在提交 Tripo 任务 (2/2)…', '已生成 2 个 3D 候选，待画布检验定稿'
+    ])
+    expect(messages.map(m => localizeMessage(m, 'en'))).toEqual([
       'Submitting Tripo job (1/2)…',
       'Submitting Tripo job (2/2)…',
       '3D candidates ready for review on the canvas (2)'

@@ -6,10 +6,11 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { defineServerPlugin, type CandidateFile, type PluginContext } from '@bowerbird/plugin-sdk'
-import type { DiagnosticStep, IoRouteRule } from '@bowerbird/schema'
+import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginContext } from '@bowerbird/plugin-sdk'
+import { msg } from './messages.en.js'
+import { materializeMessage, type DiagnosticStep, type IoRouteRule } from '@bowerbird/schema'
 import {
-  normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
+  gatewayError, gatewayFailureMessage, redactGatewayText, normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
   resolveSizeFromResAspect, summarizeDiagnostics, validateEditLayer, validateOpenAiImageSize, type OpenAiImageInput
 } from '@bowerbird/pipeline-kit'
 import { composeFullPrompt, IMAGE_KIND_PRESETS } from './presets.js'
@@ -116,7 +117,7 @@ async function callGeminiImage(opts: {
 }): Promise<{ requestId: string; images: Array<{ bytes: Uint8Array }> }> {
   const base = opts.baseUrl.replace(/\/+$/, '')
   const imagen = /^imagen-/i.test(opts.model)
-  if (imagen && opts.inputs.length) throw new Error('Imagen 文生图不接受参考图')
+  if (imagen && opts.inputs.length) throw new LocalizedError(materializeMessage(msg`Imagen 文生图不接受参考图`))
   const url = `${base}/models/${encodeURIComponent(opts.model)}:${imagen ? 'predict' : 'generateContent'}`
   const parts: Array<Record<string, unknown>> = [{ text: opts.prompt }]
   for (const inp of opts.inputs) {
@@ -133,10 +134,14 @@ async function callGeminiImage(opts: {
       contents: [{ parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: opts.aspect ?? '1:1' } }
     }),
     signal: AbortSignal.any([opts.signal, AbortSignal.timeout(5 * 60_000)])
-  })
-  const requestId = res.headers.get('x-request-id') ?? '(无)'
-  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}（${requestId}）`)
-  const json = await res.json() as {
+  }).catch(e => { throw gatewayError(e, opts.apiKey) })
+  const headerId = res.headers.get('x-request-id')
+  if (!res.ok) {
+    const id = headerId ?? msg`(无)`
+    throw new LocalizedError(await gatewayFailureMessage(msg`Gemini HTTP ${res.status}（${id}）`, res, opts.apiKey))
+  }
+  const requestId = redactGatewayText(headerId ?? '(无)', opts.apiKey)
+  const json = await res.json().catch(e => { throw gatewayError(e, opts.apiKey) }) as {
     predictions?: Array<{ bytesBase64Encoded?: string }>
     candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>
   }
@@ -149,7 +154,7 @@ async function callGeminiImage(opts: {
       if (part.inlineData?.data) images.push({ bytes: new Uint8Array(Buffer.from(part.inlineData.data, 'base64')) })
     }
   }
-  if (!images.length) throw new Error('Gemini 响应未包含图片数据')
+  if (!images.length) throw new LocalizedError(materializeMessage(msg`Gemini 响应未包含图片数据`))
   return { requestId, images }
 }
 
@@ -195,14 +200,14 @@ export default defineServerPlugin({
         const styleAnchor = ctx.settings.get<string>('styleAnchor') ?? ''
         const model = (p.model ?? defaultModel).trim()
         const profile = findProfileForModel(profiles, model, defaultProfileId)
-        if (!profile) throw new Error('没有可用的生图网关配置')
+        if (!profile) throw new LocalizedError(materializeMessage(msg`没有可用的生图网关配置`))
 
         const promptText = String(p.prompt ?? '').trim()
-        if (!promptText) throw new Error('请填写提示词')
-        if (p.kind && !Object.hasOwn(IMAGE_KIND_PRESETS, p.kind)) throw new Error('不支持的美术类型')
+        if (!promptText) throw new LocalizedError(materializeMessage(msg`请填写提示词`))
+        if (p.kind && !Object.hasOwn(IMAGE_KIND_PRESETS, p.kind)) throw new LocalizedError(materializeMessage(msg`不支持的美术类型`))
         const preset = p.kind ? IMAGE_KIND_PRESETS[p.kind] : undefined
         const grid = p.grid ?? (p.kind === 'turnaround' ? ctx.settings.get<string>('defaultTurnaroundGrid') ?? '2x2' : undefined)
-        if (p.kind === 'turnaround' && grid !== '2x2' && grid !== '1x4') throw new Error('四视图网格应为 2x2 或 1x4')
+        if (p.kind === 'turnaround' && grid !== '2x2' && grid !== '1x4') throw new LocalizedError(materializeMessage(msg`四视图网格应为 2x2 或 1x4`))
         const views = preset?.views && grid === '1x4' ? { ...preset.views, rows: 1, cols: 4 } : preset?.views
         const fullPrompt = composeFullPrompt(promptText, { kind: p.kind, grid, styleAnchor })
 
@@ -210,12 +215,12 @@ export default defineServerPlugin({
         const inputs: OpenAiImageInput[] = []
         for (const inp of request.sourceInputs ?? request.inputs) {
           if ('candidate' in inp) {
-            if (inp.candidate.kind !== 'image') throw new Error('需要图片候选')
+            if (inp.candidate.kind !== 'image') throw new LocalizedError(materializeMessage(msg`需要图片候选`))
             inputs.push(inp.candidate)
             continue
           }
           const fp = await ctx.library.filePath(inp.asset.id)
-          if (!fp) throw new Error(`找不到输入资产文件：${inp.asset.name}`)
+          if (!fp) throw new LocalizedError(materializeMessage(msg`找不到输入资产文件：${inp.asset.name}`))
           const ext = path.extname(fp).slice(1).toLowerCase()
           inputs.push({ path: fp, name: path.basename(fp), mime: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` })
         }
@@ -235,7 +240,7 @@ export default defineServerPlugin({
         }
         if (size && size !== 'auto') {
           const ck = validateOpenAiImageSize(size, { format })
-          if (!ck.ok) throw new Error(ck.error!)
+          if (!ck.ok) throw new LocalizedError(ck.errorI18n)
           size = ck.normalized
         }
 
@@ -245,13 +250,13 @@ export default defineServerPlugin({
         let baseSize: { width: number; height: number } | undefined
         if (editLayer?.bytes) {
           const original = inputs[0]?.bytes ?? inputs[0]?.path
-          if (isNb3 && markup) throw new Error(`${model} 没有标注图层（markup）：请改用遮罩局部编辑，或把画了标注的图连成参考图并在提示词里说明`)
-          if (!original || (isGem && !isNb3) || (mask && markup)) throw new Error('编辑需要一张底图和一个受支持的 PNG 图层')
+          if (isNb3 && markup) throw new LocalizedError(materializeMessage(msg`${model} 没有标注图层（markup）：请改用遮罩局部编辑，或把画了标注的图连成参考图并在提示词里说明`))
+          if (!original || (isGem && !isNb3) || (mask && markup)) throw new LocalizedError(materializeMessage(msg`编辑需要一张底图和一个受支持的 PNG 图层`))
           baseSize = await validateEditLayer(original, editLayer.bytes)
         }
         const count = Number(p.n ?? 1)
-        if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('候选数量必须为 1 到 4 的整数')
-        if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new Error('替换资产时只能生成一个输出')
+        if (!Number.isInteger(count) || count < 1 || count > 4) throw new LocalizedError(materializeMessage(msg`候选数量必须为 1 到 4 的整数`))
+        if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new LocalizedError(materializeMessage(msg`替换资产时只能生成一个输出`))
         const nanoBanana = isNb3 ? await planNanoBanana({
           baseUrl: profile.baseUrl, model, prompt: fullPrompt, inputs, mask: mask?.bytes,
           params: { ...p, background }, preset
@@ -268,7 +273,7 @@ export default defineServerPlugin({
           })
         }
         if (request.dryRun) {
-          if (isGem && /^imagen-/i.test(model) && inputs.length) throw new Error('Imagen 文生图不接受参考图')
+          if (isGem && /^imagen-/i.test(model) && inputs.length) throw new LocalizedError(materializeMessage(msg`Imagen 文生图不接受参考图`))
           const preview = nanoBanana ? { ...nanoBanana.preview, calls: count }
             : isGem ? { model, prompt: fullPrompt, inputCount: inputs.length, n: count }
             : previewOpenAiImagesRequest({ ...imageRequest, apiKey: '' })
@@ -277,9 +282,10 @@ export default defineServerPlugin({
         }
 
         const apiKey = (profile.apiKey ?? '').trim()
-        if (!apiKey) throw new Error(`网关「${profile.name}」尚未配置 API Key，请前往「设置 → 插件」配置`)
+        const profileName = profiles === DEFAULT_PROFILES && profile.id === 'studio-gateway' ? msg`团队聚合网关` : profile.name
+        if (!apiKey) throw new LocalizedError(materializeMessage(msg`网关「${profileName}」尚未配置 API Key，请前往「设置 → 插件」配置`))
 
-        job.progress(0.15, `正在调用 ${model}（${profile.name}）…`)
+        job.progress(0.15, materializeMessage(msg`正在调用 ${model}（${profileName}）…`))
 
         let requestId = '(无)'
         let endpoint = inputs.length ? 'images.edit' : 'images.generate'
@@ -296,7 +302,7 @@ export default defineServerPlugin({
           const failed = calls.filter(c => c.status === 'rejected')
           // Pictures that did come back were paid for: keep them, and say how many calls failed and why.
           if (failed.length === calls.length) throw failed[0]!.reason
-          if (failed.length) runNotes.push(`${calls.length} 次调用里有 ${failed.length} 次失败：${(failed[0]!.reason as Error).message}`)
+          if (failed.length) runNotes.push(`${calls.length} 次调用里有 ${failed.length} 次失败：${redactGatewayText(String((failed[0]!.reason as Error).message), apiKey)}`)
           runNotes.push(...nanoBanana.notes)
           for (const call of calls) {
             if (call.status !== 'fulfilled') continue
@@ -319,7 +325,7 @@ export default defineServerPlugin({
           usage = res.usage
         }
 
-        job.progress(0.8, `已收到 ${rawImages.length} 张图，正在体检并暂存…`)
+        job.progress(0.8, materializeMessage(msg`已收到 ${rawImages.length} 张图，正在体检并暂存…`))
 
         const jobDir = path.join(ctx.tmpDir, 'jobs', job.id)
         fs.mkdirSync(jobDir, { recursive: true })
@@ -339,7 +345,7 @@ export default defineServerPlugin({
             // PNG was asked for and is kept as it came (its alpha is real); anything else is converted, and said so.
             if (!isPngBytes(bytes)) {
               bytes = await normalizeImagePng(bytes)
-              notes.push(`要的是 PNG，接口给的是 ${returned.mime ?? '别的格式'}，已转成 PNG`)
+              notes.push(`要的是 PNG，接口给的是 ${redactGatewayText(returned.mime ?? '别的格式', apiKey)}，已转成 PNG`)
             }
           } else if (isGem) bytes = await normalizeImagePng(bytes)
           if (returned.requestId) requestId = returned.requestId
@@ -349,7 +355,7 @@ export default defineServerPlugin({
           // Mitigate gpt-image-2.6 outside-mask pixel drift by compositing only the feathered masked region back
           const inspectOptions = { expectTransparent: sentBackground === 'transparent', expectSeamless: preset?.expectSeamless }
           let inspected = isPngBytes(bytes) ? await inspectGeneratedPng(bytes, inspectOptions) : null
-          if (format === 'png' && !inspected) throw new Error('网关返回的文件并非 PNG')
+          if (format === 'png' && !inspected) throw new LocalizedError(materializeMessage(msg`网关返回的文件并非 PNG`))
           const returnedSize = inspected ? `${inspected.width}x${inspected.height}` : undefined
           if (editLayer?.bytes && origFirstBytes) {
             // Nano Banana 3 keeps to the mask but redraws a thin ring around it: keep that ring, restore the rest (ADR-110).
@@ -419,7 +425,7 @@ export default defineServerPlugin({
 
         if (job.delivery === 'pick' && job.stageCandidates) {
           await job.stageCandidates(candidates)
-          job.progress(1, `已生成 ${candidates.length} 张候选，待画布挑选`)
+          job.progress(1, materializeMessage(msg`已生成 ${candidates.length} 张候选，待画布挑选`))
           return
         }
 
@@ -432,7 +438,7 @@ export default defineServerPlugin({
           }
         }
         fs.rmSync(jobDir, { recursive: true, force: true })
-        job.progress(1, `已生成并登记 ${candidates.length} 张图片`)
+        job.progress(1, materializeMessage(msg`已生成并登记 ${candidates.length} 张图片`))
       }
     })
 

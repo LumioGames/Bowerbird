@@ -8,10 +8,20 @@ import { createHash } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { gatewayError } from './gateway-text.js'
+import { GenerationError } from './openai-images.js'
 
 export type McpTransportConfig =
   | { kind: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
   | { kind: 'http'; url: string; headers?: Record<string, string> }
+
+function mcpError(error: unknown, cfg: McpTransportConfig): unknown {
+  if (cfg.kind === 'stdio') return gatewayError(error, cfg.env?.TRIPO_API_KEY ?? '')
+  const secrets = Object.entries(cfg.headers ?? {})
+    .filter(([name]) => /^(?:authorization|(?:x-)?api-key)$/i.test(name))
+    .map(([, value]) => value.replace(/^Bearer +/i, ''))
+  return (secrets.length ? secrets : ['']).reduce<unknown>(gatewayError, error)
+}
 
 export interface McpToolSummary {
   name: string
@@ -127,7 +137,7 @@ export class McpClientPool {
 
   async inspect(cfg: McpTransportConfig): Promise<McpInspectResult> {
     const t0 = performance.now()
-    const entry = await this.acquire(cfg)
+    const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
     try {
       const tools: McpToolSummary[] = []
       const cursors = new Set<string>()
@@ -137,7 +147,7 @@ export class McpClientPool {
         for (const tool of page.tools) tools.push({ name: tool.name, description: tool.description,
           ...(tool.inputSchema.properties ? { parameters: Object.keys(tool.inputSchema.properties) } : {}) })
         cursor = page.nextCursor
-        if (cursor && cursors.has(cursor)) throw new Error('MCP 返回了重复的工具列表页')
+        if (cursor && cursors.has(cursor)) throw new GenerationError('MCP 返回了重复的工具列表页', 'MCP returned the same page of tools twice.')
         if (cursor) cursors.add(cursor)
       } while (cursor)
       const sv = entry.client.getServerVersion()
@@ -149,14 +159,14 @@ export class McpClientPool {
       }
     } catch (e) {
       if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
-      throw e
+      throw mcpError(e, cfg)
     } finally {
       this.release(entry)
     }
   }
 
   async callTool(cfg: McpTransportConfig, name: string, args: Record<string, unknown>, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<McpCallResult> {
-    const entry = await this.acquire(cfg)
+    const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
     try {
       const res = await entry.client.callTool(
         { name, arguments: args },
@@ -173,7 +183,7 @@ export class McpClientPool {
       }
     } catch (e) {
       if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
-      throw e
+      throw mcpError(e, cfg)
     } finally {
       this.release(entry)
     }

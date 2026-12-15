@@ -5,7 +5,7 @@
  * events only: selection comes in as `selected` and goes out through `onSelect`.
  */
 import * as React from 'react'
-import { cn } from '@bowerbird/plugin-sdk/web'
+import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@bowerbird/plugin-sdk/web'
 import type { ComponentDecl } from '../../shared/v3/components'
 import { globalVolume } from '../../shared/v3/look'
 import type { SceneIndex } from '../../shared/v3/paths'
@@ -15,6 +15,7 @@ import { COMPONENT_COLOURS, declIcon, WsIcon } from './icons'
 import { componentLabel, declOf, objectIcon } from './timeline-model'
 
 export interface OutlinerProps {
+  add?: { models(): void; camera(): void }
   doc: SceneDocV3
   index: SceneIndex
   selected: string | null
@@ -51,7 +52,7 @@ function rowEl(tree: HTMLElement | null, path: string): HTMLElement | null {
   return null
 }
 
-export function Outliner({ doc, index, selected, onSelect, onHover, decls, animated, lookLights }: OutlinerProps) {
+export function Outliner({ add, doc, index, selected, onSelect, onHover, decls, animated, lookLights }: OutlinerProps) {
   const tr = useT()
   const [query, setQuery] = React.useState('')
   const [folded, setFolded] = React.useState<ReadonlySet<string>>(() => new Set())
@@ -155,6 +156,15 @@ export function Outliner({ doc, index, selected, onSelect, onHover, decls, anima
         <h3 className="text-xs font-semibold">{tr('ws.outliner')}</h3>
         <span className="flex-1" />
         <span className="truncate text-[11px] text-ink-3">{tr('ws.outlinerHint')}</span>
+        {add && (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild><Button size="xs" variant="secondary">{tr('ws.add')}</Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={add.models}>{tr('ws.addModel')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={add.camera}>{tr('ws.c.camera')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </header>
       <div className="shrink-0 px-2 pt-1.5 pb-1">
         <label className="flex h-7 items-center gap-1.5 rounded-sm border border-line-control bg-fill-rest px-2 text-ink-3 focus-within:border-accent-ring">

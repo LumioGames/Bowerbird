@@ -84,23 +84,27 @@ function planPass(store: IndexStore, candidates: AssetRow[], force: boolean,
   let rewired = 0
   for (const id of writers) {
     const row = store.row(id)!
+    const relations = store.meta(row).relations ?? []
+    const existing = new Set(relations.filter(r => r.type === 'source').map(r => r.to))
     const removed: Relation[] = []
     const kept: Relation[] = []
-    for (const r of store.meta(row).relations ?? []) {
-      if (moving.has(r.to) && (r.type === 'source' || r.type === 'reference')) removed.push(r)
-      else kept.push(r)
-    }
-    const existing = new Set(kept.filter(r => r.type === 'source').map(r => r.to))
     const added: Relation[] = []
-    for (const r of removed) {
+    for (const r of relations) {
+      if (!moving.has(r.to) || (r.type !== 'source' && r.type !== 'reference')) {
+        kept.push(r)
+        continue
+      }
       const targets = r.type === 'source' ? upstream(r.to) : []
       const reason = row.path.startsWith(PARKED_PREFIX) ? 'parked'
         : targets.some(u => !existing.has(u.id) && cycles(id, u.id)) ? 'cycle' : null
       if (reason) {
-        blocked.set(r.to, { id: r.to, path: pathOf(moving.get(r.to)!), reason,
+        // With force the original edge stays in place. Trashing its target will flag it as broken.
+        if (force) kept.push(r)
+        else blocked.set(r.to, { id: r.to, path: pathOf(moving.get(r.to)!), reason,
           usedBy: [{ id, path: pathOf(row), type: r.type, ...(r.slot ? { slot: r.slot } : {}) }] })
         continue
       }
+      removed.push(r)
       for (const u of targets) {
         if (existing.has(u.id)) continue
         existing.add(u.id)
@@ -110,6 +114,7 @@ function planPass(store: IndexStore, candidates: AssetRow[], force: boolean,
         })
       }
     }
+    if (!removed.length) continue
     rewired += added.length
     rewrites.push({ row, removed, added, kept })
   }

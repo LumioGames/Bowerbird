@@ -40,7 +40,7 @@ import { LocalLibraryFs } from '../library/fs.js'
 import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/paths.js'
 import { isLoopbackHost } from './net.js'
 import { LibraryCore, newBatchId, newId, nowIso } from '../model/core.js'
-import { copyAssetMeta, Scanner, type Scope } from '../scanner/index.js'
+import { Scanner, type Scope } from '../scanner/index.js'
 import { planDiscarded } from './discard.js'
 import { planExport } from './export.js'
 import { createHandle } from './handle.js'
@@ -1222,7 +1222,7 @@ export class LibraryServiceImpl implements LibraryService {
     }, ctx.locale, folder?.leaving)
     // Folder deletion is all-or-nothing on preflight. Internal users leave in the same batch.
     if (folder) {
-      if (reasons.length) throw this.cleanupError(reasons)
+      if (reasons.length) throw this.cleanupError(reasons, 'folder')
       if (moving.size !== req.ids?.length) throw new CoreError('conflict', msg`文件夹里的资产刚被别处改过，请再试一次`)
       const users = rewrites.filter(w => w.added.some(r => folder.leaving.has(r.to))).map(w => w.row.id)
       if (users.length && !req.force) throw new CoreError('referenced', msg`文件夹里的资产被外面 ${users.length} 个资产引用`, { referrers: users })
@@ -1250,10 +1250,15 @@ export class LibraryServiceImpl implements LibraryService {
     return { result, trashIds }
   }
 
-  private cleanupError(reasons: CleanDiscardedResponse['reasons']) {
+  private cleanupError(reasons: CleanDiscardedResponse['reasons'], scope: 'asset' | 'folder' = 'asset') {
     const first = reasons[0]!
     const referrers = [...new Set(reasons.flatMap(r => r.usedBy.map(u => u.id)))]
     const details = { referrers, reasons }
+    if (scope === 'folder') {
+      if (first.reason === 'cycle') return new CoreError('cycle', msg`清理 ${first.path} 时，改接 ${first.usedBy[0]!.path} 的来源会成环`, details)
+      if (first.reason === 'parked') return new CoreError('conflict', msg`${first.usedBy[0]!.path} 的文件不见了，无法更新它与 ${first.path} 的关系，请先在完整性里处理`, details)
+      return new CoreError('referenced', msg`文件夹里的资产被外面 ${referrers.length} 个资产引用`, details)
+    }
     if (first.reason === 'cycle') return new CoreError('cycle', msg`来源关系会成环`, details)
     if (first.reason === 'parked') return new CoreError('conflict', msg`${first.usedBy[0]!.path} 的文件不见了，先在完整性里处理`, details)
     return new CoreError('referenced', msg`该资产被 ${referrers.length} 个资产引用`, details)
@@ -1606,7 +1611,7 @@ export class LibraryServiceImpl implements LibraryService {
       const st = await this.fs.contentStat(target)
       const { meta: orig } = await this.freshRow(row)
       const at = nowIso()
-      const meta = copyAssetMeta(this.core, orig, { hash: orig.hash, size: st?.size ?? row.size, by, at })
+      const meta = this.core.copyMeta(orig, { hash: orig.hash, size: st?.size ?? row.size, by, at })
       if (orig.thumbnail) {
         // a manual thumbnail is part of what was copied
         try {

@@ -368,7 +368,7 @@ export interface ActionResult {
 export interface ActionReplacement {
   id: Guid
   data: Uint8Array | string
-  note?: string
+  note?: string | LocalizedMessage
   /**
    * The content hash (`sha256:<hex>`, as the index writes it) of the file as the action read it. Inside the write
    * lock, before writing, the kernel hashes the file on disk again; when it differs (the file changed after the action

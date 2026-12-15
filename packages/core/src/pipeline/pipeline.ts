@@ -98,6 +98,12 @@ interface AssetRow {
   thumb_state: string; thumb_manual: number; aspect: number | null; badge: string | null
 }
 
+export function validActionTarget(spec: Action['target']): boolean {
+  return spec === undefined || (!!spec && typeof spec === 'object' && !Array.isArray(spec) && Array.isArray(spec.formats) &&
+    spec.formats.length > 0 && Array.from(spec.formats).every(v => typeof v === 'string' && v.trim()) &&
+    (spec.title === undefined || typeof spec.title === 'string'))
+}
+
 type TaskMessage = string | LocalizedMessage | MessageTemplate
 
 // Untyped plugins can supply arbitrary values. Keep the source fallback for oversized messages.
@@ -1412,10 +1418,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
   function actionTarget({ pluginId, action }: { pluginId: string; action: Action }, id?: Guid, locale?: Locale): AssetSummary | undefined {
     if (action.target === undefined) return
-    const spec = action.target
-    if (!spec || typeof spec !== 'object' || Array.isArray(spec) || !Array.isArray(spec.formats) ||
-      !spec.formats.length || !Array.from(spec.formats).every(v => typeof v === 'string' && v.trim()) ||
-      (spec.title !== undefined && typeof spec.title !== 'string')) {
+    if (!validActionTarget(action.target)) {
       throw new CoreError('validation_failed', msg`插件 ${pluginId} 的动作 ${action.id} 声明的目标不合要求`)
     }
     if (!id) throw new CoreError('validation_failed', msg`「${actionText(pluginId, action.title, locale)}」需要一个目标资产`)
@@ -1507,7 +1510,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const data = typeof r.data === 'string' ? new TextEncoder().encode(r.data) : r.data
         const isTarget = guard?.id === asset.id
         const options = { ...(r.ifHash !== undefined ? { ifHash: r.ifHash } : {}), ...(isTarget ? { targetFormats: guard.formats } : {}) }
-        const written = await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, options)
+        const written = await deps.replaceContent(asset.id, { name: asset.name, data }, r.note == null ? title : pluginMessage(r.note), { actor, isLocal: true }, options)
         lines.push(msg`已写回 ${isTarget ? written.path : asset.path}`)
         const row = getJob(jobId)
         const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []

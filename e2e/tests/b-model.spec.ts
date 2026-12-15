@@ -297,10 +297,21 @@ test('网格悬停约半秒后转台：不到半秒不转，停在上面后画�
     await expect.poll(async () => (await own.api.assets.get(own.lib, id)).thumbState, { timeout: 45_000 }).toBe('ready')
     await page.reload()
     await expect(c.locator('img').first()).toBeVisible({ timeout: 15_000 })
+    // Measure in the page so Playwright's actionability checks and polling delays don't count.
+    await c.evaluate(el => {
+      el.addEventListener('mouseenter', () => {
+        const start = performance.now()
+        const observer = new MutationObserver(() => {
+          if (!el.querySelector('canvas.bbm-cell3d')) return
+          observer.disconnect()
+          el.setAttribute('data-turntable-delay', String(performance.now() - start))
+        })
+        observer.observe(el, { childList: true, subtree: true })
+      }, { once: true })
+    })
     await c.hover()
-    await page.waitForTimeout(250)
-    await expect(c.locator('canvas.bbm-cell3d')).toHaveCount(0)
     await expect(c.locator('canvas.bbm-cell3d')).toBeVisible({ timeout: 15_000 }) // starts ~0.5 s after the hover, once the model is prepared
+    expect(Number(await c.getAttribute('data-turntable-delay'))).toBeGreaterThanOrEqual(400)
     const a = await shot(c)
     await page.waitForTimeout(400)
     expect((await shot(c)).hash).not.toBe(a.hash)

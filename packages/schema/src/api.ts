@@ -305,14 +305,15 @@ export type VersionsResponse = z.infer<typeof VersionsResponse>
  */
 export const VersionStoreInfo = z.object({
   /** Installed default offered when no version store is active. */
-  defaultStore: z.object({ id: z.string(), displayName: z.string() }).optional(),
-  store: z.object({ id: z.string(), displayName: z.string() }).nullable(),
+  defaultStore: z.object({ id: z.string(), displayName: z.string(), displayNameI18n: LocalizedMessage.optional() }).optional(),
+  store: z.object({ id: z.string(), displayName: z.string(), displayNameI18n: LocalizedMessage.optional() }).nullable(),
   /** Other version plugins enabled for the library and not used (only the first one is). */
   unused: z.array(z.string()),
-  status: z.object({ ready: z.boolean(), dirty: z.boolean(), protectsOverwrite: z.boolean().optional(), remoteReachable: z.boolean().optional(), message: z.string().optional() }).nullable(),
+  status: z.object({ ready: z.boolean(), dirty: z.boolean(), protectsOverwrite: z.boolean().optional(), remoteReachable: z.boolean().optional(), message: z.string().optional(), messageI18n: LocalizedMessage.optional() }).nullable(),
   statusError: z.string().optional(),
+  statusErrorI18n: LocalizedMessage.optional(),
   /** The last commit that failed and has not been made since: when, why, how many paths wait for it. */
-  failed: z.object({ at: IsoTime, error: z.string(), paths: z.number().int() }).nullable(),
+  failed: z.object({ at: IsoTime, error: z.string(), errorI18n: LocalizedMessage.optional(), paths: z.number().int() }).nullable(),
   canSync: z.boolean()
 })
 export type VersionStoreInfo = z.infer<typeof VersionStoreInfo>

@@ -334,6 +334,41 @@ describe('CreationCanvas & DynamicInspector', () => {
     expect(pluginText('third.party', '模型 #2')).toBe('模型 #2')
   })
 
+  it('shows localized job progress and then the failure returned by polling', async () => {
+    setLocale('en')
+    const job = { id: 'job', status: 'running', message: '处理中', messageI18n: { source: '处理中', translations: { en: 'Processing image' } } }
+    fakeApi.creators.run.mockResolvedValue(job)
+    let finish!: () => void
+    fakeApi.jobs.get.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ ...job, status: 'failed', error: '生成失败', errorI18n: { source: '生成失败', translations: { en: 'Generation failed' } } })
+    }))
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
+    fireEvent.change(await screen.findByLabelText('Generation prompt'), { target: { value: 'Forest' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    await screen.findByText('Processing image')
+    act(() => setLocale('zh-CN'))
+    await screen.findByText('处理中')
+    act(() => setLocale('en'))
+    finish()
+    await screen.findByText('Generation failed')
+    expect(screen.getByTitle('Generation failed').hasAttribute('data-node-id')).toBe(true)
+  })
+
+  it.each([true, false])('restores a failed node and follows locale changes (translations: %s)', async translated => {
+    const board = buildBlankBoard()
+    const node = board.nodes[0]!
+    node.jobStatus = 'failed'
+    node.jobMessage = '生成失败'
+    if (translated) node.jobMessageI18n = { source: node.jobMessage, translations: { en: 'Generation failed' } }
+    fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
+    await screen.findByText('生成失败')
+    act(() => setLocale('en'))
+    const reason = translated ? 'Generation failed' : '生成失败'
+    expect(screen.getByText(reason)).toBeTruthy()
+    expect(screen.getByTitle(reason).getAttribute('data-node-id')).toBe(node.id)
+  })
+
   it.each(['prompt-ref', 'adapter-weight'] as const)('uses localized input names for %s connections and ports while submitting roles', async refControlMode => {
     setLocale('en')
     const creator = { ...GEN_IMAGE_CREATOR, pluginId: 'test.art', id: 'test.art:draw' }

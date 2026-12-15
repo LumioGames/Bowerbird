@@ -11,7 +11,7 @@ import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
-  formatMessage, joinMessages, localizeMessage, materializeMessage, messageOf, type Locale, type LocalizedMessage, type RenderResultFields,
+  formatMessage, joinMessages, localizeMessage, materializeMessage, messageOf, type Locale, LocalizedMessage, type RenderResultFields,
   BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type CleanDiscardedRequest, type CleanDiscardedResponse, type IssuesQuery, type IssuesResponse,
@@ -43,7 +43,7 @@ import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/p
 import { isLoopbackHost } from './net.js'
 import { LibraryCore, newBatchId, newId, nowIso } from '../model/core.js'
 import { Scanner, type Scope } from '../scanner/index.js'
-import { normalizeSummary, type PipelineImpl } from '../pipeline/pipeline.js'
+import { normalizeSummary, validActionTarget, type PipelineImpl } from '../pipeline/pipeline.js'
 import { planDiscarded } from './discard.js'
 import { planExport } from './export.js'
 import { createHandle } from './handle.js'
@@ -1996,18 +1996,31 @@ export class LibraryServiceImpl implements LibraryService {
    */
   async versionStoreInfo(): Promise<VersionStoreInfo> {
     const vs = this._plugins?.versionStore() ?? null
-    const failed = vs ? this.committer.failure : null
     if (!vs) return { ...this.defaultStoreInfo(), store: null, unused: [], status: null, failed: null, canSync: false }
+    const failure = this.committer.failure
+    const failed = failure && !failure.errorI18n && this._plugins?.manifestText
+      ? { ...failure, errorI18n: this._plugins.manifestText(vs.pluginId, failure.error) }
+      : failure
     let status: VersionStoreInfo['status'] = null
     let statusError: string | undefined
+    let statusErrorI18n: LocalizedMessage | undefined
     try {
       const st = await this._plugins!.invoke(vs.pluginId, 'versionStore.status', () => vs.store.status())
-      status = { ready: !!st.ready, dirty: !!st.dirty, ...(st.remoteReachable !== undefined ? { remoteReachable: st.remoteReachable } : {}), ...(st.message ? { message: st.message } : {}) }
+      status = { ready: !!st.ready, dirty: !!st.dirty, ...(st.remoteReachable !== undefined ? { remoteReachable: st.remoteReachable } : {}) }
+      if (st.message) {
+        const translated = 'messageI18n' in st ? LocalizedMessage.safeParse(st.messageI18n).data : undefined
+        status.message = st.message
+        status.messageI18n = translated ?? this._plugins!.manifestText?.(vs.pluginId, st.message)
+      }
       if (st.ready && st.protectsOverwrite && vs.store.beforeOverwrite && !this.readOnly) status.protectsOverwrite = true
-    } catch (e) { statusError = e instanceof Error ? e.message : String(e) }
+    } catch (e) {
+      const reason = messageOf(e)
+      statusError = formatMessage(reason)
+      statusErrorI18n = typeof reason === 'string' ? this._plugins!.manifestText?.(vs.pluginId, reason) : materializeMessage(reason)
+    }
     return {
       store: this.storeName(vs.pluginId, vs.displayName), unused: [...(vs.conflicts ?? [])], status,
-      ...(statusError ? { statusError } : {}), failed, canSync: typeof vs.store.sync === 'function' && !this.readOnly
+      ...(statusError ? { statusError, statusErrorI18n } : {}), failed, canSync: typeof vs.store.sync === 'function' && !this.readOnly
     }
   }
 
@@ -3238,6 +3251,8 @@ export class LibraryServiceImpl implements LibraryService {
 
   /* ───────────── plugin actions (K11) ───────────── */
 
+  private readonly warnedTargets = new Set<string>()
+
   /** Actions whose `appliesTo(selection)` accepts these assets; id is `pluginId:actionId`. */
   async actions(ids: Guid[]): Promise<ActionInfo[]> {
     const sel = summaries(this.vd, ids)
@@ -3246,6 +3261,14 @@ export class LibraryServiceImpl implements LibraryService {
     const names = new Map(this.plugins().enabled().map(p => [p.id, p.displayName]))
     const out: ActionInfo[] = []
     for (const { pluginId, action } of this.plugins().actions()) {
+      if (!validActionTarget(action.target)) {
+        const key = `${pluginId}:${action.id}`
+        if (!this.warnedTargets.has(key)) {
+          this.warnedTargets.add(key)
+          this.log.warn('invalid action target', { plugin: pluginId, action: action.id })
+        }
+        continue
+      }
       let ok = false
       try { ok = !!action.appliesTo(sel) } catch (e) { this.log.warn('action appliesTo failed', { plugin: pluginId, action: action.id, error: String(e) }) }
       if (ok) out.push({ id: `${pluginId}:${action.id}`, pluginId, pluginName: names.get(pluginId) ?? pluginId, title: action.title, ...(action.target ? { target: action.target } : {}), ...(action.params ? { params: action.params } : {}) })

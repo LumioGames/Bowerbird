@@ -39,6 +39,31 @@ export function matchLocale(tags: readonly string[]): Locale | null {
   return null
 }
 
+/** Keep the legacy Chinese default. An explicit exclusion of all available choices yields no preference. */
+export function parseAcceptLanguage(header?: string | null): Locale | undefined {
+  if (!header) return SOURCE_LOCALE
+  const explicit = new Set<Locale>()
+  let best: Locale | undefined
+  let weight = 0, wildcard: number | undefined
+  for (const item of header.split(',')) {
+    const match = /^(\*|[a-z]{1,8}(?:[-_][a-z0-9]{1,8})*)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?|\.\d{1,3}))?$/i.exec(item.trim())
+    if (!match) continue
+    const q = Number(match[2] ?? 1)
+    if (match[1] === '*') { wildcard = Math.max(wildcard ?? 0, q); continue }
+    const locale = matchLocale([match[1]!])
+    if (!locale) continue
+    explicit.add(locale)
+    if (q > weight) { best = locale; weight = q }
+  }
+  // A wildcard never re-enables an explicitly excluded language. Keep header order on equal explicit weights.
+  if (wildcard !== undefined && wildcard > weight) {
+    const other = LOCALE_IDS.find(id => !explicit.has(id))
+    if (other) return other
+  }
+  if (best || wildcard === 0) return best
+  return [SOURCE_LOCALE, DEFAULT_LOCALE].find(id => !explicit.has(id))
+}
+
 /** Where to look a string up, in order: the language itself, then English, then Chinese. */
 export function localeChain(locale: string): Locale[] {
   const first = isLocale(locale) ? locale : (matchLocale([locale]) ?? DEFAULT_LOCALE)

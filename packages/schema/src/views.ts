@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { Actor, CompareMode, CreateDelivery, Guid, Hash, IsoTime, JobStatus, MediaKind, PipelineStage, ReviewStatus, Stage, ThumbVariant, ViewGrid } from './primitives.js'
 import { AutoInfo, FolderDefaults, LibrarySettings, Provenance, Review, VersionEntry } from './disk.js'
 import { IssueType, Query } from './query.js'
+import { LocalizedMessage } from './messages.js'
 
 /* ───────────── issues ───────────── */
 
@@ -50,6 +51,12 @@ export const ISSUE_ACTIONS = {
 } as const satisfies Record<IssueType, readonly string[]>
 export type IssueAction = (typeof ISSUE_ACTIONS)[IssueType][number]
 
+const failureFields = {
+  errorI18n: LocalizedMessage.optional(),
+  /** Stable reason for programmatic decisions, independent of the displayed sentence. */
+  failureReason: z.string().optional()
+}
+
 export const Issue = z.object({
   /** Stable id derived from the cause, so the same cause keeps the same id. */
   id: z.string(),
@@ -61,7 +68,7 @@ export const Issue = z.object({
   /** Library-relative path involved (missing file, orphan sidecar, conflict copy). */
   path: z.string().optional(),
   /** Type-specific facts for the UI text, e.g. { toName, fromVersion, toVersion, plugin, range, stage, error, otherId }. */
-  details: z.record(z.string(), z.unknown()).default({}),
+  details: z.looseObject(failureFields).default({}),
   foundAt: IsoTime
 })
 export type Issue = z.infer<typeof Issue>
@@ -212,7 +219,7 @@ export const AssetDetail = AssetSummary.extend({
   /** Design object target size from its front matter (documents) or the one this asset belongs to. */
   targetSize: z.object({ w: z.number(), h: z.number(), d: z.number(), from: Guid }).nullable(),
   /** Pipeline state per stage, for「处理中 / 失败」display. */
-  stages: z.array(z.object({ stage: PipelineStage, status: JobStatus, error: z.string().optional() }))
+  stages: z.array(z.object({ stage: PipelineStage, status: JobStatus, error: z.string().optional(), ...failureFields }))
 })
 export type AssetDetail = z.infer<typeof AssetDetail>
 
@@ -339,9 +346,11 @@ export const JobInfo = z.object({
   status: JobStatus,
   progress: z.number().min(0).max(1).optional(),
   message: z.string().optional(),
+  messageI18n: LocalizedMessage.optional(),
   /** A follow-up the plugin asks the user for (e.g. pick candidates). */
   action: JobAction.optional(),
   error: z.string().optional(),
+  ...failureFields,
   /** Whether retrying can help (e.g. an undecodable codec cannot). */
   retryable: z.boolean().optional(),
   attempts: z.number().int(),

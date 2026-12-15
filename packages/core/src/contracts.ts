@@ -9,6 +9,7 @@
  * The SQLite schema shared by both core lines is index/ddl.ts.
  */
 import type Database from 'better-sqlite3'
+import { formatMessage, type Locale, type MessageTemplate, type RenderResultFields } from '@bowerbird/schema'
 import type {
   AssetDetail, AssetPatch, AssetSummary, BatchRequest, BatchResponse, Bmeta, CacheResponse, CandidateFileView,
   CanvasWorkspace, CheckView, ConfigResponse, CopyResponse, CreateDelivery, CreateRunRequest, CreatorInfo, DiagnosticReport,
@@ -48,13 +49,17 @@ export interface EventBus {
 
 /** A kernel error with an API error code; the server maps it to the HTTP status of ERROR_CODES. */
 export class CoreError extends Error {
+  declare readonly messageTemplate?: MessageTemplate
+
   constructor(
     readonly code: 'not_found' | 'not_local' | 'validation_failed' | 'conflict' | 'referenced' | 'cycle' | 'unsupported' | 'read_only' | 'internal',
-    message: string,
+    message: string | MessageTemplate,
     readonly details?: Record<string, unknown>
   ) {
-    super(message)
+    super(formatMessage(message))
     this.name = 'CoreError'
+    // Keep nested errors and other arguments out of JSON logs.
+    if (typeof message !== 'string') Object.defineProperty(this, 'messageTemplate', { value: message })
   }
 }
 
@@ -65,6 +70,8 @@ export interface CallContext {
   /** Request comes from the server's own machine (ADR-023). */
   isLocal: boolean
   signal?: AbortSignal
+  /** Language of this call's output. Omitted by legacy callers, which receive Chinese. */
+  locale?: Locale
 }
 
 /** Machine-local locations for one library (library-format.md「本机数据目录」). */
@@ -258,7 +265,7 @@ export interface PipelineDeps {
   /** Pipeline state changed (flags processing/failed) — update index + emit events. */
   setProcessing(id: Guid, state: { processing: boolean; failed: boolean; error?: string; stage?: PipelineStage }): Promise<void>
   /** Raise or clear the pipeline-failed issue. */
-  pipelineIssue(id: Guid, stage: PipelineStage, error: string | null): Promise<void>
+  pipelineIssue(id: Guid, stage: PipelineStage, error: string | null, details?: Pick<JobInfo, 'errorI18n' | 'failureReason'>): Promise<void>
   /** Kernel registration for creator outputs (same channel as POST /assets). */
   register(req: RegisterRequest, ctx: PluginRegisterContext): Promise<{ info: AssetInfo }>
   /** Replace an existing asset's content with updated provenance/relations, keeping GUID (ADR-106). */
@@ -315,7 +322,7 @@ export interface Pipeline {
   discardCandidates?(jobId: string): Promise<void>
   /** Render worker: next task for a browser, visible assets first (ADR-025). */
   renderNext(visible: Guid[]): Promise<RenderTask | null>
-  renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: { tech?: Record<string, number | string | boolean>; aspect?: number; error?: string; retryable?: boolean }): Promise<void>
+  renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: RenderResultFields): Promise<void>
   /** Absolute path of a cached thumbnail variant, or null. */
   thumbnailFile(id: Guid, variant: ThumbVariant): string | null
   cacheStats(): Promise<CacheResponse>
@@ -456,7 +463,7 @@ export interface LibraryService {
   exportFiles(req: ExportRequest): Promise<Array<[string, string]>>
 
   renderNext(visible: Guid[]): Promise<RenderTask | null>
-  renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: { tech?: Record<string, number | string | boolean>; aspect?: number; error?: string; retryable?: boolean }): Promise<void>
+  renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: RenderResultFields): Promise<void>
   cache(): Promise<CacheResponse>
   cleanCache(all: boolean): Promise<CacheCleanResponse>
   /** Enable / disable a plugin for this library: declare or remove it in library.json `plugins` (builtins cannot be disabled). */

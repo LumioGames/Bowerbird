@@ -6,8 +6,8 @@
  * low-resolution looks as for any model. The run adds what only a run knows to the tech: size, parts, triangles.
  *
  * Failures follow the render worker's convention (an error with `message` and `retryable`, see
- * plugins/scene/src/web/failure.ts): a run that fails, or a model `writeGlb` cannot write, gives the same answer next
- * time, so it is not tried again; what three-kit throws (no WebGL, nothing drawn, settings not read) goes up as it is.
+ * plugins/scene/src/web/failure.ts). Sandbox failures can be retried. Source errors and models that `writeGlb` cannot
+ * write need a change to the source. What three-kit throws goes up as it is.
  * A source with no model of its own (only for other sources to import) gets a placeholder with its file name.
  */
 import type { AssetDetail } from '@bowerbird/schema'
@@ -34,10 +34,10 @@ export function glbAsset(asset: AssetDetail): AssetDetail {
 
 const noModel = (asset: AssetDetail): boolean => asset.tech?.hasModel === false
 
-/** Run the source and write its GLB; a failure of either is not tried again. */
+/** Run the source and write its GLB, keeping the sandbox's retry decision. */
 async function built(asset: AssetDetail, source: FileSource, shell: ShellApi): Promise<{ model: BuiltModel; bytes: Uint8Array }> {
   const outcome = await runSource(shell, asset, await sourceText(source))
-  if (!outcome.ok) throw new RenderFailure(runErrorSentence(outcome.error), false)
+  if (!outcome.ok) throw new RenderFailure(runErrorSentence(outcome.error), outcome.retryable === true)
   try {
     return { model: outcome.model, bytes: writeGlb(outcome.model) }
   } catch (e) {

@@ -209,9 +209,9 @@ export default defineServerPlugin({
       displayName: '生成 3D 模型',
       ioRoutes: IO_ROUTES,
       inputs: [
-        { role: 'turnaround', formats: ['image'], views: true, required: false },
-        { role: 'image', formats: ['image'], required: false },
-        { role: 'model', formats: ['model'], required: false }
+        { role: 'turnaround', displayName: '四视图', formats: ['image'], views: true, required: false },
+        { role: 'image', displayName: '单张图片', formats: ['image'], required: false },
+        { role: 'model', displayName: '输入模型', formats: ['model'], required: false }
       ],
       params: buildModelSchema(ctx).schema,
       getParams(query) {

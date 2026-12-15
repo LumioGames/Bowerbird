@@ -180,8 +180,8 @@ export default defineServerPlugin({
       acceptsCandidates: true,
       ioRoutes: IO_ROUTES,
       inputs: [
-        { role: 'input', formats: ['image'], required: false },
-        { role: 'reference', formats: ['image'], required: false }
+        { role: 'input', displayName: '输入图', formats: ['image'], required: false },
+        { role: 'reference', displayName: '参考图', formats: ['image'], required: false }
       ],
       params: buildDynamicImageSchema({ inputKinds: [], inputCount: 0 }, readProfiles(ctx), ctx.settings.get<string>('defaultModel')).schema,
       getParams(query) {

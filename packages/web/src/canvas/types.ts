@@ -2,8 +2,9 @@
  * Data structures, lineage-to-canvas mapping, Day-0 templates, and OpenAI gpt-image-2.6 custom size validator
  * for the Unified Lineage Creation Canvas (ADR-108).
  */
-import type { AssetDetail, DynamicParamSchema, Lineage, MediaKind } from '@bowerbird/schema'
+import { MEDIA_KINDS, type AssetDetail, type AssetSummary, type CreatorInfo, type CreatorInput, type DynamicParamSchema, type Lineage, type MediaKind } from '@bowerbird/schema'
 import { api } from '../lib/api'
+import { t } from '../lib/i18n'
 import { qk } from '../lib/keys'
 
 export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc'
@@ -13,6 +14,7 @@ export interface CanvasCandidate {
   jobId: string
   name: string
   fileName?: string
+  kind?: MediaKind
   mime: string
   url: string
   meta?: Record<string, unknown>
@@ -26,6 +28,8 @@ export interface CanvasRound {
   id: string
   label: string
   jobId?: string
+  /** The creator can change between rounds. Translate each set of candidates with its own plugin. */
+  pluginId?: string
   model?: string
   prompt?: string
   createdAt: string
@@ -45,11 +49,15 @@ export interface CanvasNode {
   h: number
   /** Formal library asset ID once persisted / picked. Absent on Day-0 blank nodes or prompts. */
   assetId?: string
+  /** Keep the library's format and filename separate from the editable node title and coarse canvas kind. */
+  format?: string
+  assetName?: string
+  hasViews?: boolean
   /** Static image/thumbnail URL for formal asset nodes or picked candidate previews. */
   imageUrl?: string
   /** Prompt text (used both on Prompt nodes and directly on blank/generated asset nodes). */
   prompt?: string
-  /** Creator ID bound to this node (e.g. `bowerbird.gen-image:generate` or `bowerbird.gen-model:generate`). */
+  /** An explicit creator selection takes precedence over the default route for this node. */
   creatorId?: string
   /** Active generation parameters for this node (model, quality, complexity, size, etc.). */
   params?: Record<string, unknown>
@@ -59,6 +67,7 @@ export interface CanvasNode {
   submittedInputKey?: string
   jobProgress?: number
   jobMessage?: string
+  jobPluginId?: string
   /** Generation rounds (`R1`, `R2`, ...) with multi-candidate sets. */
   rounds?: CanvasRound[]
   activeRoundIndex?: number
@@ -79,8 +88,10 @@ export interface CanvasEdge {
   id: string
   from: string
   to: string
-  /** Relation type (`source`, `reference`, `uses`, `belongs`). */
-  relType: 'source' | 'reference' | 'uses' | 'belongs'
+  /** Built-in or plugin-defined relation type. */
+  relType: string
+  /** Input role recorded on a library relation. */
+  role?: string
   /** Only active for Diffusion models (`IP-Adapter` / `ControlNet` weight 0..1). */
   weight?: number
   /** Optional Diffusion adapter kind (`ip-adapter` | `controlnet`). */
@@ -88,12 +99,55 @@ export interface CanvasEdge {
 }
 
 export function currentRound(node: CanvasNode) {
-  return node.rounds?.[node.activeRoundIndex ?? node.rounds.length - 1]
+  const last = (node.rounds?.length ?? 0) - 1
+  return node.rounds?.[Math.min(node.activeRoundIndex ?? last, last)]
 }
 
 export function currentCandidate(node: CanvasNode) {
   const round = currentRound(node)
   return round?.candidates.find(c => c.id === (round.activeCandidateId ?? round.pickedCandidateId)) ?? round?.candidates[0]
+}
+
+interface ConnectedInput {
+  edge: CanvasEdge
+  source: CanvasNode
+  kind?: MediaKind
+  input?: CreatorInput
+}
+
+export function nodeCreator(node: Pick<CanvasNode, 'kind' | 'creatorId'>, creators: CreatorInfo[]) {
+  if (node.creatorId) return creators.find(c => c.id === node.creatorId)
+  return creators.find(c => c.ioRoutes?.some(route => route.produces === node.kind))
+}
+
+/** Lineage includes files the generator cannot consume. Match the actual asset format, never a tile's fallback icon. */
+export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], edges: CanvasEdge[], creators: CreatorInfo[]) {
+  const creator = node && nodeCreator(node, creators)
+  const creatorId = creator?.id ?? node?.creatorId ?? ''
+  const inputs: ConnectedInput[] = []
+  if (!node || !creator) return { creatorId, creator, inputs }
+  for (const edge of edges) {
+    if (edge.to !== node.id) continue
+    const source = nodes.find(n => n.id === edge.from)
+    if (!source) continue
+    // A prompt is merged into the prompt parameter, never submitted as a file.
+    if (source.kind === 'prompt') {
+      inputs.push({ edge, source, kind: 'text' })
+      continue
+    }
+    const candidate = currentCandidate(source)
+    const isAsset = source.assetId && !candidate
+    const format = isAsset ? source.format : candidate?.kind ?? source.kind
+    if (!format) continue
+    const views = isAsset ? source.hasViews : Boolean(source.params?.grid)
+    const matches = creator.inputs.filter(i => (!i.formats?.length || i.formats.includes(format)) && (!i.views || views))
+    const route = creator.ioRoutes?.some(r => r.accepts.some(i => i.kind === format && (!i.views || views)))
+    if (!matches.length && !route) continue
+    const input = matches.find(i => i.role === edge.role) ?? matches.find(i => i.role === 'reference') ?? matches[0]
+    const kind = format === 'doc' ? 'text' : MEDIA_KINDS.find(k => k === format)
+    inputs.push({ edge, source, input, kind })
+  }
+  return { creatorId, creator, inputs }
 }
 
 /** What a form is asked with (`GET /creators/{id}/schema`): the model, and what goes into the run. */
@@ -103,14 +157,11 @@ export interface FormQuery { model: string; inputKinds: MediaKind[]; inputCount:
  * The question behind a node's form: its model and what is wired into it. The inspector shows the answer and a
  * request is cut down to it (ADR-112), so both ask through here and through `creatorSchemaQuery`.
  */
-export function formQueryFor(node: CanvasNode, nodes: CanvasNode[], edges: CanvasEdge[]): FormQuery {
-  const sources = edges.filter(e => e.to === node.id)
-    .map(e => nodes.find(n => n.id === e.from))
-    .filter((n): n is CanvasNode => Boolean(n))
+export function formQueryFor(node: CanvasNode, inputs: ConnectedInput[]): FormQuery {
   return {
     model: String(node.params?.model ?? (node.kind === 'model' ? 'v3.1-20260211' : 'gpt-image-2.6-sunburst')),
-    inputKinds: sources.map(s => s.kind === 'prompt' || s.kind === 'doc' ? 'text' : s.kind),
-    inputCount: sources.filter(s => s.kind === 'image').length + (node.assetId && node.kind === 'image' && node.localEdit ? 1 : 0)
+    inputKinds: inputs.flatMap(i => i.kind ? [i.kind] : []),
+    inputCount: inputs.filter(i => i.kind === 'image').length + (node.assetId && node.kind === 'image' && node.localEdit ? 1 : 0)
   }
 }
 
@@ -139,11 +190,10 @@ export function formDeclares(form: DynamicParamSchema | null | undefined, key: s
 }
 
 /** Capture the exact upstream selections used for a round, including the order of references. */
-export function inputKey(nodeId: string, nodes: CanvasNode[], edges: CanvasEdge[]): string {
-  return JSON.stringify(edges.filter(e => e.to === nodeId).map(e => {
-    const source = nodes.find(n => n.id === e.from)
-    const candidate = source && currentCandidate(source)
-    return [e.from, candidate?.jobId, candidate?.id ?? source?.assetId, source?.kind === 'prompt' ? source.prompt : undefined, e.weight, e.adapter]
+export function inputKey(inputs: ConnectedInput[]): string {
+  return JSON.stringify(inputs.map(({ edge, source }) => {
+    const candidate = currentCandidate(source)
+    return [edge.from, candidate?.jobId, candidate?.id ?? source.assetId, source.kind === 'prompt' ? source.prompt : undefined, edge.weight, edge.adapter]
   }))
 }
 
@@ -194,19 +244,19 @@ export function uid(prefix = 'n'): string {
  */
 export function validateCustomSize(raw: string, outputFormat?: string): string | null {
   const s = raw.trim()
-  if (!s) return '请输入 宽x高（例如 1536x1024）'
+  if (!s) return t('canvas.sizeRequired')
   const m = /^(\d+)\s*[xX×]\s*(\d+)$/.exec(s)
-  if (!m) return '格式需为 宽x高，例如 1536x1024'
+  if (!m) return t('canvas.sizeFormat')
   const w = Number(m[1])
   const h = Number(m[2])
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return '宽高必须为正整数'
-  if (w % 16 !== 0 || h % 16 !== 0) return '宽和高必须都是 16 的倍数'
-  if (w > 3840 || h > 3840) return '单边最大不能超过 3840 像素'
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return t('canvas.sizePositive')
+  if (w % 16 !== 0 || h % 16 !== 0) return t('canvas.sizeMultiple')
+  if (w > 3840 || h > 3840) return t('canvas.sizeLimit')
   if (outputFormat === 'gif') return null
   const ratio = Math.max(w / h, h / w)
-  if (ratio > 3) return '长宽比必须在 1:3 到 3:1 之间'
+  if (ratio > 3) return t('canvas.sizeRatio')
   const px = w * h
-  if (px < 655_360 || px > 8_294_400) return '总像素数需在 655,360 至 8,294,400（4K）之间'
+  if (px < 655_360 || px > 8_294_400) return t('canvas.sizePixels')
   return null
 }
 
@@ -227,51 +277,56 @@ export function kindFromFormat(format: string | null | undefined): CanvasNodeKin
   return 'image'
 }
 
+export function assetMedia(lib: string, asset: AssetSummary) {
+  const missing = !asset.thumbnail && (asset.thumbState === 'none' || asset.thumbState === 'failed')
+  return {
+    assetId: asset.id, assetName: asset.name, format: asset.format, hasViews: asset.hasViews, badge: asset.badge ?? undefined,
+    imageUrl: missing ? undefined : api.assets.thumbnailUrl(lib, asset.id)
+  }
+}
+
 /** Build a clean Day-0 blank canvas with an empty image (or 3D) node ready for first-step creation. */
 export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-pbr' = 'single'): CanvasBoardState {
   if (preset === 'concept-to-3d') {
     const nPrompt: CanvasNode = {
       id: 'n-prompt',
       kind: 'prompt',
-      title: '初始设定提示词',
+      title: t('canvas.conceptPromptTitle'),
       x: 70,
       y: 190,
       ...defaultNodeSize('prompt'),
-      prompt: '风格化奇幻橡木包金宝箱，黄铜边框与蓝宝石锁扣，中性灰背景，游戏概念设定图'
+      prompt: t('canvas.conceptPrompt')
     }
     const nConcept: CanvasNode = {
       id: 'n-concept',
       kind: 'image',
-      title: '概念原画（空）',
+      title: t('canvas.emptyConcept'),
       x: 370,
       y: 150,
       ...defaultNodeSize('image'),
-      creatorId: 'bowerbird.gen-image:generate',
       params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, kind: 'concept' }
     }
     const nTurn: CanvasNode = {
       id: 'n-turnaround',
       kind: 'image',
-      title: '2×2 四视图（空）',
+      title: t('canvas.emptyViews'),
       x: 680,
       y: 150,
       ...defaultNodeSize('image'),
-      creatorId: 'bowerbird.gen-image:generate',
-      prompt: '基于 @图1 生成正/侧/背/顶 2×2 正交四视图设定，纯白底，比例严格一致',
+      prompt: t('canvas.viewsPrompt'),
       params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1536x1024', n: 1, kind: 'turnaround', grid: '2x2' }
     }
     const nModel: CanvasNode = {
       id: 'n-model',
       kind: 'model',
-      title: 'PBR 低模（空）',
+      title: t('canvas.emptyPbr'),
       x: 990,
       y: 150,
       ...defaultNodeSize('model'),
-      creatorId: 'bowerbird.gen-model:generate',
       params: { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true }
     }
     return {
-      title: '新资产创作画布 · 原画到 3D',
+      title: t('canvas.conceptBoard'),
       activeVersionId: 'v1',
       versions: [{
         id: 'v1',
@@ -290,16 +345,15 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
     const nTex: CanvasNode = {
       id: 'n-tex',
       kind: 'image',
-      title: '无缝贴图（空）',
+      title: t('canvas.emptyTexture'),
       x: 300,
       y: 160,
       ...defaultNodeSize('image'),
-      creatorId: 'bowerbird.gen-image:generate',
-      prompt: '俯视无缝可平铺的手绘橡木木板 Albedo 贴图，均匀散射光照，无方向阴影',
+      prompt: t('canvas.texturePrompt'),
       params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, kind: 'texture' }
     }
     return {
-      title: '新资产创作画布 · 无缝贴图',
+      title: t('canvas.textureBoard'),
       activeVersionId: 'v1',
       versions: [{ id: 'v1', label: 'v1', nodes: [nTex], edges: [] }]
     }
@@ -308,16 +362,15 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
   const nImg: CanvasNode = {
     id: 'n-start',
     kind: 'image',
-    title: '空图片（从零生成）',
+    title: t('canvas.blankImage'),
     x: 280,
     y: 160,
     ...defaultNodeSize('image'),
-    creatorId: 'bowerbird.gen-image:generate',
     prompt: '',
     params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, background: 'auto', outputFormat: 'png' }
   }
   return {
-    title: '新建创作画布',
+    title: t('canvas.newBoard'),
     activeVersionId: 'v1',
     versions: [{ id: 'v1', label: 'v1', nodes: [nImg], edges: [] }]
   }
@@ -338,8 +391,7 @@ export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lin
   const nodes: CanvasNode[] = [...summaries.values()].map(s => {
     const kind = kindFromFormat(s.format)
     return {
-      id: `asset:${s.id}`, kind, title: s.name, x: 0, y: 0, ...defaultNodeSize(kind), assetId: s.id,
-      imageUrl: api.assets.thumbnailUrl(lib, s.id), badge: s.badge ?? undefined,
+      id: `asset:${s.id}`, kind, title: s.name, x: 0, y: 0, ...defaultNodeSize(kind), ...assetMedia(lib, s),
       ...(s.id === asset.id ? { isCenter: true, params: { ...asset.provenance?.params } } : {})
     }
   })
@@ -351,12 +403,11 @@ export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lin
     const key = `${r.to}/${r.from}/${r.type}`
     if (seen.has(key) || r.to === r.from || !summaries.has(r.from) || !summaries.has(r.to)) continue
     seen.add(key)
-    const relType = r.type === 'uses' || r.type === 'reference' || r.type === 'belongs' ? r.type : 'source'
-    edges.push({ id: `edge:${key}`, from: `asset:${r.to}`, to: `asset:${r.from}`, relType })
+    edges.push({ id: `edge:${key}`, from: `asset:${r.to}`, to: `asset:${r.from}`, relType: r.type, role: r.role })
   }
   if (asset.provenance?.prompt) {
     const id = `prompt:${asset.id}`
-    nodes.push({ id, kind: 'prompt', title: '出处提示词（可重跑）', x: 0, y: 0, ...defaultNodeSize('prompt'), prompt: asset.provenance.prompt })
+    nodes.push({ id, kind: 'prompt', title: t('canvas.provenancePrompt'), x: 0, y: 0, ...defaultNodeSize('prompt'), prompt: asset.provenance.prompt })
     edges.push({ id: `e-prompt-${asset.id}`, from: id, to: `asset:${asset.id}`, relType: 'source' })
   }
   const verLabel = `v${Math.max(1, asset.versions.length)}`

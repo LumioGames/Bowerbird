@@ -13,13 +13,17 @@ vi.mock('../../components/PageFrame', async () => await import('../../pages/shar
 vi.mock('../../components/Banner', async () => await import('../../pages/shared/test/components'))
 
 import * as React from 'react'
-import { fakeApi, libraryInfo, resetFakeApi } from '../../pages/shared/test/fake'
+import { detail, fakeApi, libraryInfo, relation, resetFakeApi, summary } from '../../pages/shared/test/fake'
 import { mergeRegistry, PluginRegistryContext } from '../../plugins/registry'
 import { usesFullWorkspace } from '../../shell/ShellLayout'
 import { apiFetch } from '../../lib/api'
+import { setLocale } from '../../lib/i18n'
+import { pluginText, setPluginTexts } from '../../plugins/text'
+import imageManifest from '../../../../../plugins/gen-image/package.json'
+import modelManifest from '../../../../../plugins/gen-model/package.json'
 import { CreationCanvas } from '../CreationCanvas'
 import { fallbackSchemaFor } from '../DynamicInspector'
-import { buildBlankBoard, formParams, validateCustomSize } from '../types'
+import { buildBlankBoard, buildBoardFromLineage, formParams, validateCustomSize } from '../types'
 import { SettingsPage } from '../../pages/SettingsPage'
 import { openQuickLook, QuickLookHost } from '../../overlays/quicklook'
 
@@ -29,7 +33,9 @@ const GEN_IMAGE_CREATOR: CreatorInfo = {
   pluginName: '生图与贴图',
   displayName: '生成图片',
   params: {},
-  inputs: []
+  inputs: [{ role: 'input', displayName: '输入图', formats: ['image'], required: false },
+    { role: 'reference', displayName: '参考图', formats: ['image'], required: false }],
+  ioRoutes: [{ id: 'image', accepts: [{ kind: 'image' }], produces: 'image', modeLabel: '多图参考 / 编辑' }]
 }
 
 const NB3 = 'gemini-nano-banana-3'
@@ -38,7 +44,7 @@ const FLUX = 'flux-1.1-pro'
 /** A cut-down stand-in for what `GET /creators/{id}/schema` answers per model; the keys are the plugin's real ones. */
 function serverForm(model = GPT26): DynamicParamSchema {
   const shared = {
-    model: { type: 'string', title: '模型', enum: [GPT26, NB3, FLUX], default: model },
+    model: { type: 'string', title: '模型', enum: [GPT26, NB3, FLUX, 'gpt-image-1.5'], default: model },
     prompt: { type: 'string', title: '提示词', 'x-widget': 'textarea' },
     kind: { type: 'string', title: '美术类型', enum: ['concept', 'turnaround'], default: 'concept' },
     n: { type: 'integer', title: '数量 (n)', enum: [1, 2, 4], 'x-widget': 'segmented', default: 1 },
@@ -51,7 +57,16 @@ function serverForm(model = GPT26): DynamicParamSchema {
     schema: { type: 'object', properties: {
       model: shared.model, prompt: shared.prompt, kind: shared.kind, n: shared.n,
       size: { type: 'string', title: '尺寸', enum: ['1024x1024', '1536x1024', '1024x1536', '2048x1536'], default: '1536x1024' },
+      negativePrompt: { type: 'string', title: '负向提示词' },
+      seed: { type: 'integer', title: 'Seed' },
       cfg: { type: 'number', title: 'CFG', minimum: 1, maximum: 15, default: 7 }
+    } }
+  }
+  if (model === 'gpt-image-1.5') return {
+    endpointLabel: 'images.generate', refControlMode: 'prompt-ref', editMaskMode: 'alpha-mask',
+    schema: { type: 'object', properties: {
+      model: shared.model, prompt: shared.prompt, kind: shared.kind, n: shared.n,
+      quality: { type: 'string', title: '质量 (quality)', enum: ['auto', 'low', 'medium', 'high'], default: 'auto' }
     } }
   }
   if (model === NB3) return {
@@ -78,6 +93,13 @@ function serverForm(model = GPT26): DynamicParamSchema {
 }
 const answerServerForms = () => fakeApi.creators.schema.mockImplementation(async (_lib: string, _id: string, q: { model?: string }) => serverForm(q.model))
 const sentParams = () => (fakeApi.creators.run.mock.calls.at(-1)![2] as { params: Record<string, unknown> }).params
+
+function translatedPlugin(id: string, en: Record<string, string>): PluginInfo {
+  return {
+    id, packageName: id, version: '1.0.0', displayName: id, builtin: false, status: 'enabled', contributes: [], formats: [],
+    hasWeb: false, settings: null, missingTools: [], consecutiveFailures: null, update: null, source: 'npm', l10n: { en }
+  }
+}
 
 function wrap(ui: React.ReactElement, initialPath = '/libraries/lib1/canvas/ws-test') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -107,6 +129,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
+  setPluginTexts([])
+  setLocale('zh-CN')
 })
 
 describe('validateCustomSize (OpenAI gpt-image-2.6 rules)', () => {
@@ -123,6 +148,283 @@ describe('validateCustomSize (OpenAI gpt-image-2.6 rules)', () => {
 })
 
 describe('CreationCanvas & DynamicInspector', () => {
+  it.each(['lineage', 'draft', 'blank'])('does not write an untouched %s canvas on timeout, pagehide or unmount', async source => {
+    const asset = source === 'lineage' ? detail({ id: 'chest', name: 'chest.glb', format: 'model' }) : undefined
+    if (source === 'draft') fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...buildBlankBoard('concept-to-3d') } })
+    vi.useFakeTimers()
+    const view = wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" asset={asset} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByTestId('creation-canvas')).toBeTruthy()
+    fireEvent.click(screen.getByTitle('切换右侧参数栏 (I)'))
+    fireEvent.click(screen.getByRole('button', { name: '缩小' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(fakeApi.canvases.put).not.toHaveBeenCalled()
+    window.dispatchEvent(new Event('pagehide'))
+    view.unmount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fakeApi.canvases.put).not.toHaveBeenCalled()
+  })
+
+  it('only saves changed content and uses the last successful save as the next baseline', async () => {
+    vi.useFakeTimers()
+    const view = wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const title = screen.getByLabelText('画布名称') as HTMLInputElement
+    const initial = title.value
+    const change = (value: string) => fireEvent.change(title, { target: { value } })
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    change('Temporary')
+    change(initial)
+    await settle()
+    expect(fakeApi.canvases.put).not.toHaveBeenCalled()
+    change('New title')
+    await settle()
+    expect(fakeApi.canvases.put).toHaveBeenCalledExactlyOnceWith('lib1', 'ws-test', expect.objectContaining({ title: 'New title' }))
+    change(initial)
+    view.unmount()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fakeApi.canvases.put).toHaveBeenCalledTimes(2)
+    expect(fakeApi.canvases.put).toHaveBeenLastCalledWith('lib1', 'ws-test', expect.objectContaining({ title: initial }))
+  })
+
+  it.each([true, false])('pans only the clipped axes of a derived node with the inspector open=%s', async open => {
+    const board = buildBlankBoard()
+    Object.assign(board.versions[0]!.nodes[0]!, { title: 'Concept', x: 620, y: 640 })
+    fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    await screen.findByTestId('creation-canvas')
+    if (!open) fireEvent.click(screen.getByTitle('切换右侧参数栏 (I)'))
+    const stage = document.querySelector<HTMLElement>('.bb-cv-stage')!
+    const width = 1440 - 46 - (open ? 296 : 0)
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(46, 44, width, 856))
+    fireEvent.click(screen.getByRole('button', { name: 'Concept 输出端口' }))
+    fireEvent.click(screen.getByRole('button', { name: '衍生图片（参考编辑）' }))
+    const node = stage.querySelector<HTMLElement>('.bb-cv-node--selected')!
+    expect([node.style.left, node.style.top]).toEqual(['946px', '640px'])
+    const world = stage.querySelector<HTMLElement>('.bb-cv-world')!
+    expect(world.style.transform).toBe(`translate(${open ? -84 : 32}px, -28px) scale(1)`)
+  })
+
+  it.each([
+    ['zh-CN', ['来源', '参考', '引用', '归属', '变体']],
+    ['en', ['Source', 'Reference', 'Uses', 'Belongs to', 'Variation']]
+  ] as const)('names built-in and plugin lineage edges in %s, including image members', async (locale, labels) => {
+    setLocale(locale)
+    setPluginTexts([translatedPlugin('test.design', { 变体: 'Variation' })])
+    fakeApi.libraries.vocabulary.mockResolvedValue({ relationTypes: [{ id: 'variant', plugin: 'test.design', name: '变体' }] })
+    const types = ['source', 'reference', 'uses', 'belongs', 'variant']
+    const asset = detail({ id: 'chest', name: 'chest.md', format: 'doc', relations: {
+      outgoing: [], incoming: types.map(type => relation({
+        type, from: type, to: 'chest', target: summary({ id: type, name: type + '.png' })
+      }))
+    } })
+    wrap(<CreationCanvas lib="lib1" workspaceId="asset-chest" asset={asset} />)
+    await waitFor(() => expect(Array.from(document.querySelectorAll('[data-edge-id]'), e => e.textContent)).toEqual(labels))
+  })
+
+  it.each(['formats', 'ioRoutes'] as const)('keeps unsupported upstream files out of the inspector, schema and run via %s', async declaration => {
+    const creator: CreatorInfo = {
+      id: 'bowerbird.gen-model:generate', pluginName: 'Tripo3D', pluginId: 'bowerbird.gen-model', displayName: 'Tripo3D', params: {},
+      inputs: declaration === 'formats' ? [{ role: 'image', formats: ['image'], required: false }] : [],
+      ioRoutes: [{ id: 'image-to-3d', accepts: declaration === 'ioRoutes' ? [{ kind: 'image' }] : [], produces: 'model', modeLabel: 'Image to 3D' }]
+    }
+    const sources = [
+      summary({ id: 'blend', name: 'chest_high.blend', format: 'unknown' }),
+      summary({ id: 'doc', name: 'chest.md', format: 'doc' }),
+      summary({ id: 'script', name: 'chest.model.ts', format: 'model-source' }),
+      summary({ id: 'image', name: 'concept.png', format: 'image' })
+    ]
+    const asset = detail({ id: 'chest', name: 'chest.glb', format: 'model', relations: {
+      outgoing: sources.map(target => relation({ from: 'chest', to: target.id, type: 'source', target })), incoming: []
+    } })
+    fakeApi.creators.list.mockResolvedValue({ creators: [creator] })
+    fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
+    wrap(<CreationCanvas lib="lib1" workspaceId="asset-chest" asset={asset} />)
+    const refs = await screen.findByTestId('inspector-refs')
+    expect(refs.textContent).toContain('已连接参考图（1）')
+    expect(refs.textContent).toContain('concept.png')
+    expect(refs.textContent).not.toContain('chest')
+    expect(document.querySelectorAll('[data-edge-id]')).toHaveLength(4)
+    fireEvent.click(screen.getByRole('button', { name: '生成' }))
+    await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledWith('lib1', creator.id,
+      expect.objectContaining({ inputs: [{ role: declaration === 'formats' ? 'image' : 'reference', id: 'image' }] })))
+    expect(fakeApi.creators.schema).toHaveBeenLastCalledWith('lib1', creator.id, expect.objectContaining({ inputKinds: ['image'], inputCount: 1 }))
+  })
+
+  it('recovers old draft metadata without saving it or submitting a .blend file as a reference', async () => {
+    const target = summary({ id: 'blend', name: 'chest_high.blend', format: 'unknown' })
+    const asset = detail({ id: 'chest', name: 'chest.glb', format: 'model', relations: {
+      outgoing: [relation({ from: 'chest', to: 'blend', type: 'variant', target })], incoming: []
+    } })
+    const board = buildBoardFromLineage('lib1', asset)
+    const branch = board.versions[0]!
+    const source = branch.nodes.find(n => n.assetId === 'blend')!
+    delete source.format
+    source.imageUrl = fakeApi.assets.fileUrl('lib1', 'blend')
+    branch.edges[0]!.relType = 'source'
+    branch.nodes.find(n => n.isCenter)!.prompt = 'Make a chest'
+    fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'asset-chest', ...board } })
+    fakeApi.libraries.vocabulary.mockResolvedValue({ relationTypes: [{ id: 'variant', plugin: 'test.design', name: '变体' }] })
+    fakeApi.creators.list.mockResolvedValue({ creators: [{
+      id: 'bowerbird.gen-model:generate', pluginId: 'bowerbird.gen-model',
+      inputs: [{ role: 'image', formats: ['image'] }, { role: 'model', formats: ['model'] }],
+      ioRoutes: [{ accepts: [{ kind: 'text' }], produces: 'model' }]
+    }] })
+    fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
+    wrap(<CreationCanvas lib="lib1" workspaceId="asset-chest" asset={asset} />)
+    await screen.findByText('变体')
+    expect(screen.getByAltText(target.name).getAttribute('src')).toBe(fakeApi.assets.thumbnailUrl('lib1', target.id))
+    expect(screen.queryByTestId('inspector-refs')).toBeNull()
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(fakeApi.canvases.put).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '生成' }))
+    await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledWith('lib1', 'bowerbird.gen-model:generate',
+      expect.objectContaining({ inputs: [], params: expect.objectContaining({ prompt: 'Make a chest' }) })))
+  })
+
+  it('uses thumbnails for assets and replaces missing or failed previews with a format icon and filename', async () => {
+    const sources = [
+      summary({ id: 'blend', name: 'chest_high.blend', format: 'unknown' }),
+      summary({ id: 'doc', name: 'chest.md', format: 'doc', thumbState: 'none' }),
+      summary({ id: 'script', name: 'chest.model.ts', format: 'model-source', thumbState: 'failed' }),
+      summary({ id: 'image', name: 'concept.png' })
+    ]
+    const asset = detail({ id: 'chest', name: 'chest.glb', format: 'model', relations: {
+      outgoing: sources.map(target => relation({ from: 'chest', to: target.id, type: 'source', target })), incoming: []
+    } })
+    wrap(<CreationCanvas lib="lib1" workspaceId="asset-chest" asset={asset} />)
+    await screen.findByTestId('creation-canvas')
+    const tile = (id: string) => document.querySelector(`[data-node-id="asset:${id}"] .bb-cv-node-body`)!
+    for (const id of ['chest', 'blend', 'image']) {
+      expect(tile(id).querySelector('img')?.getAttribute('src')).toBe(fakeApi.assets.thumbnailUrl('lib1', id))
+    }
+    fireEvent.error(tile('blend').querySelector('img')!)
+    for (const s of sources.slice(0, 3)) {
+      expect(tile(s.id).querySelector('img')).toBeNull()
+      expect(tile(s.id).querySelector('svg')).toBeTruthy()
+      expect(tile(s.id).textContent).toBe(s.name)
+    }
+  })
+
+  it('gets numbered candidates and job messages from the manifests, regardless of plugin id', () => {
+    setLocale('en')
+    setPluginTexts([translatedPlugin('test.art', imageManifest.bowerbird.l10n.en), translatedPlugin('test.mesh', modelManifest.bowerbird.l10n.en)])
+    expect(pluginText('test.art', '概念原画 #3')).toBe('Concept art #3')
+    expect(pluginText('test.art', '方案 #1')).toBe('Option #1')
+    expect(pluginText('test.art', '正在调用 Model X（团队聚合网关）…')).toBe('Calling Model X (Team gateway)…')
+    expect(pluginText('test.mesh', '模型 #2')).toBe('Model #2')
+    expect(pluginText('test.mesh', 'Tripo 建模中 (1/2)…')).toBe('Generating Tripo model (1/2)…')
+    expect(pluginText('third.party', '模型 #2')).toBe('模型 #2')
+  })
+
+  it.each(['prompt-ref', 'adapter-weight'] as const)('uses localized input names for %s connections and ports while submitting roles', async refControlMode => {
+    setLocale('en')
+    const creator = { ...GEN_IMAGE_CREATOR, pluginId: 'test.art', id: 'test.art:draw' }
+    setPluginTexts([translatedPlugin(creator.pluginId, { 输入图: 'Base picture', 参考图: 'Guide picture' })])
+    fakeApi.creators.list.mockResolvedValue({ creators: [creator] })
+    fakeApi.creators.schema.mockResolvedValue({ schema: {}, refControlMode })
+    fakeApi.creators.run.mockResolvedValue({ id: 'job', status: 'done' })
+    const board = buildBlankBoard()
+    const branch = board.versions[0]!
+    branch.nodes.push({ ...branch.nodes[0]!, id: 'source', assetId: 'asset', format: 'image', title: 'Forest' })
+    branch.edges.push({ id: 'wire', from: 'source', to: 'n-start', relType: 'source' })
+    fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    const refs = await screen.findByTestId('inspector-refs')
+    if (refControlMode === 'adapter-weight') await within(refs).findByRole('slider')
+    expect(refs.textContent).toContain('Guide picture')
+    expect(refs.textContent).toContain('Forest')
+    const port = screen.getByRole('button', { name: /Blank image .*input port/ })
+    expect(port.title).toContain('Base picture')
+    expect(port.title).toContain('Guide picture')
+    expect(port.title).not.toMatch(/\b(input|reference)\b/)
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledWith('lib1', creator.id,
+      expect.objectContaining({ inputs: [{ role: 'reference', id: 'asset' }] })))
+  })
+
+  it('shows the recorded input name when several roles accept the same file type', async () => {
+    setLocale('en')
+    setPluginTexts([translatedPlugin(GEN_IMAGE_CREATOR.pluginId, imageManifest.bowerbird.l10n.en)])
+    const source = summary({ id: 'source', name: 'Forest.png', format: 'image' })
+    const asset = detail({ id: 'target', name: 'Edited.png', format: 'image', relations: {
+      outgoing: [relation({ from: 'target', to: 'source', type: 'source', role: 'input', target: source })], incoming: []
+    } })
+    fakeApi.creators.run.mockResolvedValue({ id: 'job', status: 'done' })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" asset={asset} />)
+    const refs = await screen.findByTestId('inspector-refs')
+    expect(within(refs).getByText('Input image')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    await waitFor(() => expect(fakeApi.creators.run).toHaveBeenCalledWith('lib1', GEN_IMAGE_CREATOR.id,
+      expect.objectContaining({ inputs: [{ role: 'input', id: source.id }] })))
+  })
+
+  it('keeps candidates and warnings in the generating plugin’s language after switching creators', async () => {
+    setLocale('en')
+    const other = { ...GEN_IMAGE_CREATOR, pluginId: 'test.other', id: 'test.other:generate', inputs: [], displayName: 'Other' }
+    setPluginTexts([translatedPlugin(GEN_IMAGE_CREATOR.pluginId, imageManifest.bowerbird.l10n.en),
+      translatedPlugin(other.pluginId, { '方案 #{n}': 'Different #{n}' })])
+    fakeApi.creators.list.mockResolvedValue({ creators: [GEN_IMAGE_CREATOR, other] })
+    fakeApi.creators.run.mockResolvedValue({ id: 'job', pluginId: GEN_IMAGE_CREATOR.pluginId, status: 'waiting-pick' })
+    fakeApi.jobs.candidates.mockResolvedValue({ candidates: [{
+      cid: 'one', label: '方案 #1', kind: 'image', mime: 'image/png', meta: { warnings: ['请求尺寸 1024x1024，网关返回 512x512'] }
+    }] })
+    wrap(<><CreationCanvas lib="lib1" workspaceId="ws-test" standalone /><QuickLookHost /></>)
+    fireEvent.change(await screen.findByLabelText('Generation prompt'), { target: { value: 'Forest' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+    await screen.findByText('Option #1')
+    fireEvent.change(screen.getByLabelText('Generator'), { target: { value: other.id } })
+    expect(screen.getByText('Option #1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('Requested 1024x1024. The gateway returned 512x512.')).toBeTruthy()
+  })
+
+  it('localizes the declared static form when the dynamic form is unavailable', async () => {
+    setLocale('en')
+    const creator = { ...GEN_IMAGE_CREATOR, params: { properties: {
+      surface: { type: 'string', title: '表面', enum: ['rough'], enumNames: ['粗糙'] }
+    } } }
+    setPluginTexts([translatedPlugin(creator.pluginId, { 表面: 'Surface', 粗糙: 'Rough' })])
+    fakeApi.creators.list.mockResolvedValue({ creators: [creator] })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    const surface = await screen.findByLabelText('Surface')
+    expect(within(surface).getByRole('option', { name: 'Rough' }).getAttribute('value')).toBe('rough')
+  })
+
+  it.each([['ja', 'キャンバス名', '生成'], ['ko', '캔버스 이름', '생성']] as const)('renders the canvas in %s', async (locale, title, generate) => {
+    setLocale(locale)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    expect(await screen.findByLabelText(title)).toBeTruthy()
+    expect(screen.getByRole('button', { name: generate })).toBeTruthy()
+  })
+
+  it('localizes the canvas, creator and server form without translating option values', async () => {
+    setLocale('en')
+    setPluginTexts([translatedPlugin(GEN_IMAGE_CREATOR.pluginId, {
+      ...imageManifest.bowerbird.l10n.en, 生图与贴图: 'Image tools', 生成图片: 'Generate image', 画风: 'Style', 手绘: 'Hand-painted'
+    })])
+    fakeApi.creators.list.mockResolvedValue({ creators: [GEN_IMAGE_CREATOR, { ...GEN_IMAGE_CREATOR, id: 'other' }] })
+    fakeApi.creators.schema.mockResolvedValue({ schema: { properties: {
+      style: { type: 'string', title: '画风', enum: ['paint'], 'x-enumNames': ['手绘'] },
+      kind: { type: 'string', title: '美术类型', enum: ['concept', 'sketch'], enumNames: ['概念原画', '结构线稿'] },
+      background: { type: 'string', title: '背景 (background)', enum: ['opaque', 'transparent'], enumNames: ['不透明', '透明'], 'x-widget': 'segmented' }
+    } } })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    const style = await screen.findByLabelText('Style')
+    expect(within(style).getByRole('option', { name: 'Hand-painted' }).getAttribute('value')).toBe('paint')
+    expect(within(screen.getByLabelText('Art type')).getByRole('option', { name: 'Construction sketch' }).getAttribute('value')).toBe('sketch')
+    expect(screen.getByRole('radio', { name: 'Transparent' })).toBeTruthy()
+    expect(screen.getByLabelText('Generator').textContent).toContain('Image tools · Generate image')
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Templates' }))
+    const canvas = screen.getByTestId('creation-canvas')
+    expect(canvas.textContent).not.toMatch(/\p{Script=Han}/u)
+    for (const el of canvas.querySelectorAll('input, textarea, [aria-label], [title]')) {
+      expect(el.outerHTML).not.toMatch(/\p{Script=Han}/u)
+    }
+    expect(validateCustomSize('1000x1000')).toContain('multiples of 16')
+  })
+
   it('gives standalone and detail canvas routes the full workspace and restores the browse inspector for the classic graph', () => {
     expect(usesFullWorkspace('/canvas/ws-test', false)).toBe(true)
     expect(usesFullWorkspace('/asset/123', true)).toBe(true)
@@ -131,15 +433,16 @@ describe('CreationCanvas & DynamicInspector', () => {
   })
 
   it('starts from a Day-0 empty image node, switches real model schemas (2.6 / 1.5 / Diffusion), validates custom size, and supports delete + ⌘Z undo', async () => {
+    answerServerForms()
     wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
     await screen.findByTestId('creation-canvas')
 
     // Default gpt-image-2.6-sunburst shows complexity + xhigh/max, NO input_fidelity, NO CFG/Seed
-    expect(screen.getByRole('radiogroup', { name: '规划复杂度 (complexity)' })).toBeTruthy()
-    const qualitySelect = screen.getByLabelText('画质 (quality)') as HTMLSelectElement
+    expect(await screen.findByRole('radiogroup', { name: '复杂度 (complexity)' })).toBeTruthy()
+    const qualitySelect = screen.getByLabelText('质量 (quality)') as HTMLSelectElement
     expect([...qualitySelect.options].map(o => o.value)).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max'])
     expect(screen.queryByRole('radiogroup', { name: /input_fidelity/ })).toBeNull()
-    expect(screen.queryByLabelText('CFG Scale')).toBeNull()
+    expect(screen.queryByLabelText('CFG')).toBeNull()
 
     // Custom size validation blocks generation on invalid dimensions (not multiple of 16)
     fireEvent.change(screen.getByLabelText('尺寸 (size)'), { target: { value: 'custom' } })
@@ -151,17 +454,17 @@ describe('CreationCanvas & DynamicInspector', () => {
     expect(screen.queryByRole('alert')).toBeNull()
 
     // Switch to Diffusion (flux-1.1-pro): CFG Scale, Seed, and Negative prompt appear; complexity disappears
-    fireEvent.change(screen.getByLabelText('生成模型'), { target: { value: 'flux-1.1-pro' } })
-    expect(await screen.findByLabelText('CFG Scale')).toBeTruthy()
-    expect(screen.getByLabelText('随机种子 (Seed)')).toBeTruthy()
-    expect(screen.getByLabelText('负向提示词 (Negative)')).toBeTruthy()
-    expect(screen.queryByRole('radiogroup', { name: '规划复杂度 (complexity)' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('模型'), { target: { value: 'flux-1.1-pro' } })
+    expect(await screen.findByLabelText('CFG')).toBeTruthy()
+    expect(screen.getByLabelText('Seed')).toBeTruthy()
+    expect(screen.getByLabelText('负向提示词')).toBeTruthy()
+    expect(screen.queryByRole('radiogroup', { name: '复杂度 (complexity)' })).toBeNull()
 
     // Switch to gpt-image-1.5: quality has only auto/low/medium/high and NO complexity
-    fireEvent.change(screen.getByLabelText('生成模型'), { target: { value: 'gpt-image-1.5' } })
-    const q15 = screen.getByLabelText('画质 (quality)') as HTMLSelectElement
+    fireEvent.change(screen.getByLabelText('模型'), { target: { value: 'gpt-image-1.5' } })
+    const q15 = await screen.findByLabelText('质量 (quality)') as HTMLSelectElement
     expect([...q15.options].map(o => o.value)).toEqual(['auto', 'low', 'medium', 'high'])
-    expect(screen.queryByRole('radiogroup', { name: '规划复杂度 (complexity)' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: '复杂度 (complexity)' })).toBeNull()
 
     // Delete node and undo with Ctrl+Z / Cmd+Z
     expect(document.querySelectorAll('[data-node-id]').length).toBe(1)
@@ -190,6 +493,38 @@ describe('CreationCanvas & DynamicInspector', () => {
     fakeApi.creators.run.mockResolvedValue({ id: 'child', kind: 'create', status: 'done' })
     wrap(<><CreationCanvas lib="lib1" workspaceId="ws-test" standalone /><QuickLookHost /></>)
   }
+
+  it('picks the active candidate from the card after switching the preview to the second image', async () => {
+    fakeApi.jobs.pick.mockResolvedValue({ assets: [summary({ id: 'picked', name: 'picked.png' })] })
+    restoreStagedBoard()
+    fireEvent.click(await screen.findByRole('button', { name: '预览候选 #2' }))
+    await screen.findByText('Concept · R1 #2')
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const card = within(document.querySelector<HTMLElement>('[data-node-id="n-start"]')!)
+    fireEvent.click(card.getByRole('button', { name: '选用' }))
+    await waitFor(() => expect(fakeApi.jobs.pick).toHaveBeenCalledWith('lib1', 'parent', { cids: ['two'], discardOthers: false }))
+    expect(card.queryByRole('button', { name: '选用' })).toBeNull()
+  })
+
+  it('picks a single candidate from the center card with the existing replacement and discard settings', async () => {
+    const board = buildBlankBoard()
+    const node = board.versions[0]!.nodes[0]!
+    node.isCenter = true
+    node.assetId = 'center'
+    node.rounds = [{ id: 'r1', jobId: 'job', label: 'R1', createdAt: '2026-01-01T00:00:00Z', candidates: [
+      { id: 'one', jobId: 'job', name: 'Concept', mime: 'image/png', url: '/candidate/one' }
+    ] }]
+    fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
+    fakeApi.jobs.pick.mockResolvedValue({ assets: [summary({ id: 'center', name: 'concept.png' })] })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
+    const pick = await screen.findByRole('button', { name: '选用' })
+    expect(screen.getByRole('button', { name: '覆盖版本' })).toBeTruthy()
+    fireEvent.click(pick)
+    await waitFor(() => expect(fakeApi.jobs.pick).toHaveBeenCalledWith('lib1', 'job', {
+      cids: ['one'], replaceAssetId: 'center', discardOthers: false
+    }))
+  })
 
   it('edits the exact unpicked filmstrip candidate and leaves it staged', async () => {
     restoreStagedBoard()
@@ -297,7 +632,7 @@ describe('CreationCanvas & DynamicInspector', () => {
       fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a sticker' } })
       // GIF on the GPT form brings its frame fields, and rules out a transparent background there
       fireEvent.change(await screen.findByLabelText('格式 (output_format)'), { target: { value: 'gif' } })
-      expect(screen.getByText('帧数')).toBeTruthy()
+      expect(screen.getByText('GIF 帧数')).toBeTruthy()
       fireEvent.click(pick('背景 (background)', '透明'))
       expect(screen.getByText('透明背景需要输出格式为 PNG 或 WebP。')).toBeTruthy()
       expect((screen.getByRole('button', { name: '生成' }) as HTMLButtonElement).disabled).toBe(true)
@@ -305,7 +640,7 @@ describe('CreationCanvas & DynamicInspector', () => {
       // Nano Banana 3 has no output format to change: nothing of it is shown, and nothing of it stops the run
       fireEvent.change(screen.getByLabelText('模型'), { target: { value: NB3 } })
       await screen.findByLabelText('画幅 (aspect_ratio)')
-      expect(screen.queryByText('帧数')).toBeNull()
+      expect(screen.queryByText('GIF 帧数')).toBeNull()
       expect(screen.queryByText('透明背景需要输出格式为 PNG 或 WebP。')).toBeNull()
       await generate(1)
       expect(sentParams()).toMatchObject({ model: NB3, background: 'transparent' })
@@ -410,6 +745,8 @@ describe('CreationCanvas & DynamicInspector', () => {
     wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
     await screen.findByTestId('creation-canvas')
 
+    const scroll = screen.getByTestId('canvas-inspector').querySelector('.bb-cv-inspector-scroll')!
+    scroll.scrollTop = 300
     fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: '一只赛博朋克机械猫头鹰，概念设定图' } })
     fireEvent.click(screen.getByRole('button', { name: '生成' }))
 
@@ -421,6 +758,8 @@ describe('CreationCanvas & DynamicInspector', () => {
 
     await screen.findByText('候选 #1')
     const pickButtons = screen.getAllByRole('button', { name: '选用入库' })
+    expect(scroll.scrollTop).toBe(0)
+    expect(scroll.firstElementChild?.contains(pickButtons[0]!)).toBe(true)
     fireEvent.click(pickButtons[0]!)
 
     await waitFor(() => expect(fakeApi.jobs.pick).toHaveBeenCalledWith(
@@ -607,7 +946,7 @@ describe('formParams · a node seen through a model\'s form (ADR-112)', () => {
 
 describe('fallbackSchemaFor · local edit mode per model', () => {
   it('gives Nano Banana 3 the mask editor and leaves the other models as they were', () => {
-    const mode = (model: string) => fallbackSchemaFor('bowerbird.gen-image:generate', model, 1).editMaskMode
+    const mode = (model: string) => fallbackSchemaFor({ kind: 'image', params: { model } }).editMaskMode
     expect(mode('gemini-nano-banana-3')).toBe('alpha-mask')
     expect(mode('gemini-2.5-flash-image')).toBe('none')
     expect(mode('gemini-nano-banana-2.1')).toBe('none')

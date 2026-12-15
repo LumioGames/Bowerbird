@@ -387,6 +387,8 @@ export interface Source {
 export interface CreatorInputSpec {
   /** Written as the `role` of the output's source relation to this input (ADR-070). */
   role: string
+  /** Localizable form label. Defaults to the role. */
+  displayName?: string
   formats?: string[]
   /** The input must be a turnaround sheet: an asset whose .bmeta has a view grid (`views`, ADR-019). */
   views?: boolean

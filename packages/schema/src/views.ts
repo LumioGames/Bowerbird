@@ -405,7 +405,7 @@ export const ActionInfo = z.object({
 export type ActionInfo = z.infer<typeof ActionInfo>
 
 /** `views`: the input must be a turnaround sheet (an asset with a view grid, `AssetSummary.hasViews`). */
-export const CreatorInput = z.object({ role: z.string(), formats: z.array(z.string()).optional(), views: z.boolean().optional(), required: z.boolean() })
+export const CreatorInput = z.object({ role: z.string(), displayName: z.string().optional(), formats: z.array(z.string()).optional(), views: z.boolean().optional(), required: z.boolean() })
 export type CreatorInput = z.infer<typeof CreatorInput>
 
 /** Creator I/O route declaration for canvas auto-derivation (ADR-105). */

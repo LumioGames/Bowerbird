@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import zh from '../i18n/zh/pages'
 import en from '../i18n/en/pages'
-import { ISSUE_TYPES, PIPELINE_STAGES } from '@bowerbird/schema'
+import { EXTENSION_POINT_KEYS, ISSUE_TYPES, PIPELINE_STAGES } from '@bowerbird/schema'
 
 /** Every page string web-2 asks for exists in both dictionaries, and the two have the same keys. */
 const root = resolve(__dirname, '..')
@@ -35,6 +35,7 @@ const families: Record<string, readonly string[]> = {
   'rq.why.': ['missing', 'processing', 'unviewable', 'plugin', 'error'],
   'set.': ['library', 'machine', 'agent', 'plugins', 'tasks'],
   'set.p.state.': ['enabled', 'disabled', 'failed', 'missing'],
+  'set.p.point.': EXTENSION_POINT_KEYS,
   'stage.': PIPELINE_STAGES
 }
 const indirect = ['ver.lore.sub', 'ver.lfs.sub', 'detail.tab.view', 'detail.tab.doc', 'rev.approvedToast', 'rev.rejectedToast', 'iss.done.keepLocal', 'iss.done.keepConflict',

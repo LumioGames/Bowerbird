@@ -164,7 +164,8 @@ export function AgentSection({ lib, info }: { lib: string; info: LibraryInfo }) 
     try { await api.libraries.patch(lib, { settings: { agentSearchScope: v } }); setErr(null); void qc.invalidateQueries({ queryKey: qk.library(lib) }) }
     catch (e) { const m = t('set.saveFailed', { reason: errText(e) }); setErr(m); toast({ kind: 'error', title: m }) }
   }
-  const mcp = JSON.stringify({ mcpServers: { bowerbird: { command: 'bb', args: ['mcp', '--url', base, '--library', info.id] } } }, null, 2)
+  const agentName = `<${t('set.a.nameVar')}>`
+  const mcp = JSON.stringify({ mcpServers: { bowerbird: { command: 'bb', args: ['mcp', '--name', agentName, '--server', base, '--library', info.id] } } }, null, 2)
   const cli = ['bb search "宝箱 stage:runtime format:model"', 'bb trace props/chest/chest.glb', 'bb add chest_icon.png --folder props/chest --source chest.glb --by agent:modeler'].join('\n')
   return (
     <>
@@ -178,6 +179,7 @@ export function AgentSection({ lib, info }: { lib: string; info: LibraryInfo }) 
         <Row k={t('set.a.name')} note={t('set.a.nameNote')} id="agent-name"><Mono>agent:&lt;{t('set.a.nameVar')}&gt;</Mono></Row>
       </Card>
       <h3 className="w2-st__h3">MCP</h3>
+      <p className="w2-st__note">{t('set.a.mcpName', { name: agentName })}</p>
       <Code text={mcp} label="MCP" />
       <h3 className="w2-st__h3">{t('set.a.cli')}</h3>
       <Code text={cli} label={t('set.a.cli')} />

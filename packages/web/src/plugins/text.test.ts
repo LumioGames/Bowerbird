@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CheckView, PluginInfo } from '@bowerbird/schema'
 import type { FormatView, WebPlugin } from '@bowerbird/plugin-sdk/web'
-import { badgeText, checkText, enumLabel, formatName, pluginSchema, pluginText, setPluginTexts } from './text'
+import { badgeText, checkText, creatorInputName, enumLabel, formatName, pluginSchema, pluginText, setPluginTexts } from './text'
 import { mergeRegistry, type LoadedWebPlugin } from './registry'
 import { setLocale } from '../lib/i18n'
 
@@ -23,6 +23,14 @@ const english = info('studio.spine', { displayName: 'Spine', sourceLocale: 'en',
 afterEach(() => { setPluginTexts([]); setLocale('zh-CN') })
 
 describe('plugin text', () => {
+  it('uses input display names with or without manifest translations and falls back to the role', () => {
+    const input = { role: 'input', required: false, displayName: '输入图' }
+    setPluginTexts([info('forge', { l10n: { en: { 输入图: 'Input image' } } })])
+    expect(creatorInputName('forge', input, 'zh-CN')).toBe('输入图')
+    expect(creatorInputName('forge', input, 'en')).toBe('Input image')
+    expect(creatorInputName('other', input, 'en')).toBe('输入图')
+    expect(creatorInputName('forge', { role: 'input', required: false }, 'en')).toBe('input')
+  })
   it('shows manifest and registered text in the language, then English, then as written', () => {
     setPluginTexts([forge, english])
     expect(pluginText('community.forge', 'AI 生图', 'zh-CN')).toBe('AI 生图')

@@ -130,6 +130,19 @@ describe('relation graph model', () => {
     expect(g.edges.find(e => e.to === doc.id)!.vertical).toBe(true)
   })
 
+  it('draws a broken belongs relation as a missing target, even without a focused link', () => {
+    const rel = relation({ type: 'belongs', from: G.id, to: gid(99), targetName: 'chest.md', targetInTrash: true, broken: true })
+    const input = { center: G, relations: { outgoing: [rel], incoming: [] } }
+    const graph = buildGraph(input, { down: 2, open: {} }, tr)
+    expect(graph.edges).toHaveLength(1)
+    const edge = graph.edges[0]!
+    expect(edge).toMatchObject({ type: 'belongs', to: G.id, broken: true, rel: { from: G.id, to: rel.to } })
+    expect(graph.nodes.get(edge.from)).toMatchObject({ kind: 'missing', name: 'chest.md', inTrash: true })
+    const hidden = buildGraph(input, { down: 2, open: {}, types: { ...DEFAULT_GRAPH_TYPES, belongs: false } }, tr)
+    expect(hidden.order).toEqual([G.id])
+    expect(hidden.edges).toEqual([])
+  })
+
   it('puts a missing upstream on a placeholder and the provenance of an asset made from nothing before the top', () => {
     const input: GraphInput = {
       center: T,

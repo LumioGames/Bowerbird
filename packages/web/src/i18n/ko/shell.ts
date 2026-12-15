@@ -316,6 +316,7 @@ const ko: Record<string, string> = {
   'fp.saveSmart': '스마트 폴더로 저장',
 
   /* grid */
+  'grid.newAsset': '새 에셋 {n}개 · 보기',
   'grid.newAssets': '새 에셋 {n}개 · 보기',
   'grid.label': '에셋',
   'cell.processing': '처리 중',

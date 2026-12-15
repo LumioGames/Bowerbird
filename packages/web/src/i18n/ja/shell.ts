@@ -316,6 +316,7 @@ const ja: Record<string, string> = {
   'fp.saveSmart': 'スマートフォルダとして保存',
 
   /* grid */
+  'grid.newAsset': '新しいアセットが {n} 個あります · 表示',
   'grid.newAssets': '新しいアセットが {n} 個あります · 表示',
   'grid.label': 'アセット',
   'cell.processing': '処理中',

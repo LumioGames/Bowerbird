@@ -12,7 +12,7 @@
 import { defineServerPlugin } from '@bowerbird/plugin-sdk'
 import { sandboxRoute } from './server/sandbox/page.js'
 import { modelSettings } from './server/settings.js'
-import { blockoutCreator } from './server/sheet/blockout.js'
+import { blockoutCreator, ID_MAP_ROLE } from './server/sheet/blockout.js'
 import { sheetValidator } from './server/sheet/validator.js'
 import { modelSourceHandler } from './server/source.js'
 
@@ -21,6 +21,10 @@ export default defineServerPlugin({
     ctx.register.route(sandboxRoute)
     ctx.register.format(modelSourceHandler({ library: ctx.library, settings: ctx.settings, modelSettings: modelSettings(ctx) }))
     ctx.register.validator(sheetValidator({ library: ctx.library, settings: ctx.settings }))
-    ctx.register.creator(blockoutCreator({ library: ctx.library }))
+    const blockout = blockoutCreator({ library: ctx.library })
+    ctx.register.creator({
+      ...blockout,
+      inputs: blockout.inputs.map(input => input.role === ID_MAP_ROLE ? { ...input, displayName: 'ID 图' } : input)
+    })
   }
 })

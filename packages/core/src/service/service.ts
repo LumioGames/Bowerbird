@@ -3,11 +3,13 @@
  * pipeline, and the LibraryHandle for the plugin host. Writes go through the library lock, update the sidecar and
  * the index together, leave one `write` line in the run log (ADR-024) and emit the matching event.
  */
+import { msg } from './messages.en.js'
 import { spawn } from 'node:child_process'
 import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
+  formatMessage, joinMessages, materializeMessage, messageOf, type Locale, type RenderResultFields,
   BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type AssetDetail, type AssetPatch, type AssetSummary, type BatchRequest, type BatchResponse, type Bmeta, type CacheCleanResponse,
@@ -46,19 +48,19 @@ import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOrigin
 import { CanvasStore } from '../canvases/store.js'
 
 const DAY = 86_400_000
-const STAGE_NAMES = { reference: '参考素材', production: '生产物料', runtime: '运行时物料' } as const
-const REVIEW_NAMES = { pending: '待审', approved: '通过', rejected: '打回', exempt: '免审' } as const
+const STAGE_NAMES = { reference: msg`参考素材`, production: msg`生产物料`, runtime: msg`运行时物料` } as const
+const REVIEW_NAMES = { pending: msg`待审`, approved: msg`通过`, rejected: msg`打回`, exempt: msg`免审` } as const
 /** What each value means (data-model.md「物料阶段」「校验状态」), said to agents by the vocabulary (ADR-090). */
 const STAGE_MEANINGS = {
-  reference: '收集来的灵感与参考，不属于项目产出，例如摄影、他人作品、情绪板',
-  production: '生产过程中的中间产物与源文件，例如原画、四视图、原型稿、高模、工程文件',
-  runtime: '游戏里实际使用的成品，例如导出的模型、贴图、切图、Icon、音效；说的是用途，可以还没通过校验'
+  reference: msg`收集来的灵感与参考，不属于项目产出，例如摄影、他人作品、情绪板`,
+  production: msg`生产过程中的中间产物与源文件，例如原画、四视图、原型稿、高模、工程文件`,
+  runtime: msg`游戏里实际使用的成品，例如导出的模型、贴图、切图、Icon、音效；说的是用途，可以还没通过校验`
 } as const
 const REVIEW_MEANINGS = {
-  pending: '尚未校验，或内容在上次校验后变了',
-  approved: '当前内容已被人确认',
-  rejected: '当前内容被人否决，附意见',
-  exempt: '不需要校验，通常由文件夹默认值给出'
+  pending: msg`尚未校验，或内容在上次校验后变了`,
+  approved: msg`当前内容已被人确认`,
+  rejected: msg`当前内容被人否决，附意见`,
+  exempt: msg`不需要校验，通常由文件夹默认值给出`
 } as const
 /** Assets listed per group by `GET /folders/differing` when no limit is given. */
 const DIFFERING_LIMIT = 20
@@ -75,16 +77,17 @@ const READ_FLUSH_WAIT_MS = 2_000
 const UNDER_FOLDER = '(folder = ? OR substr(folder, 1, length(?)) = ?)'
 const underFolder = (rel: string): string[] => (rel ? [rel, rel + '/', rel + '/'] : [])
 const BUILTIN_RELATIONS = [
-  { id: 'source', name: '来源', inverseName: '产出', tracksVersion: true, plugin: null },
-  { id: 'reference', name: '参考', inverseName: '被参考', tracksVersion: false, plugin: null },
-  { id: 'uses', name: '引用', inverseName: '被引用', tracksVersion: false, plugin: null },
-  { id: 'belongs', name: '归属', inverseName: '包含', tracksVersion: false, plugin: null }
+  { id: 'source', name: msg`来源`, inverseName: msg`产出`, tracksVersion: true, plugin: null },
+  { id: 'reference', name: msg`参考`, inverseName: msg`被参考`, tracksVersion: false, plugin: null },
+  { id: 'uses', name: msg`引用`, inverseName: msg`被引用`, tracksVersion: false, plugin: null },
+  { id: 'belongs', name: msg`归属`, inverseName: msg`包含`, tracksVersion: false, plugin: null }
 ]
 const BUILTIN_VIEW_QUERIES: Record<(typeof BUILTIN_VIEWS)[number], Query> = {
   all: {}, untagged: { filter: { untagged: true } }, pending: { filter: { review: ['pending'] } },
   issues: { filter: { hasIssues: true } }, trash: { filter: { inTrash: true } }
 }
-export const SUMMARY_IMAGE_MISSING = '概览图还没有渲染，有人打开页面后才会生成'
+const summaryImageMissing = msg`概览图还没有渲染，有人打开页面后才会生成`
+export const SUMMARY_IMAGE_MISSING = formatMessage(summaryImageMissing)
 
 export type UploadSource =
   | { kind: 'bytes'; name: string; data: Uint8Array }
@@ -164,7 +167,7 @@ export class LibraryServiceImpl implements LibraryService {
   private readonly canvases: CanvasStore
   private readOnly = false
   private indexBuilding = false
-  private firstOpenCache: { at: number; value: LibraryInfo['firstOpen'] } | null = null
+  private firstOpenCache: { at: number; locale?: Locale; value: LibraryInfo['firstOpen'] } | null = null
   private trashTimer: NodeJS.Timeout | null = null
   private readonly now: () => number
 
@@ -314,16 +317,16 @@ export class LibraryServiceImpl implements LibraryService {
 
   private row404(id: Guid): AssetRow {
     const r = this.store.row(id)
-    if (!r) throw new CoreError('not_found', `资产不存在：${id}`, { id })
+    if (!r) throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
     return r
   }
 
   private assertWritable(): void {
-    if (this.readOnly) throw new CoreError('read_only', '这个资产库由更新版本的 Bowerbird 写入，只能以只读方式打开')
-    if (!this.core.lib) throw new CoreError('validation_failed', '资产库还没有初始化')
+    if (this.readOnly) throw new CoreError('read_only', msg`这个资产库由更新版本的 Bowerbird 写入，只能以只读方式打开`)
+    if (!this.core.lib) throw new CoreError('validation_failed', msg`资产库还没有初始化`)
     // an unmounted NAS / removed folder: never recreate the root by writing into it
     if (!fsSync.existsSync(path.join(this.fs.metaDir, 'library.json'))) {
-      throw new CoreError('not_found', '资产库文件夹现在访问不到', { root: this.paths.root })
+      throw new CoreError('not_found', msg`资产库文件夹现在访问不到`, { root: this.paths.root })
     }
   }
 
@@ -373,9 +376,9 @@ export class LibraryServiceImpl implements LibraryService {
     if (!disk.ok) {
       const sc = row.path + SIDECAR_SUFFIX
       this.core.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: row.id, path: row.path, details: conflictDetails(sc, disk.error, disk.raw) })
-      throw new CoreError('conflict', `${row.name} 的记录文件读不出来，先在完整性里选择保留哪一份`, { path: sc })
+      throw new CoreError('conflict', msg`${row.name} 的记录文件读不出来，先在完整性里选择保留哪一份`, { path: sc })
     }
-    if (disk.meta.id !== row.id) throw new CoreError('conflict', `${row.name} 的记录文件换成了另一个资产的`, { path: row.path, id: disk.meta.id })
+    if (disk.meta.id !== row.id) throw new CoreError('conflict', msg`${row.name} 的记录文件换成了另一个资产的`, { path: row.path, id: disk.meta.id })
     const changed = canonicalMetaJson(disk.meta) !== row.meta_json
     if (changed) {
       await this.core.indexMeta(row.path, disk.meta, { knownHash: false })
@@ -423,7 +426,7 @@ export class LibraryServiceImpl implements LibraryService {
       isLocal: ctx.isLocal,
       versionStore: vs ? { id: vs.pluginId, displayName: vs.displayName } : null,
       hasCreators: (plugins?.creators().length ?? 0) > 0,
-      firstOpen: state === 'uninitialized' ? await this.firstOpen() : null,
+      firstOpen: state === 'uninitialized' ? await this.firstOpen(ctx.locale) : null,
       scan: { ...this.scanner.progress },
       lanOpen: !isLoopbackHost(addr.host),
       address: `http://${addr.host.includes(':') ? `[${addr.host}]` : addr.host}:${addr.port}`,
@@ -433,8 +436,8 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   /** What a first open would register (ADR-033): files, folders, extensions no plugin reads. */
-  private async firstOpen(): Promise<LibraryInfo['firstOpen']> {
-    if (this.firstOpenCache && this.now() - this.firstOpenCache.at < 5000) return this.firstOpenCache.value
+  private async firstOpen(locale?: Locale): Promise<LibraryInfo['firstOpen']> {
+    if (this.firstOpenCache && this.firstOpenCache.locale === locale && this.now() - this.firstOpenCache.at < 5000) return this.firstOpenCache.value
     const exts = new Set((this._plugins?.formats() ?? []).flatMap(f => f.contribution.extensions))
     let files = 0
     let folders = 0
@@ -459,17 +462,17 @@ export class LibraryServiceImpl implements LibraryService {
       files, folders,
       unsupported: [...unsupported].sort((a, b) => b[1] - a[1]).map(([ext, count]) => {
         const m = ext ? this._plugins?.missingPluginFor(ext) : null
-        return { ext: ext || '(无后缀)', count, ...(m ? { hint: `${m.displayName ?? m.id}（${m.id} ${m.range}）` } : {}) }
+        return { ext: ext || formatMessage(msg`(无后缀)`, locale), count, ...(m ? { hint: formatMessage(msg`${m.displayName ?? m.id}（${m.id} ${m.range}）`, locale) } : {}) }
       })
     }
-    this.firstOpenCache = { at: this.now(), value }
+    this.firstOpenCache = { at: this.now(), locale, value }
     return value
   }
 
   async updateLibraryJson(mut: (lib: LibraryJson) => void): Promise<void> {
     await this.core.lock.run(async () => {
       const lib = (await this.fs.readLibraryJson()) ?? this.core.lib
-      if (!lib) throw new CoreError('validation_failed', '资产库还没有初始化')
+      if (!lib) throw new CoreError('validation_failed', msg`资产库还没有初始化`)
       const next = structuredClone(lib)
       mut(next)
       await this.fs.writeLibraryJson(next)
@@ -499,7 +502,7 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   async initialize(ctx: CallContext): Promise<void> {
-    if (this.readOnly) throw new CoreError('read_only', '资产库只能以只读方式打开')
+    if (this.readOnly) throw new CoreError('read_only', msg`资产库只能以只读方式打开`)
     if (!this.core.lib) this.core.lib = await this.fs.readLibraryJson() // written by `bb init` meanwhile
     if (!this.core.lib) {
       await this.core.lock.run(async () => {
@@ -522,7 +525,7 @@ export class LibraryServiceImpl implements LibraryService {
     const folder = normRel(p)
     if (folder) {
       const st = await this.fs.stat(folder)
-      if (!st) throw new CoreError('not_found', `路径不存在：${folder}`, { path: folder })
+      if (!st) throw new CoreError('not_found', msg`路径不存在：${folder}`, { path: folder })
       if (!st.isDir) return this.scanner.scan([{ folder: dirOf(folder), recursive: false }])
     }
     await this.scanner.scan([{ folder, recursive: true }])
@@ -531,7 +534,7 @@ export class LibraryServiceImpl implements LibraryService {
   async stopScan(): Promise<void> { await this.scanner.stop() }
 
   /** `conventions`: also what the library expects of its assets (ADR-090) — a walk over the folders, so only when asked. */
-  async vocabulary(opts: { conventions?: boolean } = {}): Promise<Vocabulary> {
+  async vocabulary(opts: { conventions?: boolean; locale?: Locale } = {}): Promise<Vocabulary> {
     const db = this.store.db
     const formatCounts = new Map((db.prepare('SELECT format, COUNT(*) n FROM assets GROUP BY format').all() as Array<{ format: string; n: number }>).map(r => [r.format, r.n]))
     const formats: Vocabulary['formats'] = []
@@ -541,8 +544,8 @@ export class LibraryServiceImpl implements LibraryService {
       seen.add(f.contribution.id)
       formats.push({ id: f.contribution.id, displayName: f.contribution.displayName, plugin: f.pluginId, count: formatCounts.get(f.contribution.id) ?? 0 })
     }
-    formats.push({ id: 'unknown', displayName: '未知格式', plugin: null, count: formatCounts.get('unknown') ?? 0 })
-    const relationTypes: Vocabulary['relationTypes'] = [...BUILTIN_RELATIONS]
+    formats.push({ id: 'unknown', displayName: formatMessage(msg`未知格式`, opts.locale), plugin: null, count: formatCounts.get('unknown') ?? 0 })
+    const relationTypes: Vocabulary['relationTypes'] = BUILTIN_RELATIONS.map(r => ({ ...r, name: formatMessage(r.name, opts.locale), inverseName: formatMessage(r.inverseName, opts.locale) }))
     for (const t of this._plugins?.relationTypes() ?? []) {
       if (relationTypes.some(r => r.id === t.id)) continue
       relationTypes.push({ id: t.id, name: t.name, inverseName: t.inverseName, tracksVersion: !!t.tracksVersion, plugin: t.plugin })
@@ -550,8 +553,8 @@ export class LibraryServiceImpl implements LibraryService {
     const designObjects = (db.prepare('SELECT id, name FROM assets WHERE member_count > 0 ORDER BY name').all() as Array<{ id: string; name: string }>)
       .map(r => { const t = this.store.tech(r.id).title; return { id: r.id, name: r.name, ...(typeof t === 'string' ? { title: t } : {}) } })
     return {
-      stages: (['reference', 'production', 'runtime'] as const).map(id => ({ id, name: STAGE_NAMES[id], description: STAGE_MEANINGS[id] })),
-      reviews: (['pending', 'approved', 'rejected', 'exempt'] as const).map(id => ({ id, name: REVIEW_NAMES[id], description: REVIEW_MEANINGS[id] })),
+      stages: (['reference', 'production', 'runtime'] as const).map(id => ({ id, name: formatMessage(STAGE_NAMES[id], opts.locale), description: formatMessage(STAGE_MEANINGS[id], opts.locale) })),
+      reviews: (['pending', 'approved', 'rejected', 'exempt'] as const).map(id => ({ id, name: formatMessage(REVIEW_NAMES[id], opts.locale), description: formatMessage(REVIEW_MEANINGS[id], opts.locale) })),
       formats,
       relationTypes,
       tags: (db.prepare('SELECT tag name, COUNT(DISTINCT asset_id) count FROM tags WHERE ai = 0 GROUP BY tag ORDER BY count DESC, tag').all() as Array<{ name: string; count: number }>),
@@ -673,7 +676,7 @@ export class LibraryServiceImpl implements LibraryService {
       const src = fromFileInput(file, name)
       if (src.kind === 'library') fields.path = src.path
       const response = await this.doRegister(fields, src.kind === 'library' ? null : src, call, { plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
-      if (!response.asset) throw new CoreError('conflict', '登记被跳过')
+      if (!response.asset) throw new CoreError('conflict', msg`登记被跳过`)
       const info = summaryOf(this.vd, response.asset.id)!
       return { info }
     })
@@ -684,7 +687,7 @@ export class LibraryServiceImpl implements LibraryService {
     const call: CallContext = { actor: ctx.actor || UNNAMED_ACTOR, isLocal: true }
     const { file, name, ...rest } = req
     if (file.kind === 'bundleDir' || file.kind === 'library') {
-      throw new CoreError('validation_failed', '替换已有资产内容需要提供新文件')
+      throw new CoreError('validation_failed', msg`替换已有资产内容需要提供新文件`)
     }
     const fields: RegisterFields = { ...rest, ...(name ? { name } : {}) }
     const prov = fields.provenance ?? ctx.provenance
@@ -724,7 +727,7 @@ export class LibraryServiceImpl implements LibraryService {
     // a file already in the library: the same as saying what it should have (ADR-068) — again and again is harmless
     if (!file || fields.path || file.kind === 'library') {
       const p = fields.path ?? (file?.kind === 'library' ? file.path : undefined)
-      if (!p) throw new CoreError('validation_failed', '需要上传文件，或给出资产库内的路径')
+      if (!p) throw new CoreError('validation_failed', msg`需要上传文件，或给出资产库内的路径`)
       const res = await this.applyOne({ ...item, path: p }, ctx, { dryRun: false, plugin: o.plugin })
       const stage = await this.stageNote(res.path!, res.stage, !!fields.stage, res.fresh, new DefaultsResolver(this.fs))
       return { asset: await this.detail(res.id!), skipped: false, newTags: this.newTags(res.addedTags, knownTags), ...(stage ? { stage } : {}) }
@@ -733,19 +736,19 @@ export class LibraryServiceImpl implements LibraryService {
     this.prepareRelations(fields.relations ?? [], null) // validate before writing anything
     const folder = normRel(fields.folder ?? '')
     const nameRel = normRel(fields.name ?? file.name)
-    if (!nameRel) throw new CoreError('validation_failed', '缺少文件名')
+    if (!nameRel) throw new CoreError('validation_failed', msg`缺少文件名`)
     checkName(baseOf(nameRel))
     let p = joinPath(folder, nameRel)
-    if (isUnder(p, '.bowerbird')) throw new CoreError('validation_failed', `路径不合法：${p}`)
-    if (this.fs.ignored(p, false)) throw new CoreError('validation_failed', `这个文件名会被忽略规则跳过：${baseOf(p)}`, { path: p })
+    if (isUnder(p, '.bowerbird')) throw new CoreError('validation_failed', msg`路径不合法：${p}`)
+    if (this.fs.ignored(p, false)) throw new CoreError('validation_failed', msg`这个文件名会被忽略规则跳过：${baseOf(p)}`, { path: p })
     const occupied = this.store.rowByPath(p) ?? undefined
     if (occupied || (await this.fs.exists(p)) || (await this.fs.exists(p + SIDECAR_SUFFIX))) {
       const mode: OnConflict | undefined = fields.onConflict
-      if (!mode) throw new CoreError('conflict', `${dirOf(p) || '根目录'} 里已经有 ${baseOf(p)}`, { path: p, existing: occupied?.id ?? null })
+      if (!mode) throw new CoreError('conflict', msg`${dirOf(p) || msg`根目录`} 里已经有 ${baseOf(p)}`, { path: p, existing: occupied?.id ?? null })
       if (mode === 'skip') return { asset: null, skipped: true, newTags: [] }
       if (mode === 'replace' && !occupied) {
         // ADR-047: an unregistered file is never overwritten
-        throw new CoreError('conflict', `${baseOf(p)} 是一个还没登记的文件，不会覆盖它`, { path: p, existing: null })
+        throw new CoreError('conflict', msg`${baseOf(p)} 是一个还没登记的文件，不会覆盖它`, { path: p, existing: null })
       }
       if (mode === 'replace' && occupied) {
         await this.doReplaceContent(occupied, file, undefined, by)
@@ -763,7 +766,7 @@ export class LibraryServiceImpl implements LibraryService {
     else if (file.kind === 'path') await this.fs.copyIn(file.abs, p)
 
     const st = await this.fs.contentStat(p)
-    if (!st) throw new CoreError('internal', `写入失败：${p}`)
+    if (!st) throw new CoreError('internal', msg`写入失败：${p}`)
     const hash = await this.fs.hash(p)
     // written once, with what the request says (nobody ever sees it without); an upload that says nothing about the
     // file is only seen, like a file copied in (ADR-067)
@@ -797,12 +800,12 @@ export class LibraryServiceImpl implements LibraryService {
     const out: Relation[] = []
     const types = new Set([...BUILTIN_RELATIONS.map(r => r.id), ...(this._plugins?.relationTypes() ?? []).map(r => r.id)])
     for (const r of inputs) {
-      if (!types.has(r.type)) throw new CoreError('validation_failed', `未知的关系类型：${r.type}`, { type: r.type })
-      if (self && r.to === self) throw new CoreError('validation_failed', '资产不能和自己建立关系')
-      if (r.slot !== undefined && !isSafeRelPath(r.slot)) throw new CoreError('validation_failed', `位置名必须是相对路径：${r.slot}`, { slot: r.slot })
+      if (!types.has(r.type)) throw new CoreError('validation_failed', msg`未知的关系类型：${r.type}`, { type: r.type })
+      if (self && r.to === self) throw new CoreError('validation_failed', msg`资产不能和自己建立关系`)
+      if (r.slot !== undefined && !isSafeRelPath(r.slot)) throw new CoreError('validation_failed', msg`位置名必须是相对路径：${r.slot}`, { slot: r.slot })
       const target = this.store.row(r.to)
       const trashed = !target && trashedOk ? this.store.trashByAsset(r.to) : undefined
-      if (!target && !trashed) throw new CoreError('validation_failed', `关系的对方不存在：${r.to}`, { to: r.to })
+      if (!target && !trashed) throw new CoreError('validation_failed', msg`关系的对方不存在：${r.to}`, { to: r.to })
       const toHash = target ? target.hash : trashedHash(trashed)
       if (self && r.type === 'source') this.assertNoCycle(self, r.to)
       const keepsHash = this.core.tracksVersion(r.type) || isMakingRelation(r.type)
@@ -851,7 +854,8 @@ export class LibraryServiceImpl implements LibraryService {
           const stage = r.path !== null && (item.stage || r.changes.length) ? await this.stageNote(r.path, r.stage, !!item.stage, r.fresh, defaults) : undefined
           results.push({ index, id: r.id, path: r.path, changed: r.changes.length > 0, changes: r.changes, ...(stage ? { stage } : {}) })
         } catch (e) {
-          const err = e instanceof CoreError ? { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } : { code: 'internal', message: String((e as Error)?.message ?? e) }
+          const message = formatMessage(messageOf(e), ctx.locale)
+          const err = e instanceof CoreError ? { code: e.code, message, ...(e.details ? { details: e.details } : {}) } : { code: 'internal', message }
           results.push({ index, id: item.id ?? null, path: item.path ?? null, changed: false, changes: [], error: err })
         }
       }
@@ -876,8 +880,8 @@ export class LibraryServiceImpl implements LibraryService {
       const { next, changes, addedTags } = this.wanted(blank, item, by, null, o.plugin)
       return { id: null, path: p, changes, addedTags, stage: next.stage, fresh: true }
     }
-    if (item.id && item.path && normRel(item.path) !== row.path) throw new CoreError('validation_failed', `id 与路径指的不是同一个资产：${item.path}`, { id: item.id, path: item.path })
-    if (row.missing) throw new CoreError('conflict', `${row.name} 的文件不见了，先在完整性里处理`, { id: row.id })
+    if (item.id && item.path && normRel(item.path) !== row.path) throw new CoreError('validation_failed', msg`id 与路径指的不是同一个资产：${item.path}`, { id: item.id, path: item.path })
+    if (row.missing) throw new CoreError('conflict', msg`${row.name} 的文件不见了，先在完整性里处理`, { id: row.id })
     const cur = o.dryRun ? { row, meta: this.store.meta(row) } : await this.freshRow(row)
     row = cur.row
     // a folder default never replaces a verdict (ADR-091); checked again on the record just read, which may be newer
@@ -907,28 +911,28 @@ export class LibraryServiceImpl implements LibraryService {
 
   /** The asset at a library path, taking a file the index has not seen yet in (ADR-067); null only on a dry run. */
   private async rowAtPath(pathIn: string | undefined, dryRun: boolean): Promise<AssetRow | null> {
-    if (!pathIn) throw new CoreError('validation_failed', '给出资产的 id 或资产库内的路径')
+    if (!pathIn) throw new CoreError('validation_failed', msg`给出资产的 id 或资产库内的路径`)
     const p = normRel(pathIn)
-    if (!p || isUnder(p, '.bowerbird')) throw new CoreError('validation_failed', `路径不合法：${pathIn}`)
+    if (!p || isUnder(p, '.bowerbird')) throw new CoreError('validation_failed', msg`路径不合法：${pathIn}`)
     const known = this.store.rowByPath(p)
     const st = await this.fs.stat(p)
     if (!st) {
       if (known?.missing) return known
-      throw new CoreError('not_found', `资产库里没有这个文件：${p}`, { path: p })
+      throw new CoreError('not_found', msg`资产库里没有这个文件：${p}`, { path: p })
     }
-    if (this.fs.ignored(p, st.isDir)) throw new CoreError('validation_failed', `这个文件会被忽略规则跳过：${p}`, { path: p })
+    if (this.fs.ignored(p, st.isDir)) throw new CoreError('validation_failed', msg`这个文件会被忽略规则跳过：${p}`, { path: p })
     // a file inside a bundle is part of that one asset; a plain folder is not an asset (bundles are made explicitly)
     for (const a of ancestors(dirOf(p))) {
-      if (a && (this.store.rowByPath(a)?.bundle || (await this.fs.exists(a + SIDECAR_SUFFIX)))) throw new CoreError('validation_failed', `${p} 在包式资产 ${a} 里面，只能对整个包写信息`, { path: p, bundle: a })
+      if (a && (this.store.rowByPath(a)?.bundle || (await this.fs.exists(a + SIDECAR_SUFFIX)))) throw new CoreError('validation_failed', msg`${p} 在包式资产 ${a} 里面，只能对整个包写信息`, { path: p, bundle: a })
     }
     if (st.isDir && !known?.bundle && !(await this.fs.exists(p + SIDECAR_SUFFIX))) {
-      throw new CoreError('validation_failed', `${p} 是一个文件夹，不是资产；要把它当成一个资产，先把它建成包式资产`, { path: p })
+      throw new CoreError('validation_failed', msg`${p} 是一个文件夹，不是资产；要把它当成一个资产，先把它建成包式资产`, { path: p })
     }
     const sc = await this.fs.readSidecar(p)
-    if (sc && !sc.ok) throw new CoreError('conflict', `这个文件的记录读不出来：${p}${SIDECAR_SUFFIX}`, { path: p })
+    if (sc && !sc.ok) throw new CoreError('conflict', msg`这个文件的记录读不出来：${p}${SIDECAR_SUFFIX}`, { path: p })
     if (sc?.ok) {
       const byId = this.store.row(sc.meta.id)
-      if (byId && byId.path !== p) throw new CoreError('conflict', '同一个资产出现在两个位置', { path: p, id: sc.meta.id, existing: byId.path })
+      if (byId && byId.path !== p) throw new CoreError('conflict', msg`同一个资产出现在两个位置`, { path: p, id: sc.meta.id, existing: byId.path })
       if (byId) return byId
       if (dryRun) return null
       // a file that arrived with its own sidecar and was not scanned yet: take it as it is (never a new GUID)
@@ -956,7 +960,7 @@ export class LibraryServiceImpl implements LibraryService {
   /** What a fresh asset at `p` would be (dry run before the file is taken in). */
   private async blankMeta(p: string, by: string): Promise<Bmeta> {
     const st = await this.fs.stat(p)
-    if (!st) throw new CoreError('not_found', `资产库里没有这个文件：${p}`, { path: p })
+    if (!st) throw new CoreError('not_found', msg`资产库里没有这个文件：${p}`, { path: p })
     const defaults = await effectiveDefaults(this.fs, dirOf(p))
     const tags = uniqTags(defaults.tags)
     return {
@@ -1042,7 +1046,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     if (item.fields) {
       const reserved = Object.keys(item.fields).filter(ns => ns === 'bowerbird' || ns.startsWith('bowerbird.'))
-      if (reserved.length) throw new CoreError('validation_failed', `字段命名空间 ${reserved.join('、')} 由内核使用，不能直接改`, { namespaces: reserved })
+      if (reserved.length) throw new CoreError('validation_failed', msg`字段命名空间 ${joinMessages(reserved, msg`、`)} 由内核使用，不能直接改`, { namespaces: reserved })
       const f = { ...(meta.fields ?? {}) }
       for (const [ns, v] of Object.entries(item.fields)) {
         const want = v && Object.keys(v).length ? v : undefined
@@ -1180,7 +1184,7 @@ export class LibraryServiceImpl implements LibraryService {
       const row = this.row404(id)
       const referrers = this.store.referrers(id)
       if (referrers.length && !opts.force) {
-        throw new CoreError('referenced', `该资产被 ${referrers.length} 个资产引用`, { referrers })
+        throw new CoreError('referenced', msg`该资产被 ${referrers.length} 个资产引用`, { referrers })
       }
       const trashId = await this.trashRow(row, this.actor(ctx), {})
       this.emit('trash.updated', {})
@@ -1268,21 +1272,21 @@ export class LibraryServiceImpl implements LibraryService {
 
   private async doRestore(trashId: string, rename: boolean | undefined, by: string): Promise<{ asset: AssetSummary; renamedTo: string | null }> {
     const t = this.store.trashRow(trashId)
-    if (!t) throw new CoreError('not_found', `回收站里没有这一项：${trashId}`, { trashId })
+    if (!t) throw new CoreError('not_found', msg`回收站里没有这一项：${trashId}`, { trashId })
     const info = JSON.parse(t.info_json) as TrashInfo & { kind?: string }
     if (info.kind === 'sidecar' || info.kind === 'folder-meta') return this.restoreLoose(t.id, info, rename)
     let meta: Bmeta | null = t.meta_json ? JSON.parse(t.meta_json) as Bmeta : null
     const sc = await this.fs.readSidecarAbs(this.fs.trashAbs(trashId, info.name + SIDECAR_SUFFIX))
     if (sc?.ok) meta = sc.meta
-    if (!meta) throw new CoreError('internal', '回收站里的记录损坏了')
-    if (this.store.row(meta.id)) throw new CoreError('conflict', '资产库里已经有同一个资产', { id: meta.id })
+    if (!meta) throw new CoreError('internal', msg`回收站里的记录损坏了`)
+    if (this.store.row(meta.id)) throw new CoreError('conflict', msg`资产库里已经有同一个资产`, { id: meta.id })
     let target = info.originalPath
     const dir = dirOf(target)
     const taken = (n: string) => { const p = joinPath(dir, n); return !!this.store.rowByPath(p) || this.existsSync(p) || this.existsSync(p + SIDECAR_SUFFIX) }
     let renamedTo: string | null = null
     if (taken(baseOf(target))) {
       const suggested = nextFreeName(baseOf(target), taken)
-      if (rename === false) throw new CoreError('conflict', `${dir || '根目录'} 里已经有一个同名文件`, { path: target, suggested })
+      if (rename === false) throw new CoreError('conflict', msg`${dir || msg`根目录`} 里已经有一个同名文件`, { path: target, suggested })
       target = joinPath(dir, suggested)
       renamedTo = suggested
     }
@@ -1324,11 +1328,11 @@ export class LibraryServiceImpl implements LibraryService {
       // the .bmeta of a file an ignore rule matches would only be let go again by the next scan (ADR-067)
       const assetPath = target.slice(0, -SIDECAR_SUFFIX.length)
       const st = await this.fs.stat(assetPath)
-      if (st && this.fs.ignored(assetPath, st.isDir)) throw new CoreError('conflict', `${baseOf(assetPath)} 现在被忽略规则跳过，先改 .bbignore 再恢复`, { path: assetPath })
+      if (st && this.fs.ignored(assetPath, st.isDir)) throw new CoreError('conflict', msg`${baseOf(assetPath)} 现在被忽略规则跳过，先改 .bbignore 再恢复`, { path: assetPath })
     }
     let renamedTo: string | null = null
     if (this.existsSync(target)) {
-      if (rename === false) throw new CoreError('conflict', `${dir || '根目录'} 里已经有一个同名文件`, { path: target })
+      if (rename === false) throw new CoreError('conflict', msg`${dir || msg`根目录`} 里已经有一个同名文件`, { path: target })
       const { base, ext } = splitName(baseOf(target))
       // keep `.bmeta` last so the copy stays a sidecar-shaped name
       const stem = ext === SIDECAR_SUFFIX ? base : baseOf(target)
@@ -1352,7 +1356,7 @@ export class LibraryServiceImpl implements LibraryService {
 
   async purge(trashId: string, ctx: CallContext): Promise<void> {
     await this.write('trash.purge', ctx, { trashId }, async () => {
-      if (!this.store.trashRow(trashId)) throw new CoreError('not_found', `回收站里没有这一项：${trashId}`, { trashId })
+      if (!this.store.trashRow(trashId)) throw new CoreError('not_found', msg`回收站里没有这一项：${trashId}`, { trashId })
       await this.purgeEntry(trashId)
       this.emit('trash.updated', {})
     })
@@ -1407,7 +1411,7 @@ export class LibraryServiceImpl implements LibraryService {
    * (effective), pipeline reruns, source downstream becomes stale, uses referrers redo thumbnails.
    */
   private async doReplaceContent(rowIn: AssetRow, file: UploadSource, note: string | undefined, by: string, extra?: { restoredFrom?: number; ifHash?: string }): Promise<boolean> {
-    if (rowIn.bundle) throw new CoreError('validation_failed', '包式资产不能用单个文件替换内容')
+    if (rowIn.bundle) throw new CoreError('validation_failed', msg`包式资产不能用单个文件替换内容`)
     // ADR-095: hand the version store what is still waiting in the commit window, so the content about to be
     // overwritten is saved before it is gone (register, replace, restore within five seconds of each other)
     await this.committer.flush()
@@ -1418,11 +1422,11 @@ export class LibraryServiceImpl implements LibraryService {
     if (extra?.ifHash !== undefined) {
       let now: string | null = null
       try { now = await this.fs.hash(row.path) } catch { now = null }
-      if (now !== extra.ifHash) throw new CoreError('conflict', `${row.path} 在动作读取以后改过了，没有写；重新运行这个动作`, { hash: now })
+      if (now !== extra.ifHash) throw new CoreError('conflict', msg`${row.path} 在动作读取以后改过了，没有写；重新运行这个动作`, { hash: now })
     }
     if (file.kind === 'bytes') await this.fs.writeFile(row.path, file.data)
     else if (file.kind === 'path') await this.fs.copyIn(file.abs, row.path)
-    else throw new CoreError('validation_failed', '替换内容需要上传文件')
+    else throw new CoreError('validation_failed', msg`替换内容需要上传文件`)
     const st = await this.fs.contentStat(row.path)
     const hash = await this.fs.hash(row.path)
     const meta = freshMeta
@@ -1465,23 +1469,23 @@ export class LibraryServiceImpl implements LibraryService {
     const row = this.row404(id)
     const folder = to.folder !== undefined ? normRel(to.folder) : row.folder
     const name = to.name !== undefined ? checkName(to.name) : row.name
-    if (isUnder(folder, '.bowerbird')) throw new CoreError('validation_failed', '不能移到 .bowerbird 里')
-    if (row.bundle && isUnder(folder, row.path)) throw new CoreError('validation_failed', '不能把包式资产移进它自己')
-    for (const a of ancestors(folder)) if (a && this.store.rowByPath(a)?.bundle) throw new CoreError('validation_failed', '不能移进包式资产里')
+    if (isUnder(folder, '.bowerbird')) throw new CoreError('validation_failed', msg`不能移到 .bowerbird 里`)
+    if (row.bundle && isUnder(folder, row.path)) throw new CoreError('validation_failed', msg`不能把包式资产移进它自己`)
+    for (const a of ancestors(folder)) if (a && this.store.rowByPath(a)?.bundle) throw new CoreError('validation_failed', msg`不能移进包式资产里`)
     let target = joinPath(folder, name)
     if (target === row.path) return false
-    if (this.fs.ignored(target, !!row.bundle)) throw new CoreError('validation_failed', `这个名字会被忽略规则跳过：${name}`)
+    if (this.fs.ignored(target, !!row.bundle)) throw new CoreError('validation_failed', msg`这个名字会被忽略规则跳过：${name}`)
     const taken = (p: string) => (!!this.store.rowByPath(p) && this.store.rowByPath(p)!.id !== id) ||
       (p.toLowerCase() !== row.path.toLowerCase() && (this.existsSync(p) || this.existsSync(p + SIDECAR_SUFFIX)))
     if (taken(target)) {
-      if (!to.onConflict) throw new CoreError('conflict', `${folder || '根目录'} 里已经有 ${name}`, { path: target, existing: this.store.rowByPath(target)?.id ?? null })
+      if (!to.onConflict) throw new CoreError('conflict', msg`${folder || msg`根目录`} 里已经有 ${name}`, { path: target, existing: this.store.rowByPath(target)?.id ?? null })
       if (to.onConflict === 'skip') return false
       if (to.onConflict === 'keep-both') target = joinPath(folder, nextFreeName(name, n => taken(joinPath(folder, n))))
       else {
         const other = this.store.rowByPath(target)
-        if (!other) throw new CoreError('conflict', `${name} 是一个还没登记的文件，不会覆盖它`, { path: target, existing: null })
+        if (!other) throw new CoreError('conflict', msg`${name} 是一个还没登记的文件，不会覆盖它`, { path: target, existing: null })
         const refs = this.store.referrers(other.id).filter(r => r !== id)
-        if (refs.length) throw new CoreError('referenced', `${name} 被 ${refs.length} 个资产引用`, { referrers: refs })
+        if (refs.length) throw new CoreError('referenced', msg`${name} 被 ${refs.length} 个资产引用`, { referrers: refs })
         await this.trashRow(other, by, {})
         this.emit('trash.updated', {})
       }
@@ -1503,11 +1507,11 @@ export class LibraryServiceImpl implements LibraryService {
     return this.write('asset.copy', ctx, { id, folder: to.folder }, async () => {
       const by = this.actor(ctx)
       const row = this.row404(id)
-      if (row.missing) throw new CoreError('validation_failed', '文件不见了，不能复制')
+      if (row.missing) throw new CoreError('validation_failed', msg`文件不见了，不能复制`)
       const folder = to.folder !== undefined ? normRel(to.folder) : row.folder
-      if (isUnder(folder, '.bowerbird') && folder !== '') throw new CoreError('validation_failed', '不能复制到 .bowerbird 里')
-      if (ancestors(folder).some(a => a && this.fs.ignored(a, true))) throw new CoreError('validation_failed', `这个文件夹被忽略规则跳过了：${folder}`)
-      for (const a of ancestors(folder)) if (a && this.store.rowByPath(a)?.bundle) throw new CoreError('validation_failed', '不能复制进包式资产里')
+      if (isUnder(folder, '.bowerbird') && folder !== '') throw new CoreError('validation_failed', msg`不能复制到 .bowerbird 里`)
+      if (ancestors(folder).some(a => a && this.fs.ignored(a, true))) throw new CoreError('validation_failed', msg`这个文件夹被忽略规则跳过了：${folder}`)
+      for (const a of ancestors(folder)) if (a && this.store.rowByPath(a)?.bundle) throw new CoreError('validation_failed', msg`不能复制进包式资产里`)
       const name = copyName(row.name, n => { const p = joinPath(folder, n); return !!this.store.rowByPath(p) || this.existsSync(p) || this.existsSync(p + SIDECAR_SUFFIX) })
       const target = joinPath(folder, name)
       await this.fs.copy(row.path, target)
@@ -1534,7 +1538,7 @@ export class LibraryServiceImpl implements LibraryService {
         asset: await this.detail(meta.id),
         name,
         originalReferenced,
-        message: originalReferenced ? `已复制为 ${name}，原来的引用仍指向原件` : `已复制为 ${name}`
+        message: formatMessage(originalReferenced ? msg`已复制为 ${name}，原来的引用仍指向原件` : msg`已复制为 ${name}`, ctx.locale)
       }
     })
   }
@@ -1550,11 +1554,11 @@ export class LibraryServiceImpl implements LibraryService {
 
   private async doReview(id: Guid, verdict: { status: ReviewStatus; note?: string; expectHash?: string }, by: string): Promise<void> {
     const { row, meta } = await this.current(id)
-    if (verdict.status === 'rejected' && !verdict.note?.trim()) throw new CoreError('validation_failed', '打回需要写意见')
+    if (verdict.status === 'rejected' && !verdict.note?.trim()) throw new CoreError('validation_failed', msg`打回需要写意见`)
     if (verdict.expectHash) {
       // ADR-038: someone else reviewed this content already, or the content changed
-      if (verdict.expectHash !== meta.hash) throw new CoreError('conflict', '内容已经变了', { hash: meta.hash })
-      if (effectiveReview(meta) !== 'pending' && meta.review?.by !== by) throw new CoreError('conflict', `${meta.review?.by ?? '别人'} 已经审过了`, { review: meta.review })
+      if (verdict.expectHash !== meta.hash) throw new CoreError('conflict', msg`内容已经变了`, { hash: meta.hash })
+      if (effectiveReview(meta) !== 'pending' && meta.review?.by !== by) throw new CoreError('conflict', msg`${meta.review?.by ?? msg`别人`} 已经审过了`, { review: meta.review })
     }
     const at = nowIso()
     const review = verdict.status === 'exempt'
@@ -1599,17 +1603,17 @@ export class LibraryServiceImpl implements LibraryService {
 
   async file(id: Guid): Promise<{ absPath: string; size: number; name: string; mime: string }> {
     const row = this.row404(id)
-    if (row.missing) throw new CoreError('not_found', `文件不见了：${row.path}`, { path: row.path })
+    if (row.missing) throw new CoreError('not_found', msg`文件不见了：${row.path}`, { path: row.path })
     if (row.bundle) {
       const meta = this.store.meta(row)
       const files = await this.fs.bundleFiles(row.path)
       const entry = bundleEntryOf(meta, files)
-      if (!entry) throw new CoreError('not_found', '包式资产里没有文件')
+      if (!entry) throw new CoreError('not_found', msg`包式资产里没有文件`)
       const f = files.find(x => x.path === entry)!
       return { absPath: this.fs.absolute(joinPath(row.path, entry)), size: f.size, name: baseOf(entry), mime: mimeOf(entry) }
     }
     const st = await this.fs.stat(row.path)
-    if (!st) throw new CoreError('not_found', `文件不见了：${row.path}`, { path: row.path })
+    if (!st) throw new CoreError('not_found', msg`文件不见了：${row.path}`, { path: row.path })
     return { absPath: this.fs.absolute(row.path), size: st.size, name: row.name, mime: mimeOf(row.name) }
   }
 
@@ -1642,14 +1646,14 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   async open(id: Guid, ctx: CallContext): Promise<void> {
-    if (!ctx.isLocal) throw new CoreError('not_local', '只能在服务所在的电脑上打开源文件')
+    if (!ctx.isLocal) throw new CoreError('not_local', msg`只能在服务所在的电脑上打开源文件`)
     const row = this.row404(id)
-    if (row.missing) throw new CoreError('not_found', `文件不见了：${row.path}`)
+    if (row.missing) throw new CoreError('not_found', msg`文件不见了：${row.path}`)
     ;(this.o.opener ?? defaultOpener)(this.fs.absolute(row.path), false)
   }
 
   async reveal(id: Guid | null, ctx: CallContext): Promise<void> {
-    if (!ctx.isLocal) throw new CoreError('not_local', '只能在服务所在的电脑上显示源文件')
+    if (!ctx.isLocal) throw new CoreError('not_local', msg`只能在服务所在的电脑上显示源文件`)
     const target = id ? this.fs.absolute(this.row404(id).path) : this.paths.root
     ;(this.o.opener ?? defaultOpener)(target, true)
   }
@@ -1701,7 +1705,7 @@ export class LibraryServiceImpl implements LibraryService {
 
   /* ───────────── summary, lineage, versions ───────────── */
 
-  async summary(id: Guid): Promise<SummaryResponse> {
+  async summary(id: Guid, ctx?: CallContext): Promise<SummaryResponse> {
     const row = this.row404(id)
     const pipe = this.pipeline as (Pipeline & { summaryText?: (id: Guid) => Promise<string | null>; summaryImage?: (id: Guid) => { variant: ThumbVariant; path: string } | null }) | null
     let text = ''
@@ -1730,7 +1734,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     if (!image && row.thumb_manual) image = this.thumbUrl(id, `m${row.seq}`)
     const mode = format?.contribution.thumbnail ?? 'none'
-    return { text, image, ...(!image && mode !== 'none' ? { imageMissingReason: SUMMARY_IMAGE_MISSING } : {}) }
+    return { text, image, ...(!image && mode !== 'none' ? { imageMissingReason: formatMessage(summaryImageMissing, ctx?.locale) } : {}) }
   }
 
   async lineage(id: Guid, q: LineageQuery): Promise<Lineage> {
@@ -1826,13 +1830,16 @@ export class LibraryServiceImpl implements LibraryService {
    */
   async syncVersionStore(ctx: CallContext): Promise<SyncResponse> {
     const vs = this._plugins?.versionStore()
-    if (!vs) throw new CoreError('unsupported', '同步需要版本插件')
-    if (typeof vs.store.sync !== 'function') throw new CoreError('unsupported', `${vs.displayName} 不同步`)
-    if (this.readOnly) throw new CoreError('read_only', '资产库是只读的')
+    if (!vs) throw new CoreError('unsupported', msg`同步需要版本插件`)
+    if (typeof vs.store.sync !== 'function') throw new CoreError('unsupported', msg`${vs.displayName} 不同步`)
+    if (this.readOnly) throw new CoreError('read_only', msg`资产库是只读的`)
     await this.committer.flush()
     let r: SyncResponse
     try { r = await this._plugins!.invoke(vs.pluginId, 'versionStore.sync', () => vs.store.sync!()) } catch (e) {
-      throw new CoreError('conflict', e instanceof Error ? e.message : String(e))
+      const reason = messageOf(e)
+      throw new CoreError('conflict', typeof reason === 'object' && 'source' in reason
+        ? { template: formatMessage(reason), args: [], en: formatMessage(reason, 'en') }
+        : reason)
     }
     this.log.info('write', { op: 'version-store.sync', actor: this.actor(ctx), plugin: vs.pluginId, pushed: r.pushed, pulled: r.pulled, conflicts: r.conflicts.length })
     // what came from the server is taken in like any outside change
@@ -1846,28 +1853,28 @@ export class LibraryServiceImpl implements LibraryService {
     else await this.applyVersionStore()
     await this.committer.settled()
     const f = this.committer.failure
-    if (f) throw new CoreError('conflict', `还是没能存成版本：${f.error}`)
+    if (f) throw new CoreError('conflict', msg`还是没能存成版本：${f.error}`)
     this.core.integrity.resolve(issueId.versionCommit())
   }
 
   async versionFile(id: Guid, hash: string): Promise<{ stream: ReadableStream; name: string; mime: string }> {
     const row = this.row404(id)
     const vs = this._plugins?.versionStore()
-    if (!vs) throw new CoreError('unsupported', '读取旧版本的内容需要版本插件')
+    if (!vs) throw new CoreError('unsupported', msg`读取旧版本的内容需要版本插件`)
     await this.flushFor(row.path)
     const points = await this._plugins!.invoke(vs.pluginId, 'versionStore.history', () => vs.store.history(row.path))
     const point = points.find(p => p.hash === hash)
-    if (!point) throw new CoreError('not_found', '版本插件里没有这一版的内容', { hash })
+    if (!point) throw new CoreError('not_found', msg`版本插件里没有这一版的内容`, { hash })
     const stream = await this._plugins!.invoke(vs.pluginId, 'versionStore.read', () => vs.store.read(row.path, point.id))
     return { stream, name: row.name, mime: mimeOf(row.name) }
   }
 
   async restoreVersion(id: Guid, hash: string, ctx: CallContext): Promise<{ asset: AssetDetail; version: number; staleDownstream: number }> {
     const vs = this._plugins?.versionStore()
-    if (!vs) throw new CoreError('unsupported', '恢复旧版本需要版本插件')
+    if (!vs) throw new CoreError('unsupported', msg`恢复旧版本需要版本插件`)
     const row = this.row404(id)
     const n = versionNumberOf(this.store.meta(row).versions ?? [], hash)
-    if (!n) throw new CoreError('not_found', '没有这一版', { hash })
+    if (!n) throw new CoreError('not_found', msg`没有这一版`, { hash })
     const { stream } = await this.versionFile(id, hash)
     const data = new Uint8Array(await new Response(stream).arrayBuffer())
     await this.committer.settled() // as in replaceContent (ADR-095)
@@ -1901,14 +1908,14 @@ export class LibraryServiceImpl implements LibraryService {
           if (p.trash) {
             const row = this.row404(id)
             const refs = this.store.referrers(id).filter(r => !ids.includes(r))
-            if (refs.length && !p.force) throw new CoreError('referenced', `该资产被 ${refs.length} 个资产引用`, { referrers: refs })
+            if (refs.length && !p.force) throw new CoreError('referenced', msg`该资产被 ${refs.length} 个资产引用`, { referrers: refs })
             await this.trashRow(row, by, {})
             did = true
           }
           if (did) updated.push(id)
         } catch (e) {
-          const err = e instanceof CoreError ? e : new CoreError('internal', String((e as Error)?.message ?? e))
-          failed.push({ id, code: err.code, message: err.message })
+          const code = e instanceof CoreError ? e.code : 'internal'
+          failed.push({ id, code, message: formatMessage(messageOf(e), ctx.locale) })
         }
       }
       if (p.trash) this.emit('trash.updated', {})
@@ -1924,7 +1931,7 @@ export class LibraryServiceImpl implements LibraryService {
   /** Adding `from --source--> to` must not close a loop (data-model.md「不允许来源关系成环」). */
   private assertNoCycle(from: Guid, to: Guid): void {
     const name = (i: string) => ({ id: i, name: this.store.row(i)?.name ?? i })
-    if (from === to) throw new CoreError('cycle', '来源关系不能指向自己', { path: [name(from), name(from)] })
+    if (from === to) throw new CoreError('cycle', msg`来源关系不能指向自己`, { path: [name(from), name(from)] })
     const parent = new Map<string, string>()
     const queue = [to]
     const seen = new Set([to])
@@ -1940,7 +1947,7 @@ export class LibraryServiceImpl implements LibraryService {
           while (c !== to) { chain.push(c); c = parent.get(c)! }
           chain.push(to)
           const loop = [from, ...chain.reverse()]
-          throw new CoreError('cycle', '来源关系会成环', { path: loop.map(name) })
+          throw new CoreError('cycle', msg`来源关系会成环`, { path: loop.map(name) })
         }
         seen.add(r.to_id)
         queue.push(r.to_id)
@@ -1957,7 +1964,7 @@ export class LibraryServiceImpl implements LibraryService {
       const clash = r!.slot
         ? existing.find(x => x.type === r!.type && x.slot === r!.slot)
         : existing.find(x => x.type === r!.type && x.to === r!.to && !x.slot)
-      if (clash) throw new CoreError('conflict', '这条关系已经有了', { type: r!.type, to: clash.to, slot: r!.slot ?? null })
+      if (clash) throw new CoreError('conflict', msg`这条关系已经有了`, { type: r!.type, to: clash.to, slot: r!.slot ?? null })
       await this.save(row, { ...meta, relations: [...existing, r!] }, by)
       await this.core.integrity.refresh([id])
       this.relationPipeline(id, r!.type)
@@ -1992,7 +1999,7 @@ export class LibraryServiceImpl implements LibraryService {
   private async doRemoveRelation(id: Guid, rel: { type: string; to: Guid; slot?: string }, by: string): Promise<void> {
     const { row, meta } = await this.current(id)
     const i = this.findRelation(meta, rel)
-    if (i < 0) throw new CoreError('not_found', '没有这条关系', rel)
+    if (i < 0) throw new CoreError('not_found', msg`没有这条关系`, rel)
     const list = [...(meta.relations ?? [])]
     list.splice(i, 1)
     const next: Bmeta = { ...meta, relations: list }
@@ -2014,10 +2021,10 @@ export class LibraryServiceImpl implements LibraryService {
   private async doReplaceRelation(id: Guid, rel: { type: string; to: Guid; slot?: string; newTo: Guid }, by: string): Promise<void> {
     const { row, meta } = await this.current(id)
     const i = this.findRelation(meta, rel)
-    if (i < 0) throw new CoreError('not_found', '没有这条关系', { type: rel.type, to: rel.to, slot: rel.slot })
-    if (rel.newTo === id) throw new CoreError('validation_failed', '资产不能和自己建立关系')
+    if (i < 0) throw new CoreError('not_found', msg`没有这条关系`, { type: rel.type, to: rel.to, slot: rel.slot })
+    if (rel.newTo === id) throw new CoreError('validation_failed', msg`资产不能和自己建立关系`)
     const target = this.store.row(rel.newTo)
-    if (!target) throw new CoreError('validation_failed', `新的对方不存在：${rel.newTo}`, { to: rel.newTo })
+    if (!target) throw new CoreError('validation_failed', msg`新的对方不存在：${rel.newTo}`, { to: rel.newTo })
     if (rel.type === 'source') this.assertNoCycle(id, rel.newTo)
     const list = [...(meta.relations ?? [])]
     const old = list[i]!
@@ -2043,14 +2050,14 @@ export class LibraryServiceImpl implements LibraryService {
   private async doAcknowledge(id: Guid, to: Guid, by: string): Promise<void> {
     const { row, meta } = await this.current(id)
     const target = this.store.row(to)
-    if (!target) throw new CoreError('not_found', `上游不存在：${to}`, { to })
+    if (!target) throw new CoreError('not_found', msg`上游不存在：${to}`, { to })
     let changed = false
     const list = (meta.relations ?? []).map(r => {
       if (r.to === to && this.core.tracksVersion(r.type) && r.toHash !== target.hash) { changed = true; return { ...r, toHash: target.hash } }
       return r
     })
     if (!changed) {
-      if (!(meta.relations ?? []).some(r => r.to === to && this.core.tracksVersion(r.type))) throw new CoreError('not_found', '没有指向它的来源关系', { to })
+      if (!(meta.relations ?? []).some(r => r.to === to && this.core.tracksVersion(r.type))) throw new CoreError('not_found', msg`没有指向它的来源关系`, { to })
       return
     }
     await this.save(row, { ...meta, relations: list }, by)
@@ -2059,7 +2066,7 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   async retarget(req: { from: Guid; to: Guid; types?: string[]; dryRun: boolean }, ctx: CallContext): Promise<RetargetResponse> {
-    if (!this.store.row(req.to)) throw new CoreError('validation_failed', `新的对方不存在：${req.to}`, { to: req.to })
+    if (!this.store.row(req.to)) throw new CoreError('validation_failed', msg`新的对方不存在：${req.to}`, { to: req.to })
     const rows = this.store.incoming(req.from).filter(r => !req.types?.length || req.types.includes(r.type))
     const affected = rows.map(r => ({ assetId: r.from_id, assetName: this.store.row(r.from_id)?.name ?? r.from_id, type: r.type, ...(r.slot ? { slot: r.slot } : {}) }))
     if (req.dryRun) return { affected, applied: false }
@@ -2075,7 +2082,7 @@ export class LibraryServiceImpl implements LibraryService {
       } catch (e) {
         for (const [aid, m] of before) { const row = this.store.row(aid); if (row) await this.core.writeMeta(row.path, m, { missing: !!row.missing }) }
         await this.core.integrity.refresh([...before.keys()])
-        throw e instanceof CoreError ? new CoreError(e.code, `${e.message}（已撤回，没有改动任何关系）`, { ...(e.details ?? {}), applied: 0 }) : e
+        throw e instanceof CoreError ? new CoreError(e.code, msg`${messageOf(e)}（已撤回，没有改动任何关系）`, { ...(e.details ?? {}), applied: 0 }) : e
       }
     })
     return { affected, applied: true }
@@ -2126,11 +2133,11 @@ export class LibraryServiceImpl implements LibraryService {
   async createFolder(p: string, ctx: CallContext): Promise<void> {
     await this.write('folder.create', ctx, { path: p }, async () => {
       const rel = normRel(p)
-      if (!rel || isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', `文件夹路径不合法：${p}`)
+      if (!rel || isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', msg`文件夹路径不合法：${p}`)
       for (const seg of rel.split('/')) checkName(seg)
-      if (this.fs.ignored(rel, true)) throw new CoreError('validation_failed', `这个文件夹会被忽略规则跳过：${rel}`)
-      for (const a of ancestors(rel)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', '不能在包式资产或文件里建文件夹')
-      if (await this.fs.exists(rel)) throw new CoreError('conflict', `已经有 ${rel}`, { path: rel })
+      if (this.fs.ignored(rel, true)) throw new CoreError('validation_failed', msg`这个文件夹会被忽略规则跳过：${rel}`)
+      for (const a of ancestors(rel)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', msg`不能在包式资产或文件里建文件夹`)
+      if (await this.fs.exists(rel)) throw new CoreError('conflict', msg`已经有 ${rel}`, { path: rel })
       await this.fs.mkdir(rel)
       this.emit('folder.updated', { path: rel })
     })
@@ -2141,7 +2148,7 @@ export class LibraryServiceImpl implements LibraryService {
       const by = this.actor(ctx)
       let rel = normRel(req.path)
       const st = await this.fs.stat(rel)
-      if (!st?.isDir) throw new CoreError('not_found', `文件夹不存在：${req.path}`, { path: req.path })
+      if (!st?.isDir) throw new CoreError('not_found', msg`文件夹不存在：${req.path}`, { path: req.path })
       if (req.label !== undefined || req.icon !== undefined || req.description !== undefined || req.defaults !== undefined) {
         const fm: FolderMeta = { ...((await this.fs.readFolderMeta(rel)) ?? { bb: FORMAT_VERSION }) }
         const setOrDel = (k: 'label' | 'icon' | 'description', v: string | null | undefined) => {
@@ -2164,15 +2171,15 @@ export class LibraryServiceImpl implements LibraryService {
         this.emit('folder.updated', { path: rel })
       }
       if (req.rename !== undefined || req.moveTo !== undefined) {
-        if (!rel) throw new CoreError('validation_failed', '不能移动资产库根目录')
+        if (!rel) throw new CoreError('validation_failed', msg`不能移动资产库根目录`)
         const name = req.rename !== undefined ? checkName(req.rename) : baseOf(rel)
         const parent = req.moveTo !== undefined ? normRel(req.moveTo) : dirOf(rel)
         const target = joinPath(parent, name)
         if (target === rel) return
-        if (isUnder(target, rel)) throw new CoreError('validation_failed', '不能把文件夹移进它自己')
-        if (isUnder(target, '.bowerbird') || this.fs.ignored(target, true)) throw new CoreError('validation_failed', `路径不合法：${target}`)
-        for (const a of ancestors(parent)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', '不能移进包式资产里')
-        if (await this.fs.exists(target)) throw new CoreError('conflict', `已经有 ${target}`, { path: target })
+        if (isUnder(target, rel)) throw new CoreError('validation_failed', msg`不能把文件夹移进它自己`)
+        if (isUnder(target, '.bowerbird') || this.fs.ignored(target, true)) throw new CoreError('validation_failed', msg`路径不合法：${target}`)
+        for (const a of ancestors(parent)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', msg`不能移进包式资产里`)
+        if (await this.fs.exists(target)) throw new CoreError('conflict', msg`已经有 ${target}`, { path: target })
         const inside = this.store.rowsUnder(rel, true)
         await this.fs.move(rel, target)
         for (const r of inside) {
@@ -2203,11 +2210,11 @@ export class LibraryServiceImpl implements LibraryService {
   async folderDefaults(req: FolderDefaultsRequest, ctx: CallContext): Promise<FolderDefaultsResponse> {
     const dryRun = !!req.dryRun
     const rel = normRel(req.path)
-    if (rel && isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', `路径不合法：${req.path}`, { path: req.path })
+    if (rel && isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', msg`路径不合法：${req.path}`, { path: req.path })
     const st = await this.fs.stat(rel)
-    if (!st?.isDir) throw new CoreError('not_found', `文件夹不存在：${req.path}`, { path: req.path })
-    for (const a of ancestors(rel)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', `${a} 是一个资产，不是文件夹`, { path: a })
-    if (rel && this.fs.ignored(rel, true)) throw new CoreError('validation_failed', `这个文件夹被忽略规则跳过了：${rel}`, { path: rel })
+    if (!st?.isDir) throw new CoreError('not_found', msg`文件夹不存在：${req.path}`, { path: req.path })
+    for (const a of ancestors(rel)) if (a && this.store.rowByPath(a)) throw new CoreError('validation_failed', msg`${a} 是一个资产，不是文件夹`, { path: a })
+    if (rel && this.fs.ignored(rel, true)) throw new CoreError('validation_failed', msg`这个文件夹被忽略规则跳过了：${rel}`, { path: rel })
     const set = req.set ?? {}
     const only = new Set<string>(req.only?.length ? req.only : FOLDER_DEFAULT_ITEMS)
     const changes: ApplyChange[] = []
@@ -2291,8 +2298,8 @@ export class LibraryServiceImpl implements LibraryService {
         if (r.changes.length) { changed++; results.push({ id: row.id, path: row.path, changes: r.changes }) }
       } catch (e) {
         failed++
-        const err = e instanceof CoreError ? e : new CoreError('internal', String((e as Error)?.message ?? e))
-        results.push({ id: row.id, path: row.path, changes: [], error: { code: err.code, message: err.message } })
+        const code = e instanceof CoreError ? e.code : 'internal'
+        results.push({ id: row.id, path: row.path, changes: [], error: { code, message: formatMessage(messageOf(e), ctx.locale) } })
       }
     }
     return { total: rows.length, changed, failed, results }
@@ -2305,7 +2312,7 @@ export class LibraryServiceImpl implements LibraryService {
   async stageDifferences(q: FolderDifferingQuery): Promise<StageDifferences> {
     if (q.assetId) this.row404(q.assetId)
     const rel = normRel(q.path ?? '')
-    if (rel && !(await this.fs.stat(rel))?.isDir) throw new CoreError('not_found', `文件夹不存在：${q.path}`, { path: q.path })
+    if (rel && !(await this.fs.stat(rel))?.isDir) throw new CoreError('not_found', msg`文件夹不存在：${q.path}`, { path: q.path })
     return this.differences({ rel, ...(q.assetId ? { assetId: q.assetId } : {}), limit: q.limit ?? DIFFERING_LIMIT }, new DefaultsResolver(this.fs))
   }
 
@@ -2353,17 +2360,17 @@ export class LibraryServiceImpl implements LibraryService {
     return this.write('folder.trash', ctx, { path: p, force: !!opts.force }, async () => {
       const by = this.actor(ctx)
       const rel = normRel(p)
-      if (!rel) throw new CoreError('validation_failed', '不能删除资产库根目录')
-      if (isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', '不能删除 .bowerbird')
-      if (ancestors(rel).some(a => a && this.fs.ignored(a, true))) throw new CoreError('validation_failed', `这个文件夹被忽略规则跳过了：${rel}`, { path: rel })
+      if (!rel) throw new CoreError('validation_failed', msg`不能删除资产库根目录`)
+      if (isUnder(rel, '.bowerbird')) throw new CoreError('validation_failed', msg`不能删除 .bowerbird`)
+      if (ancestors(rel).some(a => a && this.fs.ignored(a, true))) throw new CoreError('validation_failed', msg`这个文件夹被忽略规则跳过了：${rel}`, { path: rel })
       const st = await this.fs.stat(rel)
-      if (!st?.isDir) throw new CoreError('not_found', `文件夹不存在：${p}`, { path: p })
-      if (this.store.rowByPath(rel)) throw new CoreError('validation_failed', '这是一个包式资产，请按资产删除', { path: rel })
+      if (!st?.isDir) throw new CoreError('not_found', msg`文件夹不存在：${p}`, { path: p })
+      if (this.store.rowByPath(rel)) throw new CoreError('validation_failed', msg`这是一个包式资产，请按资产删除`, { path: rel })
       const rows = this.store.rowsUnder(rel, true).filter(r => r.path !== rel)
       const inside = new Set(rows.map(r => r.id))
       const referrers = [...new Set(rows.flatMap(r => this.store.referrers(r.id)).filter(x => !inside.has(x)))]
       if (referrers.length && !opts.force) {
-        throw new CoreError('referenced', `文件夹里的资产被外面 ${referrers.length} 个资产引用`, { referrers })
+        throw new CoreError('referenced', msg`文件夹里的资产被外面 ${referrers.length} 个资产引用`, { referrers })
       }
       // folder settings of the folder and its sub folders (not inside ignored ones)
       const folderMetas: string[] = []
@@ -2399,12 +2406,12 @@ export class LibraryServiceImpl implements LibraryService {
     return this.write('folder.bundle', ctx, { path: p }, async () => {
       const by = this.actor(ctx)
       const rel = normRel(p)
-      if (!rel) throw new CoreError('validation_failed', '资产库根目录不能作为一个资产')
+      if (!rel) throw new CoreError('validation_failed', msg`资产库根目录不能作为一个资产`)
       const st = await this.fs.stat(rel)
-      if (!st?.isDir) throw new CoreError('not_found', `文件夹不存在：${p}`, { path: p })
-      if (this.store.rowByPath(rel)) throw new CoreError('conflict', '它已经是一个资产了')
-      for (const a of ancestors(dirOf(rel))) if (a && this.store.rowByPath(a)?.bundle) throw new CoreError('validation_failed', '不能在包式资产里再建包式资产')
-      if (await this.fs.exists(rel + SIDECAR_SUFFIX)) throw new CoreError('conflict', `已经有 ${rel}${SIDECAR_SUFFIX}`)
+      if (!st?.isDir) throw new CoreError('not_found', msg`文件夹不存在：${p}`, { path: p })
+      if (this.store.rowByPath(rel)) throw new CoreError('conflict', msg`它已经是一个资产了`)
+      for (const a of ancestors(dirOf(rel))) if (a && this.store.rowByPath(a)?.bundle) throw new CoreError('validation_failed', msg`不能在包式资产里再建包式资产`)
+      if (await this.fs.exists(rel + SIDECAR_SUFFIX)) throw new CoreError('conflict', msg`已经有 ${rel}${SIDECAR_SUFFIX}`)
       const inner = this.store.rowsUnder(rel, true).filter(r => r.path !== rel)
       const innerIds = new Set(inner.map(r => r.id))
       const tags = uniqTags(inner.flatMap(r => this.store.meta(r).tags ?? []))
@@ -2479,7 +2486,7 @@ export class LibraryServiceImpl implements LibraryService {
       const retag = async (from: string, to: string) => {
         const f = normalizeTag(from)
         const t = normalizeTag(to)
-        if (!f || !t) throw new CoreError('validation_failed', '标签不能为空')
+        if (!f || !t) throw new CoreError('validation_failed', msg`标签不能为空`)
         for (const id of this.store.assetsWithTag(f, null)) {
           const row0 = this.store.row(id)
           if (!row0) continue
@@ -2505,7 +2512,7 @@ export class LibraryServiceImpl implements LibraryService {
       if (req.merge) await retag(req.merge.from, req.merge.into)
       if (req.define) {
         const n = normalizeTag(req.define.name)
-        if (!n) throw new CoreError('validation_failed', '标签不能为空')
+        if (!n) throw new CoreError('validation_failed', msg`标签不能为空`)
         const cur = { ...(defs.tags[n] ?? {}) }
         if (req.define.group !== undefined) { if (req.define.group) cur.group = req.define.group; else delete cur.group }
         if (req.define.color !== undefined) { if (req.define.color) cur.color = req.define.color; else delete cur.color }
@@ -2566,11 +2573,11 @@ export class LibraryServiceImpl implements LibraryService {
     await this.write('view.put', ctx, { name, rename }, async () => {
       const n = name.trim()
       const target = (rename ?? n).trim()
-      if (!target) throw new CoreError('validation_failed', '名称不能为空')
-      if ((BUILTIN_VIEWS as readonly string[]).includes(target) || (BUILTIN_VIEWS as readonly string[]).includes(n)) throw new CoreError('validation_failed', '这是内置视图的名字')
+      if (!target) throw new CoreError('validation_failed', msg`名称不能为空`)
+      if ((BUILTIN_VIEWS as readonly string[]).includes(target) || (BUILTIN_VIEWS as readonly string[]).includes(n)) throw new CoreError('validation_failed', msg`这是内置视图的名字`)
       const list = await this.fs.listViews()
       const cur = list.find(v => v.view.name === n)
-      if (rename && rename.trim() !== n && list.some(v => v.view.name === target)) throw new CoreError('conflict', `已经有「${target}」`)
+      if (rename && rename.trim() !== n && list.some(v => v.view.name === target)) throw new CoreError('conflict', msg`已经有「${target}」`)
       if (cur && rename && rename.trim() !== n) await this.fs.deleteViewFile(cur.file)
       await this.fs.writeView({ bb: FORMAT_VERSION, name: target, query })
       this.emit('view.updated', { name: target })
@@ -2580,9 +2587,9 @@ export class LibraryServiceImpl implements LibraryService {
 
   async deleteView(name: string, ctx: CallContext): Promise<SmartView[]> {
     await this.write('view.delete', ctx, { name }, async () => {
-      if ((BUILTIN_VIEWS as readonly string[]).includes(name)) throw new CoreError('validation_failed', '内置视图不能删除')
+      if ((BUILTIN_VIEWS as readonly string[]).includes(name)) throw new CoreError('validation_failed', msg`内置视图不能删除`)
       const cur = (await this.fs.listViews()).find(v => v.view.name === name)
-      if (!cur) throw new CoreError('not_found', `没有「${name}」`)
+      if (!cur) throw new CoreError('not_found', msg`没有「${name}」`)
       await this.fs.deleteViewFile(cur.file)
       this.emit('view.updated', { name })
     })
@@ -2617,7 +2624,7 @@ export class LibraryServiceImpl implements LibraryService {
       } catch (e) {
         if (e instanceof CoreError && (e.code === 'not_found' || e.code === 'validation_failed' || e.code === 'conflict' || e.code === 'cycle')) {
           if (e.code === 'not_found' && !this.store.issue(id)) throw e
-          return { resolved: [], failed: [{ id, message: e.message }] }
+          return { resolved: [], failed: [{ id, message: formatMessage(messageOf(e), ctx.locale) }] }
         }
         throw e
       }
@@ -2630,7 +2637,7 @@ export class LibraryServiceImpl implements LibraryService {
     const failed: IssueResolveResponse['failed'] = []
     await this.write('issue.resolve.batch', ctx, { count: ids.length, action: r.action }, async () => {
       for (const id of ids) {
-        try { await this.doResolve(id, { action: r.action, params: r.params }, ctx); resolved.push(id) } catch (e) { failed.push({ id, message: String((e as Error)?.message ?? e) }) }
+        try { await this.doResolve(id, { action: r.action, params: r.params }, ctx); resolved.push(id) } catch (e) { failed.push({ id, message: formatMessage(messageOf(e), ctx.locale) }) }
       }
     })
     return { resolved, failed }
@@ -2639,10 +2646,10 @@ export class LibraryServiceImpl implements LibraryService {
   private async doResolve(issue: string, r: IssueResolution, ctx: CallContext): Promise<void> {
     const by = this.actor(ctx)
     const row = this.store.issue(issue)
-    if (!row) throw new CoreError('not_found', `问题不存在：${issue}`, { id: issue })
+    if (!row) throw new CoreError('not_found', msg`问题不存在：${issue}`, { id: issue })
     const type = row.type as IssueType
     const allowed = ISSUE_ACTIONS[type] as readonly string[]
-    if (!allowed.includes(r.action)) throw new CoreError('validation_failed', `「${type}」不能用「${r.action}」处理`, { allowed })
+    if (!allowed.includes(r.action)) throw new CoreError('validation_failed', msg`「${type}」不能用「${r.action}」处理`, { allowed })
     const details = JSON.parse(row.details_json) as Record<string, unknown>
     const params = r.params ?? {}
     switch (`${type}:${r.action}`) {
@@ -2651,7 +2658,7 @@ export class LibraryServiceImpl implements LibraryService {
         break
       case 'broken-reference:restore-target': {
         const t = this.store.trashByAsset(row.rel_to!)
-        if (!t) throw new CoreError('not_found', '回收站里没有它')
+        if (!t) throw new CoreError('not_found', msg`回收站里没有它`)
         await this.doRestore(t.id, true, by)
         this.emit('trash.updated', {})
         break
@@ -2663,7 +2670,7 @@ export class LibraryServiceImpl implements LibraryService {
         break
       case 'missing-file:confirm-deleted': {
         const a = this.store.row(row.asset_id!)
-        if (!a) throw new CoreError('not_found', '资产已经不在了')
+        if (!a) throw new CoreError('not_found', msg`资产已经不在了`)
         await this.trashRow(a, by, { recordOnly: true })
         this.emit('trash.updated', {})
         break
@@ -2713,7 +2720,7 @@ export class LibraryServiceImpl implements LibraryService {
         // ADR-037: the later one becomes a copy of the earlier one
         const a = this.store.row(row.asset_id!)
         const b = this.store.row(String(details.otherId))
-        if (!a || !b) throw new CoreError('not_found', '资产已经不在了')
+        if (!a || !b) throw new CoreError('not_found', msg`资产已经不在了`)
         const [older, newer] = a.created_at < b.created_at || (a.created_at === b.created_at && a.path < b.path) ? [a, b] : [b, a]
         const { meta: nm } = await this.freshRow(newer)
         await this.save(newer, {
@@ -2725,40 +2732,40 @@ export class LibraryServiceImpl implements LibraryService {
         break
       }
       default:
-        throw new CoreError('validation_failed', `不支持的处理：${r.action}`)
+        throw new CoreError('validation_failed', msg`不支持的处理：${r.action}`)
     }
   }
 
   /** missing-file / orphan-sidecar: attach the asset to another file (content change = new version). */
   private async relocate(issue: { asset_id: string | null; path: string | null; type: string }, target: string, moveBack: boolean, by: string): Promise<void> {
     const p = normRel(target)
-    if (!p) throw new CoreError('validation_failed', '需要选一个文件')
+    if (!p) throw new CoreError('validation_failed', msg`需要选一个文件`)
     const st = await this.fs.stat(p)
-    if (!st) throw new CoreError('not_found', `文件不存在：${p}`)
+    if (!st) throw new CoreError('not_found', msg`文件不存在：${p}`)
     if (issue.type === 'orphan-sidecar') {
       const sc = issue.path!
-      if (await this.fs.exists(p + SIDECAR_SUFFIX)) throw new CoreError('conflict', '这个文件已经有自己的记录了')
+      if (await this.fs.exists(p + SIDECAR_SUFFIX)) throw new CoreError('conflict', msg`这个文件已经有自己的记录了`)
       await this.fs.move(sc, p + SIDECAR_SUFFIX)
       // the scanner decides what the moved record is, after this write released the lock (P1-4)
       this.scanAfterWrite({ folder: dirOf(p), recursive: false }, { folder: dirOf(sc), recursive: false })
       return
     }
     const row = this.store.row(issue.asset_id!)
-    if (!row) throw new CoreError('not_found', '资产已经不在了')
+    if (!row) throw new CoreError('not_found', msg`资产已经不在了`)
     const other = this.store.rowByPath(p)
     if (other && other.id !== row.id) {
       // the chosen file was registered on its own: its record goes to the trash (never deleted), the file becomes this asset
       const refs = this.store.referrers(other.id).filter(x => x !== row.id)
-      if (refs.length) throw new CoreError('referenced', `${other.name} 已经被 ${refs.length} 个资产引用，不能拿来顶替`, { referrers: refs })
+      if (refs.length) throw new CoreError('referenced', msg`${other.name} 已经被 ${refs.length} 个资产引用，不能拿来顶替`, { referrers: refs })
       await this.trashRow(other, by, { recordOnly: true })
     } else if (await this.fs.exists(p + SIDECAR_SUFFIX)) {
-      throw new CoreError('conflict', '这个文件已经有自己的记录了', { path: p })
+      throw new CoreError('conflict', msg`这个文件已经有自己的记录了`, { path: p })
     }
     let finalPath = p
     const back = this.store.originalPath(row.id) ?? row.path
     if (moveBack) {
       if ((await this.fs.exists(back)) || this.store.rowByPath(back)?.id !== undefined && this.store.rowByPath(back)!.id !== row.id) {
-        throw new CoreError('conflict', `原来的位置已经有文件了：${back}`, { path: back })
+        throw new CoreError('conflict', msg`原来的位置已经有文件了：${back}`, { path: back })
       }
       await this.fs.move(p, back)
       if (back !== row.path) this.store.updatePath(row.id, back)
@@ -2827,7 +2834,7 @@ export class LibraryServiceImpl implements LibraryService {
     const conflictPath = String(details.conflictPath ?? '')
     const kind = details.kind
     const keepConflict = choice === 'keep-conflict'
-    if (choice === 'merge' && kind !== 'merge' && kind !== 'copy') throw new CoreError('validation_failed', '这种冲突没有两份可以合并')
+    if (choice === 'merge' && kind !== 'merge' && kind !== 'copy') throw new CoreError('validation_failed', msg`这种冲突没有两份可以合并`)
     if (kind === 'merge') {
       const row = this.row404(issue.asset_id!)
       const r = await this.fs.readSidecarAbs(this.fs.absolute(conflictPath))
@@ -2835,7 +2842,7 @@ export class LibraryServiceImpl implements LibraryService {
       if (!sides) {
         // changed since the issue was raised (settled by hand, or merged again): look again rather than guess
         this.scanAfterWrite({ folder: dirOf(row.path), recursive: false })
-        throw new CoreError('conflict', `${row.name} 的记录文件已经变了，重新看一遍以后再选`, { path: conflictPath })
+        throw new CoreError('conflict', msg`${row.name} 的记录文件已经变了，重新看一遍以后再选`, { path: conflictPath })
       }
       const chosen = choice === 'keep-local' ? sides.ours : keepConflict ? sides.theirs : mergeRecords(sides)
       const meta = { ...chosen, id: row.id, modified: { at: nowIso(), by } }
@@ -2850,7 +2857,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     if (kind === 'slot') {
       // ADR-048: keep the relations, drop the slot names that are not relative paths
-      if (keepConflict) throw new CoreError('validation_failed', '不合法的位置名不能保留')
+      if (keepConflict) throw new CoreError('validation_failed', msg`不合法的位置名不能保留`)
       const { row, meta } = await this.current(issue.asset_id!)
       const relations = (meta.relations ?? []).map(r => {
         if (r.slot === undefined || isSafeRelPath(r.slot)) return r
@@ -2865,7 +2872,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     if (kind === 'broken') {
       const assetPath = conflictPath.slice(0, -SIDECAR_SUFFIX.length)
-      if (keepConflict) throw new CoreError('validation_failed', '这份记录读不出来，不能保留')
+      if (keepConflict) throw new CoreError('validation_failed', msg`这份记录读不出来，不能保留`)
       const row = issue.asset_id ? this.store.row(issue.asset_id) : this.store.rowByPath(assetPath)
       if (await this.fs.exists(conflictPath)) await this.trashLoose(conflictPath, by, { kind: 'sidecar', ...(row ? { assetId: row.id } : {}) })
       if (row) await this.core.writeMeta(row.path, this.store.meta(row), { missing: !!row.missing })
@@ -2878,7 +2885,7 @@ export class LibraryServiceImpl implements LibraryService {
     if (choice === 'merge') {
       // a cloud conflict copy: both are whole records, with no common ancestor to tell what was taken out
       const r = await this.fs.readSidecarAbs(this.fs.absolute(conflictPath))
-      if (!r?.ok) throw new CoreError('validation_failed', '冲突副本读不出来')
+      if (!r?.ok) throw new CoreError('validation_failed', msg`冲突副本读不出来`)
       const { meta: local } = await this.freshRow(row)
       const merged = { ...mergeRecords({ ours: local, theirs: { ...r.meta, id: row.id }, base: null }), id: row.id, modified: { at: nowIso(), by } }
       await this.trashLoose(conflictPath, by, { kind: 'sidecar', assetId: row.id })
@@ -2886,7 +2893,7 @@ export class LibraryServiceImpl implements LibraryService {
       await this.core.writeMeta(row.path, hash === merged.hash ? merged : { ...merged, hash, versions: [...(merged.versions ?? []), { hash, size: row.size, at: nowIso(), by }] }, { missing: !!row.missing, checked: true })
     } else if (keepConflict) {
       const r = await this.fs.readSidecarAbs(this.fs.absolute(conflictPath))
-      if (!r?.ok) throw new CoreError('validation_failed', '冲突副本读不出来')
+      if (!r?.ok) throw new CoreError('validation_failed', msg`冲突副本读不出来`)
       const local = row.path + SIDECAR_SUFFIX
       if (await this.fs.exists(local)) await this.trashLoose(local, by, { kind: 'sidecar', assetId: row.id })
       await this.fs.move(conflictPath, local)
@@ -2902,9 +2909,9 @@ export class LibraryServiceImpl implements LibraryService {
     this.emit('asset.updated', { id: row.id, fields: ['metadata'], by })
   }
 
-  async relocateCandidates(issueId: string): Promise<RelocateCandidates> {
+  async relocateCandidates(issueId: string, ctx?: CallContext): Promise<RelocateCandidates> {
     const row = this.store.issue(issueId)
-    if (!row) throw new CoreError('not_found', `问题不存在：${issueId}`)
+    if (!row) throw new CoreError('not_found', msg`问题不存在：${issueId}`)
     const asset = row.asset_id ? this.store.row(row.asset_id) : undefined
     const refPath = asset?.path ?? (row.path?.endsWith(SIDECAR_SUFFIX) ? row.path.slice(0, -SIDECAR_SUFFIX.length) : row.path ?? '')
     const refName = baseOf(refPath)
@@ -2923,7 +2930,7 @@ export class LibraryServiceImpl implements LibraryService {
       const extOk = fe.ext.toLowerCase() === ext.toLowerCase()
       const score = sameContent ? 1 : (extOk ? 0.15 : 0) + nameSim * 0.6 + sizeSim * 0.25
       if (!sameContent && score < 0.35) continue
-      const reason = sameContent ? '内容完全一样' : nameSim >= 0.6 ? '名字相近' : sizeSim >= 0.9 ? '大小相近' : '格式相同'
+      const reason = formatMessage(sameContent ? msg`内容完全一样` : nameSim >= 0.6 ? msg`名字相近` : sizeSim >= 0.9 ? msg`大小相近` : msg`格式相同`, ctx?.locale)
       cands.push({ path: f.path, size: f.size, sameContent, similarity: Math.round(score * 100) / 100, reason })
     }
     cands.sort((a, b) => b.similarity - a.similarity || (a.path < b.path ? -1 : 1))
@@ -2935,7 +2942,7 @@ export class LibraryServiceImpl implements LibraryService {
   async creators(): Promise<CreatorInfo[]> { return this._plugins?.creatorInfo() ?? [] }
 
   async creatorSchema(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema> {
-    if (!this._plugins?.creatorSchema) throw new CoreError('unsupported', '当前内核版本不支持动态参数 Schema')
+    if (!this._plugins?.creatorSchema) throw new CoreError('unsupported', msg`当前内核版本不支持动态参数 Schema`)
     return this._plugins.creatorSchema(creatorId, query)
   }
 
@@ -2949,13 +2956,13 @@ export class LibraryServiceImpl implements LibraryService {
 
   async jobCandidates(jobId: string): Promise<JobCandidatesResponse> {
     const p = this.requirePipeline()
-    if (!p.candidates) throw new CoreError('unsupported', '当前管线不支持候选列表')
+    if (!p.candidates) throw new CoreError('unsupported', msg`当前管线不支持候选列表`)
     return p.candidates(jobId)
   }
 
   async jobCandidateFile(jobId: string, cid: string): Promise<{ absPath: string; mime: string; name: string }> {
     const p = this.requirePipeline()
-    if (!p.candidateFile) throw new CoreError('unsupported', '当前管线不支持候选文件流')
+    if (!p.candidateFile) throw new CoreError('unsupported', msg`当前管线不支持候选文件流`)
     return p.candidateFile(jobId, cid)
   }
 
@@ -2963,14 +2970,14 @@ export class LibraryServiceImpl implements LibraryService {
     this.assertWritable()
     if (req.replaceAssetId) this.row404(req.replaceAssetId)
     const p = this.requirePipeline()
-    if (!p.pickCandidates) throw new CoreError('unsupported', '当前管线不支持候选挑选')
+    if (!p.pickCandidates) throw new CoreError('unsupported', msg`当前管线不支持候选挑选`)
     this.log.info('write', { op: 'job.pick', actor: this.actor(ctx), library: this.id, job: jobId, cids: req.cids })
     return p.pickCandidates(jobId, req, ctx)
   }
 
   async discardJobCandidates(jobId: string, ctx: CallContext): Promise<void> {
     const p = this.requirePipeline()
-    if (!p.discardCandidates) throw new CoreError('unsupported', '当前管线不支持丢弃候选')
+    if (!p.discardCandidates) throw new CoreError('unsupported', msg`当前管线不支持丢弃候选`)
     this.log.info('write', { op: 'job.discard', actor: this.actor(ctx), library: this.id, job: jobId })
     await p.discardCandidates(jobId)
   }
@@ -2989,7 +2996,7 @@ export class LibraryServiceImpl implements LibraryService {
   /** Actions whose `appliesTo(selection)` accepts these assets; id is `pluginId:actionId`. */
   async actions(ids: Guid[]): Promise<ActionInfo[]> {
     const sel = summaries(this.vd, ids)
-    if (sel.length !== new Set(ids).size) throw new CoreError('not_found', '有的资产不存在', { ids })
+    if (sel.length !== new Set(ids).size) throw new CoreError('not_found', msg`有的资产不存在`, { ids })
     if (!sel.length) return []
     const names = new Map(this.plugins().enabled().map(p => [p.id, p.displayName]))
     const out: ActionInfo[] = []
@@ -3005,15 +3012,15 @@ export class LibraryServiceImpl implements LibraryService {
   async runAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
     this.assertWritable()
     const p = this.requirePipeline() as Pipeline & { startAction?: (id: string, r: { ids: Guid[]; params?: unknown }, c: CallContext) => Promise<JobInfo> }
-    if (typeof p.startAction !== 'function') throw new CoreError('unsupported', '这个版本的管线还不能运行插件动作')
+    if (typeof p.startAction !== 'function') throw new CoreError('unsupported', msg`这个版本的管线还不能运行插件动作`)
     const i = actionId.indexOf(':')
     const entry = i > 0 ? this.plugins().actions().find(a => a.pluginId === actionId.slice(0, i) && a.action.id === actionId.slice(i + 1)) : undefined
-    if (!entry) throw new CoreError('not_found', `没有这个动作：${actionId}`, { id: actionId })
+    if (!entry) throw new CoreError('not_found', msg`没有这个动作：${actionId}`, { id: actionId })
     const sel = summaries(this.vd, req.ids)
-    if (!req.ids.length || sel.length !== new Set(req.ids).size) throw new CoreError('not_found', '有的资产不存在', { ids: req.ids })
+    if (!req.ids.length || sel.length !== new Set(req.ids).size) throw new CoreError('not_found', msg`有的资产不存在`, { ids: req.ids })
     let applies = false
     try { applies = !!entry.action.appliesTo(sel) } catch { applies = false }
-    if (!applies) throw new CoreError('validation_failed', '这个动作不适用于选中的资产', { id: actionId })
+    if (!applies) throw new CoreError('validation_failed', msg`这个动作不适用于选中的资产`, { id: actionId })
     return p.startAction(actionId, { ids: req.ids, ...(req.params !== undefined ? { params: req.params } : {}) }, ctx)
   }
 
@@ -3024,7 +3031,7 @@ export class LibraryServiceImpl implements LibraryService {
 
   async job(id: string): Promise<JobInfo> {
     const j = this.requirePipeline().job(id)
-    if (!j) throw new CoreError('not_found', `任务不存在：${id}`, { id })
+    if (!j) throw new CoreError('not_found', msg`任务不存在：${id}`, { id })
     return j
   }
 
@@ -3044,7 +3051,7 @@ export class LibraryServiceImpl implements LibraryService {
     return this.requirePipeline().renderNext(visible)
   }
 
-  async renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: { tech?: Record<string, number | string | boolean>; aspect?: number; error?: string; retryable?: boolean }): Promise<void> {
+  async renderSubmit(job: string, parts: Partial<Record<ThumbVariant, Uint8Array>>, fields: RenderResultFields): Promise<void> {
     return this.requirePipeline().renderSubmit(job, parts, fields)
   }
 
@@ -3065,7 +3072,7 @@ export class LibraryServiceImpl implements LibraryService {
     const props = ((schema?.properties ?? {}) as Record<string, { scope?: string }>)
     const bad = Object.keys(values).filter(k => props[k]?.scope !== 'library')
     if (bad.length) {
-      throw new CoreError('validation_failed', `这些设置不随资产库保存：${bad.join('、')}（只在本机保存，或插件没有声明）`, { plugin: pluginId, keys: bad })
+      throw new CoreError('validation_failed', msg`这些设置不随资产库保存：${joinMessages(bad, msg`、`)}（只在本机保存，或插件没有声明）`, { plugin: pluginId, keys: bad })
     }
   }
 
@@ -3091,10 +3098,10 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   async exportToDir(req: ExportRequest & { dir: string }, ctx: CallContext): Promise<{ written: number; dir: string; bytes: number }> {
-    if (!ctx.isLocal) throw new CoreError('not_local', '只能导出到服务所在电脑上的文件夹')
-    if (!path.isAbsolute(req.dir)) throw new CoreError('validation_failed', '需要一个绝对路径')
+    if (!ctx.isLocal) throw new CoreError('not_local', msg`只能导出到服务所在电脑上的文件夹`)
+    if (!path.isAbsolute(req.dir)) throw new CoreError('validation_failed', msg`需要一个绝对路径`)
     const dir = path.resolve(req.dir)
-    if (dir === this.paths.root || dir.startsWith(this.paths.root + path.sep)) throw new CoreError('validation_failed', '不能导出到资产库里面')
+    if (dir === this.paths.root || dir.startsWith(this.paths.root + path.sep)) throw new CoreError('validation_failed', msg`不能导出到资产库里面`)
     const { files, skipped } = await planExport(this.store, this.fs, req)
     let bytes = 0
     let written = 0
@@ -3519,11 +3526,11 @@ export class LibraryServiceImpl implements LibraryService {
     if (this.core.integrity.setPipelineFlags(id, state.processing, state.failed)) this.emit('asset.updated', { id, fields: ['flags'] })
   }
 
-  async pipelineIssue(id: Guid, stage: PipelineStage, error: string | null): Promise<void> {
+  async pipelineIssue(id: Guid, stage: PipelineStage, error: string | null, details?: Pick<JobInfo, 'errorI18n' | 'failureReason'>): Promise<void> {
     const iid = issueId.pipeline(id, stage)
     if (error === null) { this.core.integrity.resolve(iid); return }
     if (!this.store.row(id)) return
-    this.core.integrity.raise({ id: iid, type: 'pipeline-failed', assetId: id, details: { stage, error } })
+    this.core.integrity.raise({ id: iid, type: 'pipeline-failed', assetId: id, details: { stage, error, ...details } })
   }
 
   /** PipelineDeps as a separate object: its `register` (plugin channel) differs from LibraryService.register. */
@@ -3539,7 +3546,7 @@ export class LibraryServiceImpl implements LibraryService {
     referencedHashes: id => this.referencedHashes(id),
     assetDetail: id => this.assetDetail(id),
     setProcessing: (id, s) => this.setProcessing(id, s),
-    pipelineIssue: (id, s, e) => this.pipelineIssue(id, s, e),
+    pipelineIssue: (id, s, e, details) => this.pipelineIssue(id, s, e, details),
     register: (req, ctx) => this.registerFromPlugin(req, ctx),
     replaceAsset: (id, req, ctx) => this.replaceAssetFromPlugin(id, req, ctx),
     replaceContent: (id, file, note, ctx, opts) => this.replaceContent(id, file, note, ctx, opts)
@@ -3666,11 +3673,12 @@ export class LibraryServiceImpl implements LibraryService {
     }
     const id = 'plugin-missing:version-store'
     if (vs?.conflicts?.length) {
+      const messageI18n = materializeMessage(msg`同时启用了多个版本插件，只用「${vs.displayName}」，${joinMessages(vs.conflicts, msg`、`)} 不生效。停用多余的版本插件后这条提示会消失。`)
       this.core.integrity.raise({
         id, type: 'plugin-missing', assetId: null,
         details: {
           kind: 'version-store-conflict', plugin: vs.pluginId, used: vs.displayName, conflicts: vs.conflicts,
-          message: `同时启用了多个版本插件，只用「${vs.displayName}」，${vs.conflicts.join('、')} 不生效。停用多余的版本插件后这条提示会消失。`
+          message: messageI18n.source, messageI18n
         }
       })
     } else this.core.integrity.resolve(id)
@@ -3716,14 +3724,14 @@ export class LibraryServiceImpl implements LibraryService {
   async setPluginEnabled(pluginId: string, enabled: boolean, ctx: CallContext): Promise<void> {
     let info: import('@bowerbird/schema').PluginInfo | undefined
     try { info = this.o.pluginHost.list(this.handle).find(p => p.id === pluginId) } catch { info = undefined }
-    if (!info && enabled) throw new CoreError('not_found', `插件不存在：${pluginId}`, { id: pluginId })
-    if (info?.builtin && !info.optionalBuiltin && !enabled) throw new CoreError('validation_failed', '内置插件不能禁用', { id: pluginId })
+    if (!info && enabled) throw new CoreError('not_found', msg`插件不存在：${pluginId}`, { id: pluginId })
+    if (info?.builtin && !info.optionalBuiltin && !enabled) throw new CoreError('validation_failed', msg`内置插件不能禁用`, { id: pluginId })
     const exts = info?.formats.flatMap(f => f.extensions) ?? []
     await this.write('plugin.toggle', ctx, { plugin: pluginId, enabled }, async () => {
       await this.updateLibraryJson(lib => {
         const plugins = { ...lib.plugins }
         if (enabled) {
-          if (!info?.version) throw new CoreError('validation_failed', `插件没有安装：${pluginId}`, { id: pluginId })
+          if (!info?.version) throw new CoreError('validation_failed', msg`插件没有安装：${pluginId}`, { id: pluginId })
           if (!plugins[pluginId]) plugins[pluginId] = `^${info.version}`
           if (!info.builtin && exts.length) {
             const pf = { ...(lib.pluginFormats ?? {}) }

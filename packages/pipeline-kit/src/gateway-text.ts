@@ -5,24 +5,23 @@ const INPUT_LIMIT = 8000
 const FIELD_LIMIT = 500
 const MESSAGE_LIMIT = 2000
 
-const headers = new Set([
-  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'xauthtoken',
-  'apikey', 'xapikey', 'xgoogapikey', 'xtripoapikey', 'subscriptionkey', 'ocpapimsubscriptionkey'
-])
-const sensitive = new Set([
-  ...headers, 'key', 'privatekey', 'token', 'accesstoken', 'idtoken', 'authtoken', 'refreshtoken', 'securitytoken',
-  'secret', 'clientsecret', 'password', 'sig', 'signature', 'credential', 'jwt',
-  'xamzsignature', 'xamzcredential', 'xamzsecuritytoken', 'xgoogsignature', 'xgoogcredential', 'xgoogsecuritytoken',
-  'googleaccessid', 'awsaccesskeyid', 'keypairid', 'xosssignature', 'xosscredential', 'ossaccesskeyid',
-  'qsignature', 'qak', 'xtossignature', 'xtoscredential'
-])
-const normalize = (name: string) => name.replace(/[-_]/g, '').toLowerCase()
+/** Settings may come from older or hand-edited profiles. Never coerce objects to credentials. */
+export function gatewayKey(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+export function isCredentialName(name: string): boolean {
+  const normalized = name.toLowerCase().replace(/[-_.]/g, '')
+  return /(?:key|token|secret|password|passwd|pwd|signature|sig|sign|credentials?|auth|authorization|session|cookie|hmac)$/.test(normalized)
+}
 
 function keyVariants(key: string): string[] {
-  if (!key) return []
+  if (key.length < 8) return []
   const json = JSON.stringify(key).slice(1, -1)
-  const variants = new Set([key, json, json.replaceAll('/', '\\/')])
-  if (key.length >= 12) variants.add(key.toUpperCase())
+  const bytes = Buffer.from(key)
+  const hex = bytes.toString('hex')
+  const variants = new Set([key, key.toUpperCase(), key.toLowerCase(), json, json.replaceAll('/', '\\/'),
+    bytes.toString('base64'), bytes.toString('base64url'), hex, hex.toUpperCase()])
   // A malformed UTF-16 key must not turn error reporting into another exception.
   try {
     const encoded = encodeURIComponent(key)
@@ -33,17 +32,16 @@ function keyVariants(key: string): string[] {
   return [...variants].sort((a, b) => b.length - a.length)
 }
 
-// A signed URL can carry companion credentials on either side of the signature. Scan each
-// segment once, including HTML, JSON and percent-encoded delimiters, and drop the whole query.
-function redactQuery(match: string, marker: string, query: string): string {
+// Companion fields on either side of a credential in a signed URL are sensitive too.
+function hasCredential(query: string): boolean {
+  if (!/=|%3d/i.test(query)) return false
   for (const pair of query.split(/&amp;|&|\\u0026|;|%26|%3b|%3f|%23/i)) {
     const eq = pair.search(/=|%3d/i)
     if (eq < 1) continue
-    const name = normalize(pair.slice(0, eq).replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))))
-    if (name === 'key' && pair === 'key=value') continue // literal documentation placeholder
-    if (sensitive.has(name) || name === 'policy' || name === 'code') return marker + MASK
+    const name = pair.slice(0, eq).replace(/%([\da-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    if (isCredentialName(name)) return true
   }
-  return match
+  return false
 }
 
 /** Skip a quoted value as a unit, including JSON strings embedded in another error string. */
@@ -59,40 +57,54 @@ function quotedEnd(text: string, start: number, quote: string): number {
   return text.length
 }
 
+function redactQueries(text: string): string {
+  if (!/=|%3d/i.test(text)) return text
+  const marker = /[?#]|%3f|%23/gi
+  const segment = /[^\s?#"'<>）)，。；！？]+/y
+  let out = '', last = 0
+  while (marker.test(text)) {
+    const start = marker.lastIndex
+    let end = start
+    // A quote after '=' starts a value. Other quotes close the surrounding URL.
+    segment.lastIndex = start
+    while (segment.test(text)) {
+      end = segment.lastIndex
+      if (text[end] !== '"' && text[end] !== "'") break
+      const quoteStart = text[end - 1] === '\\' ? end - 1 : end
+      if (text[quoteStart - 1] !== '=') break
+      const quote = text.slice(quoteStart, end + 1)
+      end = Math.min(text.length, quotedEnd(text, end + 1, quote) + quote.length)
+      segment.lastIndex = end
+    }
+    marker.lastIndex = end
+    if (!hasCredential(text.slice(start, end))) continue
+    out += text.slice(last, start) + MASK
+    last = end
+  }
+  return out + text.slice(last)
+}
+
+// Start only at a name boundary. Even a long run with no separator is scanned once.
 function redactAssignments(text: string): string {
-  const pairs = /(?:\\u0026|(?<![\w-]))([\w-]{1,48})(\\?["'])?[ \t]*([:=])[ \t]*/g
-  const scheme = /\s*(?:basic|bearer|key|apikey|bot|token|oauth|negotiate|digest|aws4-hmac-sha256)\s+/iy
-  const line = /(?:[^\r\n\\]|\\(?![rn]))*/y
+  if (!/=|--|["']/.test(text)) return text
+  const pairs = /(?:\\u0026|(?<![\w.-]))(?:(\\["']|["'])?([\w.-]+)\1\s*([:=])\s*|(--[\w.-]+)[ \t]+)/g
+  const scheme = /(?:basic|bearer|key|apikey|bot|token|oauth|negotiate|digest|aws4-hmac-sha256)\s+/iy
   const value = /[^\s&;"'<>，。；）)]+/y
   let out = '', last = 0
   for (let m; (m = pairs.exec(text));) {
-    const name = normalize(m[1]!)
-    const colon = m[3] === ':'
-    if (!sensitive.has(name) && (colon || (name !== 'code' && name !== 'policy'))) continue
+    if (!isCredentialName(m[2] ?? m[4]!)) continue
     let start = pairs.lastIndex
-    let end: number
     const quote = /^\\?["']/.exec(text.slice(start, start + 2))?.[0]
-    if (colon && !m[2] && headers.has(name)) {
-      // A header may have several quoted values or a scheme folded onto a second line.
-      scheme.lastIndex = start
-      line.lastIndex = name.endsWith('authorization') && scheme.test(text) ? scheme.lastIndex : start
-      line.exec(text)
-      end = line.lastIndex
-      const description = text.slice(start, end)
-      if (/^(?:header is missing|missing or malformed)[.!]?$/i.test(description)) continue
-      if (/^it has no quota\b/i.test(description) && /\bcheck your $/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue
-    } else if (quote) {
+    // A bare colon can introduce an explanation. Only quoted fields are machine syntax here.
+    if (m[3] === ':' && !(m[1] && quote)) continue
+    let end: number
+    if (quote) {
       start += quote.length
       end = quotedEnd(text, start, quote)
     } else {
       scheme.lastIndex = start
       value.lastIndex = scheme.test(text) ? scheme.lastIndex : start
-      const raw = value.exec(text)?.[0]
-      if (!raw) continue
-      if (name === 'key' && (raw === 'value' || (text[m.index - 1] === '？' && /^\p{Script=Han}$/u.test(raw)))) continue
-      // A short noun in a prompt can describe the subject rather than assign a credential.
-      if (colon && !m[2] && (name === 'token' || name === 'signature') && /^[a-z]{1,8},?$/i.test(raw)
-        && /^prompt:\s/i.test(text)) continue
+      if (!value.test(text)) continue
       end = value.lastIndex
     }
     out += text.slice(last, start) + MASK
@@ -102,9 +114,63 @@ function redactAssignments(text: string): string {
   return out + text.slice(last)
 }
 
+function looksLikeCredential(token: string, basic: boolean): boolean {
+  if (token.length < 16) return false
+  if (/\d/.test(token)) return true
+  // A Basic user:password pair may encode entirely as letters, even with a long password.
+  return basic && /^[\w+/=-]+$/.test(token) && Buffer.from(token, 'base64').includes(':')
+}
+
+function redactProse(text: string): string {
+  if (!/:|bearer|basic|token/i.test(text)) return text
+  const lead = /(?<![\w.-])(?:([\w.-]+)[ \t]*:\s*|(bearer|basic|token)(?:\s+|%20|\+)|(-u|--user)[ \t]+)/gi
+  const scheme = /(bearer|basic|key|apikey|bot|token|oauth|negotiate)(?:\s+|%20|\+)/iy
+  const token = /[\w.~+/:$@!%#=*-]+/y
+  const login = /[\w.~+/$@!%#=*-]*:[\w.~+/$@!%#=*:-]+/y
+  let out = '', last = 0
+  for (let m; (m = lead.exec(text));) {
+    if (m[1] && !isCredentialName(m[1])) continue
+    let start = lead.lastIndex
+    if (text[start] === '[' || text[start] === '"' || text[start] === "'") start++
+    scheme.lastIndex = start
+    const auth = m[1] ? scheme.exec(text) : null
+    if (auth) start = scheme.lastIndex
+    const value = m[3] ? login : token
+    value.lastIndex = start
+    const raw = value.exec(text)?.[0]
+    if (!raw) continue
+    lead.lastIndex = value.lastIndex // Never rescan a run of colon-separated tokens.
+    if (!looksLikeCredential(raw, (auth?.[1] ?? m[2])?.toLowerCase() === 'basic')) continue
+    out += text.slice(last, start) + MASK
+    last = value.lastIndex
+  }
+  return out + text.slice(last)
+}
+
+function redactPrivateKeys(text: string): string {
+  const begin = /-----BEGIN ([A-Z0-9 ]{0,32}PRIVATE KEY)-----/g
+  let out = '', last = 0
+  for (let match; (match = begin.exec(text));) {
+    out += text.slice(last, match.index) + MASK
+    const end = '-----END ' + match[1] + '-----'
+    const at = text.indexOf(end, begin.lastIndex)
+    if (at < 0) return out // The input bound may have cut off the end marker.
+    last = begin.lastIndex = at + end.length
+  }
+  return out + text.slice(last)
+}
+
+function redactLiterals(text: string): string {
+  return text
+    .replace(/\b(?:sk[-_]|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|ghp_)[\w*-]+|AIza[\w-]+|\bAKIA[A-Z0-9]{16}|\bya29\.[\w-]+/gi, MASK)
+    .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+\.\s*[\w+/=\\-]+/g, MASK)
+    .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+/g, MASK)
+}
+
 /** Only for display. The request always uses the original URL and credentials. */
-export function redactGatewayText(text: string, key = '', field = ''): string {
-  if (sensitive.has(normalize(field))) return MASK
+export function redactGatewayText(text: string, configuredKey: unknown = '', field = ''): string {
+  if (isCredentialName(field)) return MASK
+  const key = typeof configuredKey === 'string' ? configuredKey : ''
   const variants = keyVariants(key)
   const exact = (s: string) => {
     for (const secret of variants) s = s.replaceAll(secret, MASK)
@@ -113,8 +179,15 @@ export function redactGatewayText(text: string, key = '', field = ''): string {
     }
     return s
   }
+  let input = text.slice(0, INPUT_LIMIT)
+  // A bare Base64 echo can overlap part of Basic's encoded user:password pair. Handle
+  // that container first so neither the username nor the padding survives a partial match.
+  if (variants.length && /basic/i.test(input)) {
+    input = input.replace(/(\bbasic\s+)([\w+/=-]+)/gi, (match, prefix, data) =>
+      Buffer.from(data, 'base64').includes(key) ? prefix + MASK : match)
+  }
   // Pattern matches can split a configured key at punctuation. Match the whole key first.
-  let input = exact(text.slice(0, INPUT_LIMIT))
+  input = exact(input)
   if (text.length > INPUT_LIMIT) {
     // A long token earlier in the field can collapse to one mask and bring the cut into view.
     // Remove any prefix of a configured key left at that boundary, without reading past it.
@@ -126,15 +199,9 @@ export function redactGatewayText(text: string, key = '', field = ''): string {
     }
     if (cut) input = input.slice(0, -cut) + MASK
   }
-  const safe = input.replace(/\/\/[^\s/:?#@"'<>]*:[^\s/?#"'<>]*@/g, '//' + MASK + '@')
-  return exact(redactAssignments(safe)
-    .replace(/([?#]|%3f|%23)([^\s?#"'<>）)，。；！？]+)/gi, redactQuery)
-    .replace(/(\bbearer\s+["']?)([\w.~+/:$@!%#=-]+)/gi, (match, prefix, token) =>
-      token.length >= 16 || /[^a-z]/i.test(token) ? prefix + MASK : match)
-    .replace(/(\b(?:token|basic)\s+)[\w+/=-]{16,}/gi, '$1' + MASK)
-    .replace(/\b(?:sk[-_]|tsk_|tcli_|ghp_)[\w*-]{12,}|AIza[\w-]{16,}|\bAKIA[A-Z0-9]{16}|\bya29\.[\w-]{12,}/gi, MASK)
-    .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+(?:\.\s*(?:[\w+/=-]|\\\/)+)?/g, MASK))
-    .slice(0, FIELD_LIMIT)
+  const safe = redactPrivateKeys(input).replace(/\/\/[^\s/:?#@"'<>]*:[^\s/?#"'<>]*@/g, '//' + MASK + '@')
+  const assigned = redactAssignments(redactQueries(safe))
+  return exact(redactProse(redactLiterals(assigned))).slice(0, FIELD_LIMIT)
 }
 
 /** Do not retain a raw cause, stack or SDK response on an otherwise innocuous error. */
@@ -159,13 +226,13 @@ export async function fetchGateway(url: string, init: RequestInit, key: string, 
 export function isGatewayUrl(value: string): boolean {
   try {
     const url = new URL(value)
-    return /^https?:\/\/\S+$/i.test(value) && !url.username && !url.password
+    return /^https?:\/\/[^\s?#]+$/i.test(value) && !url.username && !url.password
   } catch { return false }
 }
 
 export const invalidGatewayUrl: LocalizedMessage = {
-  source: '网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码',
-  translations: { en: 'Use an HTTP or HTTPS gateway URL without a username or password.' }
+  source: '网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码、查询串或片段',
+  translations: { en: 'Use an HTTP or HTTPS gateway URL without a username, password, query string or fragment.' }
 }
 
 export function unexpectedGatewayResponse(status: number): LocalizedMessage {
@@ -180,9 +247,13 @@ export function gatewayObject(value: unknown): Record<string, unknown> | undefin
 }
 
 /** Never let JSON.parse put excerpts of a proxy page into an exception. */
-export async function readGatewayJson(response: Response, key: string): Promise<Record<string, unknown> | undefined> {
+export async function readGatewayValue(response: Response, key: string): Promise<unknown> {
   const text = await response.text().catch(e => { throw gatewayError(e, key) })
-  try { return gatewayObject(JSON.parse(text)) } catch { return undefined }
+  try { return JSON.parse(text) } catch { return undefined }
+}
+
+export async function readGatewayJson(response: Response, key: string): Promise<Record<string, unknown> | undefined> {
+  return gatewayObject(await readGatewayValue(response, key))
 }
 
 export type GatewayProtocol = 'openai' | 'gemini' | 'tripo'

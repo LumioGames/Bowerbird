@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { callOpenAiImages } from '@bowerbird/pipeline-kit'
+import { callOpenAiImages, previewOpenAiImagesRequest } from '@bowerbird/pipeline-kit'
 import { decodeMessage, encodeMessage, localizeMessage, messageOf } from '@bowerbird/schema'
 import { callNanoBanana } from '../nano-banana.js'
 
@@ -12,6 +12,12 @@ const clients = {
 }
 
 describe.each(Object.entries(clients))('%s gateway failures', (_provider, call) => {
+  it('reports a missing key for a non-string setting before sending anything', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 400 }))
+    await expect(call({} as string, fetch)).rejects.toThrow(/API Key/)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it.each([':', '$', '@', ',', ';', '/', '+', '=', '!', '"', '\\'])('masks a configured key containing %s before pattern rules split it', async symbol => {
     const key = 'fakeid' + symbol + 'ZZfakesecretZZ0123'
     const escaped = JSON.stringify(key).slice(1, -1).replaceAll('/', '\\/')
@@ -37,7 +43,7 @@ describe.each(Object.entries(clients))('%s gateway failures', (_provider, call) 
 
   it.each([200, 502])('never stores a page, a parser excerpt, or unrelated JSON on HTTP %d', async status => {
     for (const body of ['<html>raw-marker' + 'x'.repeat(39069), 'raw-marker', '{"message":"raw-marker"}',
-      '{"error":{"message":["raw-marker"]}}', '{"error":"raw-marker"}', 'null']) {
+      '{"error":{"message":["raw-marker"]}}', '{"error":"raw-marker"}', '{"status":"raw-marker"}', 'null']) {
       const error = await call('fake-key', async () => new Response(body, { status })).catch(e => e)
       const stored = encodeMessage(messageOf(error))
       expect(stored).not.toContain('raw-marker')
@@ -66,9 +72,12 @@ describe.each(Object.entries(clients))('%s gateway failures', (_provider, call) 
   })
 })
 
-it('rejects a login in an OpenAI base URL without making a request or printing the URL', async () => {
+it.each(['https://svc:假密码@gateway.invalid/v1', baseUrl + '?api-key=fake', baseUrl + '#fake', baseUrl + '?', baseUrl + '#'])(
+  'rejects an unsafe OpenAI URL before preview and request (%s)', async url => {
   const fetch = vi.fn(async () => new Response(null, { status: 400 }))
-  const error = await callOpenAiImages({ apiKey: 'fake-key', baseUrl: 'https://svc:假密码@gateway.invalid/v1', prompt: 'x', model: 'm', fetch }).catch(e => e)
+  const request = { apiKey: 'fake-key', baseUrl: url, prompt: 'x', model: 'm', fetch }
+  expect(() => previewOpenAiImagesRequest(request)).toThrow('网关地址无效')
+  const error = await callOpenAiImages(request).catch(e => e)
   expect(fetch).not.toHaveBeenCalled()
   expect(error.message).toContain('账号密码')
   expect(error.errorI18n.translations.en).toMatch(/username.*password/)

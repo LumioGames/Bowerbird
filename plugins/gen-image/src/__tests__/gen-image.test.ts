@@ -95,7 +95,8 @@ describe('bowerbird.gen-image plugin', () => {
     }] } })
     await plugin.activate(ctx)
     const fetch = vi.spyOn(globalThis, 'fetch')
-    for (const status of [200, 502]) for (const body of ['<html>raw-marker</html>', '{"message":"raw-marker"}']) {
+    for (const status of [200, 502]) for (const body of ['<html>raw-marker</html>', '{"message":"raw-marker"}',
+      '{"promptFeedback":{"blockReason":"raw-marker"}}']) {
       fetch.mockResolvedValueOnce(new Response(body, { status }))
       const err = await ctx.registered.creators[0]!.run({ params: { model, prompt: 'oak' }, inputs: [], actor: 'test' },
         { id: 'bad-response', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
@@ -103,6 +104,27 @@ describe('bowerbird.gen-image plugin', () => {
       expect(err.errorI18n.translations.en).toContain('unexpected response format')
       expect(JSON.stringify(err)).not.toContain('raw-marker')
     }
+  })
+
+  it.each([
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'SAFETY', content: { parts: [{ text: 'raw-marker' }] } }] }, 'SAFETY'],
+    ['gemini-2.5-flash-image', { promptFeedback: { blockReason: 'BLOCK_2', blockReasonMessage: 'raw-marker' } }, 'BLOCK_2'],
+    ['imagen-3.0-generate-002', { predictions: [], promptFeedback: { blockReason: 'SAFETY' } }, 'SAFETY'],
+    ['gemini-nano-banana-3', { status: 'FAILED', steps: [] }, 'FAILED'],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'raw-marker' }] }, ''],
+    ['gemini-nano-banana-3', { status: 'A'.repeat(41), steps: [] }, ''],
+    ['gemini-nano-banana-3', { status: 'FAKEKEY8', steps: [] }, '']
+  ] as const)('only reports a short enum when %s refuses an image (%j)', async (model, body, reason) => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [{
+      id: 'test', name: 'Test', protocol: 'google-gemini', baseUrl: 'https://fixture.invalid/v1', apiKey: 'FakeKey8', models: [model]
+    }] } })
+    await plugin.activate(ctx)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body))
+    const err = await ctx.registered.creators[0]!.run({ params: { model, prompt: 'oak' }, inputs: [], actor: 'test' },
+      { id: 'no-image', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+    expect(err.message).toBe('Gemini 接口没有返回图片（HTTP 200' + (reason ? '，原因 ' + reason : '') + '）')
+    expect(err.errorI18n.translations.en).toBe('Gemini returned no image (HTTP 200' + (reason ? ', reason ' + reason : '') + ').')
+    expect(JSON.stringify(err)).not.toMatch(/raw-marker|FAKEKEY8/)
   })
 
   it('reports automatic registration in both languages', async () => {

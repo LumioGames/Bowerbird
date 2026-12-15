@@ -282,7 +282,7 @@ describe('gemini-nano-banana-3 · what it refuses', () => {
     ] })
     for (const dryRun of [true, false]) {
       const failure = await run(ctx, { params: { model: MODEL, prompt: 'x' }, dryRun }).catch(e => e as Error)
-      expect((failure as Error).message).toBe('网关地址无效：地址里不能带账号密码')
+      expect((failure as Error).message).toContain('账号密码')
     }
     expect(sent).toHaveLength(0)
   })

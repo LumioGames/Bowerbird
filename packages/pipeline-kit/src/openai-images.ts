@@ -10,7 +10,7 @@
  * - 5-minute timeout, max concurrency 3, exponential backoff retry (2s/4s/8s) ONLY on 429 (non-quota) and 5xx
  */
 import {
-  boundedGatewayMessage, fetchGateway, gatewayDetail, gatewayError, gatewayObject, invalidGatewayUrl, isGatewayUrl,
+  boundedGatewayMessage, fetchGateway, gatewayDetail, gatewayError, gatewayKey, gatewayObject, invalidGatewayUrl, isGatewayUrl,
   readGatewayJson, redactGatewayText, unexpectedGatewayResponse
 } from './gateway-text.js'
 import fs from 'node:fs'
@@ -352,7 +352,7 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 })
 
 export async function callOpenAiImages(req: OpenAiImagesRequest): Promise<OpenAiImagesResult> {
-  const apiKey = req.apiKey.trim()
+  const apiKey = gatewayKey(req.apiKey)
   if (!apiKey) throw new GenerationError('尚未配置 API Key，请在「设置 → 插件」配置后重试', 'Set an API key in Settings → Plugins and try again.')
   const { url, endpoint, fields } = validateAndBuildFields(req)
   const baseUrl = (req.baseUrl?.trim() || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '')

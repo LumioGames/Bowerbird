@@ -142,6 +142,41 @@ describe('model list · OpenAI and compatible gateways', () => {
   })
 })
 
+describe('connectivity and model listing', () => {
+  it('accepts any 2xx for connectivity even when there is no recognizable list', async () => {
+    const ctx = await activate()
+    const route = ctx.registered.routes.find(r => r.path === 'test-profile')!
+    fakeBackend((_, i) => i === 0 ? new Response(null, { status: 204 }) : new Response('<html>raw-marker</html>'))
+    for (const profileId of ['google', 'openai']) {
+      const result = await route.handler({ body: { profileId }, params: {}, query: {}, headers: {} } as never)
+      expect(result.body).toMatchObject({ ok: true, message: expect.stringContaining('连通正常') })
+      expect((await listModels(ctx, { profileId })).body).toMatchObject({ ok: false, message: '这个网关没有提供模型清单' })
+    }
+  })
+
+  it('reads compatible top-level model arrays with IDs or string names', async () => {
+    const ctx = await activate()
+    fakeBackend(() => Response.json([{ id: 'flux-demo' }, 'chat-demo', null]))
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({
+      ok: true, models: ['flux-demo'], others: ['chat-demo']
+    })
+  })
+
+  it('does not send a malformed key through either settings route or diagnostics', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
+      { id: 'broken', name: 'Broken', protocol: 'openai-images', baseUrl: OPENAI_BASE, apiKey: [], models: ['gpt-image-2'] }
+    ] } })
+    const asked = fakeBackend(() => { throw new Error('unexpected request') })
+    await plugin.activate(ctx)
+    for (const route of ctx.registered.routes.filter(r => ['test-profile', 'list-models'].includes(r.path))) {
+      const result = await route.handler({ body: { profileId: 'broken' }, params: {}, query: {}, headers: {} } as never)
+      expect(result.body).toMatchObject({ ok: false, message: expect.stringContaining('尚未填写 API Key') })
+    }
+    expect((await plugin.diagnose!(ctx)).steps.find(s => s.id === 'handshake')?.status).toBe('skipped')
+    expect(asked).toHaveLength(0)
+  })
+})
+
 describe('model list · long lists', () => {
   it('stops after 20 pages and says the list was cut short', async () => {
     const asked = fakeBackend((_one, call) => Response.json({ models: [googleModel(`gemini-image-${call}`)], nextPageToken: `page-${call + 1}` }))
@@ -217,7 +252,7 @@ describe('model list · failures are reported, never papered over', () => {
 
     vi.restoreAllMocks()
     fakeBackend(() => Response.json({ object: 'list', models: [] }))
-    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({ ok: false, message: '网关返回的格式不符合预期（HTTP 200）' })
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({ ok: false, message: '这个网关没有提供模型清单' })
 
     vi.restoreAllMocks()
     fakeBackend(() => Response.json({ models: [] }))
@@ -233,9 +268,10 @@ describe('model list · failures are reported, never papered over', () => {
     const ctx = await activate()
     expect(await listModels(ctx, { profileId: 'empty' })).toEqual({ status: 200, body: { ok: false, message: '尚未填写 API Key，填好并保存后再拉取' } })
     expect(await listModels(ctx, { profileId: 'nobody' })).toEqual({ status: 404, body: { ok: false, message: '未找到指定网关' } })
-    for (const baseUrl of ['ftp://gateway.example/v1', 'not a url', `https://user:${OPENAI_KEY}@gateway.example/v1`]) {
+    for (const baseUrl of ['ftp://gateway.example/v1', 'not a url', OPENAI_BASE + '?key=fake', OPENAI_BASE + '#fake', `https://user:${OPENAI_KEY}@gateway.example/v1`]) {
       const result = await listGatewayModels({ id: 'g', name: 'G', protocol: 'openai-compatible', baseUrl, apiKey: OPENAI_KEY, models: [] })
-      expect(result).toEqual({ ok: false, message: '网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码' })
+      expect(result).toEqual({ ok: false, message: expect.stringContaining('网关地址无效') })
+      expect(result.message).not.toMatch(/gateway\.example|api\.openai\.example|list-key|fake/)
     }
     expect(asked).toHaveLength(0)
   })

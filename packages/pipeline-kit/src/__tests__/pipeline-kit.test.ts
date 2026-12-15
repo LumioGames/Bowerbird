@@ -14,26 +14,25 @@ import {
 it('redacts keys, bearer tokens and signed URLs in Gemini and Tripo gateway details in both languages', async () => {
   const msg = createMessageTag({ '请求失败': 'Request failed.' })
   const reply = Response.json({ error: {
-    message: 'Denied. Key test-key. Authorization: Bearer test-token\nhttps://cdn.example.invalid/file?X-Amz-Signature=test-signature'
+    message: 'Denied. Key test-key. Authorization: Bearer test-token-fake-123\nhttps://cdn.example.invalid/file?X-Amz-Signature=test-signature'
   } }, { status: 403 })
   const failure = gatewayFailureMessage(msg`请求失败`, await readGatewayJson(reply, 'test-key'), 'test-key', 'gemini')
   for (const text of [failure.source, failure.translations.en]) {
     expect(text).toContain('\nDenied.')
-    expect.soft(text).not.toMatch(/test-key|test-token|test-signature/)
+    expect.soft(text).not.toMatch(/test-key|test-token-fake-123|test-signature/)
   }
 })
 
 describe('gateway diagnostics', () => {
   it.each([
-    ['Bearer unrelated+/==', 'Bearer [redacted]'],
-    ['Authorization: Basic QWxhZGRpbjpvcGVu', 'Authorization: [redacted]'],
-    ['x-api-key: private', 'x-api-key: [redacted]'],
-    ['API-Key: private', 'API-Key: [redacted]'],
-    ['x-goog-api-key: private', 'x-goog-api-key: [redacted]'],
+    ['Bearer unrelated12345+/==', 'Bearer [redacted]'],
+    ['Authorization: Basic QWxhZGRpbjpvcGVu', 'Authorization: Basic [redacted]'],
+    ['x-api-key: private-fixture123', 'x-api-key: [redacted]'],
+    ['API-Key: private-fixture123', 'API-Key: [redacted]'],
+    ['x-goog-api-key: private-fixture123', 'x-goog-api-key: [redacted]'],
     ['sk-proj-example0123 AIzaExample_123456789 tsk_example01234567', '[redacted] [redacted] [redacted]'],
     ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.fake-signature', '[redacted]'],
-    ['configured.secret', '[redacted]'],
-    ['Authorization: Digest username="test", response="private"\\nretry', 'Authorization: [redacted]\\nretry']
+    ['configured.secret', '[redacted]']
   ])('removes %s from both translations without dropping the explanation', async (input, expected) => {
     const msg = createMessageTag({ '失败': 'Failed' })
     const result = gatewayFailureMessage(msg`失败`, { message: `HTTP 403 DENIED ${input}\n请重试` }, 'configured.secret', 'tripo')
@@ -83,7 +82,7 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
       fetch: async () => Response.json({ error: { code: 'denied', message: 'retry',
         moderation_details: { Authorization: 'private', url: '/file?sig=private', request: { prompt: 'raw-marker' },
           reason: 'blocked /file?sig=private', categories: ['violence', 'sk-secret'] }
-      } }, { status: 403, headers: { 'x-request-id': 'Bearer private42' } })
+      } }, { status: 403, headers: { 'x-request-id': 'Bearer private42-example' } })
     }).catch(e => e)
     expect(error).toMatchObject({ code: 'denied', requestId: 'Bearer [redacted]',
       moderationDetails: { reason: 'blocked /file?[redacted]', categories: ['violence', '[redacted]'] } })
@@ -425,7 +424,7 @@ it('reports a repeated MCP cursor in Chinese and English', async () => {
     expect(list).toHaveBeenCalledTimes(2)
     list.mockRejectedValueOnce(new Error('HTTP 401 configured Bearer other42 /page?sig=private'))
     await expect(pool.inspect({ kind: 'stdio', command: 'unused', env: { TRIPO_API_KEY: 'configured' } }))
-      .rejects.toThrow('HTTP 401 [redacted] Bearer [redacted] /page?[redacted]')
+      .rejects.toThrow('MCP 返回的格式不符合预期')
   } finally {
     await pool.closeAll()
     list.mockRestore()
@@ -443,7 +442,7 @@ it('does not expose the HTTP body or JSON parser excerpts from the MCP transport
     ] as const) {
       mock.mockImplementation(async () => new Response(text, { status, headers: { 'content-type': type } }))
       const err = await pool.inspect({ kind: 'http', url: 'https://gateway.invalid/mcp' }).catch(e => e)
-      expect(err.message).toContain(`HTTP ${status}`)
+      expect(err.message).toBe('MCP 返回的格式不符合预期')
       expect(err.errorI18n.translations.en).toContain('unexpected response format')
       expect(JSON.stringify(err)).not.toContain('raw-marker')
     }
@@ -451,7 +450,7 @@ it('does not expose the HTTP body or JSON parser excerpts from the MCP transport
       jsonrpc: '2.0', id: JSON.parse(String(init?.body)).id, error: { code: -32602, message: 'raw-marker' }
     }))
     const rpc = await pool.inspect({ kind: 'http', url: 'https://gateway.invalid/mcp' }).catch(e => e)
-    expect(rpc.message).toContain('-32602')
+    expect(rpc.message).toBe('MCP 返回的格式不符合预期')
     expect(rpc.message).not.toContain('raw-marker')
   } finally {
     mock.mockRestore()

@@ -11,7 +11,8 @@ import { LocalizedError } from '@bowerbird/plugin-sdk'
 import { joinMessages, materializeMessage } from '@bowerbird/schema'
 import { msg } from './messages.en.js'
 import {
-  alphaMaskToBinaryMask, boundedGatewayMessage, countTransparentPixels, gatewayDetail, gatewayError, gatewayObject,
+  alphaMaskToBinaryMask, boundedGatewayMessage, countTransparentPixels, gatewayDetail, gatewayError, gatewayKey, gatewayObject,
+  invalidGatewayUrl, isGatewayUrl,
   normalizeImagePng, readGatewayJson, redactGatewayText as redact, unexpectedGatewayResponse, type OpenAiImageInput
 } from '@bowerbird/pipeline-kit'
 
@@ -108,11 +109,7 @@ async function inputBytes(inp: OpenAiImageInput): Promise<Uint8Array> {
 /** Validate the parameters and lay out the request. Throws on anything the model cannot do; changes nothing silently. */
 export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBananaPlan> {
   const base = req.baseUrl.trim().replace(/\/+$/, '')
-  let parsed: URL | undefined
-  try { parsed = new URL(base) } catch { /* reported below */ }
-  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) throw new LocalizedError(materializeMessage(msg`网关地址无效：需要 http:// 或 https:// 开头`))
-  // The address is shown in previews and errors, so it must not carry a login of its own.
-  if (parsed.username || parsed.password) throw new LocalizedError(materializeMessage(msg`网关地址无效：地址里不能带账号密码`))
+  if (!isGatewayUrl(base)) throw new LocalizedError(invalidGatewayUrl)
   const url = `${base}/interactions`
   const p = req.params
   const all = joinMessages(NANO_BANANA_ASPECTS, msg`、`)
@@ -275,6 +272,16 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
   signal?.addEventListener('abort', onAbort, { once: true })
 })
 
+/** Only a provider enum may explain a refusal. Keep model prose and echoed keys out of both locales. */
+export function geminiNoImage(status: number, key: string, reasons: unknown[], hasOutputArray = true): LocalizedError {
+  const reason = reasons.find((v): v is string =>
+    typeof v === 'string' && /^[A-Z0-9_]{1,40}$/.test(v) && redact(v, key) === v)
+  if (!hasOutputArray && !reason) return new LocalizedError(unexpectedGatewayResponse(status))
+  return new LocalizedError(materializeMessage(reason
+    ? msg`Gemini 接口没有返回图片（HTTP ${status}，原因 ${reason}）`
+    : msg`Gemini 接口没有返回图片（HTTP ${status}）`))
+}
+
 /**
  * One call. A reply may carry several pictures (layers, several cut-outs): all of them are returned. Rate limits and
  * server errors are retried up to three times (2 s, 4 s, 8 s); anything that needs the request changed is not, and the
@@ -290,7 +297,9 @@ export async function callNanoBanana(req: {
   retryDelayMs?: number
   fetch?: typeof fetch
 }): Promise<NanoBananaResult> {
-  const apiKey = req.apiKey.trim()
+  const apiKey = gatewayKey(req.apiKey)
+  if (!apiKey) throw new LocalizedError(materializeMessage(msg`尚未配置 Gemini API Key`))
+  if (!isGatewayUrl(req.url)) throw new LocalizedError(invalidGatewayUrl)
   const f = req.fetch ?? globalThis.fetch.bind(globalThis)
   const payload = JSON.stringify(req.body)
   const maxRetries = req.maxRetries ?? 3
@@ -329,15 +338,16 @@ export async function callNanoBanana(req: {
 
     const json = reply as {
       id?: string
+      status?: unknown
       steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
       usage?: Record<string, unknown>
     } | undefined
-    if (!Array.isArray(json?.steps)) throw new LocalizedError(unexpectedGatewayResponse(res.status))
+    if (!Array.isArray(json?.steps)) throw geminiNoImage(res.status, apiKey, [json?.status], false)
     // Only final model outputs count. Model-generated text is not a gateway error description.
     const out = json.steps.flatMap(s => s?.type === 'model_output' && Array.isArray(s.content) ? s.content : [])
     const images = out.filter(c => c?.type === 'image' && typeof c.data === 'string' && c.data)
       .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
-    if (!images.length) throw new LocalizedError(materializeMessage(msg`Gemini 接口没有返回图片（HTTP ${res.status}）`))
+    if (!images.length) throw geminiNoImage(res.status, apiKey, [json.status])
     const text = out.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
     const requestId = redact(typeof json.id === 'string' ? json.id : headerId ?? '(无)', apiKey)
     return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }

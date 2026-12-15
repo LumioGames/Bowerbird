@@ -42,9 +42,11 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     ])
   })
 
-  it.each([['http-api', 'apiBase'], ['mcp-http', 'httpUrl']] as const)('rejects a login in %s before generation and diagnostics', async (transport, field) => {
+  it.each([['http-api', 'apiBase'], ['mcp-http', 'httpUrl']].flatMap(([transport, field]) =>
+    ['https://svc:假密码@gateway.invalid/v1', 'https://gateway.invalid/v1?api-key=fake', 'https://gateway.invalid/v1#fake']
+      .map(url => ({ transport, field: field!, url }))))('rejects unsafe $transport addresses before generation and diagnostics ($url)', async ({ transport, field, url }) => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: {
-      transport, apiKey: 'fake-key', [field]: 'https://svc:假密码@gateway.invalid/v1'
+      transport, apiKey: 'fake-key', [field]: url
     } })
     const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
     const inspect = vi.spyOn(McpClientPool.prototype, 'inspect').mockRejectedValue(new Error('unexpected handshake'))
@@ -62,6 +64,16 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     expect(JSON.stringify(report)).not.toMatch(/svc|假密码|gateway\.invalid/)
     expect(fetch).not.toHaveBeenCalled()
     expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it('treats a malformed saved key as missing for REST and diagnostics', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: {} } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
+    await plugin.activate(ctx)
+    await expect(ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test' },
+      { id: 'bad-key', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() })).rejects.toThrow('请先配置 Tripo API Key')
+    expect((await plugin.diagnose!(ctx)).steps.find(s => s.id === 'auth')?.status).toBe('warn')
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('only includes bounded MCP text blocks in tool failures', async () => {
@@ -114,7 +126,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     expect(denied).toBeInstanceOf(LocalizedError)
     expect(denied.message).toBe('网关返回的格式不符合预期（HTTP 403）')
     expect(denied.errorI18n.translations.en).toBe('The gateway returned an unexpected response format (HTTP 403).')
-    const detail = '账户受限 {0} $&. Key test-key Bearer other42 /file?sig=hidden'
+    const detail = '账户受限 {0} $&. Key test-key Bearer other42-FAKE-token /file?sig=hidden'
     fetch.mockResolvedValueOnce(Response.json({ message: detail }, { status: 403 }))
       .mockResolvedValueOnce(Response.json({ code: 401, message: detail }))
       .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))

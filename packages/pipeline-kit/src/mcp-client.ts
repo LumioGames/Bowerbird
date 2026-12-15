@@ -4,42 +4,60 @@
  *   and guarantees child teardown on process exit.
  * - `http`: connects via Streamable HTTP (`StreamableHTTPClientTransport`) to LAN or cloud MCP servers.
  */
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { McpError } from '@modelcontextprotocol/sdk/types.js'
+import { CallToolResultSchema, ErrorCode, McpError, ResultSchema, TextContentSchema } from '@modelcontextprotocol/sdk/types.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { gatewayError, invalidGatewayUrl, isGatewayUrl, unexpectedGatewayResponse } from './gateway-text.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { gatewayError, gatewayKey, gatewayObject, invalidGatewayUrl, isCredentialName, isGatewayUrl } from './gateway-text.js'
 import { GenerationError } from './openai-images.js'
 
 export type McpTransportConfig =
   | { kind: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
   | { kind: 'http'; url: string; headers?: Record<string, string> }
 
-// The SDK drops the HTTP status on malformed JSON and unsupported media types.
-// Requests can share a pooled client concurrently, so keep the status local to each operation.
-const responseInfo = new AsyncLocalStorage<{ status?: number }>()
+// Only failed calls can discard blocks. Successful calls still go through the full result
+// schema and Client.callTool's validator for the tool's advertised outputSchema.
+const toolResult = ResultSchema.transform(result => {
+  if (result.isError !== true) return result
+  const content = Array.isArray(result.content) ? result.content.flatMap(block => {
+    if (block?.type !== 'text') return []
+    const parsed = TextContentSchema.safeParse(block)
+    return parsed.success ? [{ type: 'text', text: parsed.data.text }] : []
+  }) : []
+  return { isError: true, content }
+}).pipe(CallToolResultSchema)
 
-function mcpError(error: unknown, cfg: McpTransportConfig): unknown {
-  if (error instanceof GenerationError) return error
-  // The SDK includes the entire HTTP response body in StreamableHTTPError.message.
-  if (error instanceof StreamableHTTPError && error.code && error.code >= 100) {
-    return new GenerationError(unexpectedGatewayResponse(error.code))
-  }
-  if (error instanceof StreamableHTTPError || error instanceof SyntaxError || (error instanceof Error && error.name === 'ZodError')) {
-    const status = responseInfo.getStore()?.status
-    return status ? new GenerationError(unexpectedGatewayResponse(status))
-      : new GenerationError('MCP 返回的格式不符合预期', 'MCP returned an unexpected response format.')
-  }
-  if (error instanceof McpError) {
-    return Object.assign(new GenerationError(`MCP 请求失败（错误码 ${error.code}）`, `MCP request failed (error ${error.code}).`), { code: error.code })
-  }
-  if (cfg.kind === 'stdio') return gatewayError(error, cfg.env?.TRIPO_API_KEY ?? '')
+function localError(error: unknown, cfg: McpTransportConfig): Error {
+  if (cfg.kind === 'stdio') return gatewayError(error, gatewayKey(cfg.env?.TRIPO_API_KEY))
   const secrets = Object.entries(cfg.headers ?? {})
-    .filter(([name]) => /^(?:authorization|(?:x-)?api-key)$/i.test(name))
-    .map(([, value]) => value.replace(/^Bearer +/i, ''))
-  return (secrets.length ? secrets : ['']).reduce<unknown>(gatewayError, error)
+    .filter(([name]) => isCredentialName(name))
+    .map(([, value]) => gatewayKey(value).replace(/^Bearer +/i, ''))
+  let clean = gatewayError(error, secrets[0] ?? '')
+  for (const key of secrets.slice(1)) clean = gatewayError(clean, key)
+  return clean
+}
+
+function mcpError(error: unknown, cfg: McpTransportConfig, signal?: AbortSignal): Error {
+  if (error instanceof GenerationError) return error
+  if (signal?.aborted) return localError(signal.reason, cfg)
+  if (error instanceof DOMException && (error.code === DOMException.ABORT_ERR || error.code === DOMException.TIMEOUT_ERR)) {
+    return localError(error, cfg)
+  }
+  if (cfg.kind === 'stdio' && error instanceof Error && 'syscall' in error && error.syscall === 'spawn ' + cfg.command) {
+    return localError(error, cfg)
+  }
+  if (error instanceof McpError && error.code === ErrorCode.RequestTimeout && typeof gatewayObject(error.data)?.timeout === 'number') {
+    // A peer can send the same RPC code. Never pass through its message or data.
+    return new McpError(ErrorCode.RequestTimeout, 'Request timed out')
+  }
+  if (cfg.kind === 'http' && error instanceof Error && !(error instanceof McpError) && error.message === 'fetch failed') {
+    const clean = localError(error, cfg)
+    const code = gatewayObject(error.cause)?.code
+    if (typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)) clean.cause = { code: localError(code, cfg).message }
+    return clean
+  }
+  return new GenerationError('MCP 返回的格式不符合预期', 'MCP returned an unexpected response format.')
 }
 
 export interface McpToolSummary {
@@ -95,13 +113,7 @@ async function openClient(cfg: McpTransportConfig, clientName = 'bowerbird-pipel
   if (!isGatewayUrl(cfg.url)) throw new GenerationError(invalidGatewayUrl)
   const url = new URL(cfg.url)
   const transport = new StreamableHTTPClientTransport(url, {
-    ...(cfg.headers ? { requestInit: { headers: cfg.headers } } : {}),
-    async fetch(input, init) {
-      const response = await globalThis.fetch(input, init)
-      const info = responseInfo.getStore()
-      if (info) info.status = response.status
-      return response
-    }
+    ...(cfg.headers ? { requestInit: { headers: cfg.headers } } : {})
   })
   try { await client.connect(transport) } catch (e) { await transport.close().catch(() => {}); throw e }
   return {
@@ -163,17 +175,15 @@ export class McpClientPool {
     this.scheduleIdle(entry)
   }
 
-  private withClient<T>(cfg: McpTransportConfig, run: (client: Client) => Promise<T>): Promise<T> {
-    return responseInfo.run({}, async () => {
-      const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
-      try { return await run(entry.client) }
-      catch (e) {
-        if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
-        throw mcpError(e, cfg)
-      } finally {
-        this.release(entry)
-      }
-    })
+  private async withClient<T>(cfg: McpTransportConfig, run: (client: Client) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
+    try { return await run(entry.client) }
+    catch (e) {
+      if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
+      throw mcpError(e, cfg, signal)
+    } finally {
+      this.release(entry)
+    }
   }
 
   async inspect(cfg: McpTransportConfig): Promise<McpInspectResult> {
@@ -204,7 +214,8 @@ export class McpClientPool {
     return this.withClient(cfg, async client => {
       const res = await client.callTool(
         { name, arguments: args },
-        undefined,
+        // The SDK types this parameter as the concrete schema, even for a pipe ending in that schema.
+        toolResult as unknown as typeof CallToolResultSchema,
         {
           ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
           ...(opts.signal ? { signal: opts.signal } : {})
@@ -215,7 +226,7 @@ export class McpClientPool {
         ...(res.isError ? { isError: true } : {}),
         ...(res.structuredContent && typeof res.structuredContent === 'object' ? { structuredContent: res.structuredContent as Record<string, unknown> } : {})
       }
-    })
+    }, opts.signal)
   }
 
   async closeAll(): Promise<void> {

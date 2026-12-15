@@ -14,7 +14,7 @@ import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginCont
 import { msg } from './messages.en.js'
 import { materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
 import {
-  cropTurnaroundViews, gatewayError, gatewayFailureMessage, installCommandFor, invalidGatewayUrl, isGatewayUrl,
+  cropTurnaroundViews, gatewayError, gatewayFailureMessage, gatewayKey, installCommandFor, invalidGatewayUrl, isGatewayUrl,
   locateExecutable, McpClientPool, redactGatewayText, scanLocalMcpConfigs, summarizeDiagnostics, type McpTransportConfig
 } from '@bowerbird/pipeline-kit'
 
@@ -54,7 +54,7 @@ function readTransport(ctx: PluginContext): 'mcp-stdio' | 'mcp-http' | 'http-api
 
 function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   const transport = readTransport(ctx)
-  const apiKey = (ctx.settings.get<string>('apiKey') ?? '').trim()
+  const apiKey = gatewayKey(ctx.settings.get('apiKey'))
   if (transport === 'mcp-http') {
     const url = (ctx.settings.get<string>('httpUrl') ?? 'http://127.0.0.1:8931/mcp').trim()
     if (!isGatewayUrl(url)) throw new LocalizedError(invalidGatewayUrl)
@@ -299,8 +299,9 @@ export default defineServerPlugin({
           throw new LocalizedError(materializeMessage(msg`文生 3D 需要填写提示词或连接输入图`))
         }
 
+        const apiKey = gatewayKey(ctx.settings.get('apiKey'))
         const rest = transport === 'http-api'
-          ? new TripoRest(tripoBase(ctx.settings.get<string>('apiBase')), ctx.settings.get<string>('apiKey')?.trim() ?? '', job.signal)
+          ? new TripoRest(tripoBase(ctx.settings.get<string>('apiBase')), apiKey, job.signal)
           : undefined
         const cfg = rest || (request.dryRun && transport === 'mcp-stdio') ? undefined : buildMcpConfig(ctx)
         if (request.dryRun) {
@@ -311,7 +312,6 @@ export default defineServerPlugin({
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
         const candidates: CandidateFile[] = []
 
-        const apiKey = ctx.settings.get<string>('apiKey')?.trim() ?? ''
         if (rest && !apiKey) throw new LocalizedError(materializeMessage(msg`请先配置 Tripo API Key`))
         const upstream = job.checkpoint
         if (upstream?.transport && upstream.transport !== transport) throw new LocalizedError(materializeMessage(msg`请恢复此任务原先使用的传输方式`))
@@ -481,7 +481,7 @@ export default defineServerPlugin({
       return summarizeDiagnostics([{ id: 'config', label: '插件状态', status: 'fail', detail: '插件尚未激活' }])
     }
     const transport = readTransport(activeCtx)
-    const apiKey = (activeCtx.settings.get<string>('apiKey') ?? '').trim()
+    const apiKey = gatewayKey(activeCtx.settings.get('apiKey'))
     const steps: DiagnosticStep[] = []
     let discoveredTools: Array<{ name: string; role?: string }> | undefined
 

@@ -10,7 +10,7 @@ import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginCont
 import { msg } from './messages.en.js'
 import { materializeMessage, type DiagnosticStep, type IoRouteRule } from '@bowerbird/schema'
 import {
-  fetchGateway, gatewayDetail, gatewayError, gatewayFailureMessage, invalidGatewayUrl, isGatewayUrl, readGatewayJson, redactGatewayText,
+  fetchGateway, gatewayDetail, gatewayError, gatewayFailureMessage, gatewayKey, invalidGatewayUrl, isGatewayUrl, readGatewayJson, redactGatewayText,
   unexpectedGatewayResponse, normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
   resolveSizeFromResAspect, summarizeDiagnostics, validateEditLayer, validateOpenAiImageSize, type OpenAiImageInput
 } from '@bowerbird/pipeline-kit'
@@ -18,7 +18,7 @@ import { composeFullPrompt, IMAGE_KIND_PRESETS } from './presets.js'
 import {
   buildDynamicImageSchema, findProfileForModel, isDiffusionModel, isGeminiModel, type ImageGatewayProfile
 } from './schema.js'
-import { callNanoBanana, isNanoBanana3, nanoBananaMaskMargin, planNanoBanana } from './nano-banana.js'
+import { callNanoBanana, geminiNoImage, isNanoBanana3, nanoBananaMaskMargin, planNanoBanana } from './nano-banana.js'
 import { listGatewayModels } from './model-list.js'
 
 const DEFAULT_PROFILES: ImageGatewayProfile[] = [
@@ -145,9 +145,12 @@ async function callGeminiImage(opts: {
   }
   const json = reply as {
     predictions?: Array<{ bytesBase64Encoded?: string }>
-    candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>
+    candidates?: Array<{ finishReason?: unknown; content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>
+    promptFeedback?: { blockReason?: unknown }
   } | undefined
-  if (!json || !Array.isArray(imagen ? json.predictions : json.candidates)) throw new LocalizedError(unexpectedGatewayResponse(res.status))
+  if (!json || !Array.isArray(imagen ? json.predictions : json.candidates)) {
+    throw geminiNoImage(res.status, opts.apiKey, [json?.promptFeedback?.blockReason], false)
+  }
   const images: Array<{ bytes: Uint8Array }> = []
   for (const p of Array.isArray(json.predictions) ? json.predictions : []) {
     if (typeof p?.bytesBase64Encoded === 'string' && p.bytesBase64Encoded) images.push({ bytes: Buffer.from(p.bytesBase64Encoded, 'base64') })
@@ -157,14 +160,18 @@ async function callGeminiImage(opts: {
       if (typeof part?.inlineData?.data === 'string' && part.inlineData.data) images.push({ bytes: new Uint8Array(Buffer.from(part.inlineData.data, 'base64')) })
     }
   }
-  if (!images.length) throw new LocalizedError(materializeMessage(msg`Gemini 响应未包含图片数据`))
+  if (!images.length) {
+    const candidates = Array.isArray(json.candidates) ? json.candidates : []
+    throw geminiNoImage(res.status, opts.apiKey, [json.promptFeedback?.blockReason, ...candidates.map(c => c?.finishReason)])
+  }
   return { requestId, images }
 }
 
 
 async function checkGateway(profile: ImageGatewayProfile) {
   const start = performance.now()
-  const apiKey = profile.apiKey?.trim() ?? ''
+  const apiKey = gatewayKey(profile.apiKey)
+  if (!apiKey) return { ok: false, message: '尚未填写 API Key' }
   const google = profile.protocol === 'google-gemini'
   if (!isGatewayUrl(profile.baseUrl.trim())) return { ok: false, message: invalidGatewayUrl.source }
   try {
@@ -174,10 +181,11 @@ async function checkGateway(profile: ImageGatewayProfile) {
       signal: AbortSignal.timeout(10_000)
     })
     const latencyMs = Math.round(performance.now() - start)
-    const json = await readGatewayJson(resp, apiKey)
-    if (resp.ok && Array.isArray(google ? json?.models : json?.data)) {
+    if (resp.ok) {
+      void resp.body?.cancel().catch(() => {})
       return { ok: true, status: resp.status, latencyMs, message: `连通正常（${latencyMs} ms）` }
     }
+    const json = await readGatewayJson(resp, apiKey)
     const detail = gatewayDetail(google ? 'gemini' : 'openai', json, apiKey)
     return { ok: false, status: resp.status, latencyMs, message: detail ? `HTTP ${resp.status}，${detail}` : unexpectedGatewayResponse(resp.status).source }
   } catch (e) {
@@ -291,7 +299,7 @@ export default defineServerPlugin({
           return
         }
 
-        const apiKey = (profile.apiKey ?? '').trim()
+        const apiKey = gatewayKey(profile.apiKey)
         const profileName = profiles === DEFAULT_PROFILES && profile.id === 'studio-gateway' ? msg`团队聚合网关` : profile.name
         if (!apiKey) throw new LocalizedError(materializeMessage(msg`网关「${profileName}」尚未配置 API Key，请前往「设置 → 插件」配置`))
 
@@ -461,7 +469,6 @@ export default defineServerPlugin({
         const profiles = readProfiles(ctx)
         const target = body.profileId ? profiles.find(p => p.id === body.profileId) : profiles[0]
         if (!target) return { status: 404, body: { ok: false, message: '未找到指定网关' } }
-        if (!target.apiKey?.trim()) return { status: 200, body: { ok: false, message: '尚未填写 API Key' } }
         return { status: 200, body: await checkGateway(target) }
       }
     })
@@ -476,7 +483,6 @@ export default defineServerPlugin({
         const profiles = readProfiles(ctx)
         const target = body.profileId ? profiles.find(p => p.id === body.profileId) : profiles[0]
         if (!target) return { status: 404, body: { ok: false, message: '未找到指定网关' } }
-        if (!target.apiKey?.trim()) return { status: 200, body: { ok: false, message: '尚未填写 API Key，填好并保存后再拉取' } }
         return { status: 200, body: await listGatewayModels(target) }
       }
     })
@@ -487,7 +493,7 @@ export default defineServerPlugin({
       return summarizeDiagnostics([{ id: 'config', label: '插件状态', status: 'fail', detail: '插件尚未激活' }])
     }
     const profiles = readProfiles(activeCtx)
-    const configured = profiles.filter(p => Boolean(p.apiKey?.trim()))
+    const configured = profiles.filter(p => gatewayKey(p.apiKey))
     const steps: DiagnosticStep[] = [
       {
         id: 'config',

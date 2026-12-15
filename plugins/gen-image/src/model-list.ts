@@ -10,7 +10,10 @@
  * Neither list says what a model can do, so image models are told apart by name: a guess, which is why the rest of
  * the list is returned too. A failure is reported as it is; nothing falls back to a built-in list.
  */
-import { gatewayDetail, gatewayError, readGatewayJson, redactGatewayText, unexpectedGatewayResponse } from '@bowerbird/pipeline-kit'
+import {
+  gatewayDetail, gatewayError, gatewayKey, gatewayObject, invalidGatewayUrl, isGatewayUrl, readGatewayValue,
+  redactGatewayText, unexpectedGatewayResponse
+} from '@bowerbird/pipeline-kit'
 import type { ImageGatewayProfile } from './schema.js'
 
 /** Names that image models carry. Text, embedding, audio and video models do not match. */
@@ -35,16 +38,13 @@ export async function listGatewayModels(
   profile: ImageGatewayProfile,
   opts: { fetch?: typeof fetch; timeoutMs?: number } = {}
 ): Promise<ModelListResult> {
-  const apiKey = (profile.apiKey ?? '').trim()
+  const apiKey = gatewayKey(profile.apiKey)
+  if (!apiKey) return { ok: false, message: '尚未填写 API Key，填好并保存后再拉取' }
   const redact = (text: string) => redactGatewayText(text, apiKey)
   const google = profile.protocol === 'google-gemini'
-  let base: URL
-  try {
-    base = new URL(profile.baseUrl.trim().replace(/\/+$/, '') + '/models')
-    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) throw new Error()
-  } catch {
-    return { ok: false, message: '网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码' }
-  }
+  const address = profile.baseUrl.trim().replace(/\/+$/, '')
+  if (!isGatewayUrl(address)) return { ok: false, message: invalidGatewayUrl.source }
+  const base = new URL(address + '/models')
   const host = redact(base.host)
   const f = opts.fetch ?? globalThis.fetch.bind(globalThis)
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 20_000)
@@ -62,17 +62,18 @@ export async function listGatewayModels(
         headers: google ? { 'x-goog-api-key': apiKey } : { Authorization: 'Bearer ' + apiKey },
         signal
       })
-      const json = await readGatewayJson(res, apiKey)
-      const items = google ? json?.models : json?.data
-      if (!res.ok || !Array.isArray(items)) {
+      const reply = await readGatewayValue(res, apiKey)
+      const json = gatewayObject(reply)
+      const items = Array.isArray(reply) ? reply : google ? json?.models : json?.data
+      if (!res.ok || json?.error) {
         const detail = gatewayDetail(google ? 'gemini' : 'openai', json, apiKey)
         return { ok: false, status: res.status, message: detail
           ? `拉取模型清单失败：HTTP ${res.status}，${detail}`
           : unexpectedGatewayResponse(res.status).source }
       }
+      if (!Array.isArray(items)) return { ok: false, status: res.status, message: '这个网关没有提供模型清单' }
       for (const item of items) {
-        if (!item || typeof item !== 'object') continue
-        const raw = google ? (item as { name?: string }).name : (item as { id?: string }).id
+        const raw = typeof item === 'string' ? item : google ? item?.name : item?.id
         const id = typeof raw === 'string' ? raw.trim().replace(/^models\//, '') : ''
         if (id && !ids.includes(id)) ids.push(id)
       }

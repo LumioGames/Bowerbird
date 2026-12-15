@@ -10,9 +10,20 @@ export function gatewayKey(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+const CREDENTIAL_WORDS = new Set([
+  'key', 'token', 'jwt', 'secret', 'password', 'passwd', 'pwd', 'signature', 'sig', 'sign', 'credential',
+  'auth', 'authorization', 'session', 'cookie', 'hmac',
+  'apikey', 'authkey', 'accesskey', 'secretkey', 'authtoken', 'accesstoken', 'sessionid'
+])
+
+function lastWord(name: string): string {
+  // Both lowerCamelCase and acronym boundaries (APIKey) can start the last word.
+  const word = name.split(/[-_.]|(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).at(-1)!
+  return word.toLowerCase().replace(/s$/, '')
+}
+
 export function isCredentialName(name: string): boolean {
-  const normalized = name.toLowerCase().replace(/[-_.]/g, '')
-  return /(?:key|token|jwt|secret|password|passwd|pwd|signature|sig|sign|credentials?|auth|authorization|session|cookie|hmac)$/.test(normalized)
+  return CREDENTIAL_WORDS.has(lastWord(name))
 }
 
 function keyVariants(key: string): string[] {
@@ -87,7 +98,7 @@ function redactQueries(text: string): string {
 // Start only at a name boundary. Even a long run with no separator is scanned once.
 function redactAssignments(text: string): string {
   if (!/=|--|["']/.test(text)) return text
-  const pairs = /(?:\\u0026|(?<![\w.-]))(?:(\\["']|["'])?([\w.-]+)\1\s*([:=])\s*|(--[\w.-]+)[ \t]+)/g
+  const pairs = /(?:\\u0026|(?<![\w.-]))(?:(\\["']|["'])?([\w.-]+)\1\s*(=>|[:=])\s*|(--[\w.-]+)[ \t]+)/g
   const scheme = /(?:basic|bearer|key|apikey|bot|token|oauth|negotiate|digest|aws4-hmac-sha256)\s+/iy
   const value = /[^\s&;"'<>，。；）)]+/y
   let out = '', last = 0
@@ -107,6 +118,7 @@ function redactAssignments(text: string): string {
       if (!value.test(text)) continue
       end = value.lastIndex
     }
+    if (m[4] && !looksLikeCredential(text.slice(start, end), m[4])) continue
     out += text.slice(last, start) + MASK
     last = end
     pairs.lastIndex = end
@@ -114,11 +126,17 @@ function redactAssignments(text: string): string {
   return out + text.slice(last)
 }
 
-function looksLikeCredential(token: string, basic: boolean): boolean {
+const FILE_SUFFIX = /\.(?:png|jpe?g|webp|gif|bmp|tiff?|svg|avif|exr|hdr|psd|tga|dds|ktx2?|glb|gltf|fbx|obj|stl|ply|blend|usd[acz]?|uasset|mp[34]|wav|ogg|webm|mov|zip|tar|gz|json|ya?ml|txt|log|pdf|csv|html?|js|ts|py)\.?$/i
+
+function looksLikeCredential(token: string, name: string, scheme?: string): boolean {
+  if (token.includes('/') || FILE_SUFFIX.test(token) || /^\d{4}-\d\d-\d\dT\d\d:\d\d/i.test(token)) return false
+  if (/^(?:password|passwd|pwd|secret)$/.test(lastWord(name))) return token.length >= 8 && /[^a-z]/i.test(token)
   if (token.length < 16) return false
   if (/\d/.test(token)) return true
   // A Basic user:password pair may encode entirely as letters, even with a long password.
-  return basic && /^[\w+/=-]+$/.test(token) && Buffer.from(token, 'base64').includes(':')
+  if (scheme?.toLowerCase() === 'basic') return /^[\w+/=-]+$/.test(token) && Buffer.from(token, 'base64').includes(':')
+  return (scheme?.toLowerCase() === 'bearer' || /^(?:authorization|x-api-key)$/i.test(name)) &&
+    /^[a-zA-Z]{24,}$/.test(token) && /[a-z]/.test(token) && /[A-Z]/.test(token)
 }
 
 function redactProse(text: string): string {
@@ -140,7 +158,7 @@ function redactProse(text: string): string {
     const raw = value.exec(text)?.[0]
     if (!raw) continue
     lead.lastIndex = value.lastIndex // Never rescan a run of colon-separated tokens.
-    if (!looksLikeCredential(raw, (auth?.[1] ?? m[2])?.toLowerCase() === 'basic')) continue
+    if (!looksLikeCredential(raw, m[1] ?? '', auth?.[1] ?? m[2])) continue
     out += text.slice(last, start) + MASK
     last = value.lastIndex
   }
@@ -162,7 +180,8 @@ function redactPrivateKeys(text: string): string {
 
 function redactLiterals(text: string): string {
   return text
-    .replace(/(?<![\p{L}\p{N}_-])(?:(?:sk[-_]|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|ghp_)[\w*-]{20,}|(?:AIza|ya29\.)[\w-]{20,}|AKIA[A-Z0-9]{16})/giu, MASK)
+    .replace(/(?<![\p{L}\p{N}_-])(?:(?:sk-|sk_live_|sk_test_|rk_live_|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|gh[ps]_|nvapi-)([\w*-]{20,})|(?:AIza|ya29\.)([\w-]{20,})|(?:AKIA|ASIA)([A-Z0-9]{16}))/gu,
+      (match, token, google, aws) => /\d/.test(token ?? google ?? aws) ? MASK : match)
     .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+\.\s*[\w+/=\\-]+/g, MASK)
     .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+/g, MASK)
 }
@@ -202,7 +221,9 @@ export function redactGatewayText(text: string, configuredKey: unknown = '', fie
     }
     if (cut) input = input.slice(0, -cut) + MASK
   }
-  const safe = redactPrivateKeys(input).replace(/\/\/[^\s/:?#@"'<>]*:[^\s/?#"'<>]*@/g, '//' + MASK + '@')
+  const safe = redactPrivateKeys(input)
+    .replace(/((?<![\w.-])cookie[ \t]*:[ \t]*)[^\r\n]*/gi, '$1' + MASK)
+    .replace(/\/\/[^\s/:?#@"'<>]*:[^\s/?#"'<>]*@/g, '//' + MASK + '@')
   const assigned = redactAssignments(redactQueries(safe))
   return exact(redactProse(redactLiterals(assigned))).slice(0, FIELD_LIMIT)
 }
@@ -226,11 +247,21 @@ export async function fetchGateway(url: string, init: RequestInit, key: string, 
   catch (e) { throw gatewayError(e, key) }
 }
 
-export function isGatewayUrl(value: string): boolean {
+/** A complete MCP endpoint can carry a query. A base URL will have paths appended to it. */
+export function isMcpUrl(value: string): boolean {
   try {
     const url = new URL(value)
-    return /^https?:\/\/[^\s?#]+$/i.test(value) && !url.username && !url.password
+    return /^https?:\/\/[^\s#]+$/i.test(value) && !url.username && !url.password
   } catch { return false }
+}
+
+export function isGatewayUrl(value: string): boolean {
+  return isMcpUrl(value) && !value.includes('?')
+}
+
+export const invalidMcpUrl: LocalizedMessage = {
+  source: 'MCP 地址无效：需要 http:// 或 https:// 开头，且不带账号密码或片段',
+  translations: { en: 'Use an HTTP or HTTPS MCP URL without a username, password or fragment.' }
 }
 
 export const invalidGatewayUrl: LocalizedMessage = {

@@ -272,10 +272,25 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
   signal?.addEventListener('abort', onAbort, { once: true })
 })
 
+const INTERACTION_FAILURES = new Set(['failed', 'incomplete', 'cancelled', 'requires_action'])
+
 /** Only a provider enum may explain a refusal. Keep model prose and echoed keys out of both locales. */
-export function geminiNoImage(status: number, key: string, reasons: unknown[], hasOutputArray = true): LocalizedError {
-  const reason = reasons.find((v): v is string =>
-    typeof v === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(v) && redact(v, key) === v)
+export function geminiNoImage(status: number, key: string, fields: {
+  blockReason?: unknown
+  finishReasons?: unknown[]
+  interactionStatus?: unknown
+}, hasOutputArray = true): LocalizedError {
+  const { blockReason, finishReasons, interactionStatus } = fields
+  const isReason = (v: unknown): v is string =>
+    typeof v === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(v) && redact(v, key) === v
+  let reason: string | undefined
+  if (typeof interactionStatus === 'string' && INTERACTION_FAILURES.has(interactionStatus)) {
+    if (redact(interactionStatus, key) === interactionStatus) reason = interactionStatus
+  } else if (isReason(blockReason)) {
+    reason = blockReason
+  } else {
+    reason = finishReasons?.find((v): v is string => v !== 'STOP' && v !== 'FINISH_REASON_UNSPECIFIED' && isReason(v))
+  }
   if (!hasOutputArray && !reason) return new LocalizedError(unexpectedGatewayResponse(status))
   return new LocalizedError(materializeMessage(reason
     ? msg`Gemini 接口没有返回图片（HTTP ${status}，原因 ${reason}）`
@@ -342,12 +357,12 @@ export async function callNanoBanana(req: {
       steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
       usage?: Record<string, unknown>
     } | undefined
-    if (!Array.isArray(json?.steps)) throw geminiNoImage(res.status, apiKey, [json?.status], false)
+    if (!Array.isArray(json?.steps)) throw geminiNoImage(res.status, apiKey, { interactionStatus: json?.status }, false)
     // Only final model outputs count. Model-generated text is not a gateway error description.
     const out = json.steps.flatMap(s => s?.type === 'model_output' && Array.isArray(s.content) ? s.content : [])
     const images = out.filter(c => c?.type === 'image' && typeof c.data === 'string' && c.data)
       .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
-    if (!images.length) throw geminiNoImage(res.status, apiKey, [json.status])
+    if (!images.length) throw geminiNoImage(res.status, apiKey, { interactionStatus: json.status })
     const text = out.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
     const requestId = redact(typeof json.id === 'string' ? json.id : headerId ?? '(无)', apiKey)
     return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }

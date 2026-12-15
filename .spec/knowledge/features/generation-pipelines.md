@@ -46,14 +46,24 @@ metadata:
   - `alphaMaskToBinaryMask` 把画布导出的遮罩（涂过的地方透明）转成同尺寸的黑白 PNG（涂过的地方白），并数出涂了多少像素（ADR-110）；
   - `countTransparentPixels` 数一张图里不是完全不透明的像素（alpha 不到 255 的，其中全透明的另计），没有透明通道时都是 0；给「底图必须完全不透明」的接口在发请求前把关（ADR-110）。
 - **`mcp-client.ts` & `diagnostics.ts`**：复用 `@modelcontextprotocol/sdk/client` 封装 `stdio`（按需拉起 + 空闲 5 分钟回收）与 `Streamable HTTP` MCP 客户端，并提供统一四步诊断与本机常见 MCP 配置只读扫描导入。
-- **网关失败原因**只取各协议的结构化错误字段。Gemini 没有出图时可显示 `finishReason`、`promptFeedback.blockReason` 或 Interactions 的 `status`，限 1–40 个字符，以大写字母开头，只含大写字母和下划线。MCP 工具报错只取校验通过的文本块，协议和结果校验失败用固定的中英文提示。模型自由文字、网页、SDK 校验详情都不进入失败原因。
-- 显示前遮蔽至少 8 个字符的配置密钥及常见编码。按键名词尾（含 `jwt`）识别凭据，赋值、命令行选项和带引号的 JSON 字段直接遮值，含凭据参数的查询串整段遮蔽。散文和请求头只遮像凭据的值。已知凭据前缀须在词首，后接至少 24 个令牌字符（`AKIA` 沿用固定 16 位格式）。JWT 和 PEM 私钥块单独识别。输入超过 8,000 个字符时，从截断处回退到最近的空白，最多回退 512 个字符，配置密钥残段仍完整遮蔽。网关地址带账号密码、查询串或片段时，预览和请求均报错，不回显地址。
+- **网关失败原因**只取各协议的结构化错误字段。Gemini 没有出图时，`finishReason` 和 `promptFeedback.blockReason` 限 1–40 个字符，以大写字母开头，只含大写字母和下划线。`finishReason` 跳过 `STOP` 和 `FINISH_REASON_UNSPECIFIED`。Interactions 的 `status` 只显示 `failed`、`incomplete`、`cancelled`、`requires_action`。
+- MCP 工具报错只取校验通过的文本块。连接失败可显示本机原因码（1–64 位大写字母、数字或下划线），断开时可附本机进程退出码，HTTP 错误只带数字状态码。协议和结果校验失败用固定的中英文提示。模型自由文字、网页、子进程标准错误和 SDK 校验详情都不进入失败原因。
+- 网关地址必须以 `http://` 或 `https://` 开头，禁止账号密码和 `#` 片段。生图的 `baseUrl` 和 Tripo REST 的 `apiBase` 后面还要拼接路径，不能带查询串。MCP 的 `httpUrl` 是完整端点，允许查询串。**查询串会原样保存并显示在设置里，建议把密钥放在请求头里。** 地址校验和连接失败时不回显 MCP 地址。
+
+#### 失败原因中的凭据遮蔽
+
+- 使用者配置的密钥达到 8 个字符时，按整串和常见编码直接替换，不依赖下列识别规则。每个外部字段最多检查 8,000 个字符，截断时向前找最近的空白，最多回退 512 个字符，跨过截断处的配置密钥残段仍会遮蔽。
+- 键名按 `-`、`_`、`.` 和驼峰边界分词，最后一个词须是凭据名（如 `key`、`token`、`jwt`、`sign`、`session`）或其复数。连写只认 `apikey`、`authkey`、`accesskey`、`secretkey`、`authtoken`、`accesstoken`、`sessionid`。命中后，查询串整段遮蔽，赋值、带引号的 JSON 字段、`=>` 和 `--token=值` 直接遮值。`Cookie:` 遮到行尾。
+- 散文、其他请求头和 `--token 值` 这类空格分隔的选项，通常要求值至少 16 位且含数字。含 `/`、以常见文件扩展名结尾或形如 ISO 时间戳的值跳过。`password`、`passwd`、`pwd`、`secret` 只需 8 位且含数字或符号。`Bearer`、`Authorization`、`x-api-key` 后也遮至少 24 位、大小写混排的纯字母。Basic 凭据还可通过解码后的账号密码分隔符识别。
+- 裸凭据前缀须在词首并区分大小写，后接至少 20 个令牌字符且其中有数字。`sk_` 写法只认 `sk_live_` 和 `sk_test_`，另支持 `ghs_`、`rk_live_`、`nvapi-` 等。`AKIA` 和 `ASIA` 后固定为 16 位大写字母或数字，须含数字。JWT 和 PEM 私钥块单独识别。
+
+**已知边界**　没有识别特征的裸字符串、短于相应下限的值、纯字母的短令牌，以及使用全角冒号、中文键名或 XML 的写法都可能漏遮。配置密钥的整串替换不受这些写法影响。
 
 ### 首批官方生成插件
 
 #### `bowerbird.gen-image`（`plugins/gen-image`）
 - **两层配置**：本机（`scope: 'machine'`）维护多网关 Profile（`OpenAI Images`、`团队聚合网关`、`Google Gemini`、`Diffusion`）及 `writeOnly` `apiKey`；库级（`scope: 'library'`）维护默认模型、项目画风锚点 `styleAnchor` 与默认四视图网格。
-- **测试连通**时带密钥请求 `/models`，收到 HTTP 2xx 就算连通。拉取清单时才检查响应结构，OpenAI 兼容网关可返回 `{ data: […] }` 或顶层数组，Google 清单按 `models` 和 `nextPageToken` 翻页。无法识别清单时单独提示，不影响连通性结论。
+- **测试连通**时带密钥请求 `/models`。HTTP 2xx 响应最多读取 64 KiB，JSON 对象有顶层 `error` 时与非 2xx 一样按协议提取错误原因。超限、读取失败、非 JSON 或没有 `error` 的 2xx 仍算连通。拉取清单时才检查清单结构，OpenAI 兼容网关可返回 `{ data: […] }` 或顶层数组，Google 清单按 `models` 和 `nextPageToken` 翻页。无法识别清单时单独提示，不影响连通性结论。
 - **模型清单从后端拉（ADR-111）**：设置页每个网关在「测试连通」旁有「拉取模型清单」。它调插件路由 `POST /plugins/bowerbird.gen-image/list-models`（请求体 `{ profileId }`），插件用本机保存的地址和密钥去问后端：Google 是 `GET {baseUrl}/models?pageSize=200` 加 `x-goog-api-key`（会翻页），OpenAI 及兼容网关是 `GET {baseUrl}/models` 加 `Authorization: Bearer`。返回 `{ ok, message, models, others }`：`models` 是按名字认出的出图模型，`others` 是其余的。两类清单都不说明模型能不能出图，所以只能按名字认，认漏的可以从「其余」里点。设置页把它们显示成可点的标签，点一下加入或移出这个网关的「可用模型」（「全部加入」只补上还没有的），和手动输入共用一个输入框，保存后生效。路由不写任何配置；拉取失败照实显示原因，不退回内置清单；返回值和日志里不带密钥。生成表单的模型下拉仍取各网关「可用模型」的并集。
 - **真实模型参数映射**：
   - **`gpt-image-2.6-sunburst` / `gpt-image-2.6-flare`**：支持 `size`（`auto / 1024x1024 / 1536x1024 / 1024x1536` / 自定义 `宽x高`）、`quality`（`auto / low / medium / high / xhigh / max`，默认 `auto`）、`complexity`（`low / medium / high`，默认 `high`）、`background`（`auto / opaque / transparent`，透明强制 `png/webp`）、`output_format`（`png / jpeg / webp / gif`，`gif` 展开 `frames` 与 `frame_duration_ms`，默认不暴露 `svg`）、`output_compression`（仅 `jpeg/webp` 显示 `0–100`）、`moderation`、`n` 及编辑模式 `markup` / 羽化 `mask`。**省略** 2.6 不存在的 `input_fidelity` 与参考图 `role` 字段，多输入图仅在提示词以 `@图1` / `@图2` 描述用途；不显示假 `CFG / Seed`。

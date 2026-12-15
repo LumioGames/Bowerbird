@@ -5,11 +5,12 @@
  * - `http`: connects via Streamable HTTP (`StreamableHTTPClientTransport`) to LAN or cloud MCP servers.
  */
 import { createHash } from 'node:crypto'
+import type { ChildProcess } from 'node:child_process'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { CallToolResultSchema, ErrorCode, McpError, ResultSchema, TextContentSchema } from '@modelcontextprotocol/sdk/types.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { gatewayError, gatewayKey, gatewayObject, invalidGatewayUrl, isCredentialName, isGatewayUrl } from './gateway-text.js'
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { gatewayError, gatewayKey, gatewayObject, invalidMcpUrl, isCredentialName, isMcpUrl } from './gateway-text.js'
 import { GenerationError } from './openai-images.js'
 
 export type McpTransportConfig =
@@ -38,7 +39,15 @@ function localError(error: unknown, cfg: McpTransportConfig): Error {
   return clean
 }
 
-function mcpError(error: unknown, cfg: McpTransportConfig, signal?: AbortSignal): Error {
+function connectionClosed(error: unknown, exitCode?: number): GenerationError | undefined {
+  if (!(error instanceof McpError) || error.code !== ErrorCode.ConnectionClosed ||
+    error.message !== 'MCP error -32000: Connection closed' || error.data !== undefined) return
+  return exitCode === undefined
+    ? new GenerationError('MCP 连接已断开', 'The MCP connection closed.')
+    : new GenerationError(`MCP 连接已断开（退出码 ${exitCode}）`, `The MCP connection closed (exit code ${exitCode}).`)
+}
+
+function mcpError(error: unknown, cfg: McpTransportConfig, signal?: AbortSignal, exitCode?: number): Error {
   if (error instanceof GenerationError) return error
   if (signal?.aborted) return localError(signal.reason, cfg)
   if (error instanceof DOMException && (error.code === DOMException.ABORT_ERR || error.code === DOMException.TIMEOUT_ERR)) {
@@ -51,10 +60,18 @@ function mcpError(error: unknown, cfg: McpTransportConfig, signal?: AbortSignal)
     // A peer can send the same RPC code. Never pass through its message or data.
     return new McpError(ErrorCode.RequestTimeout, 'Request timed out')
   }
+  const closed = connectionClosed(error, exitCode)
+  if (closed) return closed
+  if (cfg.kind === 'http' && error instanceof StreamableHTTPError && error.code !== undefined &&
+    Number.isInteger(error.code) && error.code >= 100 && error.code <= 599) {
+    return new GenerationError(`MCP 服务返回 HTTP ${error.code}`, `The MCP server returned HTTP ${error.code}.`)
+  }
   if (cfg.kind === 'http' && error instanceof Error && !(error instanceof McpError) && error.message === 'fetch failed') {
-    const clean = localError(error, cfg)
     const code = gatewayObject(error.cause)?.code
-    if (typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)) clean.cause = { code: localError(code, cfg).message }
+    const safeCode = typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) && localError(code, cfg).message === code ? code : undefined
+    const message = safeCode ? `fetch failed (${safeCode})` : 'fetch failed'
+    const clean = new GenerationError(message, message)
+    if (safeCode) clean.cause = { code: safeCode }
     return clean
   }
   return new GenerationError('MCP 返回的格式不符合预期', 'MCP returned an unexpected response format.')
@@ -79,10 +96,26 @@ export interface McpCallResult {
   structuredContent?: Record<string, unknown>
 }
 
-interface PooledEntry {
-  key: string
+class StdioTransport extends StdioClientTransport {
+  exitCode?: number
+
+  override async start(): Promise<void> {
+    await super.start()
+    // SDK 1.32 exposes only pid and drops the child before onclose. Observe the local
+    // exit event while the handle is available, falling back to a plain disconnect.
+    const child: ChildProcess | undefined = this['_process']
+    child?.once('exit', code => { if (code !== null) this.exitCode = code })
+  }
+}
+
+interface Connection {
   client: Client
   close: () => Promise<void>
+  stdio?: StdioTransport
+}
+
+interface PooledEntry extends Connection {
+  key: string
   timer: NodeJS.Timeout | null
   busy: number
 }
@@ -91,26 +124,31 @@ function poolKey(cfg: McpTransportConfig): string {
   return createHash('sha256').update(JSON.stringify(cfg)).digest('hex')
 }
 
-async function openClient(cfg: McpTransportConfig, clientName = 'bowerbird-pipeline'): Promise<{ client: Client; close: () => Promise<void> }> {
+async function openClient(cfg: McpTransportConfig, clientName = 'bowerbird-pipeline'): Promise<Connection> {
   const client = new Client({ name: clientName, version: '0.1.0' }, { capabilities: {} })
   if (cfg.kind === 'stdio') {
-    const transport = new StdioClientTransport({
+    const transport = new StdioTransport({
       command: cfg.command,
       args: cfg.args ?? [],
       env: cfg.env,
       ...(cfg.cwd ? { cwd: cfg.cwd } : {}),
       stderr: 'ignore'
     })
-    try { await client.connect(transport) } catch (e) { await transport.close().catch(() => {}); throw e }
+    try { await client.connect(transport) } catch (e) {
+      const failure = connectionClosed(e, transport.exitCode) ?? e
+      await transport.close().catch(() => {})
+      throw failure
+    }
     return {
       client,
+      stdio: transport,
       close: async () => {
         try { await client.close() } catch { /* ignore */ }
         try { await transport.close() } catch { /* ignore */ }
       }
     }
   }
-  if (!isGatewayUrl(cfg.url)) throw new GenerationError(invalidGatewayUrl)
+  if (!isMcpUrl(cfg.url)) throw new GenerationError(invalidMcpUrl)
   const url = new URL(cfg.url)
   const transport = new StreamableHTTPClientTransport(url, {
     ...(cfg.headers ? { requestInit: { headers: cfg.headers } } : {})
@@ -158,8 +196,8 @@ export class McpClientPool {
     }
     let opening = this.opening.get(key)
     if (!opening) {
-      opening = openClient(cfg).then(({ client, close }) => {
-        const entry: PooledEntry = { key, client, close, timer: null, busy: 0 }
+      opening = openClient(cfg).then(connection => {
+        const entry: PooledEntry = { key, ...connection, timer: null, busy: 0 }
         this.entries.set(key, entry)
         return entry
       }).finally(() => this.opening.delete(key))
@@ -179,8 +217,9 @@ export class McpClientPool {
     const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
     try { return await run(entry.client) }
     catch (e) {
+      const failure = mcpError(e, cfg, signal, entry.stdio?.exitCode)
       if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
-      throw mcpError(e, cfg, signal)
+      throw failure
     } finally {
       this.release(entry)
     }

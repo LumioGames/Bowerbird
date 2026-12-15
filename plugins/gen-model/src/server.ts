@@ -14,7 +14,7 @@ import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginCont
 import { msg } from './messages.en.js'
 import { materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
 import {
-  cropTurnaroundViews, gatewayError, gatewayFailureMessage, gatewayKey, installCommandFor, invalidGatewayUrl, isGatewayUrl,
+  cropTurnaroundViews, gatewayError, gatewayFailureMessage, gatewayKey, installCommandFor, invalidGatewayUrl, invalidMcpUrl, isGatewayUrl, isMcpUrl,
   locateExecutable, McpClientPool, redactGatewayText, scanLocalMcpConfigs, summarizeDiagnostics, type McpTransportConfig
 } from '@bowerbird/pipeline-kit'
 
@@ -57,7 +57,7 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   const apiKey = gatewayKey(ctx.settings.get('apiKey'))
   if (transport === 'mcp-http') {
     const url = (ctx.settings.get<string>('httpUrl') ?? 'http://127.0.0.1:8931/mcp').trim()
-    if (!isGatewayUrl(url)) throw new LocalizedError(invalidGatewayUrl)
+    if (!isMcpUrl(url)) throw new LocalizedError(invalidMcpUrl)
     return {
       kind: 'http',
       url,
@@ -489,8 +489,9 @@ export default defineServerPlugin({
     if (transport === 'mcp-http' || transport === 'http-api') {
       const mcp = transport === 'mcp-http'
       const url = mcp ? (activeCtx.settings.get<string>('httpUrl') ?? '').trim() : tripoBase(activeCtx.settings.get<string>('apiBase'))
-      if (!isGatewayUrl(url)) {
-        return summarizeDiagnostics([{ id: 'config', label: '1. 配置完整性', status: 'fail', detail: invalidGatewayUrl.source }])
+      if (!(mcp ? isMcpUrl(url) : isGatewayUrl(url))) {
+        const detail = mcp ? invalidMcpUrl.source : invalidGatewayUrl.source
+        return summarizeDiagnostics([{ id: 'config', label: '1. 配置完整性', status: 'fail', detail }])
       }
       steps.push({ id: 'config', label: '1. 配置完整性', status: 'pass', detail: mcp ? '已配置远程 MCP 地址' : '已配置 Tripo REST 接口' })
     } else {

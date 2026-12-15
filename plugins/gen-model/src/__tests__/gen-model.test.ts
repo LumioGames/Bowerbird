@@ -43,7 +43,8 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
   })
 
   it.each([['http-api', 'apiBase'], ['mcp-http', 'httpUrl']].flatMap(([transport, field]) =>
-    ['https://svc:假密码@gateway.invalid/v1', 'https://gateway.invalid/v1?api-key=fake', 'https://gateway.invalid/v1#fake']
+    ['https://svc:假密码@gateway.invalid/v1', 'https://gateway.invalid/v1#fake', 'https://gateway.invalid/v1?#',
+      ...(transport === 'http-api' ? ['https://gateway.invalid/v1?api-key=fake'] : [])]
       .map(url => ({ transport, field: field!, url }))))('rejects unsafe $transport addresses before generation and diagnostics ($url)', async ({ transport, field, url }) => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: {
       transport, apiKey: 'fake-key', [field]: url
@@ -61,9 +62,47 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     }
     const report = await plugin.diagnose!(ctx)
     expect(report.steps[0]).toMatchObject({ status: 'fail' })
+    const english = localizeText(report.summary, 'en', manifest.bowerbird.l10n)
+    expect(english).toMatch(/username.*password.*fragment/)
+    expect(english.includes('query string')).toBe(transport === 'http-api')
     expect(JSON.stringify(report)).not.toMatch(/svc|假密码|gateway\.invalid/)
     expect(fetch).not.toHaveBeenCalled()
     expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it('uses the full MCP endpoint for requests and keeps it out of previews, failures and diagnostics', async () => {
+    const httpUrl = 'https://gateway.invalid/mcp?profile=studio&api_key=fake%2Bquery'
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'mcp-http', httpUrl } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', {
+      cause: { code: 'ENOTFOUND', message: httpUrl }
+    }))
+    await plugin.activate(ctx)
+    const progress = vi.fn()
+    const run = (dryRun: boolean) => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test', dryRun },
+      { id: 'query', signal: new AbortController().signal, progress, register: vi.fn() })
+    await run(true)
+    expect(fetch).not.toHaveBeenCalled()
+    const err = await run(false).catch(e => e)
+    const report = await plugin.diagnose!(ctx)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (const [url] of fetch.mock.calls) expect(String(url)).toBe(httpUrl)
+    expect(err.message).toBe('fetch failed (ENOTFOUND)')
+    expect(report.steps.find(step => step.id === 'handshake')?.detail).toBe(err.message)
+    expect(JSON.stringify([progress.mock.calls, err, report])).not.toMatch(/gateway\.invalid|api_key|fake%2Bquery|studio/)
+    fetch.mockResolvedValueOnce(new Response(httpUrl, { status: 401 }))
+    const handshake = (await plugin.diagnose!(ctx)).steps.find(step => step.id === 'handshake')!
+    expect(handshake.detail).toBe('MCP 服务返回 HTTP 401')
+    expect(localizeText(handshake.detail, 'en', manifest.bowerbird.l10n)).toBe('The MCP server returned HTTP 401.')
+  })
+
+  it('translates an immediate local MCP exit, including exit code zero', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: {
+      transport: 'mcp-stdio', command: process.execPath, args: ['-e', 'process.exit(0)']
+    } })
+    await plugin.activate(ctx)
+    const handshake = (await plugin.diagnose!(ctx)).steps.find(step => step.id === 'handshake')!
+    expect(handshake.detail).toBe('MCP 连接已断开（退出码 0）')
+    expect(localizeText(handshake.detail, 'en', manifest.bowerbird.l10n)).toBe('The MCP connection closed (exit code 0).')
   })
 
   it('treats a malformed saved key as missing for REST and diagnostics', async () => {

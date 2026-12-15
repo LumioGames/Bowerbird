@@ -59,12 +59,14 @@ async function activate(): Promise<TestContext> {
   return ctx
 }
 
-async function listModels(ctx: TestContext, body: unknown): Promise<{ status: number; body: ModelListResult }> {
-  const route = ctx.registered.routes.find(r => r.path === 'list-models')!
+async function settingsRoute(ctx: TestContext, path: string, body: unknown): Promise<{ status: number; body: ModelListResult }> {
+  const route = ctx.registered.routes.find(r => r.path === path)!
   expect(route.method).toBe('POST')
   const res = await route.handler({ body, params: {}, query: {}, headers: {} } as never)
   return { status: res.status ?? 200, body: res.body as ModelListResult }
 }
+
+const listModels = (ctx: TestContext, body: unknown) => settingsRoute(ctx, 'list-models', body)
 
 describe('model list · Google', () => {
   it('asks {baseUrl}/models with the key in a header, follows the pages and keeps the image models apart', async () => {
@@ -143,15 +145,76 @@ describe('model list · OpenAI and compatible gateways', () => {
 })
 
 describe('connectivity and model listing', () => {
-  it('accepts any 2xx for connectivity even when there is no recognizable list', async () => {
+  it('accepts a 2xx without an error even when there is no recognizable list', async () => {
     const ctx = await activate()
-    const route = ctx.registered.routes.find(r => r.path === 'test-profile')!
     fakeBackend((_, i) => i === 0 ? new Response(null, { status: 204 }) : new Response('<html>raw-marker</html>'))
     for (const profileId of ['google', 'openai']) {
-      const result = await route.handler({ body: { profileId }, params: {}, query: {}, headers: {} } as never)
+      const result = await settingsRoute(ctx, 'test-profile', { profileId })
       expect(result.body).toMatchObject({ ok: true, message: expect.stringContaining('连通正常') })
-      expect((await listModels(ctx, { profileId })).body).toMatchObject({ ok: false, message: '这个网关没有提供模型清单' })
+      const { body } = await listModels(ctx, { profileId })
+      expect(body).toMatchObject({ ok: false, message: '这个网关没有提供模型清单' })
+      for (const locale of ['en', 'ja', 'ko']) {
+        expect(localizeText(body.message, locale, manifest.bowerbird.l10n)).not.toMatch(/\p{Script=Han}/u)
+      }
     }
+  })
+
+  it('translates invalid addresses in both settings routes and diagnostics', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
+      { id: 'bad', name: 'Bad', protocol: 'openai-images', baseUrl: OPENAI_BASE + '?key=fake', apiKey: OPENAI_KEY, models: ['flux'] }
+    ] } })
+    const asked = fakeBackend(() => { throw new Error('unexpected request') })
+    await plugin.activate(ctx)
+    const report = await plugin.diagnose!(ctx)
+    for (const path of ['test-profile', 'list-models']) {
+      const { body } = await settingsRoute(ctx, path, { profileId: 'bad' })
+      expect(body.message).toContain('账号密码、查询串或片段')
+      expect(report.summary).toBe(body.message)
+      for (const locale of ['en', 'ja', 'ko']) {
+        expect(localizeText(body.message, locale, manifest.bowerbird.l10n)).not.toMatch(/\p{Script=Han}/u)
+      }
+    }
+    expect(asked).toHaveLength(0)
+  })
+
+  it.each(['openai', 'google'])('reports a top-level %s error on HTTP 200 in both settings routes', async profileId => {
+    const ctx = await activate()
+    fakeBackend(() => Response.json({ error: {
+      type: 'auth', status: 'UNAUTHENTICATED', message: 'denied ' + (profileId === 'google' ? GOOGLE_KEY : OPENAI_KEY)
+    }, message: 'raw-marker' }))
+    const detail = profileId === 'google' ? 'UNAUTHENTICATED' : 'auth'
+    for (const path of ['test-profile', 'list-models']) {
+      const { body } = await settingsRoute(ctx, path, { profileId })
+      expect(body).toMatchObject({ ok: false, status: 200 })
+      expect(body.message).toBe((path === 'test-profile' ? '' : '拉取模型清单失败：') + `HTTP 200，${detail}: denied [redacted]`)
+    }
+  })
+
+  it('checks only the top-level error and never uses unstructured error text', async () => {
+    const ctx = await activate()
+    fakeBackend((_, i) => Response.json(i === 0 ? { data: [{ error: 'raw-marker' }] } : { error: 'raw-marker' }))
+    const probe = async () => (await settingsRoute(ctx, 'test-profile', { profileId: 'openai' })).body
+    expect(await probe()).toMatchObject({ ok: true, status: 200 })
+    expect(await probe()).toMatchObject({ ok: false, status: 200, message: '网关返回的格式不符合预期（HTTP 200）' })
+  })
+
+  it('keeps a 2xx connected on read failure or overflow, cancelling oversized streams', async () => {
+    const ctx = await activate()
+    const cancel = vi.fn()
+    let chunks = 0
+    fakeBackend((_, i) => new Response(new ReadableStream({
+      pull(controller) {
+        if (i === 0) controller.error(new Error('raw-marker'))
+        else if (chunks++ < 3) controller.enqueue(new Uint8Array(32 * 1024))
+        else controller.close()
+      },
+      cancel
+    }, { highWaterMark: 0 })))
+    for (const profileId of ['openai', 'google']) {
+      expect((await settingsRoute(ctx, 'test-profile', { profileId })).body).toMatchObject({ ok: true, status: 200 })
+    }
+    expect(chunks).toBe(3)
+    expect(cancel).toHaveBeenCalledOnce()
   })
 
   it('reads compatible top-level model arrays with IDs or string names', async () => {
@@ -191,8 +254,7 @@ describe('model list · long lists', () => {
 describe('model list · failures are reported, never papered over', () => {
   it.each(['test-profile', 'list-models'])('%s accepts only protocol-specific error fields and localizes the fallback', async path => {
     const ctx = await activate()
-    const route = ctx.registered.routes.find(r => r.path === path)!
-    const reply = async (profileId: string) => (await route.handler({ body: { profileId }, params: {}, query: {}, headers: {} } as never)).body as ModelListResult
+    const reply = async (profileId: string) => (await settingsRoute(ctx, path, { profileId })).body
     fakeBackend((_req, i) => i === 0 ? new Response('<html>raw-marker</html>', { status: 502 })
       : Response.json({ error: {
         status: 'INVALID_ARGUMENT', type: 'openai-type', code: 'openai-code', message: 'denied ' + (i === 1 ? GOOGLE_KEY : OPENAI_KEY) + 'x'.repeat(500) + 'raw-marker'

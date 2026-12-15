@@ -110,14 +110,22 @@ describe('bowerbird.gen-image plugin', () => {
     ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'SAFETY', content: { parts: [{ text: 'raw-marker' }] } }] }, 'SAFETY'],
     ['gemini-2.5-flash-image', { promptFeedback: { blockReason: 'BLOCK_RULE', blockReasonMessage: 'raw-marker' } }, 'BLOCK_RULE'],
     ['imagen-3.0-generate-002', { predictions: [], promptFeedback: { blockReason: 'SAFETY' } }, 'SAFETY'],
-    ['gemini-nano-banana-3', { status: 'FAILED', steps: [] }, 'FAILED'],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'STOP' }] }, ''],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'FINISH_REASON_UNSPECIFIED' }] }, ''],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'STOP' }, { finishReason: 'SAFETY' }] }, 'SAFETY'],
     ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'raw-marker' }] }, ''],
     ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'BLOCK_2' }] }, ''],
     ['imagen-3.0-generate-002', { predictions: [], promptFeedback: { blockReason: 'ABCD1234'.repeat(4) } }, ''],
-    ['gemini-nano-banana-3', { status: '_FAILED', steps: [] }, ''],
-    ['gemini-nano-banana-3', { status: 'A'.repeat(40), steps: [] }, 'A'.repeat(40)],
-    ['gemini-nano-banana-3', { status: 'A'.repeat(41), steps: [] }, ''],
-    ['gemini-nano-banana-3', { status: 'FAKEKEYX', steps: [] }, '']
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'A'.repeat(40) }] }, 'A'.repeat(40)],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'A'.repeat(41) }] }, ''],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'FAKEKEYX' }] }, ''],
+    ['gemini-nano-banana-3', { status: 'failed' }, 'failed'],
+    ['gemini-nano-banana-3', { status: 'incomplete', steps: [] }, 'incomplete'],
+    ['gemini-nano-banana-3', { status: 'cancelled', steps: [] }, 'cancelled'],
+    ['gemini-nano-banana-3', { status: 'requires_action', steps: [] }, 'requires_action'],
+    ['gemini-nano-banana-3', { status: 'completed', steps: [] }, ''],
+    ['gemini-nano-banana-3', { status: 'FAILED', steps: [] }, ''],
+    ['gemini-nano-banana-3', { status: 'raw_marker', steps: [] }, '']
   ] as const)('only reports a short enum when %s refuses an image (%j)', async (model, body, reason) => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [{
       id: 'test', name: 'Test', protocol: 'google-gemini', baseUrl: 'https://fixture.invalid/v1', apiKey: 'FakeKeyX', models: [model]

@@ -10,7 +10,7 @@ import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginCont
 import { msg } from './messages.en.js'
 import { materializeMessage, type DiagnosticStep, type IoRouteRule } from '@bowerbird/schema'
 import {
-  fetchGateway, gatewayDetail, gatewayError, gatewayFailureMessage, gatewayKey, invalidGatewayUrl, isGatewayUrl, readGatewayJson, redactGatewayText,
+  fetchGateway, gatewayDetail, gatewayError, gatewayFailureMessage, gatewayKey, gatewayObject, invalidGatewayUrl, isGatewayUrl, readGatewayJson, redactGatewayText,
   unexpectedGatewayResponse, normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
   resolveSizeFromResAspect, summarizeDiagnostics, validateEditLayer, validateOpenAiImageSize, type OpenAiImageInput
 } from '@bowerbird/pipeline-kit'
@@ -149,7 +149,7 @@ async function callGeminiImage(opts: {
     promptFeedback?: { blockReason?: unknown }
   } | undefined
   if (!json || !Array.isArray(imagen ? json.predictions : json.candidates)) {
-    throw geminiNoImage(res.status, opts.apiKey, [json?.promptFeedback?.blockReason], false)
+    throw geminiNoImage(res.status, opts.apiKey, { blockReason: json?.promptFeedback?.blockReason }, false)
   }
   const images: Array<{ bytes: Uint8Array }> = []
   for (const p of Array.isArray(json.predictions) ? json.predictions : []) {
@@ -162,11 +162,34 @@ async function callGeminiImage(opts: {
   }
   if (!images.length) {
     const candidates = Array.isArray(json.candidates) ? json.candidates : []
-    throw geminiNoImage(res.status, opts.apiKey, [json.promptFeedback?.blockReason, ...candidates.map(c => c?.finishReason)])
+    throw geminiNoImage(res.status, opts.apiKey, {
+      blockReason: json.promptFeedback?.blockReason, finishReasons: candidates.map(c => c?.finishReason)
+    })
   }
   return { requestId, images }
 }
 
+/** Some proxies report authentication errors with HTTP 200. Avoid buffering a whole model catalogue. */
+async function readProbeJson(response: Response) {
+  const reader = response.body?.getReader()
+  if (!reader) return
+  const bytes = new Uint8Array(64 * 1024)
+  let length = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return gatewayObject(JSON.parse(new TextDecoder().decode(bytes.subarray(0, length))))
+      if (length + value.byteLength > bytes.length) {
+        void reader.cancel().catch(() => {})
+        return
+      }
+      bytes.set(value, length)
+      length += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
 
 async function checkGateway(profile: ImageGatewayProfile) {
   const start = performance.now()
@@ -181,11 +204,10 @@ async function checkGateway(profile: ImageGatewayProfile) {
       signal: AbortSignal.timeout(10_000)
     })
     const latencyMs = Math.round(performance.now() - start)
-    if (resp.ok) {
-      void resp.body?.cancel().catch(() => {})
+    const json = resp.ok ? await readProbeJson(resp).catch(() => undefined) : await readGatewayJson(resp, apiKey)
+    if (resp.ok && !(json && Object.hasOwn(json, 'error'))) {
       return { ok: true, status: resp.status, latencyMs, message: `连通正常（${latencyMs} ms）` }
     }
-    const json = await readGatewayJson(resp, apiKey)
     const detail = gatewayDetail(google ? 'gemini' : 'openai', json, apiKey)
     return { ok: false, status: resp.status, latencyMs, message: detail ? `HTTP ${resp.status}，${detail}` : unexpectedGatewayResponse(resp.status).source }
   } catch (e) {

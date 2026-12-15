@@ -53,13 +53,32 @@ describe('truncated gateway text', () => {
 })
 
 describe('credential syntax', () => {
-  it('recognizes normalized suffixes across field, assignment and command-line syntax', () => {
-    for (const name of ['X-Runtime.Api_Key', 'SERVICE_TOKEN', 'a.b.Credentials', 'redisPasswd', 'Auth.Sign', 'custom-HMAC']) {
+  it('recognizes final words, plurals and a small set of joined names across syntaxes', () => {
+    for (const name of ['X-Runtime.Api_Key', 'SERVICE_TOKEN', 'a.b.Credentials', 'redisPasswd', 'Auth.Sign', 'custom-HMAC',
+      'APIKey', 'appKeys', 'accessTokens', 'server.sessions', 'apikey', 'authkey', 'accesskey', 'secretkey', 'authtoken', 'accesstoken', 'sessionid']) {
       expect(redactGatewayText('x', '', name)).toBe(mask)
       expect(redactGatewayText(name + '=x; retry')).toBe(name + '=' + mask + '; retry')
-      expect(redactGatewayText('--' + name + ' "two words" next')).toBe('--' + name + ' "' + mask + '" next')
+      expect(redactGatewayText('--' + name + ' "' + fake + '" next')).toBe('--' + name + ' "' + mask + '" next')
+      expect(redactGatewayText('/cb?' + name + '=x&state=y')).toBe('/cb?' + mask)
     }
-    expect(redactGatewayText('tokenCount=3; keyId=a')).toBe('tokenCount=3; keyId=a')
+  })
+
+  it('preserves unrelated words even when they end in a sensitive substring', () => {
+    for (const name of ['tokenCount', 'keyId', 'design', 'reassign', 'monkey', 'hotkey', 'turkey', 'possession', 'global.hotkeys']) {
+      const text = `/cb?${name}=flat&size=1024 ${name}=x`
+      expect(redactGatewayText(text, '', name)).toBe(text)
+    }
+  })
+
+  it('requires plausible values after spaced options but always masks assignments and hash arrows', () => {
+    for (const flag of ['--token', '--api-key']) {
+      for (const word of ['to', '"two words"', fake.slice(1)]) expect(redactGatewayText(flag + ' ' + word)).toBe(flag + ' ' + word)
+      expect(redactGatewayText(flag + ' ' + fake)).toBe(flag + ' ' + mask)
+      expect(redactGatewayText(flag + '=x')).toBe(flag + '=' + mask)
+    }
+    for (const arrow of ['=>', ' => ']) {
+      expect(redactGatewayText('"api_key"' + arrow + '"x y"')).toBe('"api_key"' + arrow + '"' + mask + '"')
+    }
   })
 
   it('recognizes jwt suffixes in both query strings and JSON fields', () => {
@@ -102,10 +121,40 @@ describe('credential syntax', () => {
         expect(redactGatewayText(plain)).toBe(plain)
       }
     }
-    expect(redactGatewayText('Cookie: sid=' + fake + '; Path=/')).not.toContain(fake)
     expect(redactGatewayText('credential: ' + fake.slice(0, 8) + ':' + fake.slice(8))).toBe('credential: ' + mask)
     expect(redactGatewayText('Basic ' + Buffer.from('demo:fake-password').toString('base64'))).toBe('Basic ' + mask)
     expect(redactGatewayText('bearer ' + fake.slice(1))).toBe('bearer ' + fake.slice(1))
+  })
+
+  it('keeps paths, file names and timestamps in prose, even after credential names', () => {
+    for (const value of ['uploads/2026/12/item_01', 'character_turnaround_02.glb', 'hero_character_LOD2.FBX',
+      'photo_albedo_2048.png', '2026-12-15T10:20:30Z', '2026-12-15T10:20:30.123+08:00']) {
+      const plain = 'object key: ' + value
+      expect(redactGatewayText(plain)).toBe(plain)
+    }
+  })
+
+  it('accepts long mixed-case letter tokens only in explicit authentication contexts', () => {
+    const letters = 'AbCd'.repeat(6)
+    for (const prefix of ['Bearer ', 'Authorization: ', 'Authorization: Bearer ', 'x-api-key: ']) {
+      expect(redactGatewayText(prefix + letters)).toBe(prefix + mask)
+      for (const word of [letters.slice(1), letters.toUpperCase(), letters.toLowerCase()]) {
+        expect(redactGatewayText(prefix + word)).toBe(prefix + word)
+      }
+    }
+    expect(redactGatewayText('key: ' + letters)).toBe('key: ' + letters)
+  })
+
+  it('lowers the minimum only for passwords and secrets with a digit or symbol', () => {
+    for (const name of ['dbPassword', 'db_passwd', 'db.pwd', 'client-secret']) {
+      for (const value of ['fixture1', 'fixture!']) expect(redactGatewayText(name + ': ' + value)).toBe(name + ': ' + mask)
+      for (const value of ['fixtureX', 'short!1']) expect(redactGatewayText(name + ': ' + value)).toBe(name + ': ' + value)
+    }
+    expect(redactGatewayText('key: fixture1')).toBe('key: fixture1')
+  })
+
+  it('masks the entire Cookie header through the end of its line', () => {
+    expect(redactGatewayText('Cookie: a=x; b=y; sid=z\r\nRetry: later')).toBe('Cookie: ' + mask + '\r\nRetry: later')
   })
 
   it('preserves validation messages, header descriptions and unrelated long identifiers', () => {
@@ -118,7 +167,7 @@ describe('credential syntax', () => {
 
   it('ignores credential prefixes inside words even with a long suffix', () => {
     for (const start of ['job-sk-', 'a_tsk_', '2AIza', 'xghp_', 'éya29.']) {
-      const word = start + 'a'.repeat(40)
+      const word = start + 'a1'.repeat(20)
       expect(redactGatewayText(word)).toBe(word)
     }
   })
@@ -134,12 +183,23 @@ describe('credential syntax', () => {
     }
   })
 
-  it('masks word-initial prefixes with at least 20 token characters', () => {
-    for (const prefix of ['sk-', 'sk_', 'tsk_', 'tcli_', 'gsk_', 'hf_', 'r8_', 'xoxb-', 'xoxp-', 'glpat-', 'github_pat_', 'ghp_', 'AIza', 'ya29.']) {
-      expect(redactGatewayText(prefix + 'a'.repeat(20))).toBe(mask)
+  it('requires a case-sensitive prefix and 20 suffix characters including a digit', () => {
+    for (const prefix of ['sk-', 'sk_live_', 'sk_test_', 'tsk_', 'tcli_', 'gsk_', 'hf_', 'r8_', 'xoxb-', 'xoxp-', 'glpat-',
+      'github_pat_', 'ghp_', 'ghs_', 'rk_live_', 'nvapi-', 'AIza', 'ya29.']) {
+      expect(redactGatewayText(prefix + 'a'.repeat(19) + '1')).toBe(mask)
+      for (const suffix of ['a'.repeat(18) + '1', 'letters-and-hyphens-only']) {
+        expect(redactGatewayText(prefix + suffix)).toBe(prefix + suffix)
+      }
       expect(redactGatewayText('bad (' + prefix + 'Ab-9_'.repeat(8) + ') retry')).toBe('bad ([redacted]) retry')
     }
-    expect(redactGatewayText('AKIA' + 'A'.repeat(16))).toBe(mask)
+    for (const prefix of ['SK_', 'sk_', 'HF_', 'Sk-', 'aiza']) {
+      const name = prefix + 'Character_Body_Rev4_LOD0.fbx'
+      expect(redactGatewayText(name)).toBe(name)
+    }
+    for (const prefix of ['AKIA', 'ASIA']) {
+      expect(redactGatewayText(prefix + 'FAKE1234'.repeat(2))).toBe(mask)
+      expect(redactGatewayText(prefix + 'A'.repeat(15))).toBe(prefix + 'A'.repeat(15))
+    }
   })
 
   it('masks split JWT signatures and complete private key blocks without context', () => {
@@ -154,7 +214,8 @@ describe('credential syntax', () => {
 it('bounds work on query strings without assignments and other pathological 8,000-character inputs', () => {
   const inputs = ['?' + 'a&'.repeat(3999) + 'a', '?'.repeat(8000), '//' + ':'.repeat(7998), 'authorization:' + ' '.repeat(7986),
     'authorization: digest ' + '\\'.repeat(7978), 'eyJ-'.repeat(2000), 'eyJ' + 'a'.repeat(7997), 'aaaaaaaa.'.repeat(888), 'sk-'.repeat(2666), 'a'.repeat(8000), '-----BEGIN PRIVATE KEY-----'.repeat(296),
-    'Bearer '.repeat(1142), 'key:'.repeat(2000), 'https://'.repeat(1000)]
+    'Bearer '.repeat(1142), 'key:'.repeat(2000), 'https://'.repeat(1000), 'Ab'.repeat(3999) + '=x',
+    '--key '.repeat(1333), 'cookie:'.repeat(1142), 'secret: ' + 'a'.repeat(7992)]
   // Measure work on this thread, excluding time descheduled by other test workers.
   const cpuUsage = process.threadCpuUsage ?? process.cpuUsage
   for (const input of inputs) {

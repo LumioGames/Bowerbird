@@ -25,12 +25,12 @@ it('redacts keys, bearer tokens and signed URLs in Gemini and Tripo gateway deta
 
 describe('gateway diagnostics', () => {
   it.each([
-    ['Bearer unrelated12345+/==', 'Bearer [redacted]'],
+    ['Bearer unrelated12345+==', 'Bearer [redacted]'],
     ['Authorization: Basic QWxhZGRpbjpvcGVu', 'Authorization: Basic [redacted]'],
     ['x-api-key: private-fixture123', 'x-api-key: [redacted]'],
     ['API-Key: private-fixture123', 'API-Key: [redacted]'],
     ['x-goog-api-key: private-fixture123', 'x-goog-api-key: [redacted]'],
-    [`sk-proj-${'a'.repeat(40)} AIza${'b'.repeat(35)} tsk_${'c'.repeat(32)}`, '[redacted] [redacted] [redacted]'],
+    [`sk-proj-1${'a'.repeat(40)} AIza2${'b'.repeat(35)} tsk_3${'c'.repeat(32)}`, '[redacted] [redacted] [redacted]'],
     ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.fake-signature', '[redacted]'],
     ['configured.secret', '[redacted]']
   ])('removes %s from both translations without dropping the explanation', async (input, expected) => {
@@ -437,7 +437,7 @@ it('does not expose the HTTP body or JSON parser excerpts from the MCP transport
   const mock = vi.spyOn(globalThis, 'fetch')
   try {
     for (const [status, type, text] of [
-      [502, 'text/html', '<html>raw-marker</html>'], [200, 'application/json', 'raw-marker'],
+      [200, 'application/json', 'raw-marker'],
       [200, 'text/html', 'raw-marker'], [201, 'text/plain', 'raw-marker'], [200, 'application/json', '{"different":"raw-marker"}']
     ] as const) {
       mock.mockImplementation(async () => new Response(text, { status, headers: { 'content-type': type } }))

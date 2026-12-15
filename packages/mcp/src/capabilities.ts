@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import { LocalApiError, msg } from './messages.en.js'
-import { formatMessage, joinMessages, messageOf, type Locale } from '@bowerbird/schema'
+import { formatMessage, joinMessages, localizeText, messageOf, type ActionInfo, type CreatorInfo, type Locale } from '@bowerbird/schema'
 import { en } from './capability-text.en.js'
 import {
   BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
@@ -345,6 +345,47 @@ export function isSequenceRequest(params: Record<string, unknown>): boolean {
 const MAX_RENDER_FRAMES = 10000
 /** Most frames MCP hands back as pictures; more need `out`. */
 const MCP_INLINE_FRAMES = 24
+
+// Translate only presentation fields. Parameter keys, defaults and enum values are plugin data.
+function translatedForm(value: unknown, translate: (s: string) => string): unknown {
+  if (Array.isArray(value)) return value.map(v => translatedForm(v, translate))
+  if (!value || typeof value !== 'object') return value
+  const form: Record<string, unknown> = { ...value }
+  for (const key of ['title', 'description', 'x-placeholder']) {
+    if (typeof form[key] === 'string') form[key] = translate(form[key])
+  }
+  for (const key of ['enumNames', 'x-enumNames']) {
+    if (Array.isArray(form[key])) form[key] = form[key].map(v => typeof v === 'string' ? translate(v) : v)
+  }
+  if (form.properties && typeof form.properties === 'object') {
+    form.properties = Object.fromEntries(Object.entries(form.properties).map(([k, v]) => [k, translatedForm(v, translate)]))
+  }
+  for (const key of ['items', 'oneOf', 'anyOf', 'allOf']) {
+    if (key in form) form[key] = translatedForm(form[key], translate)
+  }
+  return form
+}
+
+async function translatedList<T extends CreatorInfo | ActionInfo>(ctx: CapContext, list: T[]): Promise<T[]> {
+  const { locale } = ctx
+  if (!locale || locale === 'zh-CN' || !list.length) return list
+  const { plugins } = await ctx.client.plugins.list()
+  const byId = new Map(plugins.map(p => [p.id, p]))
+  return list.map(item => {
+    const plugin = byId.get(item.pluginId)
+    if (!plugin?.l10n) return item
+    const translate = (s: string) => localizeText(s, locale, plugin.l10n, plugin.sourceLocale)
+    return {
+      ...item, pluginName: translate(item.pluginName),
+      ...('description' in item && typeof item.description === 'string' ? { description: translate(item.description) } : {}),
+      ...('title' in item ? { title: translate(item.title) } : {
+        displayName: translate(item.displayName),
+        inputs: item.inputs.map(i => i.displayName ? { ...i, displayName: translate(i.displayName) } : i)
+      }),
+      ...(item.params ? { params: translatedForm(item.params, translate) } : {})
+    }
+  })
+}
 
 /** One line of `build` for one product. */
 function productLine(p: ProductResult, locale?: Locale): string {
@@ -942,7 +983,10 @@ export const CAPABILITIES: Capability[] = [
         }
         return { text: jobText(j, ctx.locale), data: j }
       }
-      if (!str(a.creator)) { const r = await ctx.client.creators.list(lib); return { text: creatorsText(r.creators, ctx.locale), data: r.creators } }
+      if (!str(a.creator)) {
+        const creators = await translatedList(ctx, (await ctx.client.creators.list(lib)).creators)
+        return { text: creatorsText(creators, ctx.locale), data: creators }
+      }
       const inputs = await Promise.all(strs(a.input).map(async kv => {
         const i = kv.indexOf('=')
         if (i <= 0) throw new LocalApiError(400, 'validation_failed', msg`输入要写成 角色=资产：${kv}`, ctx.locale)
@@ -999,7 +1043,10 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const ids = await Promise.all(strs(a.refs).map(r => ref(ctx, lib, r)))
-      if (!str(a.action)) { const r = await ctx.client.actions.forSelection(lib, ids); return { text: actionsText(r.actions, ctx.locale), data: r.actions } }
+      if (!str(a.action)) {
+        const actions = await translatedList(ctx, (await ctx.client.actions.forSelection(lib, ids)).actions)
+        return { text: actionsText(actions, ctx.locale), data: actions }
+      }
       const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
       const job = await ctx.client.actions.run(lib, str(a.action)!, { ids, ...(Object.keys(params).length ? { params } : {}) })
       return { text: formatMessage(msg`${jobText(job, ctx.locale)}\n查看进度：create --job ${job.id}`, ctx.locale), data: job }

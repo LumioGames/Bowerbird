@@ -9,7 +9,7 @@
 
 但游戏项目各有自己的出图方式。有的用 PBR，但有自己的 HDR、曝光和调色；有的用风格化的光照，根本不是 PBR。在资产库里看到的模型和游戏里不一样，资产库就没法用来判断「这个模型放进游戏对不对」（builtin-plugins.md「限制」第一条）。
 
-起因是澄湖日记：天光托底、一盏固定的太阳、一个高光，在 gamma 空间算，不做色调映射，后期是 Babylon 7 的默认渲染流程。作者要求游戏、项目自己的模型台、Bowerbird 三处共用一套光照和着色。
+起因是一个内部游戏项目的渲染需求：天光托底、一盏固定的太阳、一个高光，在 gamma 空间算，不做色调映射，后期是 Babylon 7 的默认渲染流程。作者要求游戏、项目自己的模型台、Bowerbird 三处共用一套光照和着色。
 
 本机先做通了一个只服务这个项目的版本（「游戏画面」通道）。同一个模型、同一朝向，它和游戏渲出来的平均色是 (158,128,100) 对 (159,131,102)，差的是整屏的泛光和锐化。
 
@@ -23,7 +23,7 @@
 
 一份 LookDev 说清「这个项目怎么把模型画到屏幕上」，分五部分：光、着色、后期、背景、颜色与坐标。
 
-- **一份 LookDev 就是一套参数预设。** 渲染器只有一个，换预设只是换这五部分的参数，例如「PBR 工作室」「Blender PBR」「澄湖 · 白天晴天」。
+- **一份 LookDev 就是一套参数预设。** 渲染器只有一个，换预设只是换这五部分的参数，例如「PBR 工作室」「Blender PBR」「白天晴天」。
 - **预设能切换，也能调**：
   - 查看器里任何地方都能换预设：详情里的查看器、卷帘和斜切的每一路、对比视图（见 9、10）；
   - 每份预设都能在面板上调参，调过的和原来的可以卷帘对比（见 9）。
@@ -57,7 +57,7 @@
 {
   "bowerbird": "lookdev",              // 固定值，认出这是 LookDev
   "version": 1,
-  "name": "澄湖 · 白天晴天",
+  "name": "白天晴天",
   "space": "gamma",                    // linear（默认）| gamma，见 7
   "coordinates": "gltf",               // blender（默认）| gltf | unity | babylon | unreal，见 7
 
@@ -68,15 +68,15 @@
 
   "shading": {                         // 见 5
     "default": {
-      "shader": { "file": "cw-look.glsl", "entry": "cwShade", "inputs": ["baseColor", "normal", "viewDir"], "space": "gamma" },
+      "shader": { "file": "project-look.glsl", "entry": "projectShade", "inputs": ["baseColor", "normal", "viewDir"], "space": "gamma" },
       "params": {
-        "cwHemiSky": { "from": "sky.sky" }, "cwHemiGround": { "from": "sky.ground" }, "cwHemiI": { "from": "sky.strength" },
-        "cwSunColor": { "from": "sun.color" }, "cwSunI": { "from": "sun.strength" }, "cwSunDir": { "from": "sun.direction" },
-        "cwDiffuse": [0.92, 0.92, 0.948], "cwEmissive": 0.18, "cwSpecular": 0.08, "cwSpecPower": 24
+        "projectHemiSky": { "from": "sky.sky" }, "projectHemiGround": { "from": "sky.ground" }, "projectHemiI": { "from": "sky.strength" },
+        "projectSunColor": { "from": "sun.color" }, "projectSunI": { "from": "sun.strength" }, "projectSunDir": { "from": "sun.direction" },
+        "projectDiffuse": [0.92, 0.92, 0.948], "projectEmissive": 0.18, "projectSpecular": 0.08, "projectSpecPower": 24
       }
     },
     "rules": [
-      { "match": { "file": "boat*" }, "params": { "cwDiffuse": [1, 1, 1.03], "cwEmissive": 0.22 } }
+      { "match": { "file": "boat*" }, "params": { "projectDiffuse": [1, 1, 1.03], "projectEmissive": 0.22 } }
     ]
   },
 
@@ -93,13 +93,13 @@
   },
 
   "background": {                      // 见 6.5
-    "shader": { "file": "cw-sky.glsl", "entry": "cwSky", "inputs": ["viewDir"], "space": "gamma" }
+    "shader": { "file": "project-sky.glsl", "entry": "projectSky", "inputs": ["viewDir"], "space": "gamma" }
   }
 }
 ```
 
 - **校验**：
-  - 读的时候逐项查，不对就报错，写清是哪个字段、为什么，例如 `shading.rules[0].params.cwDiffuse：着色文件里是 vec3，要三个数`；
+  - 读的时候逐项查，不对就报错，写清是哪个字段、为什么，例如 `shading.rules[0].params.projectDiffuse：着色文件里是 vec3，要三个数`；
   - 看不懂的字段也报错，不忽略；
   - 不回退到默认 LookDev。
 - 格式写成 JSON Schema，放在模型插件里，用户文档链到它。
@@ -305,20 +305,20 @@
   - 其中任何一个变了，缩略图按新键重新懒渲染（ADR-025）。
   - 服务端的格式接口加一个可选函数，格式插件用它报出渲染输入；内核记下哪些资产依赖哪些文件，这些文件一变，就重算那些资产的键。
 
-### 12. 澄湖日记的旧文件怎么迁
+### 12. 该内部游戏项目的旧文件怎么迁
 
-`clearwater-look` 第 1 版改写成本格式，插件里不兼容读旧格式：
+`project-look` 第 1 版改写成本格式，插件里不兼容读旧格式：
 - 那是一个项目自己定的格式，读它的代码不该进通用插件；
 - 要迁的只有一份文件。
 
 用户文档写逐字段的对照，并附上迁好的完整文件：
 - `space: "gltf"` → `coordinates: "gltf"`；另加 `space: "gamma"`。
 - `lights.hemi`、`lights.sun` → `lights` 里的 `hemisphere`、`sun` 两盏；`intensity` 改名 `strength`。
-- `shader` 与 `materials.default` → `shading.default`：`entry: "cwShade"`、`inputs: ["baseColor","normal","viewDir"]`，`cw*` uniform 接到光上或直接给值。
+- `shader` 与 `materials.default` → `shading.default`：`entry: "projectShade"`、`inputs: ["baseColor","normal","viewDir"]`，`project*` uniform 接到光上或直接给值。
 - `materials.<名>` 带 `match` 的 → `shading.rules` 的一条，`match` 写成 `{ "file": … }`。
 - `post` → `post.preset: "babylon"`，数值按 Babylon 的属性名写进 `values`。
 - `sky` → 一个背景着色文件：按视线的高低角在天顶、中段、地平线、雾色之间渐变，跟着镜头转，和游戏里的天空一样。
-- `cw-look.glsl` 不用改。里面的 `cwPost` Bowerbird 不再调用，后期由预设做。
+- `project-look.glsl` 不用改。里面的 `projectPost` Bowerbird 不再调用，后期由预设做。
 
 项目的模型台和游戏读的是同一份文件，要跟着改成读新格式。那是项目仓库的事，本条只给迁移说明。
 
@@ -330,14 +330,14 @@
 
 ## 替代方案与否决理由
 
-- **只照澄湖日记做（本机版）**：后期顺序定死成 Babylon，坐标只认 glTF，光只是着色文件里的几个参数。换个引擎、换个画风的项目就用不上。
+- **只照该内部游戏项目做（本机版）**：后期顺序定死成 Babylon，坐标只认 glTF，光只是着色文件里的几个参数。换个引擎、换个画风的项目就用不上。
 - **定死一组函数名和 uniform 名（如 `bbShade`、`bbSunDir`）**：同一个着色文件就不能原样拿到游戏引擎里用，每个项目都要多维护一份适配。
 - **插件替着色文件声明 uniform**：文件里就少了声明，拿到别的引擎编不过。
-- **逐像素后期写在着色文件里（本机版的 `cwPost`）**：泛光在图像处理之前，逐像素后期必须放在整屏后期里、泛光之后，才对得上 Babylon。
+- **逐像素后期写在着色文件里（本机版的 `projectPost`）**：泛光在图像处理之前，逐像素后期必须放在整屏后期里、泛光之后，才对得上 Babylon。
 - **内置天空渐变、屏幕渐变、图片背景**：Blender 和 SP 都没有；需要的走自定义背景。
 - **只做资产库文件，不做插件部件**：描边、景深这类 GLSL 一个函数做不到的效果就没有出路。
 - **插件部件直接交出 three.js 对象**：插件之间不共用 three.js 实例，交出来的对象用不了。
-- **兼容读 `clearwater-look`**：理由见 12。
+- **兼容读 `project-look`**：理由见 12。
 
 ## 兼容影响
 

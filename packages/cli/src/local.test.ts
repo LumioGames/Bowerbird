@@ -120,7 +120,7 @@ describe('no server running (ADR-069)', () => {
     const main = path.join(tmp, 'MainArt')
     fs.mkdirSync(main, { recursive: true })
     fs.writeFileSync(path.join(main, 'hero.png'), 'hero-main')
-    expect((await bb(['init', '.', '--name', '澄湖日记'], main)).code).toBe(0)
+    expect((await bb(['init', '.', '--name', '示例资产库'], main)).code).toBe(0)
 
     // clone / git worktree of the exact same library (identical library.json GUID & name)
     const wt = path.join(tmp, 'WorktreeArt')
@@ -135,12 +135,12 @@ describe('no server running (ADR-069)', () => {
     try {
       await (await served!.hub.library(served!.hub.defaultLibraryId()!)).ready?.()
 
-      // Inside the worktree, both bare commands and `--library 澄湖日记` must target the worktree, NEVER main!
+      // Inside the worktree, both bare commands and `--library 示例资产库` must target the worktree, NEVER main!
       const s1 = await bb(['search', '--json'], wt)
       expect(s1.code, s1.err).toBe(0)
       expect(s1.json.items.map((i: { path: string }) => i.path).sort()).toEqual(['hero.png', 'wt_only.png'])
 
-      const t1 = await bb(['--library', '澄湖日记', 'tag', 'wt_only.png', '--add', '工作副本'], wt)
+      const t1 = await bb(['--library', '示例资产库', 'tag', 'wt_only.png', '--add', '工作副本'], wt)
       expect(t1.code, t1.err + t1.out).toBe(0)
       expect(JSON.parse(fs.readFileSync(path.join(wt, 'wt_only.png.bmeta'), 'utf8')).tags).toEqual(['工作副本'])
       expect(fs.existsSync(path.join(main, 'wt_only.png.bmeta'))).toBe(false)

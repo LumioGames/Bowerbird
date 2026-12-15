@@ -1,5 +1,5 @@
 /**
- * Zero-dependency PNG inspector ported from ClearwaterDays/.spec/skills/gen-image/png-check.mjs:
+ * Zero-dependency PNG inspector ported from an in-house game project:
  * - Reads actual output width/height (third-party gateways or omitted size may differ from requested size)
  * - Measures alpha distribution using calibrated SOLID_ALPHA = 250 (GPT-Image solid pixels often sit at 253–254)
  * - Computes seamless texture edge seam ratios (x = left/right wrap, y = top/bottom wrap; ~1.0 = seamless, >2.0 = visible seam)

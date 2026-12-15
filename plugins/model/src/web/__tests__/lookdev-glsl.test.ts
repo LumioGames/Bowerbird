@@ -11,25 +11,25 @@ import { BACKGROUND_FIELDS, POST_FIELDS, PRESET_VALUES, SURFACE_FIELDS } from '@
 import { describeLookdevError } from '@bowerbird/three-kit/web/lookdev/errors'
 import { inLocale } from '../i18n'
 
-const CW = `
+const PROJECT_SHADER = `
 // a comment with uniform float notThis;
-uniform vec3 cwHemiSky;
-uniform float cwHemiI, cwSunI;
-uniform vec3 cwSunDir; /* uniform vec3 alsoNot; */
-vec3 cwShade(vec3 albedo, vec3 N, vec3 V) {
-  return albedo * cwHemiSky * cwHemiI + cwSunI * max(dot(N, -cwSunDir), 0.0) + V * 0.0;
+uniform vec3 projectHemiSky;
+uniform float projectHemiI, projectSunI;
+uniform vec3 projectSunDir; /* uniform vec3 alsoNot; */
+vec3 projectShade(vec3 albedo, vec3 N, vec3 V) {
+  return albedo * projectHemiSky * projectHemiI + projectSunI * max(dot(N, -projectSunDir), 0.0) + V * 0.0;
 }
 `
 
 describe('reading a shader file', () => {
   it('finds the uniforms (not in comments) with their lines', () => {
-    expect(uniformsOf(CW).map(u => [u.type, u.name, u.line])).toEqual([['vec3', 'cwHemiSky', 3], ['float', 'cwHemiI', 4], ['float', 'cwSunI', 4], ['vec3', 'cwSunDir', 5]])
+    expect(uniformsOf(PROJECT_SHADER).map(u => [u.type, u.name, u.line])).toEqual([['vec3', 'projectHemiSky', 3], ['float', 'projectHemiI', 4], ['float', 'projectSunI', 4], ['vec3', 'projectSunDir', 5]])
   })
   it('reads the entry signature and checks it against the inputs asked for', () => {
-    expect(signatureOf(CW, 'cwShade')).toMatchObject({ ret: 'vec3', params: [{ type: 'vec3', name: 'albedo' }, { type: 'vec3', name: 'N' }, { type: 'vec3', name: 'V' }], line: 6 })
-    expect(() => checkEntry('cw.glsl', CW, 'cwShade', ['baseColor', 'normal', 'viewDir'], SURFACE_FIELDS)).not.toThrow()
-    expect(() => checkEntry('cw.glsl', CW, 'cwShade', ['baseColor', 'alpha', 'viewDir'], SURFACE_FIELDS)).toThrow(ShaderFileError)
-    expect(() => checkEntry('cw.glsl', CW, 'cwPost', [], SURFACE_FIELDS)).toThrow(/cwPost/)
+    expect(signatureOf(PROJECT_SHADER, 'projectShade')).toMatchObject({ ret: 'vec3', params: [{ type: 'vec3', name: 'albedo' }, { type: 'vec3', name: 'N' }, { type: 'vec3', name: 'V' }], line: 6 })
+    expect(() => checkEntry('project.glsl', PROJECT_SHADER, 'projectShade', ['baseColor', 'normal', 'viewDir'], SURFACE_FIELDS)).not.toThrow()
+    expect(() => checkEntry('project.glsl', PROJECT_SHADER, 'projectShade', ['baseColor', 'alpha', 'viewDir'], SURFACE_FIELDS)).toThrow(ShaderFileError)
+    expect(() => checkEntry('project.glsl', PROJECT_SHADER, 'projectPost', [], SURFACE_FIELDS)).toThrow(/projectPost/)
   })
   it('checks depth, normal, and time signatures in post, surface, and background shaders', () => {
     const post = 'vec4 outline(sampler2D src, sampler2D depth, sampler2D norm, vec2 uv, vec2 res, float t) { return texture2D(src, uv) + texture2D(depth, uv) * 0.0 + texture2D(norm, uv) * 0.0 + vec4(res * 0.0, t * 0.0, 0.0); }'
@@ -41,13 +41,13 @@ describe('reading a shader file', () => {
     expect(() => checkEntry('sky.glsl', sky, 'sky', ['viewDir', 'time'], BACKGROUND_FIELDS)).not.toThrow()
   })
   it('needs a value for every uniform and a uniform for every value', () => {
-    const ok = bindParams('cw.glsl', CW, { cwHemiSky: '#FFFBF2', cwHemiI: 0.74, cwSunI: { from: 'sun.strength' }, cwSunDir: [0, -1, 0] })
-    expect([...ok.keys()]).toEqual(['cwHemiSky', 'cwHemiI', 'cwSunI', 'cwSunDir'])
-    expect(ok.get('cwSunI')!.bound).toEqual({ kind: 'light', from: 'sun.strength' })
-    const miss = (() => { try { bindParams('cw.glsl', CW, { cwHemiSky: '#FFFFFF', cwHemiI: 1, cwSunI: 1 }) } catch (e) { return e as ShaderFileError } })()
-    expect(miss).toMatchObject({ code: 'missingParam', reason: 'cwSunDir', line: 5 })
-    expect(() => bindParams('cw.glsl', CW, { cwHemiSky: '#FFFFFF', cwHemiI: 1, cwSunI: 1, cwSunDir: [0, 1, 0], extra: 2 })).toThrow(expect.objectContaining({ code: 'param', reason: 'extra' }))
-    expect(() => bindParams('cw.glsl', CW, { cwHemiSky: 1, cwHemiI: 1, cwSunI: 1, cwSunDir: [0, 1, 0] })).toThrow(expect.objectContaining({ code: 'uniform' }))
+    const ok = bindParams('project.glsl', PROJECT_SHADER, { projectHemiSky: '#FFFBF2', projectHemiI: 0.74, projectSunI: { from: 'sun.strength' }, projectSunDir: [0, -1, 0] })
+    expect([...ok.keys()]).toEqual(['projectHemiSky', 'projectHemiI', 'projectSunI', 'projectSunDir'])
+    expect(ok.get('projectSunI')!.bound).toEqual({ kind: 'light', from: 'sun.strength' })
+    const miss = (() => { try { bindParams('project.glsl', PROJECT_SHADER, { projectHemiSky: '#FFFFFF', projectHemiI: 1, projectSunI: 1 }) } catch (e) { return e as ShaderFileError } })()
+    expect(miss).toMatchObject({ code: 'missingParam', reason: 'projectSunDir', line: 5 })
+    expect(() => bindParams('project.glsl', PROJECT_SHADER, { projectHemiSky: '#FFFFFF', projectHemiI: 1, projectSunI: 1, projectSunDir: [0, 1, 0], extra: 2 })).toThrow(expect.objectContaining({ code: 'param', reason: 'extra' }))
+    expect(() => bindParams('project.glsl', PROJECT_SHADER, { projectHemiSky: 1, projectHemiI: 1, projectSunI: 1, projectSunDir: [0, 1, 0] })).toThrow(expect.objectContaining({ code: 'uniform' }))
   })
 })
 

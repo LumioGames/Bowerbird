@@ -3,6 +3,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
+import { localizeText } from '@bowerbird/schema'
+import manifest from '../../package.json'
 import type { CandidateFile, JobContext } from '@bowerbird/plugin-sdk'
 import { createSolidPng } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
@@ -201,12 +203,13 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const checkpoints: Record<string, unknown>[] = []
     let staged: CandidateFile[] = []
 
+    const messages: string[] = []
     const job: JobContext = {
       id: 'job_tripo_1',
       delivery: 'pick',
       checkpoint: null,
       signal: new AbortController().signal,
-      progress() {},
+      progress(_value, message) { if (message) messages.push(message) },
       async saveCheckpoint(s) { checkpoints.push(s) },
       async stageCandidates(items) { staged = items },
       async register() { throw new Error('should stage') }
@@ -224,6 +227,13 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     expect(submissions[0]).toMatchObject({ model: 'v3.1-20260211', inputs: ['upload-test', 'upload-test', 'upload-test', ''] })
     expect(JSON.stringify(submissions)).not.toContain(ctx.tmpDir)
     expect(staged.map(c => c.meta?.remoteTaskId)).toEqual(['tripo_1', 'tripo_2'])
+    const english = (text: string) => localizeText(text, 'en', manifest.bowerbird.l10n)
+    expect(staged.map(c => english(c.label))).toEqual(['Model #1', 'Model #2'])
+    expect(messages.map(english)).toEqual([
+      'Submitting Tripo job (1/2)…',
+      'Submitting Tripo job (2/2)…',
+      '3D candidates ready for review on the canvas (2)'
+    ])
     expect(fs.readFileSync(staged[0]!.tempPath)).toEqual(fakeGlb)
 
     // Verify 4 cropped views were produced

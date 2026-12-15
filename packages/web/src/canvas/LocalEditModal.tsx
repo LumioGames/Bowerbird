@@ -1,7 +1,7 @@
 /**
  * Interactive dual-layer Local Edit Modal (ADR-108):
  * - For OpenAI `gpt-image-2.6-*`: draws a same-size transparent PNG `markup` layer AND defaults
- *   `compositeOutsideMask: true` (feathered outside-mask pixel lock from ClearwaterDays experience).
+ *   `compositeOutsideMask: true` (feathered outside-mask pixel lock based on experience with an in-house game project).
  * - For OpenAI `gpt-image-1.5`: exports an OpenAI-spec cutout alpha `mask` PNG (painted areas alpha=0).
  * - For Diffusion (`inpaint`): exports a binary mask PNG plus a `Denoise` strength slider (0.1..1.0).
  */
@@ -275,7 +275,7 @@ export function LocalEditModal({
             {isInpaint && (
               <div>
                 <div className="bb-cv-field-label">
-                  <span>{t('canvas.creator.denoiseLabel')}</span>
+                  <span>{t('canvas.denoise')}</span>
                   <span className="font-mono text-[11px] text-ink-3">{denoise.toFixed(2)}</span>
                 </div>
                 <input

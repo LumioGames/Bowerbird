@@ -2,7 +2,7 @@
  * Data structures, lineage-to-canvas mapping, Day-0 templates, and OpenAI gpt-image-2.6 custom size validator
  * for the Unified Lineage Creation Canvas (ADR-108).
  */
-import { MEDIA_KINDS, type AssetDetail, type AssetSummary, type CreatorInfo, type DynamicParamSchema, type Lineage, type MediaKind } from '@bowerbird/schema'
+import { MEDIA_KINDS, type AssetDetail, type AssetSummary, type CreatorInfo, type CreatorInput, type DynamicParamSchema, type Lineage, type MediaKind } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { qk } from '../lib/keys'
@@ -28,6 +28,8 @@ export interface CanvasRound {
   id: string
   label: string
   jobId?: string
+  /** The creator can change between rounds. Translate each set of candidates with its own plugin. */
+  pluginId?: string
   model?: string
   prompt?: string
   createdAt: string
@@ -55,7 +57,7 @@ export interface CanvasNode {
   imageUrl?: string
   /** Prompt text (used both on Prompt nodes and directly on blank/generated asset nodes). */
   prompt?: string
-  /** Creator ID bound to this node (e.g. `bowerbird.gen-image:generate` or `bowerbird.gen-model:generate`). */
+  /** An explicit creator selection takes precedence over the default route for this node. */
   creatorId?: string
   /** Active generation parameters for this node (model, quality, complexity, size, etc.). */
   params?: Record<string, unknown>
@@ -65,6 +67,7 @@ export interface CanvasNode {
   submittedInputKey?: string
   jobProgress?: number
   jobMessage?: string
+  jobPluginId?: string
   /** Generation rounds (`R1`, `R2`, ...) with multi-candidate sets. */
   rounds?: CanvasRound[]
   activeRoundIndex?: number
@@ -87,6 +90,8 @@ export interface CanvasEdge {
   to: string
   /** Built-in or plugin-defined relation type. */
   relType: string
+  /** Input role recorded on a library relation. */
+  role?: string
   /** Only active for Diffusion models (`IP-Adapter` / `ControlNet` weight 0..1). */
   weight?: number
   /** Optional Diffusion adapter kind (`ip-adapter` | `controlnet`). */
@@ -107,14 +112,18 @@ interface ConnectedInput {
   edge: CanvasEdge
   source: CanvasNode
   kind?: MediaKind
-  role: string
+  input?: CreatorInput
+}
+
+export function nodeCreator(node: Pick<CanvasNode, 'kind' | 'creatorId'>, creators: CreatorInfo[]) {
+  if (node.creatorId) return creators.find(c => c.id === node.creatorId)
+  return creators.find(c => c.ioRoutes?.some(route => route.produces === node.kind))
 }
 
 /** Lineage includes files the generator cannot consume. Match the actual asset format, never a tile's fallback icon. */
 export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], edges: CanvasEdge[], creators: CreatorInfo[]) {
-  const family = node?.kind === 'model' ? 'gen-model' : 'gen-image'
-  const creatorId = node ? node.creatorId || creators.find(c => c.id.includes(family))?.id || `bowerbird.${family}:generate` : ''
-  const creator = creators.find(c => c.id === creatorId)
+  const creator = node && nodeCreator(node, creators)
+  const creatorId = creator?.id ?? node?.creatorId ?? ''
   const inputs: ConnectedInput[] = []
   if (!node || !creator) return { creatorId, creator, inputs }
   for (const edge of edges) {
@@ -123,7 +132,7 @@ export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], ed
     if (!source) continue
     // A prompt is merged into the prompt parameter, never submitted as a file.
     if (source.kind === 'prompt') {
-      inputs.push({ edge, source, kind: 'text', role: 'prompt' })
+      inputs.push({ edge, source, kind: 'text' })
       continue
     }
     const candidate = currentCandidate(source)
@@ -134,9 +143,9 @@ export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], ed
     const matches = creator.inputs.filter(i => (!i.formats?.length || i.formats.includes(format)) && (!i.views || views))
     const route = creator.ioRoutes?.some(r => r.accepts.some(i => i.kind === format && (!i.views || views)))
     if (!matches.length && !route) continue
-    const role = matches.find(i => i.role === 'reference')?.role ?? matches[0]?.role ?? 'reference'
+    const input = matches.find(i => i.role === edge.role) ?? matches.find(i => i.role === 'reference') ?? matches[0]
     const kind = format === 'doc' ? 'text' : MEDIA_KINDS.find(k => k === format)
-    inputs.push({ edge, source, role, kind })
+    inputs.push({ edge, source, input, kind })
   }
   return { creatorId, creator, inputs }
 }
@@ -295,7 +304,6 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       x: 370,
       y: 150,
       ...defaultNodeSize('image'),
-      creatorId: 'bowerbird.gen-image:generate',
       params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, kind: 'concept' }
     }
     const nTurn: CanvasNode = {
@@ -305,7 +313,6 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       x: 680,
       y: 150,
       ...defaultNodeSize('image'),
-      creatorId: 'bowerbird.gen-image:generate',
       prompt: t('canvas.viewsPrompt'),
       params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1536x1024', n: 1, kind: 'turnaround', grid: '2x2' }
     }
@@ -316,7 +323,6 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       x: 990,
       y: 150,
       ...defaultNodeSize('model'),
-      creatorId: 'bowerbird.gen-model:generate',
       params: { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true }
     }
     return {
@@ -343,7 +349,6 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
       x: 300,
       y: 160,
       ...defaultNodeSize('image'),
-      creatorId: 'bowerbird.gen-image:generate',
       prompt: t('canvas.texturePrompt'),
       params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, kind: 'texture' }
     }
@@ -361,7 +366,6 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
     x: 280,
     y: 160,
     ...defaultNodeSize('image'),
-    creatorId: 'bowerbird.gen-image:generate',
     prompt: '',
     params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, background: 'auto', outputFormat: 'png' }
   }
@@ -399,7 +403,7 @@ export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lin
     const key = `${r.to}/${r.from}/${r.type}`
     if (seen.has(key) || r.to === r.from || !summaries.has(r.from) || !summaries.has(r.to)) continue
     seen.add(key)
-    edges.push({ id: `edge:${key}`, from: `asset:${r.to}`, to: `asset:${r.from}`, relType: r.type })
+    edges.push({ id: `edge:${key}`, from: `asset:${r.to}`, to: `asset:${r.from}`, relType: r.type, role: r.role })
   }
   if (asset.provenance?.prompt) {
     const id = `prompt:${asset.id}`

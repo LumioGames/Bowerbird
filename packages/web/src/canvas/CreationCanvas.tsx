@@ -14,11 +14,10 @@ import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { onLibraryEvent } from '../lib/events'
 import { isTypingTarget, overlayOpen } from '../lib/shortcuts'
-import { t } from '../lib/i18n'
+import { t, useLocale } from '../lib/i18n'
 import { slotLabel } from '../graph/actions'
-import { badgeText, pluginText } from '../plugins/text'
+import { badgeText, creatorInputName, pluginText } from '../plugins/text'
 import { usePluginRegistry } from '../plugins/registry'
-import { creatorText } from './creatorText'
 import { CanvasMinimap } from './CanvasMinimap'
 import { Icon, kindIcon } from '../components/Icon'
 import { openQuickLook, type CandidateQuickLookItem } from '../overlays/quicklook'
@@ -41,6 +40,7 @@ import {
   formParams,
   formQueryFor,
   kindFromFormat,
+  nodeCreator,
   uid,
   type CanvasBoardState,
   type CanvasCandidate,
@@ -109,6 +109,7 @@ export function CreationCanvas({
   onSwitchToGraph?: () => void
   onOpenAsset?: (assetId: string) => void
 }) {
+  const locale = useLocale()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const registry = usePluginRegistry()
@@ -199,11 +200,14 @@ export function CreationCanvas({
           }
           // Older drafts stored the display kind only, which was "image" even for unknown formats.
           const known = new Map(initialBoard.versions[0]!.nodes.map(n => [n.assetId, n]))
-          const relations = new Map(initialBoard.versions[0]!.edges.map(e => [e.id, e.relType]))
+          const relations = new Map(initialBoard.versions[0]!.edges.map(e => [e.id, e]))
           loaded.versions = await Promise.all(loaded.versions.map(async branch => ({
             ...branch,
             // Older drafts collapsed plugin types to "source" but kept the original relation in the edge id.
-            edges: branch.edges.map(e => ({ ...e, relType: relations.get(e.id) ?? e.relType })),
+            edges: branch.edges.map(e => {
+              const relation = relations.get(e.id)
+              return relation ? { ...e, relType: relation.relType, role: relation.role } : e
+            }),
             nodes: await Promise.all(branch.nodes.map(async n => {
               const id = n.assetId
               if (!id || n.format || currentCandidate(n)) return n
@@ -396,11 +400,6 @@ export function CreationCanvas({
       audio: t('canvas.blankAudio'),
       doc: t('canvas.designDoc')
     }
-    const creatorId = kind === 'model'
-      ? (creators.find(c => c.id.includes('gen-model'))?.id ?? 'bowerbird.gen-model:generate')
-      : kind === 'image'
-        ? (creators.find(c => c.id.includes('gen-image'))?.id ?? 'bowerbird.gen-image:generate')
-        : undefined
     const defaultParams = kind === 'model'
       ? { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true, n: 1 }
       : kind === 'image'
@@ -415,7 +414,7 @@ export function CreationCanvas({
       w: size.w,
       h: size.h,
       prompt: opts?.prompt ?? '',
-      creatorId,
+      creatorId: nodeCreator({ kind }, creators)?.id,
       params: { ...(defaultParams ?? {}), ...(opts?.params ?? {}) }
     }
     mutateBranch(b => ({
@@ -551,6 +550,7 @@ export function CreationCanvas({
             id: uid('r'),
             label: `R${prevRounds.length + 1}`,
             jobId,
+            pluginId: n.jobPluginId,
             model: model ?? String(n.params?.model ?? ''),
             prompt: prompt ?? n.prompt,
             inputKey: n.submittedInputKey,
@@ -589,8 +589,10 @@ export function CreationCanvas({
           if (n.id !== nodeId || n.jobId !== j.id || (n.jobStatus !== 'queued' && n.jobStatus !== 'running')) return n
           const status = j.status === 'cancelled' ? 'failed' : j.status
           if (!['queued', 'running', 'failed', 'done'].includes(status)) return n
-          const message = j.error ?? j.message
-          return { ...n, jobStatus: status as CanvasNode['jobStatus'], jobProgress: j.progress, jobMessage: message ? creatorText(j.pluginId, message) : undefined }
+          return {
+            ...n, jobStatus: status as CanvasNode['jobStatus'], jobProgress: j.progress,
+            jobPluginId: j.pluginId ?? n.jobPluginId, jobMessage: j.error ?? j.message ?? undefined
+          }
         }) }), false)
       }
     }
@@ -614,7 +616,8 @@ export function CreationCanvas({
   // Run generation for a canvas node
   const runGenerate = React.useCallback(async (node: CanvasNode, dynSchema: DynamicParamSchema, overrideEdit?: LocalEditResult, editCandidate?: CanvasCandidate) => {
     if (finalized || submitting.current.has(node.id) || node.jobStatus === 'running' || node.jobStatus === 'queued') return
-    const { creatorId, inputs: upNodes } = connectedInputs(node, nodes, edges, creators)
+    const { creator, creatorId, inputs: upNodes } = connectedInputs(node, nodes, edges, creators)
+    if (!creator) return
     const promptParts: string[] = []
     for (const u of upNodes) {
       if (u.source.kind === 'prompt' && u.source.prompt?.trim()) promptParts.push(u.source.prompt.trim())
@@ -635,8 +638,8 @@ export function CreationCanvas({
       return true
     }
     if (overrideEdit && !addInput(node, 'base', editCandidate)) return
-    for (const { source: src, role } of overrideEdit ? [] : upNodes) {
-      if (src.kind !== 'prompt' && !addInput(src, role)) {
+    for (const { source: src, input } of overrideEdit ? [] : upNodes) {
+      if (src.kind !== 'prompt' && !addInput(src, input?.role ?? 'reference')) {
         toast({ kind: 'error', title: t('canvas.missingInput', { name: src.title }) })
         return
       }
@@ -654,6 +657,8 @@ export function CreationCanvas({
     submitting.current.add(node.id)
     revealNode(node)
     updateNode(node.id, {
+      creatorId,
+      jobPluginId: creator.pluginId,
       submittedInputKey: overrideEdit ? undefined : inputKey(upNodes),
       jobId: undefined,
       jobStatus: 'running',
@@ -695,17 +700,20 @@ export function CreationCanvas({
       })
       updateNode(node.id, {
         jobId: job.id,
+        jobPluginId: job.pluginId ?? creator.pluginId,
         jobStatus: job.status === 'waiting-pick' ? 'waiting-pick' : job.status === 'done' ? 'done' : job.status === 'failed' ? 'failed' : 'running',
         jobProgress: job.progress ?? 0.15,
-        jobMessage: job.message ? creatorText(job.pluginId, job.message) : t('canvas.generating')
+        jobMessage: job.error ?? job.message ?? undefined
       })
       void qc.invalidateQueries({ queryKey: qk.jobs(lib) })
       if (job.status === 'waiting-pick') {
         await hydrateJobCandidates(node.id, job.id, String(params.model ?? ''), finalPrompt)
       }
     } catch (e) {
-      updateNode(node.id, { jobStatus: 'failed', jobMessage: e instanceof Error ? e.message : String(e) })
-      toastError(e)
+      const message = e instanceof Error ? e.message : String(e)
+      updateNode(node.id, { jobStatus: 'failed', jobMessage: message })
+      const translated = pluginText(creator.pluginId, message)
+      toastError(translated === message ? e : new Error(translated))
     } finally { submitting.current.delete(node.id) }
   }, [edges, nodes, creators, lib, folder, qc, updateNode, hydrateJobCandidates, workspaceId, finalized, revealNode])
 
@@ -768,14 +776,20 @@ export function CreationCanvas({
     const activeRound = currentRound(node)
 
     if (activeRound && activeRound.candidates.length > 0) {
-      const editMode = fallbackSchemaFor(node.creatorId ?? 'bowerbird.gen-image:generate', String(node.params?.model ?? 'gpt-image-2.6-sunburst'), 1).editMaskMode
+      const creator = nodeCreator(node, creators)
+      const pluginId = activeRound.pluginId ?? creator?.pluginId
+      const editMode = creator ? fallbackSchemaFor(node).editMaskMode : 'none'
       const items: CandidateQuickLookItem[] = activeRound.candidates.map((c, idx) => ({
         id: c.id,
         title: t('canvas.candidateTitle', { name: node.title, round: activeRound.label, n: idx + 1 }),
         url: c.url,
         kind: node.kind === 'prompt' ? 'doc' : node.kind,
         mime: c.mime, fileName: c.fileName,
-        meta: { ...c.meta, ...(c.size !== undefined ? { size: c.size } : {}) },
+        meta: {
+          ...c.meta,
+          ...(Array.isArray(c.meta?.warnings) ? { warnings: c.meta.warnings.map(w => typeof w === 'string' ? pluginText(pluginId, w, locale) : w) } : {}),
+          ...(c.size !== undefined ? { size: c.size } : {})
+        },
         badge: activeRound.model,
         picked: activeRound.pickedCandidateId === c.id || c.picked,
         pins: c.pins ?? [],
@@ -814,7 +828,7 @@ export function CreationCanvas({
       const idx = Math.max(0, ids.indexOf(node.assetId))
       openQuickLook({ ids, index: idx })
     }
-  }, [nodes, pickCandidate, mutateBranch, openLocalEditor, finalized])
+  }, [nodes, creators, locale, pickCandidate, mutateBranch, openLocalEditor, finalized])
 
   // Finalize current branch (定稿 vN)
   const finalizeBranch = async () => {
@@ -1216,12 +1230,14 @@ export function CreationCanvas({
               const selected = selectedId === node.id
               const activeRound = currentRound(node)
               const candidate = currentCandidate(node)
-              const pluginId = node.creatorId?.split(':')[0] ?? (node.kind === 'model' ? 'bowerbird.gen-model' : 'bowerbird.gen-image')
+              const creator = nodeCreator(node, creators)
+              const pluginId = creator?.pluginId ?? node.creatorId?.split(':')[0]
+              const inputNames = creator?.inputs.filter(i => i.displayName).map(i => creatorInputName(creator.pluginId, i, locale)).join(' · ')
               const candidates = activeRound?.candidates ?? []
               const badge = badgeText(registry, { format: node.format ?? node.kind, badge: node.badge ?? null })
               const hasMedia = Boolean(node.assetId || node.imageUrl || candidates.length)
-              const editMode = (node.format ?? node.kind) === 'image' && hasMedia && !finalized
-                ? fallbackSchemaFor(node.creatorId ?? 'bowerbird.gen-image:generate', String(node.params?.model ?? 'gpt-image-2.6-sunburst'), 1).editMaskMode
+              const editMode = creator && (node.format ?? node.kind) === 'image' && hasMedia && !finalized
+                ? fallbackSchemaFor(node).editMaskMode
                 : 'none'
               const isEmpty = node.kind !== 'prompt' && !hasMedia
               const isRunning = node.jobStatus === 'running' || node.jobStatus === 'queued'
@@ -1332,7 +1348,7 @@ export function CreationCanvas({
                     ) : isRunning ? (
                       <div className="flex size-full flex-col items-center justify-center gap-2 bg-surface-well/80 p-4 text-center">
                         <Icon name="loader" size={20} className="bb-spin text-accent-ink" />
-                        <span className="text-[11px] text-ink-2">{node.jobMessage ?? t('canvas.generating')}</span>
+                        <span className="text-[11px] text-ink-2">{pluginText(node.jobPluginId ?? pluginId, node.jobMessage) ?? t('canvas.generating')}</span>
                         <div className="h-1.5 w-32 overflow-hidden rounded-full bg-fill-rest">
                           <div className="h-full bg-accent-fill transition-all" style={{ width: `${Math.max(12, Math.round((node.jobProgress ?? 0.25) * 100))}%` }} />
                         </div>
@@ -1350,7 +1366,7 @@ export function CreationCanvas({
                               onClick={e => { e.stopPropagation(); setSelectedId(node.id); openNodeQuickLook(node, idx) }}
                             >
                               {node.kind === 'image'
-                                ? <img src={cand.url} alt={creatorText(pluginId, cand.name)} className="size-full object-cover" draggable={false} />
+                                ? <img src={cand.url} alt={pluginText(activeRound?.pluginId ?? pluginId, cand.name)} className="size-full object-cover" draggable={false} />
                                 : <span className="grid size-full place-items-center bg-surface-panel font-mono text-[11px] text-ink-2">#{idx + 1}</span>}
                               <span className="bb-cv-candidate-index">#{idx + 1}</span>
                             </button>
@@ -1390,7 +1406,7 @@ export function CreationCanvas({
                     <button
                       type="button"
                       className="bb-cv-port bb-cv-port--in"
-                      title={t('canvas.inputHint')}
+                      title={inputNames || t('canvas.inputHint')}
                       aria-label={t('canvas.inputPort', { name: node.title })}
                       onPointerUp={e => {
                         if (wireDrag && wireDrag.fromId !== node.id) {
@@ -1453,7 +1469,7 @@ export function CreationCanvas({
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-1 hover:bg-fill-hover"
-                onClick={() => addBlankNode('image', { title: t('canvas.creator.views'), x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: t('canvas.viewsPrompt'), params: { kind: 'turnaround', grid: '2x2', size: '1536x1024', n: 1 } })}
+                onClick={() => addBlankNode('image', { title: t('canvas.emptyViews'), x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: t('canvas.viewsPrompt'), params: { kind: 'turnaround', grid: '2x2', size: '1536x1024', n: 1 } })}
               >
                 <Icon name="grid" size={12} />{t('canvas.generateViews')}
               </button>
@@ -1524,7 +1540,7 @@ export function CreationCanvas({
             const target = nodes.find(n => n.id === localEditState.nodeId)
             setLocalEditState(null)
             if (!target) return
-            const sc = fallbackSchemaFor(target.creatorId ?? 'bowerbird.gen-image:generate', String(target.params?.model ?? 'gpt-image-2.6-sunburst'), 1)
+            const sc = fallbackSchemaFor(target)
             void runGenerate(target, sc, result, localEditState.candidate)
           }}
         />

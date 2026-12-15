@@ -3,6 +3,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
+import { localizeText } from '@bowerbird/schema'
+import manifest from '../../package.json'
 import type { CandidateFile, JobContext, RegisterRequest } from '@bowerbird/plugin-sdk'
 import { createSolidPng } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
@@ -150,9 +152,9 @@ describe('bowerbird.gen-image plugin', () => {
     }
   })
 
-  it('supports dryRun preview and stages inspected turnaround candidates in pick mode', async () => {
+  it.each(['loopback', 'in-process'])('supports dryRun preview and stages inspected turnaround candidates in pick mode (%s)', async transport => {
     const png = await createSolidPng(64, 64, { r: 60, g: 80, b: 100, alpha: 1 })
-    const fake = await startFakeOpenAi(png)
+    const fake = await startFakeOpenAi(png, transport === 'in-process')
     const ctx = createTestContext({
       pluginId: 'bowerbird.gen-image',
       settings: {
@@ -177,11 +179,12 @@ describe('bowerbird.gen-image plugin', () => {
 
     // 2. Real call in pick mode stages candidate with png-inspect dimensions & turnaround ViewGrid
     let staged: CandidateFile[] = []
+    const messages: string[] = []
     const job: JobContext = {
       id: 'job_pick',
       delivery: 'pick',
       signal: new AbortController().signal,
-      progress() {},
+      progress(_value, message) { if (message) messages.push(message) },
       async stageCandidates(items) { staged = items },
       async register(_r: RegisterRequest) { throw new Error('should stage, not register') }
     }
@@ -189,6 +192,14 @@ describe('bowerbird.gen-image plugin', () => {
     expect(fake.received).toHaveLength(1)
     expect(fake.received[0]!.path).toBe('/v1/images/generations')
     expect(staged).toHaveLength(1)
+    const english = (text: string) => localizeText(text, 'en', manifest.bowerbird.l10n)
+    expect(english(staged[0]!.label)).toBe('2×2 turnaround sheet #1')
+    expect(messages.map(english)).toEqual([
+      'Calling gpt-image-2.6-sunburst (OpenAI Fake)…',
+      'Checking and staging images (1)…',
+      'Candidates ready to pick on the canvas (1)'
+    ])
+    expect((staged[0]!.meta!.warnings as string[]).map(english)).toContain('Requested 1024x1024. The gateway returned 64x64.')
     expect(fs.existsSync(staged[0]!.tempPath)).toBe(true)
     expect(staged[0]!.meta).toMatchObject({ width: 64, height: 64, requestId: 'req_fake_26' })
     expect(staged[0]!.registerDefaults?.views).toEqual({ rows: 2, cols: 2, cells: ['front', 'side', 'back', 'top'] })

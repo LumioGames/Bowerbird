@@ -1,10 +1,11 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { EXTENSION_POINT_KEYS, type DiagnosticReport, type DiagnosticStep, type LibraryInfo, type PluginInfo } from '@bowerbird/schema'
+import { BowerbirdApiError, EXTENSION_POINT_KEYS, type ErrorCode, type DiagnosticReport, type DiagnosticStep, type LibraryInfo, type PluginInfo } from '@bowerbird/schema'
 import { cn, Switch } from '@bowerbird/plugin-sdk/web'
 import { api, apiFetch } from '../../lib/api'
 import { t } from '../../lib/i18n'
+import { storedMessage } from '../../lib/stored-message'
 import { qk } from '../../lib/keys'
 import { Icon } from '../../components/Icon'
 import { confirm } from '../../overlays/dialogs'
@@ -298,6 +299,27 @@ interface GatewayProfileItem {
   models: string[]
 }
 
+type GatewayRoute = 'test-profile' | 'list-models'
+interface GatewayResult {
+  ok?: boolean
+  message?: string
+  models?: string[]
+  others?: string[]
+  error?: { code?: ErrorCode; message: string }
+}
+type GatewayState = { route: GatewayRoute; result?: GatewayResult } | { failure: unknown }
+
+function gatewayText(state: GatewayState, pluginId: string): string {
+  if ('failure' in state) return `✕ ${errText(state.failure)}`
+  const { route, result } = state
+  const test = route === 'test-profile'
+  if (!result) return t(test ? 'set.gw.testing' : 'set.gw.fetching')
+  const message = storedMessage(result, 'error', pluginId) ?? storedMessage(result, 'message', pluginId)
+  return result.ok
+    ? `✓ ${message ?? t(test ? 'set.gw.connected' : 'set.gw.fetched')}`
+    : `✕ ${message ?? t(test ? 'set.gw.failed' : 'set.gw.fetchFailed')}`
+}
+
 const protocolOptions = () => [
   { value: 'openai-images', label: 'OpenAI Images (gpt-image-2.6 / 1.5)' },
   { value: 'openai-compatible', label: t('set.gw.compatible') },
@@ -314,13 +336,13 @@ function ProfilesEditor({
   pluginId: string
   value: GatewayProfileItem[]
   defaults: GatewayProfileItem[]
-  onSave: (next: GatewayProfileItem[]) => Promise<void>
+  onSave: (next: GatewayProfileItem[]) => Promise<boolean>
 }) {
   const [items, setItems] = React.useState<GatewayProfileItem[]>(value)
   const [keyEdits, setKeyEdits] = React.useState<Record<string, string>>({})
   const [dirty, setDirty] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
-  const [testing, setTesting] = React.useState<Record<string, string>>({})
+  const [testing, setTesting] = React.useState<Record<string, GatewayState>>({})
   // What each gateway itself listed, by profile id: picked into `models` by clicking, never saved on its own.
   const [fetched, setFetched] = React.useState<Record<string, { models: string[]; others: string[] } | undefined>>({})
   const [showOthers, setShowOthers] = React.useState<Record<string, boolean>>({})
@@ -357,47 +379,35 @@ function ProfilesEditor({
           : it.apiKey
         return { ...it, apiKey }
       })
-      await onSave(payload)
+      if (!await onSave(payload)) return false
       setDirty(false)
       setKeyEdits({})
       toast({ kind: 'success', title: t('set.gw.saved') })
+      return true
     } finally {
       setSaving(false)
     }
   }
 
-  const testProfile = async (profileId: string) => {
-    if (dirty) await commit()
-    setTesting(prev => ({ ...prev, [profileId]: t('set.gw.testing') }))
+  const requestProfile = async (profileId: string, route: GatewayRoute) => {
+    if (dirty && !await commit()) return
+    setTesting(prev => ({ ...prev, [profileId]: { route } }))
     try {
-      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/test-profile`, {
+      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ profileId })
       })
-      const data = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` })) as { ok?: boolean; message?: string }
-      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${pluginText(pluginId, data.message) ?? t('set.gw.connected')}` : `✕ ${pluginText(pluginId, data.message) ?? t('set.gw.failed')}` }))
-    } catch (e) {
-      setTesting(prev => ({ ...prev, [profileId]: `✕ ${errText(e)}` }))
-    }
-  }
-
-  /** Ask the plugin for the model list this gateway reports (plugin route `list-models`); a failure is shown as it is. */
-  const fetchModels = async (profileId: string) => {
-    if (dirty) await commit()
-    setTesting(prev => ({ ...prev, [profileId]: t('set.gw.fetching') }))
-    try {
-      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/list-models`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profileId })
-      })
-      const data = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` })) as { ok?: boolean; message?: string; models?: string[]; others?: string[] }
-      setFetched(prev => ({ ...prev, [profileId]: data.ok ? { models: data.models ?? [], others: data.others ?? [] } : undefined }))
-      setTesting(prev => ({ ...prev, [profileId]: data.ok ? `✓ ${pluginText(pluginId, data.message) ?? t('set.gw.fetched')}` : `✕ ${pluginText(pluginId, data.message) ?? t('set.gw.fetchFailed')}` }))
-    } catch (e) {
-      setFetched(prev => ({ ...prev, [profileId]: undefined }))
-      setTesting(prev => ({ ...prev, [profileId]: `✕ ${errText(e)}` }))
+      // Plugin replies can use { ok, message } even on a 404. Host failures use the standard API envelope.
+      const result: GatewayResult = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }))
+      if (result.error?.message) {
+        throw new BowerbirdApiError(res.status, result.error.code ?? 'internal', result.error.message, undefined, res.headers.get('Content-Language') ?? undefined)
+      }
+      if (route === 'list-models') setFetched(prev => ({ ...prev, [profileId]: result.ok ? { models: result.models ?? [], others: result.others ?? [] } : undefined }))
+      setTesting(prev => ({ ...prev, [profileId]: { route, result } }))
+    } catch (failure) {
+      if (route === 'list-models') setFetched(prev => ({ ...prev, [profileId]: undefined }))
+      setTesting(prev => ({ ...prev, [profileId]: { failure } }))
     }
   }
 
@@ -441,8 +451,8 @@ function ProfilesEditor({
               >
                 {protocolOptions().map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
-              <Btn size="sm" variant="ghost" onClick={() => void testProfile(it.id)}>{t('set.gw.test')}</Btn>
-              <Btn size="sm" variant="ghost" onClick={() => void fetchModels(it.id)}>{t('set.gw.fetch')}</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => void requestProfile(it.id, 'test-profile')}>{t('set.gw.test')}</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => void requestProfile(it.id, 'list-models')}>{t('set.gw.fetch')}</Btn>
               {items.length > 1 && (
                 <Btn size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={t('set.gw.remove', { name })} onClick={() => removeProfile(idx)} />
               )}
@@ -506,7 +516,7 @@ function ProfilesEditor({
               </div>
             )}
             {testing[it.id] && (
-              <p className="mt-1.5 mb-0 text-[12px] text-ink-2">{testing[it.id]}</p>
+              <p className="mt-1.5 mb-0 text-[12px] text-ink-2">{gatewayText(testing[it.id], pluginId)}</p>
             )}
           </div>
         )
@@ -545,8 +555,7 @@ function LocalMcpScanCard({
   const scan = async () => {
     setScanning(true)
     try {
-      const res = await apiFetch(`/api/v1/plugins/${encodeURIComponent(pluginId)}/scan-local-mcp`, { method: 'POST' })
-      const data = await res.json().catch(() => ({ servers: [] })) as { servers?: ScannedMcpServer[] }
+      const data = await api.json<{ servers?: ScannedMcpServer[] }>('POST', `/plugins/${encodeURIComponent(pluginId)}/scan-local-mcp`)
       setServers(data.servers ?? [])
     } catch (e) {
       toast({ kind: 'error', title: errText(e) })
@@ -600,7 +609,7 @@ const DIAG_ICON: Record<DiagnosticStep['status'], { icon: string; cls: string }>
 function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
   const [running, setRunning] = React.useState(false)
   const [report, setReport] = React.useState<DiagnosticReport | null>(null)
-  const [err, setErr] = React.useState<string | null>(null)
+  const [err, setErr] = React.useState<{ cause: unknown } | null>(null)
 
   const run = async () => {
     setRunning(true)
@@ -609,7 +618,7 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
       const r = await api.plugins.diagnose(pluginId, lib)
       setReport(r)
     } catch (e) {
-      setErr(pluginText(pluginId, errText(e)))
+      setErr({ cause: e })
     } finally {
       setRunning(false)
     }
@@ -635,7 +644,7 @@ function DiagnosticsCard({ pluginId, lib }: { pluginId: string; lib: string }) {
           {running ? t('set.diag.running') : t('set.diag.run')}
         </Btn>
       </div>
-      {err && <p className="m-0 text-[12px] text-danger-ink">{err}</p>}
+      {err && <p className="m-0 text-[12px] text-danger-ink">{pluginText(pluginId, errText(err.cause))}</p>}
       {report && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2 text-[12px]">
@@ -691,7 +700,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
   const p = plugins.data?.plugins.find(x => x.id === pluginId)
   const machine = useQuery({ queryKey: ['plugins', pluginId, 'settings'], queryFn: () => api.plugins.machineSettings(pluginId), enabled: !!p })
   const library = useQuery({ queryKey: ['lib', lib, 'plugin-settings', pluginId], queryFn: () => api.plugins.librarySettings(lib, pluginId), enabled: !!p })
-  const [errs, setErrs] = React.useState<Record<string, string | null>>({})
+  const [errs, setErrs] = React.useState<Record<string, 'invalid' | { cause: unknown } | null>>({})
   const [draft, setDraft] = React.useState<Record<string, string>>({})
   if (plugins.isPending) return <Skeleton rows={3} />
   if (!p) return <Heading title={pluginId} />
@@ -710,19 +719,28 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
     }
     void qc.invalidateQueries({ queryKey: ['lib', lib, 'creators'] })
   }
+  const fieldError = (x: Prop) => {
+    const err = errs[x.key]
+    if (err === 'invalid') return validateProp(x, draft[x.key] ?? '')
+    return err ? t('set.saveFailed', { reason: errText(err.cause) }) : null
+  }
   const save = async (x: Prop, v: unknown): Promise<boolean> => {
     try {
       await saveMany(x.scope, { [x.key]: v })
       setErrs(e => ({ ...e, [x.key]: null }))
       return true
-    } catch (e) { const m = t('set.saveFailed', { reason: errText(e) }); setErrs(s => ({ ...s, [x.key]: m })); toast({ kind: 'error', title: m }); return false }
+    } catch (cause) {
+      setErrs(s => ({ ...s, [x.key]: { cause } }))
+      toast({ kind: 'error', title: () => t('set.saveFailed', { reason: errText(cause) }) })
+      return false
+    }
   }
   const commitText = (x: Prop) => {
     const raw = draft[x.key]
     if (raw === undefined) return
     if (x.secret && !raw.trim() && isMaskedSecret(valueOf(x))) return
     const err = validateProp(x, raw)
-    if (err) { setErrs(e => ({ ...e, [x.key]: err })); return }
+    if (err) { setErrs(e => ({ ...e, [x.key]: 'invalid' })); return }
     void save(x, x.type === 'number' || x.type === 'integer' ? (raw.trim() ? Number(raw) : undefined) : raw)
   }
   const arrayProps = props.filter(x => x.type === 'array' && x.items?.type === 'object')
@@ -738,7 +756,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
         const columns = tableColumns(x)
         // a list of plain-text rows is a table; the gateway list has its own editor; anything else is shown, not edited
         const editor = columns ? <TableEditor columns={columns} value={list as TableRow[]} onSave={next => save(x, next)} />
-          : isGatewayList(x) ? <ProfilesEditor pluginId={pluginId} defaults={Array.isArray(x.default) ? x.default : []} value={list as GatewayProfileItem[]} onSave={async next => { await save(x, next) }} />
+          : isGatewayList(x) ? <ProfilesEditor pluginId={pluginId} defaults={Array.isArray(x.default) ? x.default : []} value={list as GatewayProfileItem[]} onSave={next => save(x, next)} />
             : <><small className="w2-st__note">{t('set.tbl.readonly')}</small><pre className="w2-st__json"><Mono>{JSON.stringify(list, null, 2)}</Mono></pre></>
         return (
           <Card key={x.key}>
@@ -749,7 +767,7 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
                 <Tag small>{t(x.scope === 'library' ? 'set.scope.library' : 'set.scope.machine')}</Tag>
               </header>
               {x.description && <p className="w2-st__note m-0 mb-2">{x.description}</p>}
-              {errs[x.key] && <small className="w2-st__note" data-level="error" role="alert">{errs[x.key]}</small>}
+              {errs[x.key] && <small className="w2-st__note" data-level="error" role="alert">{fieldError(x)}</small>}
               {editor}
             </div>
           </Card>
@@ -793,10 +811,14 @@ export function PluginSettingsSection({ lib, pluginId }: { lib: string; pluginId
               <input className={cn('w2-st__in', (x.type === 'number' || x.type === 'integer') && 'w2-st__in--num')} type={x.secret ? 'password' : 'text'} aria-label={x.title}
                 value={draft[x.key] ?? (secretSet || v == null ? '' : String(v))} placeholder={secretSet ? t('set.ps.savedKey') : undefined}
                 aria-invalid={errs[x.key] ? true : undefined} autoComplete={x.secret ? 'new-password' : 'off'}
-                onChange={e => { setDraft(d => ({ ...d, [x.key]: e.target.value })); if (errs[x.key]) setErrs(s => ({ ...s, [x.key]: validateProp(x, e.target.value) })) }}
+                onChange={e => {
+                  const raw = e.target.value
+                  setDraft(d => ({ ...d, [x.key]: raw }))
+                  if (errs[x.key]) setErrs(s => ({ ...s, [x.key]: validateProp(x, raw) ? 'invalid' : null }))
+                }}
                 onBlur={() => commitText(x)} onKeyDown={e => { if (e.key === 'Enter') commitText(x) }} />
             )
-            return <Row key={x.key} k={x.title} note={x.description} error={errs[x.key]} scope={x.scope} id={x.key}>{control}</Row>
+            return <Row key={x.key} k={x.title} note={x.description} error={fieldError(x)} scope={x.scope} id={x.key}>{control}</Row>
           })}
         </Card>
       )}

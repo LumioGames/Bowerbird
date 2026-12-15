@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { AssetDetail, AssetSummary, CreatorInfo, Provenance } from '@bowerbird/schema'
 import { cn } from '@bowerbird/plugin-sdk/web'
 import { t, useLocale } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { textOf } from '../plugins/text'
 import { Icon } from '../components/Icon'
 import { AssetThumb } from '../components/AssetThumb'
@@ -407,7 +408,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
     const isSel = sel.includes(a.id)
     const last = n.center ? versions[versions.length - 1] : null
     /* the centre: version · note · day and time without the month (graph.js「v2 · 修正包边比例 · 24 日 16:42」) */
-    const sub = n.center ? (last ? `v${versions.length} · ${last.note ?? ''} · ${dayTime(last.at)}` : '') : n.sub ?? ''
+    const sub = n.center ? (last ? `v${versions.length} · ${storedMessage(last, 'note') ?? ''} · ${dayTime(last.at)}` : '') : n.sub ?? ''
     return (
       <AssetContextMenu key={n.key} ids={isSel && sel.length === 2 ? sel : [a.id]} context="graph">
         <div {...common} data-asset={a.id} data-onboard={n.center ? 'graph.center' : undefined} title={far ? a.name : undefined}

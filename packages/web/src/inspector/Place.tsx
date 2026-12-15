@@ -31,7 +31,7 @@ export function findFolder(root: FolderNode | undefined, path: string): FolderNo
 
 /**
  * Counts for a place: total, size, stage mix, pending, with issues, the latest change and who made it (prototype
- * flows.js none():「12 个 · 29.3 MB」「19 小时前 · user:lin」). 「有问题」counts assets with any issue at any level —
+ * flows.js none():「12 个 · 29.3 MB」「19 小时前 · user:lin」). 「完整性问题」counts assets with any issue at any level —
  * the same as the side bar and the integrity page (E-09): the whole library reads `stats.issueAssets`, a narrower
  * place asks for every issue type (not `hasIssues`, which leaves out the 提示 level). The whole library's size is
  * `stats.bytes`; a narrower place adds its assets' sizes up a page at a time, and past SIZE_LIMIT assets leaves the

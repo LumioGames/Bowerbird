@@ -5,13 +5,13 @@ import { Banner } from '../components/Banner'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { fmtActor, fmtDateTime, fmtSize } from '../lib/format'
 import { toast, toastError } from '../overlays/toast'
 import { confirm } from '../overlays/dialogs'
 import { libPath, rt } from '../shell/runtime'
 import { replaceContent } from '../flows/actions'
 import { putSummaries } from '../flows/cache'
-import { pluginText } from '../plugins/text'
 
 /**
  * The issue banner at the top of the single-asset inspector (E-02: the same names and buttons as the integrity page):
@@ -106,14 +106,15 @@ function OneIssue({ asset, issue }: { asset: AssetDetail; issue: Issue }) {
         </Banner>
       )
     case 'pipeline-failed': {
-      const err = str(d.error) || asset.stages.find(s => s.status === 'failed')?.error || ''
+      const stage = asset.stages.find(s => s.status === 'failed' && (!d.stage || s.stage === d.stage))
+      const reason = () => storedMessage(d, 'error', asset.plugin) || storedMessage(stage, 'error', asset.plugin)
       return (
         <Banner tone="warning" icon="triangle-alert" title={t('issue.pipeline-failed')}
           actions={[
-            btn(t('fix.viewError'), () => toast({ title: err || t('issue.pipeline-failed'), kind: 'error', durationMs: 10_000 }), true),
+            btn(t('fix.viewError'), () => toast({ title: () => reason() || t('issue.pipeline-failed'), kind: 'error', durationMs: 10_000 }), true),
             ...(d.retryable === false ? [] : [btn(t('fix.retry'), async () => { try { await api.jobs.retry(lib, { assetIds: [asset.id] }); toast({ title: t('fix.retrying') }); refresh() } catch (e) { toastError(e) } })])
           ]}>
-          {err}
+          {reason()}
         </Banner>
       )
     }
@@ -139,7 +140,7 @@ function OneIssue({ asset, issue }: { asset: AssetDetail; issue: Issue }) {
     case 'plugin-missing':
       return (
         <Banner tone="warning" icon="puzzle" title={t('issue.plugin-missing')} actions={[btn(t('fix.install'), () => go(libPath(lib, '/settings/plugins')), true)]}>
-          {t('fix.plugin.text', { plugin: pluginText(str(d.plugin), str(d.displayName ?? d.plugin)), id: str(d.plugin), range: str(d.range) })}
+          {t('fix.plugin.text', { plugin: storedMessage(d, 'displayName') || str(d.plugin), id: str(d.plugin), range: str(d.range) })}
         </Banner>
       )
     case 'thumbnail-stale':

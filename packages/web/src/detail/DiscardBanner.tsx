@@ -3,7 +3,7 @@ import type { Discarded } from '@bowerbird/schema'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { setDiscarded } from '../flows/discard'
-import { api } from '../lib/api'
+import { api, serverMessage } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
 import { toastError } from '../overlays/toast'
@@ -18,7 +18,7 @@ export function DiscardBanner({ lib, id, stamp }: { lib: string; id: string; sta
     setBusy(true)
     try {
       const { results } = await api.assets.apply(lib, { items: [{ id, discarded: { note: draft } }] })
-      if (results[0]?.error) throw new Error(results[0].error.message)
+      if (results[0]?.error) throw new Error(serverMessage(results[0].error))
       await qc.invalidateQueries({ queryKey: qk.asset(lib, id) })
       setDraft(null)
     } catch (e) { toastError(e) }

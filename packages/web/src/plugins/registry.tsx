@@ -1,7 +1,7 @@
 import * as React from 'react'
 import type { AssetDetail, PluginInfo } from '@bowerbird/schema'
 import { ShellContext, type Contribution, type FileSource, type FormatView, type LookdevContribution, type ShellApi, type UiContributions, type ValidatorView, type WebPlugin } from '@bowerbird/plugin-sdk/web'
-import { api } from '../lib/api'
+import { api, errorText } from '../lib/api'
 import { textOf } from './text'
 
 /**
@@ -110,7 +110,11 @@ export async function loadRegistry(plugins: readonly PluginInfo[], loader: Plugi
   const failed: Array<{ id: string; reason: string }> = []
   results.forEach((r, i) => {
     if (r.status === 'fulfilled') ok.push(r.value)
-    else { failed.push({ id: wanted[i]!.id, reason: String((r.reason as Error)?.message ?? r.reason) }); console.warn(`[bowerbird] plugin ${wanted[i]!.id} web module failed to load`, r.reason) }
+    else {
+      const id = wanted[i]!.id
+      failed.push({ id, get reason() { return errorText(r.reason, id) } })
+      console.warn(`[bowerbird] plugin ${id} web module failed to load`, r.reason)
+    }
   })
   return mergeRegistry(ok, true, failed, plugins)
 }
@@ -208,7 +212,7 @@ export class PluginErrorBoundary extends React.Component<{ pluginId: string; fal
     if (this.state.error) {
       return this.props.fallback?.(this.state.error) ?? (
         <div role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-[12px] leading-4 text-ink-1">
-          <b className="font-mono">{this.props.pluginId}</b> · {this.state.error.message}
+          <b className="font-mono">{this.props.pluginId}</b> · {errorText(this.state.error, this.props.pluginId)}
         </div>
       )
     }

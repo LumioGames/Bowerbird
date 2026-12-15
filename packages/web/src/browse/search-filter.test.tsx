@@ -161,14 +161,14 @@ describe('leaving things out in the panel and the box (ADR-082)', () => {
     expect(chip('参考').getAttribute('aria-pressed')).toBe('false')
   })
 
-  it('有问题 has the three states too: asked for, left out, neither', () => {
+  it('有完整性问题 has the three states too: asked for, left out, neither', () => {
     render(<Harness />)
-    fireEvent.click(chip('有问题'), { altKey: true })
+    fireEvent.click(chip('有完整性问题'), { altKey: true })
     expect(filter()).toEqual({ hasIssues: false })
     expect(chipTexts()).toContain('-is:issue')
-    fireEvent.click(chip('有问题'), { altKey: true })
+    fireEvent.click(chip('有完整性问题'), { altKey: true })
     expect(filter()).toEqual({})
-    fireEvent.click(chip('有问题'))
+    fireEvent.click(chip('有完整性问题'))
     expect(filter()).toEqual({ hasIssues: true })
   })
 

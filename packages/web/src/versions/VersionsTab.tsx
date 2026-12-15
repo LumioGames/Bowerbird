@@ -5,6 +5,7 @@ import type { AssetDetail, VersionView } from '@bowerbird/schema'
 import { cn } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
+import { storedMessage, storeName } from '../lib/stored-message'
 import { qk } from '../lib/keys'
 import { Icon } from '../components/Icon'
 import { Banner } from '../components/Banner'
@@ -17,7 +18,6 @@ import { useInvalidate, useVersions } from '../pages/shared/queries'
 import { ViewerHost } from '../detail/ViewerHost'
 import { comparePath } from '../detail/banners'
 import { restoreAsking } from './restore-note'
-import { pluginText } from '../plugins/text'
 
 /** The two version plugins offered (versioning.md); package names follow the built-in plugins' naming. */
 export const VERSION_PLUGINS = [
@@ -81,7 +81,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
     const inner = <>
       <i className={cn('w2-vtr__dot', x.current && 'now')} />
       <span className="w2-vtr__m">
-        <b><Num>v{x.n}</Num>{x.restoredFrom ? <Icon name="undo-2" size={12} /> : null}{x.restoredFrom ? t('ver.restoredFrom', { n: x.restoredFrom }) : (x.note ?? '')}{x.current && <Tag small>{t('ver.current')}</Tag>}</b>
+        <b><Num>v{x.n}</Num>{x.restoredFrom ? <Icon name="undo-2" size={12} /> : null}{x.restoredFrom ? t('ver.restoredFrom', { n: x.restoredFrom }) : storedMessage(x, 'note')}{x.current && <Tag small>{t('ver.current')}</Tag>}</b>
         <small>{at(x.at)} · <Mono>{who(x.by)}</Mono>{off ? ` · ${t('ver.noContent')}` : ''}</small>
       </span>
       <span className="w2-vtr__s"><Num>{fmtSize(x.size)}</Num>{d ? <small>{d > 0 ? '+' : '−'}{fmtSize(Math.abs(d))}</small> : null}</span>
@@ -103,7 +103,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
             <Btn size="sm" onClick={() => navigate(`/libraries/${encodeURIComponent(lib)}/settings/plugins`)}>{t('ver.pluginSettings')}</Btn>
             <Btn size="sm" icon="puzzle" data-onboard="ver.pick" onClick={() => void openVersionPluginPicker(refresh)}>{t('ver.pickPlugin')}</Btn>
           </>}>
-            {defaultStore ? t('ver.noPluginText', { name: pluginText(defaultStore.id, defaultStore.displayName) }) : t('ver.noDefaultStore')}
+            {defaultStore ? t('ver.noPluginText', { name: storeName(defaultStore) }) : t('ver.noDefaultStore')}
           </Banner>
         </div>
         <div className="w2-vt w2-vt--plain"><div className="w2-vt__list">{list.map(x => row(x, false))}</div></div>
@@ -115,7 +115,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="w2-vt__head">
-        <span className="w2-vt__plug"><Icon name={store.id.includes('lore') ? 'git-fork' : 'hard-drive'} size={12} />{pluginText(store.id, store.displayName)}</span>
+        <span className="w2-vt__plug"><Icon name={store.id.includes('lore') ? 'git-fork' : 'hard-drive'} size={12} />{storeName(store)}</span>
         {/* no「全部 / 内容 / 标签与关系」filter: versions only record content changes, nothing records tag or relation
             history (ADR-024), so a filter would have nothing to show */}
       </div>
@@ -125,7 +125,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
           <div className="w2-vt__prev">
             <div className="w2-vt__ph">
               <span className="w2-vt__pt">
-                <b><Num>v{picked.n}</Num> {picked.note ?? ''}</b>{picked.current && <Tag small>{t('ver.current')}</Tag>}
+                <b><Num>v{picked.n}</Num> {storedMessage(picked, 'note')}</b>{picked.current && <Tag small>{t('ver.current')}</Tag>}
                 <small>{at(picked.at)} · <Mono>{who(picked.by)}</Mono></small>
               </span>
               <Grow />

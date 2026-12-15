@@ -55,8 +55,6 @@ for (const view of ['tasks', 'issues'] as const) {
       expect(await bb.api.jobs.get(bb.lib, job)).toMatchObject({ id: job, status: 'failed', errorI18n: reason })
     }
     expect(seen.get('zh-CN')).toBe(reason.source)
-    // tasks.tsx renders f.error and issues/model.ts renders d.error, ignoring errorI18n.
-    test.fail(true, 'The shell reads the Chinese source field even in English and Japanese.')
     for (const lang of ['en', 'ja'] as const) {
       expect.soft(seen.get(lang), lang).toBe(reason.translations.en)
       expect.soft(seen.get(lang), lang).not.toMatch(cjk)

@@ -149,16 +149,30 @@ export function useRenderWorker(lib: string, registry: PluginRegistry, shell: Sh
   shellRef.current = shell
   React.useEffect(() => {
     if (!registry.ready) return
-    let lastInput = 0
+    let lastInput = -Infinity
+    let idleTimer: number | undefined, idleCallback: number | undefined
     const onInput = () => { lastInput = Date.now() }
     window.addEventListener('pointerdown', onInput, true)
+    window.addEventListener('pointermove', onInput, true)
     window.addEventListener('keydown', onInput, true)
     window.addEventListener('wheel', onInput, { capture: true, passive: true })
     const idle = () => new Promise<void>(resolve => {
-      const check = () => {
-        if (document.hidden || Date.now() - lastInput < 800) { setTimeout(check, 400); return }
-        const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
-        if (ric) ric(() => resolve(), { timeout: 2000 }); else setTimeout(resolve, 200)
+      // Bound each wait independently. Input may arrive while the idle callback is already queued.
+      let deadline: number | undefined
+      const check = (idleSlot = false) => {
+        if (document.hidden) { deadline = undefined; idleTimer = window.setTimeout(check, 400); return }
+        const now = Date.now()
+        deadline ??= now + 5000
+        const remaining = deadline - now
+        if (remaining <= 0) { resolve(); return }
+        const quietIn = lastInput + 800 - now
+        if (quietIn > 0) { idleTimer = window.setTimeout(check, Math.min(quietIn, remaining)); return }
+        if (idleSlot) { resolve(); return }
+        if (window.requestIdleCallback) idleCallback = window.requestIdleCallback(() => {
+          idleCallback = undefined
+          check(true)
+        }, { timeout: Math.min(2000, remaining) })
+        else idleTimer = window.setTimeout(() => check(true), Math.min(200, remaining))
       }
       check()
     })
@@ -182,7 +196,10 @@ export function useRenderWorker(lib: string, registry: PluginRegistry, shell: Sh
     const tick = setInterval(() => { if (visibleWaiting().length) worker.wake() }, 3000)
     return () => {
       worker.stop(); off(); clearInterval(tick)
+      window.clearTimeout(idleTimer)
+      if (idleCallback !== undefined) window.cancelIdleCallback?.(idleCallback)
       window.removeEventListener('pointerdown', onInput, true)
+      window.removeEventListener('pointermove', onInput, true)
       window.removeEventListener('keydown', onInput, true)
       window.removeEventListener('wheel', onInput, true)
     }

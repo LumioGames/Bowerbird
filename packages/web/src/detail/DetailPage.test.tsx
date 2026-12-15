@@ -2,7 +2,7 @@ import { toSummary } from '../flows/cache'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
-vi.mock('../lib/api', async () => ({ api: (await import('../pages/shared/test/fake')).fakeApi }))
+vi.mock('../lib/api', async original => ({ ...await original<typeof import('../lib/api')>(), api: (await import('../pages/shared/test/fake')).fakeApi }))
 vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
 vi.mock('../components/Banner', async () => await import('../pages/shared/test/components'))
 vi.mock('../components/EmptyState', async () => await import('../pages/shared/test/components'))
@@ -11,7 +11,7 @@ vi.mock('../components/AssetThumb', async () => await import('../pages/shared/te
 
 import * as React from 'react'
 import { DetailPage } from './DetailPage'
-import { PluginRegistryContext, type PluginRegistry } from '../plugins/registry'
+import { mergeRegistry, PluginRegistryContext, type PluginRegistry } from '../plugins/registry'
 import { renderRoutes } from '../pages/shared/test/harness'
 import { detail, fakeApi, gid, libraryInfo, lineage, relation, resetFakeApi, version } from '../pages/shared/test/fake'
 import { setDetailList } from './nav'
@@ -35,6 +35,17 @@ beforeEach(() => {
   fakeApi.assets.lineage.mockImplementation(async (_l: string, id: string) => lineage(id, [], []))
 })
 afterEach(() => { cleanup(); resetFakeApi(); setDetailList([]); resetGraphTypes(); setLocale('zh-CN'); vi.restoreAllMocks() })
+
+it('updates the failed stage reason in the viewer without loading the asset again', async () => {
+  const failure = { stage: 'thumbnail', status: 'failed', error: '无法解码', errorI18n: { source: '无法解码', translations: { en: 'Could not decode' } } }
+  fakeApi.assets.get.mockResolvedValue({ ...A, flags: ['failed'], stages: [failure] })
+  const element = <PluginRegistryContext.Provider value={mergeRegistry([])}><DetailPage /></PluginRegistryContext.Provider>
+  renderRoutes([{ path: routes[0]!.path, element }], [`${from}/asset/${A.id}?tab=view`])
+  await screen.findByText('无法解码')
+  act(() => setLocale('en'))
+  expect(screen.getByText('Could not decode')).toBeTruthy()
+  expect(fakeApi.assets.get).toHaveBeenCalledOnce()
+})
 
 describe('detail page: the way back (浏览路径)', () => {
   const entries = [
@@ -309,6 +320,19 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
 describe('no made-up history (P1-6)', () => {
   const store = { id: 'bowerbird.version-lore', displayName: 'Lore' }
   const two = detail({ id: gid(1), name: 'chest.glb', format: 'model', versions: [version(1), version(2, { current: true })] as never })
+
+  it('localizes stored version notes in both the list and preview, leaving a plain note alone', async () => {
+    const versions = [version(1, { note: '自定义' }), version(2, { current: true, note: '外部改动', noteI18n: { source: '外部改动', translations: { en: 'Changed externally' } } })]
+    fakeApi.assets.get.mockResolvedValue({ ...two, versions })
+    fakeApi.assets.versions.mockResolvedValue({ versions, store: { ...store, displayNameI18n: { source: 'Lore', translations: { en: 'History' } } } })
+    renderRoutes(routes, [`/libraries/lib1/asset/${two.id}?tab=ver`])
+    await screen.findByText('Lore')
+    act(() => setLocale('en'))
+    expect(screen.getByText('History')).toBeTruthy()
+    expect(document.querySelector('.w2-vt__list')?.textContent).toContain('自定义')
+    expect(document.querySelector('.w2-vt__list')?.textContent).toContain('Changed externally')
+    expect(document.querySelector('.w2-vt__ph')?.textContent).toContain('Changed externally')
+  })
 
   it('the relation graph shows no version timeline and no「v1 时的关系」even with a version plugin (the lineage has no versions)', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ versionStore: store as never }))

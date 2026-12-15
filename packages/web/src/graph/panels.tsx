@@ -2,6 +2,7 @@ import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { isMakingRelation, type AssetSummary, type Provenance, type RelationView } from '@bowerbird/schema'
 import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { paramsText } from '../lib/params'
 import { Icon } from '../components/Icon'
 import { Banner } from '../components/Banner'
@@ -114,7 +115,7 @@ export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose }: { 
     )
   }
   const versions = toQ.data?.versions ?? []
-  const vLabel = (n: number | null | undefined) => { if (!n) return '—'; const v = versions[n - 1]; return `v${n}${v?.note ? ` · ${v.note}` : ''}` }
+  const vLabel = (n: number | null | undefined) => { if (!n) return '—'; const note = storedMessage(versions[n - 1], 'note'); return `v${n}${note ? ` · ${note}` : ''}` }
   const thenN = rv?.stale ? rv.staleFrom : rv?.toHash ? (versions.map(v => v.hash).lastIndexOf(rv.toHash) + 1 || null) : versions.length || null
   const nowN = rv?.stale ? (rv.staleTo ?? versions.length) : versions.length || null
   /* how the downstream side was made: its own provenance (ADR-070) */

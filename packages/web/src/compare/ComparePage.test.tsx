@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { CompareProps, FormatView } from '@bowerbird/plugin-sdk/web'
 
-vi.mock('../lib/api', async () => ({ api: (await import('../pages/shared/test/fake')).fakeApi }))
+vi.mock('../lib/api', async original => ({ ...await original<typeof import('../lib/api')>(), api: (await import('../pages/shared/test/fake')).fakeApi }))
 vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
 vi.mock('../components/EmptyState', async () => await import('../pages/shared/test/components'))
 vi.mock('../components/marks', async () => await import('../pages/shared/test/components'))
@@ -10,6 +10,7 @@ vi.mock('../components/AssetThumb', async () => await import('../pages/shared/te
 
 import * as React from 'react'
 import { ComparePage } from './ComparePage'
+import { setLocale } from '../lib/i18n'
 import { PluginRegistryContext, type PluginRegistry } from '../plugins/registry'
 import { toast } from '../overlays/toast'
 import { renderRoutes } from '../pages/shared/test/harness'
@@ -44,7 +45,7 @@ beforeEach(() => {
   fakeApi.assets.get.mockImplementation(async (_l: string, id: string) => [A, B, M].find(x => x.id === id))
   fakeApi.assets.versions.mockImplementation(async () => ({ versions: [version(1, { current: true })], store: null }))
 })
-afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset() })
+afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset(); setLocale('zh-CN') })
 
 describe('compare page', () => {
   it('opens in the pair\'s default mode and says why an unavailable mode cannot be used, without greying it', async () => {
@@ -112,6 +113,18 @@ describe('compare page', () => {
     await screen.findByText('差值：新减旧')
     expect(document.querySelector('[data-row="size"][data-side="b"]')!.textContent).toContain('+120 KB')
     await screen.findByRole('button', { name: /把 v1 恢复为当前版本…/ })
+  })
+
+  it('reads the same localized note in the comparison header and version picker after a language change', async () => {
+    const old = { ...version(1), note: '外部改动', noteI18n: { source: '外部改动', translations: { ja: '外部で変更' } } }
+    fakeApi.assets.versions.mockResolvedValue({ versions: [old, version(2, { current: true })], store: null })
+    open(`a=${A.id}&b=${A.id}&av=1&bv=2`)
+    await screen.findByText('差值：新减旧')
+    expect(document.querySelector('.w2-ct__h')?.textContent).toContain('外部改动')
+    act(() => setLocale('ja'))
+    expect(document.querySelector('.w2-ct__h')?.textContent).toContain('外部で変更')
+    fireEvent.keyDown(document.querySelector('button.w2-cpk')!, { key: 'Enter' })
+    expect(await screen.findByText('v1 · 外部で変更')).toBeTruthy()
   })
 
   it('an older image version: 宽 / 高 are read from its own file, not left as「—」', async () => {

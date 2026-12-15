@@ -292,7 +292,7 @@ const ko: Record<string, string> = {
 
   /* design object overview */
   'ov.count': '에셋 {n}개',
-  'ov.issues': '문제 있음 {n}',
+  'ov.issues': '무결성 문제 {n}개',
   'ov.sizeTip': '목표 크기: 너비 × 높이 × 깊이. 이 문서 맨 앞에 적어요',
   'ov.group.art': '원화와 4면도',
   'ov.group.model': '모델',

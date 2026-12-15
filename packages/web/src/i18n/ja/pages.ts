@@ -292,7 +292,7 @@ const ja: Record<string, string> = {
 
   /* design object overview */
   'ov.count': '{n} 個のアセット',
-  'ov.issues': '問題あり {n}',
+  'ov.issues': '整合性の問題 {n} 件',
   'ov.sizeTip': '目標サイズ：幅 × 高さ × 奥行き。このドキュメントの冒頭に書きます',
   'ov.group.art': '原画と四面図',
   'ov.group.model': 'モデル',

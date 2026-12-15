@@ -2,7 +2,7 @@ import { cleanDiscarded } from './clean-discarded'
 import * as React from 'react'
 import { BowerbirdApiError, type AssetDetail, type AssetSummary, type ReviewStatus, type Stage } from '@bowerbird/schema'
 import { Textarea } from '@bowerbird/plugin-sdk/web'
-import { api, errorText } from '../lib/api'
+import { api, errorText, serverMessage } from '../lib/api'
 import { t } from '../lib/i18n'
 import { namesOrCount, stageLabel, reviewLabel } from '../lib/format'
 import { toast, toastError } from '../overlays/toast'
@@ -320,7 +320,7 @@ export async function moveAssets(ids: string[], folder: string): Promise<void> {
   try {
     const res = await optimistic(() => removeAssets(qc, lib, going.map(a => a.id)), () => api.assets.batch(lib, { ids: list.map(a => a.id), patch: { move: { folder, ...(onConflict ? { onConflict } : {}) } } }))
     invalidateLibrary('browse', 'folders', 'views')
-    if (res.failed.length) toast({ title: t('err.generic', { message: res.failed[0]!.message }), kind: 'error' })
+    if (res.failed.length) toast({ title: t('err.generic', { message: serverMessage(res.failed[0]!) }), kind: 'error' })
     const moved = res.updated.filter(id => !skipped.has(id))
     if (!moved.length) return
     toast({
@@ -388,7 +388,7 @@ async function sendTrash(ids: string[], force: boolean): Promise<{ done: string[
   return {
     done: r.updated, trashIds: [],
     referenced: r.failed.filter(f => f.code === 'referenced').map(f => f.id),
-    failed: r.failed.filter(f => f.code !== 'referenced').map(f => f.message)
+    failed: r.failed.filter(f => f.code !== 'referenced').map(serverMessage)
   }
 }
 

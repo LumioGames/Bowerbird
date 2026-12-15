@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AssetSummary, ProvenanceInput } from '@bowerbird/schema'
 import { BowerbirdApiError } from '@bowerbird/schema'
-import { api } from '../lib/api'
+import { api, serverMessage } from '../lib/api'
 import { provenanceBefore, provenanceInput } from '../lib/provenance'
 import { t } from '../lib/i18n'
 import { Icon } from '../components/Icon'
@@ -118,7 +118,7 @@ function RelationBody({ lib, asset, o, close }: { lib: string; asset: Pick<Asset
         const r = res.results[0]
         if (r?.error) {
           setBusy(false)
-          if (r.error.code === 'cycle') cycle(r.error.details); else toast({ kind: 'error', title: r.error.message })
+          if (r.error.code === 'cycle') cycle(r.error.details); else toast({ kind: 'error', title: serverMessage(r.error) })
           return
         }
         const was = provenanceBefore(r?.changes)

@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ConfirmOptions } from '@bowerbird/plugin-sdk/web'
 
-vi.mock('../lib/api', async () => ({ api: (await import('./shared/test/fake')).fakeApi }))
+vi.mock('../lib/api', async original => ({ ...await original<typeof import('../lib/api')>(), api: (await import('./shared/test/fake')).fakeApi }))
 vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
 vi.mock('../components/PageFrame', async () => await import('./shared/test/components'))
 vi.mock('../components/AssetThumb', async () => await import('./shared/test/components'))
 
 import { IssuesPage, relinkPath } from './IssuesPage'
+import { setLocale } from '../lib/i18n'
 import { setConfirmImpl } from '../overlays/dialogs'
 import { toast } from '../overlays/toast'
 import { renderRoutes } from './shared/test/harness'
@@ -32,7 +33,7 @@ beforeEach(() => {
   fakeApi.trash.list.mockResolvedValue({ items: [], trashDays: 7 })
   fakeApi.libraries.get.mockResolvedValue(libraryInfo())
 })
-afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset() })
+afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset(); setLocale('zh-CN') })
 
 describe('integrity model', () => {
   it('groups by 错误 → 警告 → 提示, then by type; counts levels and assets the same way as the side bar', () => {
@@ -68,6 +69,26 @@ describe('integrity model', () => {
 })
 
 describe('integrity page', () => {
+  it('localizes the pipeline log, version failure and version plugin conflict from cached details', async () => {
+    const errorI18n = { source: '预览失败', translations: { en: 'Preview failed' } }
+    const list = [
+      issue({ id: 'pipeline', type: 'pipeline-failed', level: 'warning', assetId: potion.id, details: { stage: 'thumbnail', error: errorI18n.source, errorI18n } }),
+      issue({ id: 'commit', type: 'version-commit-failed', level: 'warning', details: { store: '快照', storeI18n: { source: '快照', translations: { en: 'Snapshots' } },
+        error: '提交失败', errorI18n: { source: '提交失败', translations: { en: 'Commit failed' } } } }),
+      issue({ id: 'conflict', type: 'plugin-missing', level: 'warning', details: { kind: 'version-store-conflict', plugin: 'test.store', message: '插件冲突',
+        messageI18n: { source: '插件冲突', translations: { en: 'Multiple stores enabled' } } } })
+    ]
+    fakeApi.issues.list.mockResolvedValue({ issues: list, assets, total: list.length })
+    renderRoutes(page, ['/libraries/lib1/issues?issue=pipeline'])
+    await screen.findByText(/预览失败/, { selector: 'pre' })
+    act(() => setLocale('ja'))
+    expect(screen.getByText(/Preview failed/, { selector: 'pre' })).toBeTruthy()
+    expect(screen.getByText(/Preview failed/, { selector: 'span' })).toBeTruthy()
+    expect(screen.getByText('Snapshots', { selector: 'b' })).toBeTruthy()
+    expect(screen.getByText(/Commit failed/)).toBeTruthy()
+    expect(screen.getByText('Multiple stores enabled')).toBeTruthy()
+    expect(fakeApi.issues.list).toHaveBeenCalledOnce()
+  })
   it('shows「N 个资产 · M 条问题」, the levels, and filters by level', async () => {
     renderRoutes(page, ['/libraries/lib1/issues'])
     await screen.findByText('4 个资产 · 5 条问题')

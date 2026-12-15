@@ -2,7 +2,7 @@
  * Text that plugins hand to the shell, shown in the shell's language (ADR-061):
  *
  * - names and forms from the manifest and from `activate()` (plugin, format, creator and action names, settings and
- *   parameter forms, relation types, UI slot titles, job messages) go through the plugin's `l10n` translations
+ *   parameter forms, relation types, UI slot titles, legacy job messages) go through the plugin's `l10n` translations
  *   (`PluginInfo.l10n`, looked up like every other string: the language, then English, then Chinese);
  * - text the server part wrote down (the grid badge, validator check messages) goes through the plugin's web module
  *   (`FormatView.formatBadge`, `WebPlugin.validators`), so the plugin owns both ends and the kernel stays format-blind.

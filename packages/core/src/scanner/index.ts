@@ -935,7 +935,7 @@ export class Scanner {
       if (moved) fields.push('path')
       if (content) fields.push('content')
       if (row.missing) fields.push('missing')
-      for (const k of ['tags', 'description', 'stage', 'review', 'relations', 'auto', 'fields', 'views', 'auxiliary', 'thumbnail'] as const) {
+      for (const k of ['tags', 'description', 'stage', 'review', 'discarded', 'relations', 'auto', 'fields', 'views', 'auxiliary', 'thumbnail'] as const) {
         if (JSON.stringify(old[k] ?? null) !== JSON.stringify(m[k] ?? null)) fields.push(k)
       }
     }

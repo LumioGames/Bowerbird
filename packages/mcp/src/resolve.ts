@@ -69,14 +69,14 @@ export async function resolveAssetId(client: ApiClient, lib: string, ref: string
   let cursor: string | null | undefined = null
   do {
     // All review states explicitly: a lookup is not a search, the agent search scope must not hide the asset.
-    const res = await client.search(lib, { filter: { folder, folderExact: true, includeAuxiliary: true, review: [...ALL_REVIEW] }, sort: 'name', limit: 1000, cursor })
+    const res = await client.search(lib, { filter: { folder, folderExact: true, includeAuxiliary: true, discarded: 'include', review: [...ALL_REVIEW] }, sort: 'name', limit: 1000, cursor })
     for (const i of res.items) if (i.path === rel) ids.add(i.id)
     cursor = res.cursor
   } while (cursor)
   // Also inspect missing-file issues (ADR-100): a parked missing asset keeps its original path on the issue while
   // living under `.bowerbird/missing/<id>/` in the index; resolving `rel` to a live file at the same path could
   // accidentally remove the real file.
-  const missing = await client.issues?.list(lib, { type: ['missing-file'] }).catch(() => null)
+  const missing = await client.issues?.list(lib, { type: ['missing-file'], includeDiscarded: true }).catch(() => null)
   if (missing) {
     for (const i of missing.issues) if (i.assetId && i.path === rel) ids.add(i.assetId)
   }

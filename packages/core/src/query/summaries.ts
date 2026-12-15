@@ -9,7 +9,7 @@ import { FLAG } from '../index/ddl.js'
 
 export interface AssetRow {
   id: string; path: string; folder: string; name: string; stem: string; ext: string; format: string; plugin: string | null
-  hash: string; size: number; stage: string; review: string; bundle: number; auxiliary: number; missing: number
+  hash: string; size: number; stage: string; review: string; bundle: number; auxiliary: number; discarded: number; missing: number
   created_at: string; created_by: string; modified_at: string; description: string | null; auto_description: string | null
   thumb_state: string; thumb_key: string | null; thumb_manual: number; aspect: number | null; badge: string | null
   cell_title: string | null; cell_excerpt: string | null; flags: number; issue_level: number; issue_count: number
@@ -19,7 +19,7 @@ export interface AssetRow {
 }
 
 const COLUMNS = `a.id, a.path, a.folder, a.name, a.stem, a.ext, a.format, a.plugin, a.hash, a.size, a.stage, a.review, a.bundle,
-  a.auxiliary, a.missing, a.created_at, a.created_by, a.modified_at, a.description, a.auto_description, a.thumb_state,
+  a.auxiliary, a.discarded, a.missing, a.created_at, a.created_by, a.modified_at, a.description, a.auto_description, a.thumb_state,
   a.thumb_key, a.thumb_manual, a.aspect, a.badge, a.cell_title, a.cell_excerpt, a.flags, a.issue_level, a.issue_count, a.member_count,
   a.missing_plugin, a.seq, a.meta_json, a.sidecar`
 
@@ -85,6 +85,7 @@ export function rowToSummary(r: AssetRow, tags: string[], autoTags: string[], th
     plugin: r.plugin,
     stage: r.stage as AssetSummary['stage'],
     review: r.review as AssetSummary['review'],
+    discarded: !!r.discarded,
     tags,
     autoTags,
     description: firstSentence(r.description) ?? firstSentence(r.auto_description),
@@ -149,6 +150,7 @@ export function trashToSummary(r: TrashRow, thumbKey: string | null, thumbnailUr
     plugin: null,
     stage: meta?.stage ?? 'production',
     review,
+    discarded: !!meta?.discarded,
     tags,
     autoTags,
     description: firstSentence(meta?.description) ?? firstSentence(meta?.auto?.description),

@@ -99,10 +99,11 @@ metadata:
 | `modifiedBy` | 执行者 | 最后修改资产信息的人或 Agent，匹配规则与 `by` 相同；没有元数据文件的资产不出现（ADR-072） |
 | `method` | 生产方式的数组 | 资产出处里的方式，例如 `ai-generate`；插件自定义的值带插件标识前缀 |
 | `batch` | 批次号 | 出处里带这个批次号的资产，即同一次产出的一批（ADR-070、ADR-074） |
+| `discarded` | `exclude`（默认）、`only`、`include` | 排除废弃、只看废弃、两者都看 |
 | `includeAuxiliary` | 布尔，默认 `false` | 是否包含附属文件 |
 | `humanTagsOnly` | 布尔，默认 `false` | 标签条件是否只匹配人工标签 |
 | `inTrash` | 布尔，默认 `false` | |
-| `ids` | GUID 数组 | 只在这些资产里查；给了时不默认排除附属文件（ADR-053） |
+| `ids` | GUID 数组 | 只在这些资产里查；点名的资产不受附属文件与废弃标记的默认排除条件限制（ADR-053、ADR-132） |
 | `untagged` | 布尔 | 人工标签与 AI 标签都没有，即「未打标签」视图 |
 | `similarTo` | GUID 或图片 | 以图搜图，见下文「语义检索」 |
 | `not` | 见下表 | 排除条件（ADR-082） |
@@ -146,6 +147,7 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 | `folder:<路径>` | 文件夹 |
 | `name:<文字或通配>` | 文件名；写几个就要全部符合 |
 | `review:<值>` | 校验状态 |
+| `is:discarded` | 只看废弃的资产，等价于 `filter.discarded = "only"` |
 | `is:issue` / `is:stale` / `is:missing` | 带问题 / 上游已更新 / 文件缺失 |
 | `<技术信息键>:<比较符><数值>` | 技术信息条件，如 `width:>=1024`、`duration:<5`；比较符为 `<`、`<=`、`>`、`>=`、`=`，不写时为等于 |
 | `tris:<比较符><数值>` / `dur:<比较符><数值>` | `triangles`（三角面数）与 `duration`（时长）的简写 |
@@ -239,6 +241,7 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 | `plugin` | 认领它的插件 |
 | `stage` | 物料阶段 |
 | `review` | 有效校验状态 |
+| `discarded` | 布尔值，表示资产是否已废弃 |
 | `tags` | 人工标签 |
 | `autoTags` | AI 标签 |
 | `description` | 描述的第一句，人工描述优先 |
@@ -257,12 +260,13 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 | `score`、`hit` | 相关度与命中片段，仅带查询词时返回 |
 
 - 响应还包含总数的估计值、下一页的游标，以及在请求时可选返回的分面统计：按格式、阶段、校验状态、标签（前 200 个）的数量。
-- 分面按匹配结果计数（ADR-053）。有查询词时，总数与分面只统计融合后的命中列表，上限是搜索插件返回的条数，至少 1000。
+- 分面按匹配结果计数（ADR-053）。有查询词时，总数与分面只统计融合后的命中列表，每个插件起初至少请求 1000 条。过滤后不够当前页和下一条、且有插件返回满额时，逐次加倍请求至 10000 条。总数仍可能低于实际匹配数。
 - Agent 的查询被 `agentSearchScope` 收窄时，响应带 `scopedToApproved`。
 
 ### 默认范围
 
-- 默认不包含附属文件和回收站里的资产。
+- 默认排除附属文件、[废弃的资产](discard.md)和回收站里的资产。废弃条件在分页和分面统计前生效。左栏的全部、未打标签、待审、有问题以及文件夹数量、文件夹概况和校验队列都排除废弃资产。标签管理页的人工和自动标签次数、词表中的标签、格式、方式、执行者、设计对象，以及文件夹阶段差异也排除废弃资产。标签列表另用 `discardedCount` 表示使用该标签的废弃资产数，人工与自动合并去重，零时省略。
+- 内置「废弃」视图使用 `{ discarded: "only", includeAuxiliary: true }`，统计库中所有废弃资产。按 `ids` 点名或 `inTrash: true` 时默认包含废弃资产。显式指定的 `discarded` 仍然生效，`-is:discarded` 等价于 `exclude`。
 - 默认包含所有校验状态的资产，每条结果都带 `review` 字段。
 - 资产库设置 `agentSearchScope` 为 `approved` 时，来自 Agent 的查询在未显式指定 `review` 条件的情况下只返回已通过和免审的资产。
 
@@ -272,7 +276,7 @@ stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ 宝�
 
 相对时间（`when:`、`created:`）与 `belongs:<名称>` 以文本语法存在 `q` 里，打开时才换算，「本周改过的」一直是本周（ADR-053）。
 
-内核预置几个不可删除的视图：全部、未打标签、待审、有问题、回收站。
+内核预置的全部、未打标签、待审、有问题、废弃、回收站视图不可删除。
 
 ### 性能目标
 

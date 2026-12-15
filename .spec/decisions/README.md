@@ -166,3 +166,7 @@
 | [ADR-129](ADR-129-product-is-determined-by-source-alone.md) | 成品只由源的内容决定：按源里写的默认参数运行到底；编辑器保存时不取屏幕上的回放和试的参数，`bb build` 对模型源不接受参数 | 生效（提议） |
 | [ADR-130](ADR-130-imported-whole-or-parts-and-lost-textures-warn.md) | 导入的底模：装配体和它的部件只能选一种用法（拆开用或整件用），两头都用的写法报错；带不过来的贴图只提醒，不拦导入 | 生效（提议） |
 | [ADR-131](ADR-131-canvas-only-with-routed-creators.md) | 详情页只在有声明了输入输出路由的创建方式时显示创作画布；只有起粗模这类创建方式时第二个标签仍叫「关系」 | 生效（提议） |
+| [ADR-132](ADR-132-discarded-mark-on-assets.md) | 资产可以标为废弃：独立于阶段与校验的标记，默认看不见；只由人或 Agent 标；清理时移入回收站并把来源线改接到上游；Agent 能标不能清理 | 生效 |
+| [ADR-133](ADR-133-canvas-is-a-workspace-and-the-only-way-to-generate.md) | 创作画布是独立的工作区，不是详情页的页签；详情页默认打开「查看」，「关系」始终是关系图；带路由的创建方式只从画布发起 | 生效 |
+| [ADR-134](ADR-134-pick-is-final-iterate-as-version-derive-as-asset.md) | 选一张就是定稿；迭代是同一个资产的新版本，衍生才是新资产；没有人选用的候选不入库；画布没有分支 | 生效 |
+| [ADR-135](ADR-135-built-in-version-snapshots.md) | 默认带一个保存旧版本内容的内置版本插件「版本快照」，版本的预览、对比、恢复开箱可用 | 生效 |

@@ -27,6 +27,7 @@ metadata:
 | [`features/data-model.md`](features/data-model.md) | 数据模型——资产、GUID 与内容指纹、物料阶段、标签、校验状态、四种关系、出处、版本记录的定义与不变量；改字段或关系语义时查 |
 | [`features/library-format.md`](features/library-format.md) | 资产库磁盘格式——目录布局、.bmeta 元数据文件结构、文件夹设置、包式资产、.bowerbird 库级数据、本机数据目录与忽略规则；读写磁盘格式时查 |
 | [`features/sync-and-integrity.md`](features/sync-and-integrity.md) | 扫描对账与完整性——扫描器触发方式、每条对账规则、复制移动删除的语义、回收站、完整性问题类型与处理；排查引用丢失或外部改动行为时查 |
+| [`features/discard.md`](features/discard.md) | 废弃——给不要的资产打的标记：默认不出现在浏览、搜索与血缘里，可撤销；清理时移入回收站并把下游的来源线改接到上游；改废弃语义或清理规则时查 |
 | [`features/pipeline-and-cache.md`](features/pipeline-and-cache.md) | 任务管线与缓存——入库处理的各阶段、任务队列与状态、失败重试、缩略图规格、浏览器渲染工作者、缓存键与清理、索引结构；排查缩略图或处理任务时查 |
 | [`features/plugin-system.md`](features/plugin-system.md) | 插件系统——插件包结构、清单字段、生命周期、十二类扩展点的接口、安装更新、版本兼容与信任模型；写插件或改扩展点接口时查 |
 | [`features/search.md`](features/search.md) | 搜索——查询模型、结构化筛选字段与文本语法、关键词与语义检索的分工、结果融合、排序分页、智能文件夹；改搜索行为或写搜索插件时查 |

@@ -12,7 +12,7 @@ status: completed
 
 **Tech Stack:** TypeScript、three.js、React、vitest（node / jsdom）、Playwright、esbuild（`bowerbird-plugin-build`）、pnpm 单仓。
 
-**设计依据（定稿）:** [`knowledge/features/scene-plugin.md`](../knowledge/features/scene-plugin.md)、[ADR-115](../decisions/ADR-115-scene-objects-with-components.md)、[ADR-116](../decisions/ADR-116-scene-plugin-and-component-extension-point.md)、[ADR-117](../decisions/ADR-117-scene-viewer-hierarchy-inspector-timeline.md)。挑定：版式 **W2（UE 式）**；时间轴 **A（序列器）＋ E 的「双击分镜放大到这一段」**，缩放画法照 F；插件分法 **甲**。卡里写「按设计」处以 scene-plugin.md 对应小节为准。方案图在 `~/Library/Application Support/Claude/side-session-notes/local_7cba0611-6239-4e2e-9219-dc4246ee6ad5/scene-options/W2-UE式.png`（版式）和 `.../timeline-options/A-序列器.png`、`F-放大以后.png`（时间轴）。
+**设计依据（定稿）:** [`knowledge/features/scene-plugin.md`](../knowledge/features/scene-plugin.md)、[ADR-115](../decisions/ADR-115-scene-objects-with-components.md)、[ADR-116](../decisions/ADR-116-scene-plugin-and-component-extension-point.md)、[ADR-117](../decisions/ADR-117-scene-viewer-hierarchy-inspector-timeline.md)。挑定：版式 **W2（UE 式）**；时间轴 **A（序列器）＋ E 的「双击分镜放大到这一段」**，缩放画法照 F；插件分法 **甲**。卡里写「按设计」处以 scene-plugin.md 对应小节为准。方案图不在仓库里。
 
 ## Global Constraints
 
@@ -23,7 +23,7 @@ status: completed
 - Bowerbird 只定结构，不管用途：不写任何画风或某个项目专属的处理。
 - 插件只依赖插件开发包、`@bowerbird/schema` 和共用包（`@bowerbird/pipeline-kit`、新的 `@bowerbird/three-kit`）；内核不引用任何具体插件（`engineering.md`）。
 - `plugins/*/src/web/` 下除各自的 `i18n.ts` 外不得出现中文字面量（`i18n.test.ts` 会查）；新文案进 `i18n.ts`，英文必须有、占位符一致，日韩可缺。服务端、命令行、MCP 的报错直接写中文句子，说出文件、字段和原因。
-- 不改澄湖日记仓库（`/Users/lumio/Work/MiniGames/ClearwaterDays`）的任何文件，只读它当样例；不停、不重启 7420 端口的服务。
+- 不改澄湖日记仓库的任何文件，只读它当样例；不停、不重启 7420 端口的服务。
 - 不推送、不合进 main；每卡在自己的分支上提交。
 - 每卡交回：改动清单、跑过的命令和关键输出、已知缺口；完整报告写进派活时给的报告文件。
 

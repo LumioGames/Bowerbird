@@ -17,7 +17,7 @@ status: completed
 ## Global Constraints
 
 - Node `>=22.12`、pnpm 10；在作者的笔记本上先 `export PATH=/opt/homebrew/opt/node@24/bin:$PATH`（默认 node v26 跑测试会坏）。
-- 浏览器测试与性能基准在 Mac mini 上跑（`ssh -4 cui@192.168.1.100`，`~/bowerbird-test`），不在笔记本上跑 e2e。
+- 浏览器测试与性能基准在测试机上跑，不在笔记本上跑 e2e。
 - 收口命令：`pnpm install && pnpm build && pnpm test`、`pnpm e2e`、`/workflow:lint`（结构体检；本仓库实际用 `node <lumio 插件>/tools/spec-lint.mjs`）。
 - Bowerbird 只定结构和规范，不管用途：不写任何画风或某个项目专属的处理（如像素网格对齐、某项目的灯光技巧）；见 ADR-113。
 - `plugins/model/src/web/` 下除 `i18n.ts` 外不得出现中文字面量（`web/__tests__/i18n.test.ts` 会查）；新文案一律加进 `web/i18n.ts`，英文必须有、占位符与中文一致，日文、韩文可缺（回退英文）。
@@ -880,7 +880,7 @@ export function thumbnailSize(internal: { width: number; height: number }, maxEd
 ```bash
 export PATH=/opt/homebrew/opt/node@24/bin:$PATH
 pnpm install && pnpm build && pnpm test
-node /Users/lumio/.claude/plugins/cache/lumioagentspec/lumio/1.1.1/tools/spec-lint.mjs
+/lumio:lint
 # Mac mini（~/bowerbird-test 的工作副本里）
 pnpm build && pnpm e2e
 ```

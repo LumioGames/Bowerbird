@@ -21,7 +21,6 @@
 ## 怎么打开
 
 - 用本地静态服务打开 `prototype/`（例如 `python3 -m http.server 4793 --directory design/prototype`，再访问 `http://localhost:4793/index.html`）；直接用 `file://` 打开时部分功能受限。3D 查看器从 cdnjs 加载 three.js，需要联网。
-- 在线版本（私有，停在修订前）：原型 https://claude.ai/artifact/WWvPEHTyFxL3f5hGgN6oVH ，设计系统 https://claude.ai/artifact/YRupzrDpLFNud4vWyZmMwm
 - 左下角「图层」按钮是只给评审用的控制：页面状态（空资产库、加载中、连接失败）、四条演示路径、首次打开已有文件的文件夹、别人的改动、有无版本插件、本机 / 其他电脑、有无创建插件及其故障。它不是产品界面的一部分。
 - `prototype/plugin-demo.js` 是虚构的第三方插件 Forge，只用来演示插件能占的位置，不是内核的一部分。
 

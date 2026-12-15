@@ -5,7 +5,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { BowerbirdApiError } from '@bowerbird/schema'
+import { type Locale, SOURCE_LOCALE } from '@bowerbird/schema'
+import { LocalApiError, msg } from './messages.en.js'
 
 export interface Connection {
   /** Server origin, e.g. `http://127.0.0.1:7420`. */
@@ -25,6 +26,8 @@ export interface ConnectOptions {
   server?: string
   /** `BOWERBIRD_HOME`: where a running server writes `server.json`. */
   home: string
+  /** Language for discovery requests and connection errors. */
+  locale?: Locale
   fetch?: typeof fetch
   /** Open the library in this process when no server runs; absent = say that no server runs. */
   openLocal?: () => Promise<Connection>
@@ -53,10 +56,10 @@ function readLocalLib(root: string): { id?: string; name?: string } | null {
 }
 
 /** Whether a found server serves the wanted library, and its id there. */
-async function serves(url: string, f: typeof fetch, want: WantedLibrary | undefined): Promise<{ ok: boolean; library?: string }> {
+async function serves(url: string, f: typeof fetch, want: WantedLibrary | undefined, locale = SOURCE_LOCALE): Promise<{ ok: boolean; library?: string }> {
   if (!want?.library && !want?.root) return { ok: true }
   try {
-    const res = await f(`${url}/api/v1/libraries`)
+    const res = await f(`${url}/api/v1/libraries`, { headers: { 'Accept-Language': locale } })
     if (!res.ok) return { ok: false }
     const body = await res.json() as { libraries?: Array<{ id: string; name: string; root: string }> }
     const libs = body.libraries ?? []
@@ -99,21 +102,21 @@ function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
-async function answers(url: string, f: typeof fetch, timeoutMs: number): Promise<boolean> {
+async function answers(url: string, f: typeof fetch, timeoutMs: number, locale = SOURCE_LOCALE): Promise<boolean> {
   const ctl = new AbortController()
   const t = setTimeout(() => ctl.abort(), timeoutMs)
   try {
-    const res = await f(`${url.replace(/\/+$/, '')}/api/v1/health`, { signal: ctl.signal })
+    const res = await f(`${url.replace(/\/+$/, '')}/api/v1/health`, { signal: ctl.signal, headers: { 'Accept-Language': locale } })
     return res.ok
   } catch { return false } finally { clearTimeout(t) }
 }
 
 /** The server named in server.json, when its process still runs and it answers. */
-export async function runningServer(home: string, f: typeof fetch = globalThis.fetch.bind(globalThis)): Promise<string | null> {
+export async function runningServer(home: string, f: typeof fetch = globalThis.fetch.bind(globalThis), locale?: Locale): Promise<string | null> {
   let info: ServerFile | null = null
   try { info = JSON.parse(fs.readFileSync(path.join(home, SERVER_FILE), 'utf8')) as ServerFile } catch { return null }
   if (!info?.url || !alive(info.pid)) return null
-  return (await answers(info.url, f, 2000)) ? info.url : null
+  return (await answers(info.url, f, 2000, locale)) ? info.url : null
 }
 
 export async function connect(o: ConnectOptions): Promise<Connection> {
@@ -121,13 +124,13 @@ export async function connect(o: ConnectOptions): Promise<Connection> {
   if (o.server) return { baseUrl: o.server.replace(/\/+$/, ''), local: false, close: none }
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const candidates: string[] = []
-  const found = await runningServer(o.home, f)
+  const found = await runningServer(o.home, f, o.locale)
   if (found) candidates.push(found)
-  if (o.defaultUrl && !candidates.includes(o.defaultUrl) && (await answers(o.defaultUrl, f, 500))) candidates.push(o.defaultUrl)
+  if (o.defaultUrl && !candidates.includes(o.defaultUrl) && (await answers(o.defaultUrl, f, 500, o.locale))) candidates.push(o.defaultUrl)
   for (const url of candidates) {
-    const s = await serves(url, f, o.want)
+    const s = await serves(url, f, o.want, o.locale)
     if (s.ok) return { baseUrl: url, local: false, ...(s.library ? { library: s.library } : {}), close: none }
   }
   if (o.openLocal) return o.openLocal()
-  throw new BowerbirdApiError(0, 'network', candidates.length ? '在运行的 Bowerbird 服务没有打开这个资产库' : '没有在运行的 Bowerbird 服务')
+  throw new LocalApiError(0, 'network', candidates.length ? msg`在运行的 Bowerbird 服务没有打开这个资产库` : msg`没有在运行的 Bowerbird 服务`, o.locale)
 }

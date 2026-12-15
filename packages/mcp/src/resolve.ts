@@ -9,6 +9,8 @@ import { Readable } from 'node:stream'
 import {
   BowerbirdApiError, Guid, REVIEW_STATUSES, dirOf, type ApiClient, type AssetDetail, type ExportPlan, type ExportRequest, type LibraryInfo
 } from '@bowerbird/schema'
+import { formatMessage, type Locale, joinMessages, messageOf } from '@bowerbird/schema'
+import { LocalApiError, msg } from './messages.en.js'
 
 /** Every review state: pass it as `filter.review` for lookups so `agentSearchScope = approved` does not apply. */
 export const ALL_REVIEW = REVIEW_STATUSES
@@ -24,16 +26,16 @@ export function isLibraryId(given: string): boolean {
  * Library id: the given one (an id is used as it is; a name is looked up), else the server's default, else the only
  * one. A known id never lists libraries: listing them opens every library of that server (access control).
  */
-export async function resolveLibrary(client: ApiClient, given?: string): Promise<string> {
+export async function resolveLibrary(client: ApiClient, given?: string, locale?: Locale): Promise<string> {
   if (given && isLibraryId(given)) return given
   const r = await client.libraries.list()
   if (given) {
     const hit = r.libraries.find(l => l.id === given || l.name === given)
-    if (!hit) throw new BowerbirdApiError(404, 'not_found', `服务没有登记这个资产库：${given}`)
+    if (!hit) throw new LocalApiError(404, 'not_found', msg`服务没有登记这个资产库：${given}`, locale)
     return hit.id
   }
   const id = r.defaultId ?? (r.libraries.length === 1 ? r.libraries[0]!.id : null)
-  if (!id) throw new BowerbirdApiError(404, 'not_found', r.libraries.length ? '服务登记了多个资产库，请用 --library 指定' : '服务还没有登记资产库')
+  if (!id) throw new LocalApiError(404, 'not_found', r.libraries.length ? msg`服务登记了多个资产库，请用 --library 指定` : msg`服务还没有登记资产库`, locale)
   return id
 }
 
@@ -50,7 +52,7 @@ export function relativeToRoot(root: string, file: string): string | null {
 }
 
 /** Resolve a GUID or a path (library-relative, or a local file inside the library) to an asset id. */
-export async function resolveAssetId(client: ApiClient, lib: string, ref: string, cwd = process.cwd()): Promise<string> {
+export async function resolveAssetId(client: ApiClient, lib: string, ref: string, cwd = process.cwd(), locale?: Locale): Promise<string> {
   const trimmed = ref.trim()
   if (Guid.safeParse(trimmed).success) return trimmed
   let rel = trimmed.replace(/\\/g, '/')
@@ -58,7 +60,7 @@ export async function resolveAssetId(client: ApiClient, lib: string, ref: string
     const info = await client.libraries.get(lib)
     const abs = path.resolve(cwd, trimmed.startsWith('~') ? trimmed.replace(/^~/, process.env.HOME ?? '~') : trimmed)
     const r = relativeToRoot(info.root, abs)
-    if (r === null) throw new BowerbirdApiError(404, 'not_found', `${trimmed} 不在资产库「${info.name}」里`)
+    if (r === null) throw new LocalApiError(404, 'not_found', msg`${trimmed} 不在资产库「${info.name}」里`, locale)
     rel = r
   }
   rel = rel.replace(/^\/+/, '').replace(/\/+$/, '')
@@ -81,9 +83,9 @@ export async function resolveAssetId(client: ApiClient, lib: string, ref: string
   const matches = [...ids]
   if (matches.length === 1) return matches[0]!
   if (matches.length > 1) {
-    throw new BowerbirdApiError(409, 'conflict', `路径 ${rel} 同时对应磁盘上的现有资产和已缺失的资产记录，请改用 GUID 指定要操作的资产：${matches.join('、')}`, { path: rel, ids: matches })
+    throw new LocalApiError(409, 'conflict', msg`路径 ${rel} 同时对应磁盘上的现有资产和已缺失的资产记录，请改用 GUID 指定要操作的资产：${joinMessages(matches, msg`、`)}`, locale, { path: rel, ids: matches })
   }
-  throw new BowerbirdApiError(404, 'not_found', `资产库里没有 ${rel}`)
+  throw new LocalApiError(404, 'not_found', msg`资产库里没有 ${rel}`, locale)
 }
 
 /** Whether this client is on the server's machine (the server says so) and can reach the library folder. */
@@ -98,10 +100,10 @@ export function localPathOf(info: LibraryInfo, asset: Pick<AssetDetail, 'path'>)
 }
 
 /** Read a local file into the shape the schema client uploads. */
-export async function fileForUpload(file: string): Promise<Blob> {
+export async function fileForUpload(file: string, locale?: Locale): Promise<Blob> {
   const abs = path.resolve(file)
   const st = await fs.promises.stat(abs).catch(() => null)
-  if (!st || !st.isFile()) throw new BowerbirdApiError(400, 'validation_failed', `找不到文件 ${file}`)
+  if (!st || !st.isFile()) throw new LocalApiError(400, 'validation_failed', msg`找不到文件 ${file}`, locale)
   // openAsBlob streams from disk instead of reading large files into memory.
   const blob = await fs.openAsBlob(abs)
   return new File([blob], path.basename(abs))
@@ -116,7 +118,7 @@ export async function fileForUpload(file: string): Promise<Blob> {
  * `inner` field when the server sends it; otherwise it is worked out from the export path and the bundle's file
  * list, and a file whose place cannot be told for certain stops the export before anything is written.
  */
-export async function downloadExport(client: ApiClient, lib: string, req: ExportRequest, dir: string): Promise<{ plan: ExportPlan; written: number; bytes: number }> {
+export async function downloadExport(client: ApiClient, lib: string, req: ExportRequest, dir: string, locale?: Locale): Promise<{ plan: ExportPlan; written: number; bytes: number }> {
   const plan = await client.exports.plan(lib, req)
   const enc = encodeURIComponent
   // Work out every download first: a bundle file that cannot be placed must not leave half an export behind.
@@ -134,7 +136,7 @@ export async function downloadExport(client: ApiClient, lib: string, req: Export
     let url = `/libraries/${enc(lib)}/assets/${enc(f.assetId)}/file`
     if (bundle) {
       const inner = bundleInnerPath(f, bundle, req.layout ?? 'keep')
-      if (!inner) throw new BowerbirdApiError(501, 'unsupported', `无法确定 ${f.path} 在包式资产「${bundle.name}」里对应哪个文件，没有导出任何文件；请在服务所在的电脑上导出`, { path: f.path, assetId: f.assetId })
+      if (!inner) throw new LocalApiError(501, 'unsupported', msg`无法确定 ${f.path} 在包式资产「${bundle.name}」里对应哪个文件，没有导出任何文件；请在服务所在的电脑上导出`, locale, { path: f.path, assetId: f.assetId })
       url = `/libraries/${enc(lib)}/assets/${enc(f.assetId)}/bundle/${inner.split('/').map(enc).join('/')}`
     }
     sources.push({ target, url })
@@ -176,10 +178,12 @@ export function bundleInnerPath(
   return matches.length === 1 ? matches[0]! : null
 }
 
-export function errorText(e: unknown): string {
+export function errorText(e: unknown, locale?: Locale): string {
+  if (e instanceof LocalApiError) locale ??= e.locale
+  const reason = messageOf(e)
   if (e instanceof BowerbirdApiError) {
     const det = e.details && Object.keys(e.details).length ? ` ${JSON.stringify(e.details)}` : ''
-    return e.code === 'network' ? `连不上 Bowerbird 服务：${e.message}` : `${e.code}: ${e.message}${det}`
+    return e.code === 'network' ? formatMessage(msg`连不上 Bowerbird 服务：${reason}`, locale) : `${e.code}: ${formatMessage(reason, locale)}${det}`
   }
-  return (e as Error)?.message ?? String(e)
+  return formatMessage(reason, locale)
 }

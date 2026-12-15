@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
+// Browser locale does not affect bb serve or the CLI commands spawned by the workers (ADR-136).
+process.env.BOWERBIRD_LANG = 'zh-CN'
+
 /**
  * End-to-end tests run the real `bb serve` (packages/cli/dist) on a fresh copy of a fixture library per test file
  * (helpers/server.ts). Build first: `pnpm build`. Screenshot comparison against the prototype serves

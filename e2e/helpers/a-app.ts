@@ -46,6 +46,20 @@ export const cell = (page: Page, name: string): Locator =>
 export const sidebar = (page: Page) => page.getByRole('complementary', { name: '导航' })
 export const inspector = (page: Page) => page.getByRole('complementary', { name: '检查器' })
 export const toolbar = (page: Page) => page.getByRole('toolbar', { name: '顶栏' })
+export async function openNewMenu(page: Page) {
+  await toolbar(page).getByRole('button', { name: '新建', exact: true }).click()
+  return page.getByRole('menu')
+}
+
+export async function openUpload(page: Page) {
+  const menu = await openNewMenu(page)
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    menu.getByRole('menuitem', { name: '上传文件…', exact: true }).click()
+  ])
+  return chooser
+}
+
 export const treeItem = (page: Page, sel: string) => sidebar(page).locator(sel)
 export const folderRow = (page: Page, path: string) => sidebar(page).locator(`[data-folder="${path}"]`)
 export const viewRow = (page: Page, id: string) => sidebar(page).locator(`[data-view="${id}"]`)

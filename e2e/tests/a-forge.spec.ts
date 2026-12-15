@@ -7,7 +7,7 @@
 import { expect, test, type Page } from '../helpers/test'
 import path from 'node:path'
 import { REPO, startBowerbird, type Bowerbird } from '../helpers/a-server'
-import { assetByPath, cell, contextMenu, dialog, inspector, libUrl, menuItem, openBrowse, sidebar, toast, toolbar, waitAsset, waitScanned } from '../helpers/a-app'
+import { assetByPath, cell, contextMenu, dialog, inspector, libUrl, menuItem, openBrowse, openNewMenu, sidebar, toast, toolbar, waitAsset, waitScanned } from '../helpers/a-app'
 
 const FORGE = path.join(REPO, 'fixtures/plugins/forge')
 let bb: Bowerbird
@@ -20,8 +20,6 @@ async function start(stepMs: number): Promise<Bowerbird> {
   }
 }
 test.afterEach(async () => { await bb?.stop() })
-
-const newMenu = async (page: Page) => { await toolbar(page).getByRole('button', { name: /^新建/ }).click(); return page.getByRole('menu') }
 
 /** Wait for「{方式}完成，挑出要留下的」, open 挑选…, keep the first `n`. Returns the registered names. */
 async function pick(page: Page, creator: string, n: number) {
@@ -41,12 +39,12 @@ async function pick(page: Page, creator: string, n: number) {
 }
 
 test.describe('Forge（创建插件）', () => {
-  test('新建菜单：「上传文件…」在前，后面是 Forge 的 AI 生图…、生成模型…；没有单独的「上传」', async ({ page }) => {
+  test('新建菜单：上传文件、新建场景、Forge 的 AI 生图和生成模型；没有单独的「上传」', async ({ page }) => {
     bb = await start(40)
     await openBrowse(page, bb)
     await expect(toolbar(page).getByRole('button', { name: '上传', exact: true })).toHaveCount(0)
-    const m = await newMenu(page)
-    await expect(m.getByRole('menuitem')).toHaveText(['上传文件…', 'AI 生图…', '生成模型…'])
+    const m = await openNewMenu(page)
+    await expect(m.getByRole('menuitem')).toHaveText(['上传文件…', '新建场景…', 'AI 生图…', '生成模型…'])
     await expect(m.getByText('Forge', { exact: true })).toBeVisible()
     const chooser = page.waitForEvent('filechooser')
     await m.getByRole('menuitem', { name: '上传文件…' }).click()
@@ -56,7 +54,7 @@ test.describe('Forge（创建插件）', () => {
   test('AI 生图：参数表单（输入按角色、参数、放到、Forge 提供）→ 进度 → 挑选两个 → 登记的资产带出处（插件）、来源关系带角色', async ({ page }) => {
     bb = await start(40)
     await openBrowse(page, bb, 'folder=props%2Fchest')
-    await (await newMenu(page)).getByRole('menuitem', { name: 'AI 生图…' }).click()
+    await (await openNewMenu(page)).getByRole('menuitem', { name: 'AI 生图…' }).click()
     const d = dialog(page, 'AI 生图')
     await expect(d).toBeVisible()
     await expect(d.getByText('Forge 提供')).toBeVisible()

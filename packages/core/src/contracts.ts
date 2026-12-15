@@ -148,7 +148,7 @@ export interface LibraryPlugins {
   /** Dynamic parameter schema for a creator given model & input composition (ADR-105). */
   creatorSchema?(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema>
   /** Run a plugin's stepwise environment & connectivity diagnostics (ADR-105). */
-  diagnose?(pluginId: string): Promise<DiagnosticReport>
+  diagnose?(pluginId: string, locale?: Locale): Promise<DiagnosticReport>
   relationTypes(): Array<RelationTypeContribution & { plugin: string | null }>
   /** The enabled version store; `ignore` = folders its manifest asks the scanner to skip; `conflicts` = other enabled version plugins (only one may be active). */
   versionStore(): { pluginId: string; displayName: string; store: VersionStore; ignore?: string[]; conflicts?: string[] } | null
@@ -178,7 +178,7 @@ export interface PluginHost {
   /** Discover and validate manifests; does not activate. */
   discover(): Promise<void>
   /** All known plugins with status for the given library (enabled = declared in its library.json, builtins always). */
-  list(library?: LibraryHandle): PluginInfo[]
+  list(library?: LibraryHandle, locale?: Locale): PluginInfo[]
   /** Activate the plugins this library enables, building plugin contexts bound to it. */
   forLibrary(library: LibraryHandle): Promise<LibraryPlugins>
   install(spec: string): Promise<PluginInfo>
@@ -190,7 +190,7 @@ export interface PluginHost {
   setMachineSettings(id: string, values: Record<string, unknown>): Promise<void>
   settingsSchema(id: string): Record<string, unknown> | null
   /** Run a plugin's diagnostics (optionally bound to a library, ADR-105). */
-  diagnose?(id: string, library?: string | LibraryHandle): Promise<DiagnosticReport>
+  diagnose?(id: string, library?: string | LibraryHandle, locale?: Locale): Promise<DiagnosticReport>
   close(): Promise<void>
 }
 
@@ -366,7 +366,7 @@ export interface LibraryService {
   rescan(path: string | undefined, ctx: CallContext): Promise<void>
   stopScan(): Promise<void>
   /** With `conventions`: also the library's own conventions — default stage, folder defaults, ignore rules (ADR-090). */
-  vocabulary(opts?: { conventions?: boolean }): Promise<Vocabulary>
+  vocabulary(opts?: { conventions?: boolean; locale?: Locale }): Promise<Vocabulary>
 
   search(req: SearchRequest, ctx: CallContext): Promise<SearchResponse>
   get(id: Guid, ctx: CallContext): Promise<AssetDetail>
@@ -394,7 +394,7 @@ export interface LibraryService {
   thumbnailFile(id: Guid, variant: ThumbVariant): Promise<string | null>
   setManualThumbnail(id: Guid, image: Uint8Array, ctx: CallContext): Promise<AssetDetail>
   clearManualThumbnail(id: Guid, ctx: CallContext): Promise<AssetDetail>
-  summary(id: Guid): Promise<SummaryResponse>
+  summary(id: Guid, ctx?: CallContext): Promise<SummaryResponse>
   lineage(id: Guid, q: LineageQuery): Promise<Lineage>
   versions(id: Guid): Promise<VersionsResponse>
   versionFile(id: Guid, hash: string): Promise<{ stream: ReadableStream; name: string; mime: string }>
@@ -432,7 +432,7 @@ export interface LibraryService {
   issues(q: { type?: IssueType[]; level?: string[]; assetId?: Guid }): Promise<{ issues: Issue[]; assets: Record<string, AssetSummary>; assetCount: number; total: number }>
   resolveIssue(id: string, r: IssueResolution, ctx: CallContext): Promise<IssueResolveResponse>
   resolveIssues(r: IssueResolution & { ids?: string[]; type?: IssueType }, ctx: CallContext): Promise<IssueResolveResponse>
-  relocateCandidates(issueId: string): Promise<RelocateCandidates>
+  relocateCandidates(issueId: string, ctx?: CallContext): Promise<RelocateCandidates>
   trashList(): Promise<{ items: TrashItem[]; trashDays: number }>
   /** `rename` undefined = rename automatically when the original path is taken; false = `conflict` instead. */
   restore(trashId: string, rename: boolean | undefined, ctx: CallContext): Promise<{ asset: AssetSummary; renamedTo: string | null }>

@@ -11,7 +11,7 @@ import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
 import yazl from 'yazl'
 import {
-  API_BASE, ENDPOINTS, Guid, RESERVED_PLUGIN_PATHS, THUMB_VARIANTS, ThumbVariant,
+  API_BASE, ENDPOINTS, Guid, isLocale, RESERVED_PLUGIN_PATHS, THUMB_VARIANTS, ThumbVariant,
   AssetPatch, BatchRequest, BundleRequest, CacheCleanRequest, CanvasPutRequest, ConfigPatchRequest, ContentReplaceFields, CopyRequest,
   CreateRunRequest, CreatorSchemaQuery, ExportRequest, FolderCreateRequest, FolderDefaultsRequest, FolderDeleteRequest, FolderDifferingQuery, FolderPatchRequest, IssueBatchResolveRequest,
   IssueResolveRequest, IssuesQuery, JobsRetryRequest, LibraryAddRequest, LibraryPatchRequest, LibraryTagRequest,
@@ -136,8 +136,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   /* ───────────── request gate: host/origin, actor, access control ───────────── */
 
+  const downloads = new Set((['export', 'file', 'bundleFile', 'versionFile', 'slotFile', 'jobCandidateFile'] as const).map(name => endpointRoute(name).url))
+  function routeLocale(request: FastifyRequest) {
+    const lang = downloads.has(request.routeOptions.url ?? '') ? q(request).lang : undefined
+    return isLocale(lang) ? lang : requestLocale(request)
+  }
+
   app.addHook('onRequest', async (request, reply) => {
-    const locale = requestLocale(request)
+    const locale = routeLocale(request)
     setContentLanguage(reply, locale)
     const routeUrl = request.routeOptions.url ?? ''
     const params = (request.params ?? {}) as Record<string, string>
@@ -210,7 +216,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /* ───────────── errors ───────────── */
 
   app.setErrorHandler((err, request, reply) => {
-    const mapped = toHttpError(err, requestLocale(request))
+    const mapped = toHttpError(err, routeLocale(request))
     if (mapped.unexpected) log.error('request failed', { method: request.method, url: request.url.split('?')[0], error: (err as Error)?.message, stack: (err as Error)?.stack })
     if (reply.sent || reply.raw.headersSent) { reply.raw.destroy(); return }
     varyByLanguage(reply)
@@ -337,7 +343,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /* ───────────── plugins (global) ───────────── */
 
   async function pluginList(request: FastifyRequest, ctx: CallContext, libraryId?: string): Promise<{ plugins: PluginInfo[] }> {
-    const all = hub.plugins.list()
+    const all = hub.plugins.list(undefined, ctx.locale)
     let svc: LibraryService | null = null
     try { svc = await resolveLibrary(request, libraryId) } catch { svc = null }
     if (!svc) return { plugins: all }
@@ -396,11 +402,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     await hub.plugins.setMachineSettings(id, restoreSecretsWithSchema(req.values, hub.plugins.machineSettings(id), schema))
     return { values: maskSecretsWithSchema(hub.plugins.machineSettings(id), schema), schema }
   })
-  on('pluginDiagnose', async request => {
+  on('pluginDiagnose', async (request, _r, ctx) => {
     const id = param(request, 'id')
     if (!hub.plugins.diagnose) throw new HttpError(501, 'unsupported', msg`当前内核版本不支持插件诊断`)
     const libId = one(q(request).library)
-    return hub.plugins.diagnose(id, libId)
+    return hub.plugins.diagnose(id, libId, ctx.locale)
   })
   on('pluginWeb', async (request, reply) => {
     const id = param(request, 'id')
@@ -419,7 +425,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     reply.code(202)
     return { started: true }
   })
-  on('vocabulary', async request => (await lib(request)).vocabulary({ conventions: flag(q(request).conventions) }))
+  on('vocabulary', async (request, _r, ctx) => (await lib(request)).vocabulary({ locale: ctx.locale, conventions: flag(q(request).conventions) }))
   on('cache', async request => (await lib(request)).cache())
   on('cacheClean', async request => {
     const req = parse(CacheCleanRequest, body(request))
@@ -528,7 +534,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     } finally { await mp.cleanup() }
   })
   on('thumbnailDelete', async (request, _r, ctx) => (await lib(request)).clearManualThumbnail(guidParam(request), ctx))
-  on('summary', async request => (await lib(request)).summary(guidParam(request)))
+  on('summary', async (request, _r, ctx) => (await lib(request)).summary(guidParam(request), ctx))
   on('lineage', async request => {
     const qs = q(request)
     const lq = parse(LineageQuery, {
@@ -659,7 +665,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const req = parse(IssueBatchResolveRequest, body(request))
     return (await lib(request)).resolveIssues(req, ctx)
   })
-  on('issueCandidates', async request => (await lib(request)).relocateCandidates(param(request, 'id')))
+  on('issueCandidates', async (request, _r, ctx) => (await lib(request)).relocateCandidates(param(request, 'id'), ctx))
   on('trash', async request => (await lib(request)).trashList())
   on('trashRestore', async (request, _r, ctx) => {
     const req = parse(TrashRestoreRequest, body(request))

@@ -9,7 +9,8 @@ import { pathToFileURL } from 'node:url'
 import type { CreatorInfo, DiagnosticReport, DynamicParamSchema, MachineConfig, PluginManifest, RelationTypeContribution } from '@bowerbird/schema'
 import type { AssetChange, Contribution, DynamicParamQuery, FileRef, ServerPlugin } from '@bowerbird/plugin-sdk'
 import { CoreError, type CoreLogger, type CreatorEntry, type IdentifyResult, type LibraryHandle, type LibraryPlugins, type LoadedFormat } from '../contracts.js'
-import { isNamespacedContributionKey } from '@bowerbird/schema'
+import { msg } from '../messages.en.js'
+import { encodeMessage, formatMessage, messageOf, type Locale, isNamespacedContributionKey } from '@bowerbird/schema'
 import { createPluginContext, emptyRegistrations, findOnPath, type Registrations } from './context.js'
 import { settingsProps } from './manifest.js'
 
@@ -24,6 +25,7 @@ export interface KnownPlugin {
   manifest: PluginManifest | null
   /** Manifest / apiVersion / missing-folder problem: the plugin cannot be loaded at all. */
   error: string | null
+  blockedByLibrary?: boolean
   missingTools: Set<string>
   /** Changes when the package changes on disk (version or file times): forces a fresh import. */
   stamp: string
@@ -147,13 +149,13 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     if (manifest.server) {
       const file = path.resolve(k.dir, manifest.server)
       if (!fs.existsSync(file)) {
-        this.activationErrors.set(k.id, `找不到服务端入口 ${manifest.server}，插件可能还没有构建`)
+        this.activationErrors.set(k.id, encodeMessage(msg`找不到服务端入口 ${manifest.server}，插件可能还没有构建`))
         return
       }
       try {
         const mod = await nativeImport(`${pathToFileURL(file).href}?v=${encodeURIComponent(k.stamp)}`)
         const candidate = (mod.default ?? mod) as Partial<ServerPlugin>
-        if (!candidate || typeof candidate.activate !== 'function') throw new Error('服务端入口没有导出 activate')
+        if (!candidate || typeof candidate.activate !== 'function') throw new CoreError('internal', msg`服务端入口没有导出 activate`)
         plugin = candidate as ServerPlugin
         ctx = createPluginContext({
           pluginId: k.id, pluginVersion: k.version ?? '0.0.0', manifest, library: this.handle, machineConfig: () => this.host.machineConfig(),
@@ -163,7 +165,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
         const p = plugin, context = ctx
         await this.invoke(k.id, 'activate', async () => { await p.activate(context) })
       } catch (e) {
-        this.activationErrors.set(k.id, `启动失败：${errorMessage(e)}`)
+        this.activationErrors.set(k.id, encodeMessage(msg`启动失败：${messageOf(e)}`))
         this.log.error('plugin activation failed', { plugin: k.id, error: errorMessage(e) })
         return
       }
@@ -353,21 +355,21 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     const all = this.creators()
     const entry = all.find(e => creatorKey(e.pluginId, e.creator.id) === id)
       ?? (() => { const bare = all.filter(e => e.creator.id === id); return bare.length === 1 ? bare[0] : undefined })()
-    if (!entry) throw new CoreError('not_found', `没有这个创建方式：${id}`, { id })
+    if (!entry) throw new CoreError('not_found', msg`没有这个创建方式：${id}`, { id })
     if (typeof entry.creator.getParams !== 'function') {
       return { schema: entry.creator.params ?? {} }
     }
     return this.invoke(entry.pluginId, `creatorSchema:${entry.creator.id}`, async () => await entry.creator.getParams!(query))
   }
 
-  async diagnose(pluginId: string): Promise<DiagnosticReport> {
+  async diagnose(pluginId: string, locale?: Locale): Promise<DiagnosticReport> {
     const a = this.active.get(pluginId)
-    if (!a) throw new CoreError('not_found', `插件未在当前资产库启用：${pluginId}`, { id: pluginId })
+    if (!a) throw new CoreError('not_found', msg`插件未在当前资产库启用：${pluginId}`, { id: pluginId })
     if (typeof a.plugin?.diagnose !== 'function') {
       return {
         state: 'ready',
-        summary: `${a.k.displayName} 已启用，无需额外环境诊断`,
-        steps: [{ id: 'active', label: '插件状态', status: 'pass', detail: `v${a.k.version ?? '0.0.0'} 已激活` }]
+        summary: formatMessage(msg`${a.k.displayName} 已启用，无需额外环境诊断`, locale),
+        steps: [{ id: 'active', label: formatMessage(msg`插件状态`, locale), status: 'pass', detail: formatMessage(msg`v${a.k.version ?? '0.0.0'} 已激活`, locale) }]
       }
     }
     return this.invoke(pluginId, 'diagnose', async () => await a.plugin!.diagnose!(a.ctx))
@@ -416,7 +418,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
         const tool = typeof x.tool === 'string' ? x.tool : typeof x.syscall === 'string' && x.syscall.startsWith('spawn') && typeof x.path === 'string' ? x.path : null
         if (tool) this.host.markMissingTool(pluginId, tool)
       }
-      this.host.recordFailure(pluginId, label, err.message)
+      this.host.recordFailure(pluginId, label, encodeMessage(messageOf(err)))
       this.log.warn('plugin call failed', { plugin: pluginId, label, ms: Math.round(performance.now() - t0), error: err.message })
       throw err
     }

@@ -1,5 +1,8 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { CoreError, type CallContext } from '@bowerbird/core'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { createHub, CoreError, type CallContext } from '@bowerbird/core'
 import { createMessageTag, formatMessage, type JobInfo } from '@bowerbird/schema'
 import { buildApp, HttpError, lanWarning, toHttpError } from '../index.js'
 import { createFakeHub, ID1, LIB, type FakeOptions } from './fake-hub.js'
@@ -18,6 +21,54 @@ async function setup(options: FakeOptions = {}) {
 }
 
 describe('HTTP response language', () => {
+  it('passes the request language to the real library vocabulary and summary', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-language-'))
+    const plugins = path.join(tmp, 'plugins')
+    fs.mkdirSync(path.join(plugins, 'preview'), { recursive: true })
+    fs.writeFileSync(path.join(plugins, 'preview/server.mjs'), `
+      export default { activate(ctx) {
+        ctx.register.format({ id: 'preview', async match() { return { format: 'preview' } }, async probe() { return { tech: {} } } })
+      } }
+    `)
+    fs.writeFileSync(path.join(plugins, 'preview/package.json'), JSON.stringify({
+      name: 'preview', version: '1.0.0', bowerbird: {
+        id: 'test.preview', displayName: 'Preview', apiVersion: 1, server: './server.mjs',
+        contributes: { formats: [{ id: 'preview', displayName: 'Preview', extensions: ['.preview'], thumbnail: 'browser' }] }
+      }
+    }))
+    const hub = await createHub({ home: path.join(tmp, 'home'), builtinPluginDirs: [plugins], watch: false })
+    onTestFinished(async () => { await hub.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
+    const { id } = await hub.initLibrary(path.join(tmp, 'library'))
+    const svc = await hub.library(id)
+    const result = await svc.register({ fields: {}, file: { name: 'a.preview', data: Buffer.from('a') } }, { actor: 'user:test', isLocal: true })
+    await vi.waitFor(async () => {
+      expect((await svc.get(result.asset!.id, { actor: 'user:test', isLocal: true })).format).toBe('preview')
+    })
+    const app = await buildApp({ hub, host: '127.0.0.1' })
+    onTestFinished(async () => { app.sse.closeAll(); await app.close() })
+    for (const en of [true, false]) {
+      const get = async (route: string) => (await app.inject({ url: `/api/v1/libraries/${id}/${route}`, headers: en ? english : {} })).json()
+      const v = await get('vocabulary')
+      expect(v.stages[0].description).toBe(en ? 'Collected inspiration and references outside the project’s own output, such as photos, work by others and mood boards.' : '收集来的灵感与参考，不属于项目产出，例如摄影、他人作品、情绪板')
+      expect(v.reviews[0].description).toBe(en ? 'The content has not been reviewed yet or has changed since the last review.' : '尚未校验，或内容在上次校验后变了')
+      expect((await get(`assets/${result.asset!.id}/summary`)).imageMissingReason).toBe(en
+        ? 'The summary image has not been rendered yet. It will be generated when someone opens the page.'
+        : '概览图还没有渲染，有人打开页面后才会生成')
+    }
+  })
+
+  it('uses a supported download language before the header, including early failures', async () => {
+    const { app } = await setup()
+    for (const route of ['assets/bad/file', 'assets/bad/bundle/a.png', 'export']) {
+      for (const [query, header, expected] of [['?lang=en', 'zh-CN', 'en'], ['', 'en', 'en'], ['?lang=xx', 'en', 'en'], ['?lang=zh-CN', 'en', 'zh-CN']] as const) {
+        const res = await app.inject({ method: route === 'export' ? 'POST' : 'GET', url: `${L}/${route}${query}`, headers: { 'accept-language': header } })
+        expect(res.statusCode).toBeGreaterThanOrEqual(400)
+        expect(res.headers['content-language']).toBe(expected)
+        expect(/[一-龥]/.test(res.json().error.message)).toBe(expected === 'zh-CN')
+      }
+    }
+  })
+
   it('negotiates each direct 404 independently and keeps the original text without a header', async () => {
     const { app } = await setup()
     const cases = [

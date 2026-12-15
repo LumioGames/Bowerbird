@@ -130,7 +130,11 @@ test('临时切换写进网址：换镜头、拖时间，刷新后同一画面�
   await openDetail(page, bb, 'stage/route.scene.json')
   await expect(timeline(page)).toBeVisible()
   await pickCamera(page, 'follow')
-  await seekFrame(page, 36) // 12 fps: 3 s
+  // Closing the camera menu restores focus to its trigger asynchronously and can steal Home.
+  // Seek absolutely on the ruler: the full six-second route opens with frame 36 at its centre.
+  await timeline(page).locator('[data-ruler]').click()
+  const play = timeline(page).getByRole('button', { name: '播放（空格）', exact: true })
+  await expect(play).toBeVisible()
   await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000')
   await expect.poll(() => new URL(page.url()).searchParams.get('camera')).toBe('follow')
   await expect.poll(() => new URL(page.url()).searchParams.get('t')).toBe('3')
@@ -138,16 +142,18 @@ test('临时切换写进网址：换镜头、拖时间，刷新后同一画面�
 
   await page.reload()
   await expect(cameraButton(page)).toHaveAttribute('data-active-camera', 'follow')
+  await expect(play).toBeVisible()
   await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000')
-  await page.waitForTimeout(500)
-  await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000') // stopped there
+  await expect(stageBox(page)).toHaveAttribute('data-internal-height', '180') // 跟拍 has actually drawn
   // the pill clears the gizmo and keeps its buttons whole, here and in a narrower window (a smaller picture)
-  await expectTempClear(page)
+  await expect(async () => { await expectTempClear(page) }).toPass({ timeout: 5000 })
   const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 1100, height: 800 })
   await expect(async () => { await expectTempClear(page) }).toPass({ timeout: 5000 })
   await page.setViewportSize(viewport)
   await expect(async () => { await expectTempClear(page) }).toPass({ timeout: 5000 })
+  await expect(play).toBeVisible()
+  await expect(timeline(page)).toHaveAttribute('data-scene-time', '3.000') // still stopped after the resizes
 
   await pane(page).getByRole('button', { name: '回到场景默认' }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('camera')).toBeNull()

@@ -257,6 +257,10 @@ const MODEL_CAMERA_APP: Matcher[] = ['镜头']
 /** ADR-132: the prototype has not added the sidebar's discarded view yet. */
 const DISCARDED_VIEW: Matcher[] = ['废弃']
 const DISCARDED_ROLE: Matcher[] = ['treeitem "废弃 #"']
+/** ADR-132: nor the asset menu's「标为废弃」, nor the relation graph's legend switch that folds discarded drafts. */
+const DISCARD_MENU: Matcher[] = ['标为废弃']
+const DISCARD_MENU_ROLE: Matcher[] = ['menuitem "标为废弃"']
+const DISCARD_LEGEND: Matcher[] = ['废弃', '折叠']
 
 const KNOWN: Record<string, Known> = {
   browse: { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
@@ -269,7 +273,7 @@ const KNOWN: Record<string, Known> = {
   },
   graph: {
     // no version timeline:「v1 时的关系」has no data source in phase one (P1-6); the centre shows version · note · day+time
-    onlyApp: [...GRAPH_TYPE_SWITCHES, ...DATA, ...RENDERING, /^v# · 修正包边比例 · /, ...REFERENCE_LEGEND], onlyProto: [...DATA, 'v#', '‹日期›', '当前', /^v# · 修正包边比例 · /],
+    onlyApp: [...GRAPH_TYPE_SWITCHES, ...DATA, ...RENDERING, /^v# · 修正包边比例 · /, ...REFERENCE_LEGEND, ...DISCARD_LEGEND], onlyProto: [...DATA, 'v#', '‹日期›', '当前', /^v# · 修正包边比例 · /],
     rolesOnlyProto: ['toolbar "详情"']
   },
   'compare-sheet': { onlyApp: [...LOOKDEV_APP, 'chest.glb · chest_turnaround.png · 正', ...RENDERING], rolesOnlyApp: [...NAMED_ROLES] },
@@ -288,7 +292,7 @@ const KNOWN: Record<string, Known> = {
   settings: { onlyApp: ['关键词搜索', 'community.spine · 未安装', '#D 场景'], onlyProto: ['Lore 版本存储', 'Spine 动画 · 未安装'], rolesOnlyApp: [...NAMED_ROLES], rolesOnlyProto: [...NAMED_ROLES] },
   // the prototype's tag page has its own made-up set (with typos to merge: 宝相, 道具s)
   tags: { onlyApp: ['材质', '场景', '地图', '动画', '动图', '规范', '界面', '特效', '提灯', '武器', '效果图', '序列帧', '岩石', '音乐', '原型稿', 'HDRI', '商人', '暖光'], onlyProto: ['宝相', '道具s', '金属', '发光'] },
-  'context-menu': { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
+  'context-menu': { onlyApp: [...DISCARDED_VIEW, ...DISCARD_MENU, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...DISCARD_MENU_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
   'delete-confirm': { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, /^alertdialog "把 chest\.glb 移入回收站？"$/, /^treeitem "chest_icon\.png /], rolesOnlyProto: [...BEHIND_MODAL] }
 }
 

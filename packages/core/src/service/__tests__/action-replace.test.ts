@@ -23,8 +23,8 @@ async function up(t: TestLib, p: string, content: string) {
 const sha = (s: string) => 'sha256:' + createHash('sha256').update(s).digest('hex')
 
 /** A library on the real pipeline with one action whose result is `result(selection ids)`. */
-async function rig(result: (ids: string[]) => ActionResult | Promise<ActionResult>) {
-  const action: Action = { id: 'rewrite', title: '改写', appliesTo: () => true, run: async sel => result(sel.map(a => a.id)) }
+async function rig(result: (ids: string[], target?: string) => ActionResult | Promise<ActionResult>, target?: Action['target']) {
+  const action: Action = { id: 'rewrite', title: '改写', appliesTo: () => true, ...(target ? { target } : {}), run: async (sel, _, c) => result(sel.map(a => a.id), c.target?.id) }
   const t = await makeLib({ realEngines: true, plugins: { actions: [{ pluginId: 'test.tools', action }] } })
   libs.push(t)
   return t
@@ -72,8 +72,8 @@ describe('ActionResult.replace', () => {
     other = await up(t, 'other.txt', 'O1')
     const job = await finished(t, await t.svc.runAction!('test.tools:rewrite', { ids: [a] }, ctx))
     expect(job.status).toBe('failed')
-    expect(job.error).toBe(`没有写回 ${other}：不是这次选中的资产，动作只能替换所选资产的内容`)
-    expect(job.message).toBe(`没有写回 ${other}：不是这次选中的资产，动作只能替换所选资产的内容\n已写回 a.txt`)
+    expect(job.error).toBe(`没有写回 ${other}：不是这次选中的资产，也不是这次的目标资产`)
+    expect(job.message).toBe(`没有写回 ${other}：不是这次选中的资产，也不是这次的目标资产\n已写回 a.txt`)
     expect(t.read('other.txt')).toBe('O1')
     expect(t.read('a.txt')).toBe('A2')
     expect(t.sidecar('a.txt').versions!.at(-1)).toMatchObject({ by: 'user:tester' })
@@ -142,5 +142,107 @@ describe('ActionResult.replace', () => {
     expect(t.sidecar('a.txt').versions!.at(-1)).toMatchObject({ by: 'user:tester', note: '改写' })
     expect(job.message).toBe('已写回 a.txt\n没有写回 b.txt：ifHash 要写成 sha256:<64 位小写十六进制>（动作读到的文件内容的哈希）')
     expect(t.read('b.txt')).toBe('B1')
+  })
+})
+
+describe('action target', () => {
+  const key = 'test.tools:rewrite'
+  it.each([{}, { formats: 'document' }, { formats: [] }, { formats: [''] }, { formats: [42] }, { formats: ['doc'], title: 1 }])('rejects malformed target %j', async target => {
+    const t = await rig(() => ({}), target as never)
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    await t.svc.applyIdentify(req.target, { format: 'doc', pluginId: 'test.doc', pluginVersion: '1.0.0', thumbnail: 'server' })
+    await expect(t.svc.runAction!(key, req, ctx)).rejects.toThrow('插件 test.tools 的动作 rewrite 声明的目标不合要求')
+  })
+
+  async function changeFormat(t: TestLib, id: string) {
+    await t.svc.move(id, { name: 'changed.png' }, ctx)
+    await t.svc.applyIdentify(id, { format: 'image', pluginId: 'test.image', pluginVersion: '1.0.0', thumbnail: 'server' })
+  }
+
+  it.each(['changed.png', 'moved.txt', 'trash'])('checks the current target under the write lock: %s', async name => {
+    let trashId = ''
+    const t = await rig(async (_, id): Promise<ActionResult> => {
+      if (name === 'trash') trashId = (await t.svc.trash(id!, { force: true }, ctx)).trashId
+      else if (name === 'changed.png') await changeFormat(t, id!)
+      else await t.svc.move(id!, { name }, ctx)
+      return { replace: [{ id: id!, data: 'B' }] }
+    }, { formats: ['unknown'] })
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    const j = await finished(t, await t.svc.runAction!(key, req, ctx))
+    if (name === 'moved.txt') {
+      expect(j.message).toBe('已写回 moved.txt')
+      expect(t.read(name)).toBe('B')
+    } else {
+      expect(j.status).toBe('failed')
+      if (trashId) await t.svc.restore(trashId, false, ctx)
+      else expect(j.error).toContain('目标的格式变了，没有写')
+      expect(t.read(trashId ? 'target.txt' : name)).toBe('A')
+    }
+  })
+
+  it.each(['不存在', '回收站', '格式'])('revalidates the target on retry: %s', async reason => {
+    let runs = 0
+    const t = await rig(() => { runs++; throw new Error('retry') }, { formats: ['unknown'] })
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    const j = await finished(t, await t.svc.runAction!(key, req, ctx))
+    if (reason === '格式') await changeFormat(t, req.target)
+    else {
+      const { trashId } = await t.svc.trash(req.target, { force: true }, ctx)
+      if (reason === '不存在') await t.svc.purge(trashId, ctx)
+    }
+    await t.svc.retryJobs({ jobIds: [j.id] }, ctx)
+    expect((await finished(t, j)).error).toContain(reason)
+    expect(runs).toBe(1)
+  })
+
+  it('validates a required target before starting and exposes the declaration', async () => {
+    const target = { formats: ['scene'], title: 'Pick' }
+    const t = await rig(() => ({}), target)
+    const ids = [await up(t, 'a.txt', 'A')]
+    const other = await up(t, 'b.txt', 'B')
+    expect(await t.svc.actions!(ids)).toMatchObject([{ target }])
+    const run = (target?: string) => t.svc.runAction!(key, { ids, ...(target ? { target } : {}) }, ctx)
+    await expect(run()).rejects.toThrow('需要一个目标资产')
+    await expect(run(other)).rejects.toThrow('格式')
+    await expect(run('00000000-0000-7000-8000-000000000001')).rejects.toThrow('不存在')
+    await t.svc.trash(other, { force: true }, ctx)
+    await expect(run(other)).rejects.toThrow('回收站')
+  })
+
+  it('writes only the selected assets and declared target, with actor, event and hash guard', async () => {
+    let third = ''
+    let stale = false
+    const t = await rig((ids, target) => {
+      expect(ids).toHaveLength(1)
+      return { replace: [{ id: target!, data: stale ? 'C' : 'B', ifHash: sha('A') }, ...(third ? [{ id: third, data: 'X' }] : [])] }
+    }, { formats: ['unknown'] })
+    const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
+    const events: unknown[] = []
+    const off = t.hub.events.on(t.id, (type, data) => { if (type === 'asset.updated') events.push(data) })
+    const run = async () => finished(t, await t.svc.runAction!(key, req, agent))
+    expect((await run()).status).toBe('done')
+    off()
+    expect(t.sidecar('target.txt').versions!.at(-1)).toMatchObject({ by: 'agent:bot', note: '改写' })
+    expect(events).toContainEqual(expect.objectContaining({ id: req.target, by: 'agent:bot', fields: ['content'] }))
+    stale = true
+    third = await up(t, 'third.txt', 'T')
+    const job = await run()
+    expect(job.status).toBe('failed')
+    expect(job.message).toContain('在动作读取以后改过了')
+    expect(job.message).toContain('也不是这次的目标资产')
+    expect(t.read('third.txt')).toBe('T')
+    expect(t.read('target.txt')).toBe('B')
+  })
+
+  it('ignores an unsolicited target and grants no write access', async () => {
+    let other = ''
+    const t = await rig((_, target) => {
+      expect(target).toBeUndefined()
+      return { replace: [{ id: other, data: 'X' }] }
+    })
+    other = await up(t, 'other.txt', 'O')
+    const req = { ids: [await up(t, 'a.txt', 'A')], target: other }
+    expect((await finished(t, await t.svc.runAction!(key, req, ctx))).error).toContain('也不是这次的目标资产')
+    expect(t.read('other.txt')).toBe('O')
   })
 })

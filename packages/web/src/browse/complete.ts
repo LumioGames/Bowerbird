@@ -34,6 +34,7 @@ export function wordAt(text: string, caret: number): { word: string; start: numb
 
 /** What a key means, in the interface language (`ac.key.<key>`); the schema's own wording when a language lacks it. */
 function keyLabel(key: string): string {
+  if (key === 'is') return t('ac.key.is') + ' · ' + t('view.discarded')
   const id = 'ac.key.' + key
   const s = t(id)
   return s !== id ? s : SYNTAX_KEYS.find(k => k.key === key)?.label ?? ''
@@ -51,7 +52,7 @@ export function valuesFor(keyIn: string, src: CompletionSource): Array<[string, 
     case 'format': return (v?.formats ?? []).map(f => [f.id, formatName(f)])
     case 'tag': return (v?.tags ?? []).map(x => [x.name, ''])
     case 'folder': return (src.folders ?? []).map(f => [f + '/', ''])
-    case 'is': return [['issue', t('ac.is.issue')], ['stale', t('ac.is.stale')], ['missing', t('ac.is.missing')]]
+    case 'is': return [['issue', t('ac.is.issue')], ['stale', t('ac.is.stale')], ['missing', t('ac.is.missing')], ['discarded', t('view.discarded')]]
     case 'when': case 'created': return (['today', 'week', 'month'] as const).map(w => [w, t('ac.when.' + w)])
     case 'by': case 'editor': return [['agent', t('ac.by.agent')], ['user', t('ac.by.user')], ...(v?.actors ?? []).map(a => [a.id, ''] as [string, string])]
     case 'belongs': return (v?.designObjects ?? []).map(o => [o.name.replace(/\.[^.]+$/, ''), o.title ?? ''])

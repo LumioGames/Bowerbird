@@ -373,7 +373,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 第二期随包附带两个默认关闭的可选内置创建插件（`bowerbird.gen-image`、`bowerbird.gen-model`，ADR-104），并新增动态参数接口 `GET /creators/{id}/schema`、多候选暂存与挑选接口 `GET /jobs/{id}/candidates` / `GET /jobs/{id}/candidates/{cid}/file` / `POST /jobs/{id}/pick` / `DELETE /jobs/{id}/candidates`、本机画布草稿 `GET/PUT /canvases/{workspaceId}` 与环境诊断 `POST /plugins/{id}/diagnose`（ADR-105 ~ ADR-108，详见 [`generation-pipelines.md`](generation-pipelines.md)）。
 - 可选内置的建模插件（`bowerbird.modeling`）带一个创建方式 `blockout`（粗模）：从一张带部件清单的 ID 图写出一份粗模的源，`bb create bowerbird.modeling:blockout --input id-map=<ID 图> [--param name=<名字>] [--replace <源>] [--dry-run] --wait`。同名的源已经在时不覆盖；`--replace` 替换已有的那份源。见 [`modeling-plugin.md`](modeling-plugin.md)「设计稿」。
 
-插件动作作用于选中的资产：`GET /actions?ids=…` 列出适用的动作，`POST /actions/{id}/runs` 执行，结果是一个 `kind` 为 `action` 的任务，一次运行的产出共用一个批次号（ADR-052、ADR-070）。
+插件动作作用于选中的资产：`GET /actions?ids=…` 列出适用的动作，`POST /actions/{id}/runs` 执行，结果是一个 `kind` 为 `action` 的任务，一次运行的产出共用一个批次号（ADR-052、ADR-070）。动作列表里声明了 `target` 的动作需要另选一个目标资产，执行请求用 `target` 传 GUID，命令行 `--target` 和 MCP 的 `target` 也接受路径。
 
 ### 追溯
 

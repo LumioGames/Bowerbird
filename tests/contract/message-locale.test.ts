@@ -4,11 +4,12 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createHub, type Hub } from '@bowerbird/core'
-import { buildApp } from '@bowerbird/server'
-import { localizeMessage, type JobInfo, type IssuesResponse, type VersionView } from '@bowerbird/schema'
+import { buildApp, lanWarning } from '@bowerbird/server'
+import { LocalizedMessage, localizeMessage, type JobInfo, type IssuesResponse, type VersionView } from '@bowerbird/schema'
 import { makeGlb, makeWav } from '@bowerbird/plugin-sdk/testing'
 import { jobMessage } from '@bowerbird/plugin-sdk'
 import { createMcpServer } from '@bowerbird/mcp'
+import { writePlugin, libraryJson } from '../../packages/core/src/plugins/__tests__/helpers.js'
 import { run } from '../../packages/cli/src/program.js'
 
 // Resolve the SDK from its consumer. The workspace root doesn't depend on it.
@@ -107,7 +108,6 @@ const cases: Case[] = [
   ['recursive move', 'PATCH', '/folders', 'validation_failed', { path: 'uses', moveTo: 'uses' }],
   ['restore collision', 'POST', '/trash/:trash/restore', 'conflict', { rename: false }],
   ['empty tag', 'PATCH', '/tags', 'validation_failed', { rename: { from: 'blue', to: ' ' } }],
-  ['tag collision', 'PATCH', '/tags', 'conflict', { rename: { from: 'blue', to: 'green' } }],
   ['bad filter', 'POST', '/search', 'validation_failed', { filter: { stage: ['bad'] } }],
   ['missing plugin', 'GET', '@/plugins/test.absent/web', 'not_found'],
   ['invalid enum', 'PUT', '@/plugins/bowerbird.scene/settings', 'validation_failed', { values: { timeDisplay: 'bad' } }],
@@ -130,11 +130,7 @@ const cases: Case[] = [
   ['missing action', 'POST', '/actions/absent/runs', 'not_found']
 ]
 for (const [name, method, route, code, body] of cases) {
-  // service.ts patchTags.retag merges an existing destination, including on rename.
-  // plugins/host.ts setMachineSettings accepts out-of-enum values and interpolates
-  // the Chinese displayName into the English unknown-key error.
-  const check = ['tag collision', 'bad settings', 'invalid enum'].includes(name) ? it.fails : it
-  check(name, async () => {
+  it(name, async () => {
     const url = (route.startsWith('@') ? route.replace('@', '/api/v1') : base + route)
       .replace(':a', ids['alpha.txt']!).replace(':trash', trash)
       .replace(':uses', ids['uses/draft.txt']!).replace(':cycle', ids['cycle/draft.txt']!)
@@ -158,10 +154,87 @@ for (const [name, method, route, code, body] of cases) {
     }
     expect(messages).toHaveLength(4)
     pair(method + ' ' + url, messages[0]!, messages[1]!)
+    if (name === 'bad settings') {
+      expect(messages[0]).toContain('3D scene')
+      expect(messages[1]).toContain('3D 场景')
+    }
+    if (name === 'invalid enum') for (const message of messages) {
+      for (const value of ['timeDisplay', 'seconds', 'timecode', 'frames']) expect(message).toContain(value)
+    }
     expect(messages[2], url + ' [ja]').toBe(messages[0])
     expect(messages[3], url + ' [default]').toBe(messages[1])
   })
 }
+
+it('localizes the format and supplies both store labels in the version list', async () => {
+  const sceneName = async (lang: string) => (await get('/vocabulary', lang)).formats.find((f: { id: string }) => f.id === 'scene').displayName
+  expect(await sceneName('en')).toBe('3D scene')
+  expect(await sceneName('zh-CN')).toBe('3D 场景')
+  const { store } = await get('/assets/' + ids['alpha.txt'] + '/versions', 'en')
+  expect(store.displayName).toBe('版本快照')
+  expect(localizeMessage(store.displayNameI18n, 'en')).toBe('Version snapshots')
+})
+
+it('uses the system language for a blank LAN warning override', () => {
+  try {
+    vi.stubEnv('LC_ALL', 'en_US.UTF-8')
+    for (const lang of [undefined, '', '  ']) {
+      vi.stubEnv('BOWERBIRD_LANG', lang)
+      expect(lanWarning('localhost')).toBe(lanWarning('localhost', 'en'))
+    }
+  } finally { vi.unstubAllEnvs() }
+})
+
+it('rejects the whole library settings patch through both write paths', async () => {
+  const svc = await hub.library(lib)
+  const id = 'bowerbird.model'
+  const values = { lookdev: 'changed', thumbnails: 'invalid' }
+  const before = fs.readFileSync(path.join(root, '.bowerbird/library.json'), 'utf8')
+  await expect(svc.setPluginLibrarySettings(id, values, ctx)).rejects.toMatchObject({ code: 'validation_failed' })
+  await expect(svc.patchLibrary({ settings: { plugins: { [id]: values } } }, ctx)).rejects.toMatchObject({ code: 'validation_failed' })
+  expect(fs.readFileSync(path.join(root, '.bowerbird/library.json'), 'utf8')).toBe(before)
+})
+
+it('merges a tag renamed to an existing tag', async () => {
+  const res = await app.inject({ method: 'PATCH', url: base + '/tags', headers: { 'accept-language': 'en' },
+    payload: { rename: { from: 'blue', to: 'green' } } })
+  expect(res.statusCode, res.body).toBe(200)
+  expect(res.json().affected).toBeGreaterThan(0)
+  if (res.json().message) english('tag merge', res.json().message)
+  const { tags } = await get('/assets/' + ids['alpha.txt'], 'en')
+  expect(tags).not.toContain('blue')
+  expect(tags.filter((t: string) => t === 'green')).toHaveLength(1)
+})
+
+it('stores both languages for conflicting stores and setup failures', async () => {
+  const dir = path.join(tmp, 'stores'), folder = path.join(tmp, 'versioned')
+  for (const id of ['test.one', 'test.two']) writePlugin(dir, id, {
+    id, manifest: { contributes: { versionStore: { id: 'vs', displayName: '测试存储' } }, l10n: { en: { 测试存储: 'Test store' } } },
+    server: `export default { activate(ctx) { ctx.register.versionStore({ id: 'vs', async init() {
+      throw Object.assign(new Error('初始化失败'), { errorI18n: { source: '初始化失败', translations: { en: 'Setup failed' } } })
+    } }) } }`
+  })
+  fs.mkdirSync(path.join(folder, '.bowerbird'), { recursive: true })
+  fs.writeFileSync(path.join(folder, '.bowerbird/library.json'), JSON.stringify(libraryJson({ 'test.one': '*', 'test.two': '*' })))
+  const other = await createHub({ home: path.join(tmp, 'stores-home'), builtinPluginDirs: [dir], watch: false })
+  try {
+    const svc = await other.library((await other.addLibrary(folder)).id)
+    await svc.ready?.()
+    await vi.waitFor(async () => {
+      const { issues } = await svc.issues({})
+      const conflict = issues.find(i => i.details.kind === 'version-store-conflict')!.details
+      const failure = issues.find(i => i.type === 'version-commit-failed')!.details
+      expect(failure.errorI18n).toEqual(jobMessage('初始化失败', { en: 'Setup failed' }))
+      for (const message of [conflict.messageI18n, failure.storeI18n]) {
+        const record = LocalizedMessage.parse(message)
+        const en = localizeMessage(record, 'en'), zh = localizeMessage(record, 'zh-CN')
+        pair('version store', en, zh)
+        expect(en).toContain('Test store')
+        expect(zh).toContain('测试存储')
+      }
+    })
+  } finally { await other.close() }
+})
 
 it('negotiates weights, wildcard, Korean and unsupported languages', async () => {
   const url = base + '/assets/' + missing
@@ -247,8 +320,7 @@ async function upgrade(name: string, data: string, status: string) {
   return { id, en: await get(route, 'en') as JobInfo, zh: await get(route, 'zh-CN') as JobInfo }
 }
 
-// plugins/scene/src/server/upgrade.ts builds both the exception and the write
-// report with upgradeMessage (Chinese only). Keep setup outside it.fails.
+// Keep setup outside it.fails.
 describe('scene action records', () => {
   let notes: string[]
   let failed: Awaited<ReturnType<typeof upgrade>>, written: typeof failed
@@ -267,8 +339,8 @@ describe('scene action records', () => {
   })
   // upgradeAction also writes its own Chinese version note (not a user-entered note).
   it.fails('scene version note', () => pair('upgrade version note', notes[0]!, notes[1]!))
-  it.fails('scene action failure', () => failure('upgrade error', failed.en, failed.zh))
-  it.fails('scene action write report', () => {
+  it('scene action failure', () => failure('upgrade error', failed.en, failed.zh))
+  it('scene action write report', () => {
     const { en, zh } = written
     pair('upgrade report', localizeMessage(en.messageI18n ?? en.message!, 'en'), localizeMessage(zh.messageI18n ?? zh.message!, 'zh-CN'))
   })

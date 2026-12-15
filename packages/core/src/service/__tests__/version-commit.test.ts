@@ -46,6 +46,20 @@ async function withStore(extra: Record<string, unknown> = {}) {
 }
 
 describe('a commit that fails (versioning.md「提交失败」)', () => {
+  it('keeps a localized commit failure in the issue and uses it on retry', async () => {
+    const { t, store } = await withStore()
+    const errorI18n = { source: '提交失败', translations: { en: 'Commit failed' } }
+    store.commit = async (_changes, meta) => {
+      expect(meta).toMatchObject({ messageI18n: { translations: { en: expect.stringContaining('by user:tester') } } })
+      throw Object.assign(new Error(errorI18n.source), { errorI18n })
+    }
+    await up(t, 'a.png', 'a1')
+    await flush(t)
+    expect(JSON.parse(t.issues('version-commit-failed')[0]!.details_json)).toMatchObject({ error: errorI18n.source, errorI18n })
+    const result = await t.svc.resolveIssue('version-commit-failed', { action: 'retry' }, { ...ctx, locale: 'en' })
+    expect(result.failed[0]?.message).toBe('Still could not save a version: Commit failed')
+  })
+
   it('is kept and shown in「完整性」; the next commit carries it again, and the issue goes once one succeeds', async () => {
     const { t, store } = await withStore()
     store.failCommit = 'lore commit 失败（80）：Address not found: abc'

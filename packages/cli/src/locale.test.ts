@@ -37,7 +37,7 @@ it('shows --lang in the Chinese help tree and uses the system locale by default'
     cmd.commands.forEach(visit)
   }
   visit(program)
-  expect(hash.digest('hex')).toBe('c79015f7c719f139574009d8672789c72d56ba0f8c1b22363626bbefc6d67954')
+  expect(hash.digest('hex')).toBe('ab53af144b12bda4e18d4cb18b4cb140e986d913010c0389e8f77d9cc04ad49d')
   const help = (await bb(['--help'])).out
   expect(help).toContain('游戏资产管理器')
   expect(help).toContain('--lang <语言>')
@@ -153,4 +153,8 @@ it('passes the locale to serve startup notices', async () => {
   await closed
   expect(result.err).toBe(lanWarning(url, 'en'))
   expect(result.out).toContain('Bowerbird started at ' + url)
+})
+
+it.each(['', '  \t'])('ignores blank BOWERBIRD_LANG %j', async BOWERBIRD_LANG => {
+  expect(await bb(['--help'], io({ BOWERBIRD_LANG }))).toEqual(await bb(['--help']))
 })

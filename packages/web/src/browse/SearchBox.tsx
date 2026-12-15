@@ -89,14 +89,20 @@ export function SearchBox({ state, onCommit, source, inputRef, narrow }: {
   }
 
   const chips = chipsOf(state)
+  const empty = !input && !chips.length
   const drop = (c: QueryChip) => { cancelPending(); onCommit({ ...removeChip(state, c), text: input.replace(PARTIAL_KEY, '').trim() }) }
 
   return (
     // in a crowded bar the box gives way before the path does (its shrink factor dwarfs the path's 1)
-    <div className={cn('relative flex-[0_1_300px] ![flex-shrink:1000]', narrow ? 'min-w-[128px]' : 'min-w-[180px]')} data-onboard="search">
+    <div className={cn('relative flex-[0_1_300px] ![flex-shrink:1000]', narrow ? 'flex min-w-[48px] justify-end [container-type:inline-size]' : 'min-w-[180px]')} data-narrow-search={narrow || undefined} data-onboard="search">
       <div
         onClick={() => own.current?.focus()}
-        className="bb-no-scrollbar flex h-7 min-w-0 cursor-text items-center gap-1.5 overflow-x-auto rounded-sm bg-fill-rest px-2 text-ink-1 transition-colors duration-fade hover:bg-fill-hover focus-within:bg-fill-rest focus-within:outline-2 focus-within:outline-accent-ring"
+        className={cn('bb-no-scrollbar flex h-7 min-w-0 cursor-text items-center gap-1.5 overflow-x-auto rounded-sm bg-fill-rest px-2 text-ink-1 transition-colors duration-fade hover:bg-fill-hover focus-within:bg-fill-rest focus-within:outline-2 focus-within:outline-accent-ring',
+          narrow && 'relative w-full shrink-0 focus-within:z-10 focus-within:min-w-[180px] focus-within:bg-surface-raised',
+          narrow && (empty
+            ? '[@container_(width<104px)]:not-focus-within:justify-center [@container_(width<104px)]:not-focus-within:gap-0'
+            : 'z-10 min-w-[180px] bg-surface-raised')
+        )}
       >
         <Icon name="search" className="shrink-0 text-ink-2" />
         {chips.map((c, i) => (
@@ -137,7 +143,8 @@ export function SearchBox({ state, onCommit, source, inputRef, narrow }: {
             if (e.key === 'Backspace' && !input && chips.length) { e.preventDefault(); drop(chips[chips.length - 1]!); return }
             if (e.key === 'Escape') { e.preventDefault(); own.current?.blur() }
           }}
-          className="h-full min-w-16 flex-1 border-0 bg-transparent p-0 text-ink-1 outline-none placeholder:text-ink-3"
+          className={cn('h-full min-w-16 flex-1 border-0 bg-transparent p-0 text-ink-1 outline-none placeholder:text-ink-3',
+            narrow && empty && '[@container_(width<104px)]:not-focus:absolute [@container_(width<104px)]:not-focus:inset-0 [@container_(width<104px)]:not-focus:w-full [@container_(width<104px)]:not-focus:min-w-0 [@container_(width<104px)]:not-focus:opacity-0')}
         />
         <span className={cn('flex shrink-0 gap-0.5', narrow && 'hidden')}>{kbd('mod+F').split(/(?<=⌘)|\+/).filter(Boolean).map((k, i) => <Kbd key={i}>{k}</Kbd>)}</span>
       </div>

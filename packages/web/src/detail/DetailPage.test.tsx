@@ -1,3 +1,4 @@
+import { toSummary } from '../flows/cache'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
@@ -77,7 +78,7 @@ describe('detail page: the way back (浏览路径)', () => {
   })
 
   it('shows 总览 first and 文档 instead of 查看 for a design object', async () => {
-    const doc = detail({ id: gid(9), name: 'chest.md', format: 'doc', memberCount: 3, relations: { outgoing: [], incoming: [relation({ type: 'belongs', from: A.id, to: gid(9), target: A })] } })
+    const doc = detail({ id: gid(9), name: 'chest.md', format: 'doc', memberCount: 3, relations: { outgoing: [], incoming: [relation({ type: 'belongs', from: A.id, to: gid(9), target: toSummary(A) })] } })
     fakeApi.assets.get.mockResolvedValue(doc)
     fakeApi.search.mockResolvedValue({ items: [A], total: 1, cursor: null })
     renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${doc.id}`, state: { from, trail: [] } }])
@@ -113,7 +114,7 @@ describe('keyboard and roles (a11y)', () => {
   })
 
   it('relation graph nodes can be reached and opened from the keyboard', async () => {
-    const withUse = detail({ ...A, relations: { outgoing: [relation({ type: 'uses', from: A.id, to: B.id, target: B, slot: 'chest_basecolor.png' })], incoming: [] } })
+    const withUse = detail({ ...A, relations: { outgoing: [relation({ type: 'uses', from: A.id, to: B.id, target: toSummary(B), slot: 'chest_basecolor.png' })], incoming: [] } })
     fakeApi.assets.get.mockImplementation(async (_l: string, id: string) => [withUse, B, C].find(x => x.id === id))
     renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${A.id}`, search: '?tab=rel', state: { from, trail: [] } }])
     const node = await screen.findByRole('button', { name: /^chest_basecolor\.png/ })
@@ -146,7 +147,7 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     const nodes = Array.from({ length: upstream }, (_, i) => detail({ id: gid(i + 2), name: 'up-' + i }))
     const links = nodes.map((a, i) => ({ type: 'source', from: gid(i + 1), to: a.id, stale: false, broken: false }))
     fakeApi.assets.lineage.mockImplementation(async (_l: string, id: string, q: { direction: string; types: string[] }) =>
-      q.direction === 'up' && q.types.includes('source') ? lineage(id, nodes, links) : lineage(id, [], []))
+      q.direction === 'up' && q.types.includes('source') ? lineage(id, nodes.map(a => toSummary(a)), links) : lineage(id, [], []))
     const { container } = open('?tab=rel')
     return () => {
       const transform = container.querySelector<HTMLElement>('.w2-rg__world')!.style.transform
@@ -222,7 +223,7 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     const provenance = { method: 'bowerbird.gen-image/generate', by: 'user:unnamed', at: A.created }
     fakeApi.assets.get.mockResolvedValue({ ...A, provenance })
     fakeApi.assets.lineage.mockImplementation(async (_l: string, id: string, q: { direction: string }) =>
-      q.direction === 'down' ? lineage(id, [B, C], [B, C].map(a => ({ type: 'source', from: a.id, to: id, stale: false, broken: false })),
+      q.direction === 'down' ? lineage(id, [toSummary(B), toSummary(C)], [B, C].map(a => ({ type: 'source', from: a.id, to: id, stale: false, broken: false })),
         { provenance: { [B.id]: provenance, [C.id]: { ...provenance, method: 'unknown/run' } } }) : lineage(id, [], []))
     open('?tab=rel')
     await screen.findByText('生成图片', { selector: '.w2-gn--rec b' })
@@ -423,4 +424,22 @@ describe('detail page: viewParams (the viewer state in the address)', () => {
     expect(() => seen!.set({ tab: 'rev' })).toThrow(/"tab"/)
     expect(loc()).toBe(`/libraries/lib1/asset/${A.id}?t=1.5&shot=s2`)
   })
+})
+
+it('expands a discarded path and a terminal stack in place, and toggles the legend', async () => {
+  const draft = { ...toSummary(B), discarded: true }
+  const end = { ...draft, id: gid(99), name: 'end.png' }
+  const edge = (from: string, to: string) => ({ type: 'source', from, to, broken: false, stale: false })
+  fakeApi.assets.lineage.mockImplementation(async (_lib, id, q) => q.direction === 'down' && q.types.includes('source')
+    ? lineage(id, [draft, C, end], [edge(draft.id, id), edge(C.id, draft.id), edge(end.id, id)]) : lineage(id, [], []))
+  renderRoutes(routes, ['/libraries/lib1/asset/' + A.id + '?tab=rel'])
+  const via = await screen.findByRole('button', { name: '经 1 张废弃稿' })
+  expect(via.tabIndex).toBe(0)
+  fireEvent.click(via)
+  expect(screen.getByRole('button', { name: /chest_basecolor.png.*废弃/ })).toBeTruthy()
+  fireEvent.keyDown(screen.getByRole('button', { name: /1 张废弃 ·/ }), { key: 'Enter' })
+  expect(screen.getByRole('button', { name: /end.png.*废弃/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /废弃 折叠/ }))
+  fireEvent.click(screen.getByRole('button', { name: /废弃 全部显示/ }))
+  expect(screen.getByRole('button', { name: '经 1 张废弃稿' })).toBeTruthy()
 })

@@ -211,3 +211,13 @@ describe('「只看成品」(ADR-081)', () => {
     expect(smartQueryOf(s).filter).toEqual({ folder: 'props', not: { format: ['doc'] } })
   })
 })
+
+it('uses the discarded view query and round-trips a removable is:discarded chip', () => {
+  const s = stateFromParams(sp('view=discarded'))
+  expect(buildQuery(s).filter).toMatchObject({ discarded: 'only', includeAuxiliary: true })
+  expect(buildQuery(s, { builtin: true, name: 'discarded', count: 2, query: { filter: { discarded: 'only', folder: 'f' } } }).filter?.folder).toBe('f')
+  const parsed = absorbTyped(EMPTY_STATE, 'is:discarded ', false)
+  const back = stateFromParams(paramsFromState({ ...EMPTY_STATE, filter: parsed.filter }))
+  expect(back.filter.discarded).toBe('only')
+  expect(removeChip(back, chipsOf(back)[0]).filter.discarded).toBeUndefined()
+})

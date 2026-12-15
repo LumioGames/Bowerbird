@@ -1,6 +1,11 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '插件 {0} 的动作 {1} 声明的目标不合要求': 'Action {1} in plugin {0} declares an invalid target.',
+  '「{0}」：{1}': '“{0}”: {1}',
+  '「{0}」需要一个目标资产': '“{0}” requires a target asset.',
+  '目标资产在回收站里：{0}': 'Target asset {0} is in the trash.',
+  '目标资产的格式是 {0}，需要 {1}': 'Target asset format is {0}. Expected {1}.',
   '插件临时目录无效': 'The plugin’s temporary folder is invalid.',
   '候选文件不存在：{0}': 'Candidate file {0} was not found.',
   '候选文件必须位于插件临时目录内': 'Candidate files must be inside the plugin’s temporary folder.',
@@ -14,7 +19,7 @@ export const en = {
   '服务停止，任务中断': 'The service stopped and interrupted the task.',
   '资产不存在：{0}': 'Asset {0} was not found.',
   '「{0}」不适用于所选资产': '“{0}” does not apply to the selected assets.',
-  '没有写回 {0}：不是这次选中的资产，动作只能替换所选资产的内容': 'Could not write back {0}. It was outside the selection, and actions can only replace the content of selected assets.',
+  '没有写回 {0}：不是这次选中的资产，也不是这次的目标资产': 'Could not write back {0}. The asset was neither selected nor the target.',
   '没有写回 {0}：任务已取消': 'Could not write back {0}. The task was cancelled.',
   '没有写回 {0}：data 要是字符串或 Uint8Array': 'Could not write back {0}. The data field must be a string or a Uint8Array.',
   '没有写回 {0}：ifHash 要写成 sha256:<64 位小写十六进制>（动作读到的文件内容的哈希）': 'Could not write back {0}. Set ifHash to the hash of the file content the action read, in the form sha256:<64 lowercase hexadecimal digits>.',

@@ -1,3 +1,4 @@
+import { toSummary } from '../../../flows/cache'
 /**
  * Test-only fakes for web-2's tests: a stand-in API client (every method a vi.fn) and builders for the data the
  * pages read. Shapes follow packages/schema; values follow the prototype's sample library (design/prototype/data.js).
@@ -15,6 +16,7 @@ export const fakeApi = {
   plugins: { list: fn(), install: fn(), update: fn(), enable: fn(), disable: fn(), diagnose: fn(), machineSettings: fn(), putMachineSettings: fn(), librarySettings: fn(), putLibrarySettings: fn(), webUrl: (id: string) => `/api/v1/plugins/${id}/web` },
   creators: { list: fn(), schema: fn(), run: fn() },
   canvases: { list: fn(), get: fn(), put: fn(), remove: fn() },
+  discarded: { clean: fn() },
   views: { list: fn() },
   search: fn(),
   assets: {
@@ -49,15 +51,15 @@ export function summary(o: Partial<AssetSummary> & { id: string; name: string })
   return {
     path: `props/chest/${o.name}`, format: 'image', plugin: 'bowerbird.image', stage: 'runtime', review: 'pending', tags: [], autoTags: [],
     description: null, flags: [], thumbnail: null, thumbState: 'ready', aspect: 1, badge: null, issueLevel: null, issueCount: 0, size: 1000,
-    modified: '2026-11-24T08:00:00.000Z', created: '2026-11-20T08:00:00.000Z', createdBy: 'user:lin', bundle: false, auxiliary: false,
+    modified: '2026-11-24T08:00:00.000Z', created: '2026-11-20T08:00:00.000Z', createdBy: 'user:lin', bundle: false, auxiliary: false, discarded: false,
     memberCount: 0, cellText: null, missingPlugin: null, ...o
   }
 }
 
 export function detail(o: Partial<AssetDetail> & { id: string; name: string }): AssetDetail {
-  const s = summary(o)
+  const s = summary({ ...o, discarded: Boolean(o.discarded) })
   return {
-    ...s, hash: hash(o.id.slice(-4)), descriptionFull: null, auto: null, fields: {}, reviewVerdict: null,
+    ...s, discarded: null, hash: hash(o.id.slice(-4)), descriptionFull: null, auto: null, fields: {}, reviewVerdict: null,
     versions: [{ hash: hash(o.id.slice(-4)), size: s.size, at: '2026-11-24T08:00:00.000Z', by: 'user:lin' }],
     views: null, thumbnailManual: false, provenance: null, modifiedBy: null, tech: {}, analysis: {}, unresolvedRefs: [], checks: [],
     relations: { outgoing: [], incoming: [] }, issues: [], bundleFiles: null, targetSize: null, stages: [],
@@ -69,8 +71,8 @@ export function relation(o: Partial<RelationView> & { type: string; from: string
   return { target: null, targetName: null, targetInTrash: false, broken: false, stale: false, ...o }
 }
 
-export function lineage(center: string, nodes: AssetSummary[], edges: Lineage['edges'], o: Partial<Lineage> = {}): Lineage {
-  return { center, nodes, missing: [], edges, provenance: {}, ...o }
+export function lineage(center: string, nodes: (AssetSummary | AssetDetail)[], edges: Lineage['edges'], o: Partial<Lineage> = {}): Lineage {
+  return { center, nodes: nodes.map(a => toSummary(a)), missing: [], edges, provenance: {}, ...o }
 }
 
 export function version(n: number, o: Partial<VersionView> = {}): VersionView {

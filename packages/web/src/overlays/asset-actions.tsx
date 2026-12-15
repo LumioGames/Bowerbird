@@ -1,6 +1,7 @@
+import { discardActions, setDiscarded } from '../flows/discard'
 import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { STAGES, type ActionInfo, type AssetSummary, type CreatorInfo, type Stage } from '@bowerbird/schema'
+import { STAGES, type ActionInfo, type AssetDetail, type AssetSummary, type CreatorInfo, type Stage } from '@bowerbird/schema'
 import { Button, ContextMenu, ContextMenuContent, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
@@ -11,7 +12,7 @@ import { useLibraryId } from '../lib/library'
 import { Icon } from '../components/Icon'
 import { StageMark } from '../components/marks'
 import { MenuEntries, type MenuEntry } from './menu'
-import { findSummaries } from '../flows/cache'
+import { findSummaries, toSummary } from '../flows/cache'
 import * as A from '../flows/actions'
 import { exportDialog } from '../flows/export'
 import { openRelationDialog } from '../graph/RelationDialog'
@@ -83,16 +84,20 @@ export function assetMenuEntries(i: AssetMenuInput, run: (id: string) => void): 
     item('rename', 'pencil', t('act.rename'), { disabled: many }),
     item('replace', 'file-up', t('act.replace'), { disabled: many || gone }),
     item('relate', 'link', t('act.relate'), { disabled: many }),
+    ...discardActions(as).map(x => item(x.id, x.mark ? 'eye-off' : 'undo-2', t('act.' + x.id))),
     item('export', 'package', t('act.export')),
     'sep',
-    ...(i.actions ?? []).map(x => { const title = pluginText(x.pluginId, x.title); return item(`action:${x.id}`, 'puzzle', hasParams(x) ? `${title}…` : title, { hint: pluginText(x.pluginId, x.pluginName) }) }),
+    ...(i.actions ?? []).map(x => { const title = pluginText(x.pluginId, x.title); return item(`action:${x.id}`, 'puzzle', (x.target || hasParams(x)) && !title.endsWith('…') ? `${title}…` : title, { hint: pluginText(x.pluginId, x.pluginName) }) }),
     'sep',
     item('trash', 'trash-2', t('act.trash'), { kbd: mac ? '⌫' : 'Delete', danger: true })
   ]
 }
 
 /** Perform a menu entry on these assets (also used by the keyboard and the detail page). */
-export function runAssetAction(id: string, assets: AssetSummary[], creators: CreatorInfo[] = [], actions: ActionInfo[] = []): void {
+export function runAssetAction(id: string, input: (AssetSummary | AssetDetail)[], creators: CreatorInfo[] = [], actions: ActionInfo[] = []): void {
+  const assets = input.map(a => 'relations' in a ? toSummary(a) : a)
+  const discard = discardActions(assets).find(x => x.id === id)
+  if (discard) { void setDiscarded(discard.ids, discard.mark); return }
   const ids = assets.map(a => a.id)
   const a = assets[0]
   if (!a) return
@@ -112,7 +117,7 @@ export function runAssetAction(id: string, assets: AssetSummary[], creators: Cre
     case 'replace': void A.replaceContent(a.id); break
     case 'relate': void openRelationDialog(rt().lib, a); break
     case 'export': void exportDialog(ids); break
-    case 'trash': void A.trashAssets(ids); break
+    case 'trash': void A.trashAssets(ids, assets); break
   }
 }
 
@@ -122,7 +127,7 @@ function useAssets(ids: string[]): AssetSummary[] {
   const qc = useQueryClient()
   const cached = findSummaries(qc, lib, ids)
   const missing = ids.filter(id => !cached.some(a => a.id === id))
-  const fetched = useQuery({ queryKey: ['lib', lib, 'menu-assets', missing], queryFn: () => Promise.all(missing.map(id => api.assets.get(lib, id))), enabled: missing.length > 0 })
+  const fetched = useQuery({ queryKey: ['lib', lib, 'menu-assets', missing], queryFn: () => Promise.all(missing.map(async id => toSummary(await api.assets.get(lib, id)))), enabled: missing.length > 0 })
   return ids.map(id => cached.find(a => a.id === id) ?? fetched.data?.find(a => a.id === id)).filter((a): a is AssetSummary => !!a)
 }
 

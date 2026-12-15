@@ -9,7 +9,7 @@
  * The SQLite schema shared by both core lines is index/ddl.ts.
  */
 import type Database from 'better-sqlite3'
-import { formatMessage, type Locale, type MessageTemplate, type RenderResultFields } from '@bowerbird/schema'
+import { formatMessage, type Locale, type LocalizedMessage, type MessageTemplate, type RenderResultFields } from '@bowerbird/schema'
 import type {
   AssetDetail, AssetPatch, AssetSummary, BatchRequest, BatchResponse, Bmeta, CacheResponse, CandidateFileView,
   CanvasSummary, CanvasWorkspace, CheckView, ConfigResponse, CopyResponse, CreateDelivery, CreateRunRequest, CreatorInfo, DiagnosticReport,
@@ -130,6 +130,7 @@ export interface CreatorEntry { pluginId: string; pluginName: string; pluginVers
 
 /** Plugins enabled for one library, with error-isolated invocation. */
 export interface LibraryPlugins {
+  manifestText?(pluginId: string, text: string): LocalizedMessage
   /** Enabled plugin ids with versions. */
   enabled(): Array<{ id: string; version: string; displayName: string }>
   /** Identify a file: candidates by extension, then `match()` on the head; highest priority wins. */
@@ -274,7 +275,7 @@ export interface PipelineDeps {
    * 「替换内容」for an action's `replace` entries: the service's `replaceContent` (write lock, version record, event,
    * pipeline). `opts.ifHash`: written only while the file on disk still has this hash (else a `conflict`).
    */
-  replaceContent?(id: Guid, file: { name: string; data: Uint8Array }, note: string | undefined, ctx: CallContext, opts?: { ifHash?: string }): Promise<AssetDetail>
+  replaceContent?(id: Guid, file: { name: string; data: Uint8Array }, note: string | LocalizedMessage | undefined, ctx: CallContext, opts?: { ifHash?: string }): Promise<AssetDetail>
 }
 
 /**
@@ -332,6 +333,7 @@ export interface Pipeline {
 }
 
 export interface PipelineOptions {
+  pluginInfo?(id: string): PluginInfo | undefined
   db: IndexDb
   library: LibraryHandle
   plugins: LibraryPlugins
@@ -442,7 +444,7 @@ export interface LibraryService {
 
   /** Actions applicable to a selection, and running one (plugin-system.md「动作」). Optional until implemented. */
   actions?(ids: Guid[]): Promise<import('@bowerbird/schema').ActionInfo[]>
-  runAction?(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo>
+  runAction?(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo>
   creators(): Promise<CreatorInfo[]>
   creatorSchema?(creatorId: string, query: DynamicParamQuery): Promise<DynamicParamSchema>
   startCreate(creatorId: string, req: CreateRunRequest, ctx: CallContext): Promise<JobInfo>

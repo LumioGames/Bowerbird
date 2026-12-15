@@ -246,7 +246,7 @@ export const en: Record<string, CapabilityText> = {
   action: {
     title: 'Run an action',
     summary: 'Run a plugin action on selected assets. Omit the action to list actions available for these assets. Supply one to start a run. The kernel registers the outputs.',
-    args: { action: 'Action ID (plugin-id:action).', ...list('refs', 'Selected assets (GUID or path). Repeatable.', ref), ...list('param', param, param), params }
+    args: { action: 'Action ID (plugin-id:action).', target: 'Target asset required by the action (GUID or path).', ...list('refs', 'Selected assets (GUID or path). Repeatable.', ref), ...list('param', param, param), params }
   },
   vocabulary: {
     title: 'Vocabulary and conventions',

@@ -682,7 +682,15 @@ const zh: Record<string, string> = {
   'cr.needInput': '先选一个{role}',
 
   /* undo, errors */
-  'undo.nothing': '没有可以撤销的操作',
+  'undo.done': '已撤销：{label}',
+  'del.textMany': '没有其他资产依赖它们。回收站保留 {days} 天，期间可以恢复。',
+  'del.textRefMany': '有 {n} 个资产依赖它们，删除后这些关系会指向找不到的文件。回收站保留 {days} 天，可以恢复。',
+  'up.comparing': '正在比较内容…',
+  'up.identical': '内容相同',
+  'up.openFolder': '去看看',
+  'up.doneTo': '已上传 {n} 个文件到 {dest}',
+  'up.doneSkipped': '已上传 {n} 个，跳过 {k} 个同名的',
+  'up.doneToSkipped': '已上传 {n} 个文件到 {dest}，跳过 {k} 个同名的',
   'err.generic': '没有完成：{message}',
   'err.network': '连接不到 Bowerbird 服务',
   'err.notLocal': '只在装 Bowerbird 的那台电脑上能用',

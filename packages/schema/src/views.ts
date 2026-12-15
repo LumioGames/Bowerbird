@@ -112,9 +112,7 @@ export const AssetSummary = z.object({
   stage: Stage,
   /** Effective review status. */
   review: ReviewStatus,
-  // Detail objects and legacy clients can also populate a shared summary cache.
-  // Search and lineage always send a boolean. Detail responses carry the stamp below.
-  discarded: z.union([z.boolean(), Discarded]).nullish(),
+  discarded: z.boolean(),
   tags: z.array(z.string()),
   autoTags: z.array(z.string()),
   /** First sentence of the description, human first. */
@@ -231,6 +229,20 @@ export const AssetDetail = AssetSummary.extend({
   stages: z.array(z.object({ stage: PipelineStage, status: JobStatus, error: z.string().optional(), ...failureFields }))
 })
 export type AssetDetail = z.infer<typeof AssetDetail>
+
+/** Project an asset onto summary fields. A cached search row can supply its own score and hit. */
+export function toAssetSummary(f: AssetDetail | AssetSummary, match: Pick<AssetSummary, 'score' | 'hit'> = f): AssetSummary {
+  const s: AssetSummary = {
+    discarded: Boolean(f.discarded), id: f.id, name: f.name, path: f.path, format: f.format, plugin: f.plugin, stage: f.stage, review: f.review, tags: f.tags,
+    autoTags: f.autoTags, description: f.description, flags: f.flags, thumbnail: f.thumbnail, thumbState: f.thumbState,
+    aspect: f.aspect, badge: f.badge, issueLevel: f.issueLevel, issueCount: f.issueCount, size: f.size, modified: f.modified,
+    created: f.created, createdBy: f.createdBy, bundle: f.bundle, auxiliary: f.auxiliary, memberCount: f.memberCount,
+    hasViews: f.hasViews, metaPath: f.metaPath, cellText: f.cellText, missingPlugin: f.missingPlugin
+  }
+  if (match.score != null) s.score = match.score
+  if (match.hit) s.hit = match.hit
+  return s
+}
 
 /* ───────────── lineage ───────────── */
 
@@ -409,7 +421,8 @@ export const ActionInfo = z.object({
   pluginId: z.string(),
   pluginName: z.string(),
   title: z.string(),
-  /** JSON Schema of the parameter form; absent = run directly. */
+  target: z.object({ formats: z.array(z.string()), title: z.string().optional() }).optional(),
+  /** JSON Schema of the parameter form. */
   params: z.record(z.string(), z.unknown()).optional()
 })
 export type ActionInfo = z.infer<typeof ActionInfo>

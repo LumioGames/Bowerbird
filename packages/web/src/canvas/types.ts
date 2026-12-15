@@ -2,7 +2,7 @@
  * Data structures, lineage-to-canvas mapping, Day-0 templates, and OpenAI gpt-image-2.6 custom size validator
  * for the Unified Lineage Creation Canvas (ADR-108).
  */
-import { MEDIA_KINDS, type AssetDetail, type AssetSummary, type CreatorInfo, type CreatorInput, type DynamicParamSchema, type Lineage, type MediaKind } from '@bowerbird/schema'
+import { MEDIA_KINDS, toAssetSummary, type AssetDetail, type AssetSummary, type CreatorInfo, type CreatorInput, type DynamicParamSchema, type Lineage, type MediaKind } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { qk } from '../lib/keys'
@@ -379,7 +379,7 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
 export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lineage | null): CanvasBoardState {
   const edges: CanvasEdge[] = []
   const summaries = new Map((lin?.nodes ?? []).map(n => [n.id, n]))
-  summaries.set(asset.id, asset)
+  summaries.set(asset.id, toAssetSummary(asset))
   for (const r of [...asset.relations.outgoing, ...asset.relations.incoming]) {
     if (r.target) summaries.set(r.target.id, r.target)
   }

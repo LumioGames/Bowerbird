@@ -8,7 +8,7 @@ export function explicitLocale(lang: string): Locale {
 
 /** Resolve once before building the CLI command tree or starting the stdio server. */
 export function resolveLocale(argv: readonly string[] = process.argv.slice(2), env: NodeJS.ProcessEnv = process.env): Locale {
-  let lang = env.BOWERBIRD_LANG
+  let lang = env.BOWERBIRD_LANG?.trim() || undefined
   for (const [i, arg] of argv.entries()) {
     if (arg === '--') break
     if (arg === '--lang' || arg.startsWith('--lang=')) {

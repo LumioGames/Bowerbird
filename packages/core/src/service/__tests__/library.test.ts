@@ -217,7 +217,9 @@ describe('versions', () => {
     expect(r.staleDownstream).toBe(1)
     expect(t.read('a.png')).toBe('v1')
     const v3 = (await t.svc.versions(id)).versions[2]!
-    expect(v3).toMatchObject({ n: 3, current: true, restoredFrom: 1, note: '恢复为 v1' })
+    expect(v3).toMatchObject({ n: 3, current: true, restoredFrom: 1, note: '恢复为 v1',
+      noteI18n: { source: '恢复为 v1', translations: { en: 'Restored to v1' } } })
+    expect(t.sidecar('a.png').versions?.[2]?.noteI18n).toEqual(v3.noteI18n)
     expect(t.issues('stale-upstream').map(i => i.asset_id)).toEqual([down])
   })
 })

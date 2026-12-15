@@ -1,5 +1,5 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
-import type { AssetDetail, AssetSummary, SearchResponse } from '@bowerbird/schema'
+import { toAssetSummary, type AssetDetail, type AssetSummary, type SearchResponse } from '@bowerbird/schema'
 
 /**
  * Optimistic updates (web-shell.md「前端状态」: writes update at once, roll back with a toast on failure).
@@ -38,7 +38,10 @@ export function findSummaries(qc: QueryClient, lib: string, ids: readonly string
   for (const id of ids) {
     let a: AssetSummary | null | undefined = null
     for (const m of pages) { a = m.get(id); if (a) break }
-    if (!a) a = qc.getQueryData<AssetDetail>(['lib', lib, 'asset', id]) ?? null
+    if (!a) {
+      const detail = qc.getQueryData<AssetDetail>(['lib', lib, 'asset', id])
+      if (detail) a = toSummary(detail)
+    }
     if (!a) for (const m of searches) { a = m.get(id); if (a) break }
     if (a) out.push(a)
   }
@@ -46,7 +49,7 @@ export function findSummaries(qc: QueryClient, lib: string, ids: readonly string
 }
 
 /** Apply `fn` to every cached copy of these assets. Returns the rollback. */
-export function patchAssets(qc: QueryClient, lib: string, ids: readonly string[], fn: <T extends AssetSummary>(a: T) => T): () => void {
+export function patchAssets(qc: QueryClient, lib: string, ids: readonly string[], fn: <T extends AssetSummary | AssetDetail>(a: T) => T): () => void {
   const set = new Set(ids)
   const saved: Array<[readonly unknown[], unknown]> = []
   for (const [key, d] of browseEntries(qc, lib)) {
@@ -63,7 +66,7 @@ export function patchAssets(qc: QueryClient, lib: string, ids: readonly string[]
 }
 
 /** Replace cached summaries by fresh ones (from details or the server). */
-export function putSummaries(qc: QueryClient, lib: string, fresh: readonly AssetSummary[]): void {
+export function putSummaries(qc: QueryClient, lib: string, fresh: readonly (AssetSummary | AssetDetail)[]): void {
   const byId = new Map(fresh.map(a => [a.id, a]))
   for (const [key, d] of browseEntries(qc, lib)) {
     if (!d!.pages.some(p => p.items.some(a => byId.has(a.id)))) continue
@@ -72,17 +75,8 @@ export function putSummaries(qc: QueryClient, lib: string, fresh: readonly Asset
 }
 
 /** Take the summary fields from a detail (keeps the hit snippet / score of the row it replaces). */
-export function toSummary(f: AssetSummary, prev?: AssetSummary): AssetSummary {
-  const s: AssetSummary = {
-    id: f.id, name: f.name, path: f.path, format: f.format, plugin: f.plugin, stage: f.stage, review: f.review, tags: f.tags,
-    autoTags: f.autoTags, description: f.description, flags: f.flags, thumbnail: f.thumbnail, thumbState: f.thumbState,
-    aspect: f.aspect, badge: f.badge, issueLevel: f.issueLevel, issueCount: f.issueCount, size: f.size, modified: f.modified,
-    created: f.created, createdBy: f.createdBy, bundle: f.bundle, auxiliary: f.auxiliary, memberCount: f.memberCount,
-    cellText: f.cellText, missingPlugin: f.missingPlugin
-  }
-  if (prev?.score != null) s.score = prev.score
-  if (prev?.hit) s.hit = prev.hit
-  return s
+export function toSummary(f: AssetSummary | AssetDetail, prev?: AssetSummary): AssetSummary {
+  return toAssetSummary(f, prev ?? {})
 }
 
 /** Take assets out of the shown pages (trash, move out of a folder). Returns the rollback. */
@@ -97,6 +91,31 @@ export function removeAssets(qc: QueryClient, lib: string, ids: readonly string[
     qc.setQueryData<Pages>(key, { ...d!, pages: pages.map((p, i) => (i === 0 ? { ...p, total: Math.max(0, p.total - removed) } : p)) })
   }
   return () => { for (const [key, d] of saved) qc.setQueryData(key, d) }
+}
+
+type Departure = (lib: string, ids: ReadonlySet<string>, discarded?: boolean) => void
+const departures = new Set<Departure>()
+export function onAssetsLeaving(fn: Departure) {
+  departures.add(fn)
+  return () => { departures.delete(fn) }
+}
+
+/** Notify selection before removing rows, so the batch inspector never resolves them as missing. */
+export function assetsLeaving(qc: QueryClient, lib: string, ids: string[], discarded?: boolean) {
+  if (!ids.length) return
+  const gone = new Set(ids)
+  departures.forEach(fn => fn(lib, gone, discarded))
+  removeAssets(qc, lib, ids)
+  if (discarded !== undefined) return
+  qc.removeQueries({ queryKey: ['lib', lib], predicate: ({ queryKey: [, , kind, key] }) =>
+    (kind === 'asset' && typeof key === 'string' && gone.has(key)) ||
+    ((kind === 'insp-batch' || kind === 'menu-assets') && Array.isArray(key) && key.some(id => gone.has(id)))
+  })
+  qc.setQueriesData<SearchResponse>({ queryKey: ['lib', lib, 'search'] }, data => {
+    if (!data?.items?.some(a => gone.has(a.id))) return data
+    const items = data.items.filter(a => !gone.has(a.id))
+    return { ...data, items, total: data.total - (data.items.length - items.length) }
+  })
 }
 
 /** Run a write optimistically: apply now, call the server, roll back on failure (the caller shows the toast). */

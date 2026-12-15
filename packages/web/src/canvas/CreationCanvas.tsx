@@ -8,7 +8,7 @@ import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AssetDetail, CanvasListResponse, CreateRunRequest, CreatorInfo, DynamicParamSchema, JobInfo, Lineage } from '@bowerbird/schema'
-import { BUILTIN_RELATION_TYPES } from '@bowerbird/schema'
+import { BUILTIN_RELATION_TYPES, toAssetSummary } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { versionStoreApi } from '../lib/version-store'
 import { confirm } from '../overlays/dialogs'
@@ -228,8 +228,8 @@ export function CreationCanvas({
                 const { format, assetName, hasViews, imageUrl } = assetNode
                 return { ...n, format, assetName, hasViews, imageUrl }
               }
-              const summary = await qc.query({ queryKey: qk.asset(lib, id), queryFn: () => api.assets.get(lib, id) }).catch(() => null)
-              return summary ? { ...n, ...assetMedia(lib, summary) } : { ...n, format: 'unknown' }
+              const detail = await qc.query({ queryKey: qk.asset(lib, id), queryFn: () => api.assets.get(lib, id) }).catch(() => null)
+              return detail ? { ...n, ...assetMedia(lib, toAssetSummary(detail)) } : { ...n, format: 'unknown' }
             }))
           }
         }
@@ -527,7 +527,7 @@ export function CreationCanvas({
         const { asset } = await api.assets.register(lib, { folder, name: file.name, onConflict: 'keep-both' }, file)
         if (!asset) continue
         const kind = model ? 'model' : 'image'
-        added.push({ id: uid(kind), kind, title: asset.name, ...assetMedia(lib, asset),
+        added.push({ id: uid(kind), kind, title: asset.name, ...assetMedia(lib, toAssetSummary(asset)),
           x: x + added.length * 36, y: y + added.length * 36, ...defaultNodeSize(kind) })
       } catch (err) { toastError(err) }
     }

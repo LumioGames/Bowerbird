@@ -1,8 +1,10 @@
+import { setDiscarded } from '../flows/discard'
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { toAssetSummary } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { Icon } from '../components/Icon'
-import { AssetThumb, DocCard } from '../components/AssetThumb'
+import { AssetThumb, DocCard, FilmstripThumb } from '../components/AssetThumb'
 import { IssueMark, ReviewMark, StageMark } from '../components/marks'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
@@ -11,7 +13,7 @@ import { fmtSize } from '../lib/format'
 import { createFileSource, PluginSlot, usePluginRegistry } from '../plugins/registry'
 import { browseContext, hasRuntime, rt } from '../shell/runtime'
 import { openAssetDetail } from '../detail/nav'
-import { findSummary } from '../flows/cache'
+import { findSummaries, findSummary } from '../flows/cache'
 import { badgeText } from '../plugins/text'
 
 export interface QuickLookPin {
@@ -121,12 +123,21 @@ export function QuickLookHost() {
   // the options currently shown: a close that finishes after quick look was opened again must not close the new one
   const current = React.useRef<QuickLookOptions | null>(null)
   current.current = o
+  const closingTimers = React.useRef(new Set<ReturnType<typeof setTimeout>>())
+  React.useEffect(() => {
+    const timers = closingTimers.current
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+    }
+  }, [])
   const close = React.useCallback(() => {
     if (!o) return
     setPhase('closing')
     const done = o.onClose
     const closing = o
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      closingTimers.current.delete(timer)
       done?.()
       if (current.current !== closing) return
       setO(null)
@@ -134,6 +145,7 @@ export function QuickLookHost() {
         (prevFocus.current as HTMLElement | null)?.focus?.()
       }
     }, 420)
+    closingTimers.current.add(timer)
   }, [o])
   React.useEffect(() => { closeImpl = close; return () => { closeImpl = null } }, [close])
 
@@ -646,6 +658,7 @@ function QuickLookBody({
   const detail = useQuery({ queryKey: qk.asset(lib, id), queryFn: () => api.assets.get(lib, id), enabled: !!lib })
   const reg = usePluginRegistry()
   const a = detail.data ?? summary
+  const strip = new Map((lib && ids.length > 1 ? findSummaries(rt().qc, lib, ids.slice(0, 24)) : []).map(item => [item.id, item]))
   const fv = a ? reg.formatView(a.format) : null
   const source = React.useMemo(() => (detail.data ? createFileSource(lib, detail.data) : null), [lib, detail.data])
   const [channel, setChannel] = React.useState<ChannelMode>('RGB')
@@ -707,7 +720,7 @@ function QuickLookBody({
               className={`size-10 shrink-0 overflow-hidden rounded border-2 bg-surface-well transition ${idx === activeIndex ? 'border-accent-fill' : 'border-transparent opacity-65 hover:opacity-100'}`}
               title={`#${idx + 1}`}
             >
-              <img src={api.assets.thumbnailUrl(lib, aid)} alt="" className="size-full object-cover" loading="lazy" />
+              <FilmstripThumb asset={aid === id ? (a ? toAssetSummary(a) : undefined) : strip.get(aid)} />
             </button>
           ))}
         </div>
@@ -719,6 +732,7 @@ function QuickLookBody({
         {a.issueLevel && <IssueMark level={a.issueLevel} flags={a.flags} label corner={false} />}
         <span className="flex-1" />
         <small className="text-[12px] tabular-nums text-ink-2">{[badgeText(reg, a), fmtSize(a.size)].filter(Boolean).join(' · ')}</small>
+        <Button size="sm" onClick={() => { onClose(); void setDiscarded([id], !a.discarded) }}>{t(a.discarded ? 'act.undiscard' : 'act.discard')}</Button>
         <Button size="sm" onClick={onOpen} title={`${t('ql.open')} ↵`}>{t('ql.open')}</Button>
         <Button variant="ghost" size="icon" aria-label={t('ql.close')} title={`${t('ql.close')} ${t('common.space')}`} onClick={onClose}><Icon name="x" /></Button>
       </div>

@@ -250,7 +250,8 @@ function ListView(p: GridProps & { host: React.RefObject<HTMLDivElement | null>;
               switch (c.id) {
                 case 'name': return (
                   <div key="name" role="gridcell" className={cn('flex min-w-0 items-center gap-2 px-2 text-[13px]', missing ? 'text-ink-3 line-through' : 'text-ink-1')}>
-                    <span data-thumb className="size-[26px] shrink-0 overflow-hidden rounded-xs"><AssetThumb asset={a} fit="cover" /></span>
+                    <span data-thumb className="size-[26px] shrink-0 overflow-hidden rounded-xs"><AssetThumb asset={a} fit="cover" className={a.discarded ? 'brightness-50' : ''} /></span>
+                    {a.discarded && <small className="shrink-0 text-ink-2">{t('view.discarded')}</small>}
                     {p.renaming === a.id
                       ? <RenameInput name={a.name} onDone={n => p.onRenameDone(a.id, n)} className="text-left" />
                       : <span className="bb-hit min-w-0 truncate">{p.query ? highlight(a.name, p.query) : a.name}{p.query && a.hit && a.hit.field !== 'name' && <HitLine hit={a.hit} />}</span>}

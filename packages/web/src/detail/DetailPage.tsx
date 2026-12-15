@@ -1,3 +1,5 @@
+import { DiscardBanner } from './DiscardBanner'
+import { toSummary } from '../flows/cache'
 import * as React from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -99,7 +101,7 @@ export function DetailPage() {
   const tabs = asset ? tabsFor(asset, pluginTabs) : []
   const wanted = params.get('tab') ?? (focusRel ? 'rel' : null)
   const tab = tabs.find(x => x.id === wanted)?.id ?? tabs[0]?.id ?? 'view'
-  const launch = asset && hasCreators && creators.data?.creators.some(c => isRouted(c) && creatorFits(c, [asset]))
+  const launch = asset && hasCreators && creators.data?.creators.some(c => isRouted(c) && creatorFits(c, [toSummary(asset)]))
     ? () => openCanvas(navigate, lib, { workspaceId: `asset-${asset.id}` })
     : undefined
 
@@ -223,6 +225,7 @@ export function DetailPage() {
         <Btn variant="ghost" iconOnly icon="panel-right" aria-pressed={inspectorOpen} aria-label={t('detail.inspector')} title={`${t('detail.inspector')} ${isMac ? '⌘I' : 'Ctrl+I'}`} onClick={toggleInspector} />
       </div>
       <div className="w2-dtop">
+        {asset.discarded && <DiscardBanner key={asset.id} lib={lib} id={asset.id} stamp={asset.discarded} />}
         {replaced && <ReplacedBanner by={replaced.by} version={replaced.version} onShow={() => setReplaced(null)} />}
         <StaleBanner lib={lib} asset={asset} />
       </div>

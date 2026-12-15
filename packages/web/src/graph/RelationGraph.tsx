@@ -1,3 +1,6 @@
+import { keyboardContextMenu } from '../lib/shortcuts'
+import { discardCount } from '../lib/discard-count'
+import { toSummary } from '../flows/cache'
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -69,7 +72,13 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   const chained = chain.length > 0
   const near = types.reference === 'near'
   const upChain = useLineage(lib, asset.id, { direction: 'up', types: chain, depth: 50 }, chained)
-  const downChain = useLineage(lib, asset.id, { direction: 'down', types: chain, depth: opts.down + 1 }, chained)
+  // One extra level normally suffices. When drafts consume that depth, look beyond them
+  // before deciding whether the last visible draft belongs to a stack or a through path.
+  const depth = Math.min(50, opts.down + 1)
+  const shallow = useLineage(lib, asset.id, { direction: 'down', types: chain, depth }, chained)
+  const extend = chained && depth < 50 && !!shallow.data?.nodes.some(n => n.discarded && n.id !== asset.id)
+  const deep = useLineage(lib, asset.id, { direction: 'down', types: chain, depth: 50 }, extend)
+  const downChain = extend ? deep : shallow
   const upNear = useLineage(lib, asset.id, { direction: 'up', types: ['reference'], depth: 1 }, near)
   const downNear = useLineage(lib, asset.id, { direction: 'down', types: ['reference'], depth: 1 }, near)
   const ready = (!chained || (!!upChain.data && !!downChain.data)) && (!near || (!!upNear.data && !!downNear.data))
@@ -88,7 +97,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   }, [creators, plugins, locale])
   const G: Graph | null = React.useMemo(() => {
     if (!up || !down) return null
-    return buildGraph({ center: asset, methodNames, up, down, relations: asset.relations, provenance: asset.provenance }, { ...opts, types }, t)
+    return buildGraph({ center: toSummary(asset), methodNames, up, down, relations: asset.relations, provenance: asset.provenance }, { ...opts, types }, t)
   }, [asset, up, down, opts, types, methodNames])
 
   const names = React.useMemo(() => {
@@ -269,6 +278,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   const keyRef = React.useRef<(e: KeyboardEvent) => void>(() => {})
   keyRef.current = (e: KeyboardEvent) => {
     if (!G || e.defaultPrevented || typing(e) || overlayOpen()) return
+    if (e.key === ' ' && e.target instanceof Element && e.target.closest('button, .w2-gn--group')) return
     if (e.key === ' ' && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault()
       const ids = readingOrder(G)
@@ -301,6 +311,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   }
   const activeEdge = panel && 'edge' in panel ? panel.edge : null
   const versions = asset.versions
+  const reveal = (ids: string[]) => setOpts(o => ({ ...o, open: { ...o.open, ...Object.fromEntries(ids.map(id => [id, true])) } }))
   const toggleSel = (id: string) => setSel(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id].slice(-2))
   const markerId = (k: string) => `w2m-${k}`
 
@@ -317,7 +328,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
     role: 'button' as const,
     onFocus: () => setHover(n.key),
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.target !== e.currentTarget) return
+      if (e.target !== e.currentTarget || (assetId && keyboardContextMenu(e))) return
       if (e.key === 'Enter' || (e.key === ' ' && !assetId)) { e.preventDefault(); activate(); return }
       if (assetId && (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp')) {
         e.preventDefault()
@@ -350,18 +361,18 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
       const items = n.items!
       const pend = items.filter(x => x.review === 'pending').length
       const iss = items.filter(x => x.issueLevel)
-      const title = `${n.members ? t('graph.membersShort') : n.rec ? methodLabel(n.rec.method, t, methodNames) : t('w2.rel.type.source')} · ${items.length}`
-      const toggle = () => setOpts(o => ({ ...o, open: { ...o.open, [n.gkey!]: !o.open[n.gkey!] } }))
+      const title = n.discardStack ? discardCount('stack', items.length) : `${n.members ? t('graph.membersShort') : n.rec ? methodLabel(n.rec.method, t, methodNames) : t('w2.rel.type.source')} · ${items.length}`
+      const toggle = () => n.discardStack ? reveal(items.map(x => x.id)) : setOpts(o => ({ ...o, open: { ...o.open, [n.gkey!]: !o.open[n.gkey!] } }))
       if (n.kind === 'group') {
         return (
           <div key={n.key} {...common} {...keys(n, toggle)} aria-label={`${title} · ${t('graph.expand')}`} className={cn('w2-gn w2-gn--group', hl.has(n.key) && 'w2-gn--hl')} style={pos} title={t('graph.expand')} onClick={toggle}>
-            <div className="w2-gn__thumb w2-gn__stack">
+            <div className={cn('w2-gn__thumb w2-gn__stack', n.discardStack && 'brightness-50')}>
               {items.slice(0, 4).map(x => <span key={x.id}><AssetThumb asset={x} fit="cover" /></span>)}
               {iss.length > 0 && <span className="w2-corner w2-corner--bl"><IssueMark level={iss[0]!.issueLevel} count={iss.length} /></span>}
               {pend > 0 && <span className="w2-corner w2-corner--br"><ReviewMark review="pending" size="sm" /><Num>{pend}</Num></span>}
             </div>
             <div className="w2-gn__name">{title}</div>
-            <div className="w2-gn__sub">{n.rec ? who(n.rec.by) : t('rel.designObject')}</div>
+            <div className="w2-gn__sub">{n.discardStack ? t('graph.expand') : n.rec ? who(n.rec.by) : t('rel.designObject')}</div>
           </div>
         )
       }
@@ -377,7 +388,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
             {sorted.map(x => (
               <AssetContextMenu key={x.id} ids={[x.id]} context="graph">
                 <div className="w2-gm" data-asset={x.id} title={x.name} tabIndex={0} role="button" aria-label={x.name} onClick={() => onOpenAsset(x.id)}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onOpenAsset(x.id) } }}>
+                  onKeyDown={e => { if (!keyboardContextMenu(e) && e.key === 'Enter') { e.preventDefault(); onOpenAsset(x.id) } }}>
                   <div className="w2-gm__t w2-thumbslot">
                     <AssetThumb asset={x} fit="cover" />
                     <span className="w2-corner w2-corner--tl"><StageMark stage={x.stage} size="sm" /></span>
@@ -398,7 +409,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
     /* the centre: version · note · day and time without the month (graph.js「v2 · 修正包边比例 · 24 日 16:42」) */
     const sub = n.center ? (last ? `v${versions.length} · ${last.note ?? ''} · ${dayTime(last.at)}` : '') : n.sub ?? ''
     return (
-      <AssetContextMenu key={n.key} ids={[a.id]} context="graph">
+      <AssetContextMenu key={n.key} ids={isSel && sel.length === 2 ? sel : [a.id]} context="graph">
         <div {...common} data-asset={a.id} data-onboard={n.center ? 'graph.center' : undefined} title={far ? a.name : undefined}
           className={cn('w2-gn', n.center && 'w2-gn--center', isSel && 'w2-gn--sel', hl.has(n.key) && 'w2-gn--hl', link?.over === a.id && 'w2-gn--drop', kb === a.id && 'w2-gn--kb')}
           style={pos}
@@ -408,8 +419,9 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
             if (!n.center) onOpenAsset(a.id)
           }}>
           {/* the focusable part is the picture (the node also holds 选择 and the link port: no nested controls) */}
-          <div className="w2-gn__thumb w2-thumbslot" {...keys(n, () => { if (!n.center) onOpenAsset(a.id) }, a.id)} aria-label={sub ? `${a.name} · ${sub}` : a.name}>
-            <AssetThumb asset={a} fit="contain" />
+          <div className="w2-gn__thumb w2-thumbslot" {...keys(n, () => { if (!n.center) onOpenAsset(a.id) }, a.id)} aria-label={[a.name, sub, a.discarded && t('view.discarded')].filter(Boolean).join(' · ')}>
+            <AssetThumb asset={a} fit="contain" className={a.discarded ? 'brightness-50' : ''} />
+            {a.discarded && <span className="bb-discard-badge">{t('view.discarded')}</span>}
             <span className="w2-corner w2-corner--tl"><StageMark stage={a.stage} size="sm" /></span>
             {a.review !== 'exempt' && <span className="w2-corner w2-corner--tr"><ReviewMark review={a.review} size="sm" /></span>}
             {a.issueLevel && <span className="w2-corner w2-corner--bl"><IssueMark level={a.issueLevel} count={a.issueCount} flags={a.flags} /></span>}
@@ -456,14 +468,17 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
             {G.edges.map(e => (
               <g key={e.key} data-edge={e.key} data-on={activeEdge === e.key ? '' : undefined}
                 className={cn('w2-ge', `w2-ge--${edgeClass(e.type)}`, e.stale && 'w2-ge--stale', e.broken && 'w2-ge--broken', e.spine && 'w2-ge--spine', (hl.has(e.from) && hl.has(e.to) && (e.from === hover || e.to === hover)) && 'w2-ge--hl')}>
-                <path className="w2-ge__hit" d={e.d} onClick={() => openPanel({ edge: e.key })} />
+                <path className="w2-ge__hit" d={e.d} onClick={() => e.via ? reveal(e.via) : openPanel({ edge: e.key })} />
                 <path className="w2-ge__line" d={e.d} markerEnd={edgeMarker(e)} />
               </g>
             ))}
             {linkPath && <path className="w2-ge--temp" d={linkPath} />}
           </svg>
           {G.order.map(k => nodeEl(G.nodes.get(k)!))}
-          {G.edges.map(e => e.stale || e.broken
+          {G.edges.map(e => e.via
+            ? <button key={e.key} type="button" className="w2-ge__via" style={{ left: e.mx, top: e.my }}
+                onClick={() => reveal(e.via!)}>{discardCount('via', e.via.length)}</button>
+            : e.stale || e.broken
             ? <button key={`b${e.key}`} type="button" className={cn('w2-ge__badge', e.broken && 'w2-ge__badge--broken')} style={{ left: e.mx, top: e.my }}
                 aria-label={t(e.broken ? 'graph.legend.broken' : 'graph.legend.stale')} title={t(e.broken ? 'graph.legend.broken' : 'graph.legend.stale')} onClick={() => openPanel({ edge: e.key })}>
                 <Icon name={e.broken ? 'unlink' : 'circle-arrow-up'} size={12} />
@@ -487,6 +502,11 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
               </button>
             )
           })}
+          <button type="button" data-type="discarded" aria-pressed={!!types.discarded}
+            onClick={() => {
+              setTypes({ ...types, discarded: !types.discarded })
+              setOpts(o => ({ ...o, open: Object.fromEntries(Object.entries(o.open).filter(([key]) => key.startsWith('g:') || key.startsWith('m:'))) }))
+            }}>{t('view.discarded')} <small>{t(types.discarded ? 'discard.show' : 'discard.fold')}</small></button>
           {(['stale', 'broken'] as const).map(k => (
             <span key={k}><svg width="28" height="8" aria-hidden><path d="M0 4H24" className={`w2-lg w2-lg--${k}`} /></svg>{t(`graph.legend.${k}`)}</span>
           ))}

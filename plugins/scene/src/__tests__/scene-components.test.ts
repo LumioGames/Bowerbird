@@ -22,10 +22,10 @@ describe('manifest', () => {
     expect(r.success, JSON.stringify(r.error?.issues)).toBe(true)
   })
 
-  it('defines the components extension point, reads the model plugin\'s settings, and has the upgrade action', () => {
+  it('defines the components extension point, reads the model plugin\'s settings, and has both scene actions', () => {
     expect(manifest.extensionPoints).toEqual([{ id: 'components', description: '场景物体上的组件类型' }])
     expect(manifest.reads).toEqual({ settings: ['bowerbird.model'] })
-    expect(manifest.contributes.actions).toEqual([{ id: 'upgrade' }])
+    expect(manifest.contributes.actions).toEqual([{ id: 'place' }, { id: 'upgrade' }])
   })
 
   it('has the three machine-scope settings with their defaults', () => {

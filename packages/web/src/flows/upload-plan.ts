@@ -35,7 +35,8 @@ export interface ConflictQuestion<F> {
 export async function resolveConflicts<F>(
   files: ReadonlyArray<PlannedFile<F>>,
   taken: (dest: string, name: string) => string | null,
-  ask: (q: ConflictQuestion<F>) => Promise<{ choice: ConflictChoice; rest: boolean } | null>
+  ask: (q: ConflictQuestion<F>) => Promise<{ choice: ConflictChoice; rest: boolean } | null>,
+  onSkip?: () => void
 ): Promise<Array<PlannedFile<F>> | null> {
   const out: Array<PlannedFile<F>> = []
   const inBatch = new Map<string, PlannedFile<F>>()
@@ -55,7 +56,7 @@ export async function resolveConflicts<F>(
       choice = a.choice
       if (a.rest) rule = a.choice
     }
-    if (choice === 'skip') continue
+    if (choice === 'skip') { onSkip?.(); continue }
     if (earlier && choice === 'replace') {
       // The later file of the same name replaces the earlier one before anything is sent.
       const g: PlannedFile<F> = { ...f, ...(earlier.onConflict ? { onConflict: earlier.onConflict } : {}) }

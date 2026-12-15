@@ -11,6 +11,7 @@
  */
 import { applyEdit, serializeJson, serializeV3, type DefaultsPatch, type EditSource, type SceneEdit } from '../../shared/v3/write'
 import type { Origin } from '../../shared/v3/convert'
+import { relativePath } from '../../shared/model-object'
 import type { SceneDocV3, SceneObject } from '../../shared/v3/types'
 import type { SceneIndex } from '../../shared/v3/paths'
 import type { SceneDoc } from '../../shared/scene/format'
@@ -48,14 +49,7 @@ export function startTime(doc: SceneDocV3, v: TempView): number {
 
 /* ───────────── writing the file ───────────── */
 
-/** A relative path from the folder of `fromFile` to the library path `to`. */
-export function relativePath(fromFile: string, to: string): string {
-  const from = fromFile.split('/').slice(0, -1).filter(Boolean)
-  const parts = to.split('/').filter(Boolean)
-  let i = 0
-  while (i < from.length && i < parts.length - 1 && from[i] === parts[i]) i++
-  return [...from.slice(i).map(() => '..'), ...parts.slice(i)].join('/')
-}
+export { relativePath } from '../../shared/model-object'
 
 /** How a scene names a look id as its base (`lookdev`): a library file relative to the scene, else the id; null: none. */
 export function baseRefFor(scenePath: string, lookId: string): string | null {

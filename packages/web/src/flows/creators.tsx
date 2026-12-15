@@ -1,13 +1,13 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput, type JobInfo } from '@bowerbird/schema'
+import { localizeMessage, BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput, type JobInfo } from '@bowerbird/schema'
 import { Button, Input, Switch, Textarea, ToggleGroup, ToggleGroupItem } from '@bowerbird/plugin-sdk/web'
 import { useLocation, useNavigate } from 'react-router'
 import { openAssetDetail } from '../detail/nav'
 import { onLibraryEvent } from '../lib/events'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
-import { t } from '../lib/i18n'
+import { getLocale, t } from '../lib/i18n'
 import { toast, toastError } from '../overlays/toast'
 import { FormDialog, openDialog } from '../overlays/dialogs'
 import { pickAsset } from '../shell/picker'
@@ -23,7 +23,7 @@ import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugin
  * asset inputs by role, parameters from their JSON Schema and the plugin name (ADR-016).
  * Plugin actions on a selection (right-click menu, plugin-system.md「动作」) use the same parameter form.
  */
-export type Schema = { type?: string; title?: string; description?: string; enum?: unknown[]; enumNames?: string[]; 'x-enumNames'?: string[]; default?: unknown; format?: string; maxLength?: number; minimum?: number; maximum?: number; properties?: Record<string, Schema>; required?: string[]; 'x-placeholder'?: string; 'x-widget'?: 'textarea' | 'segmented' | string }
+export type Schema = { type?: string; title?: string; description?: string; enum?: unknown[]; const?: unknown; enumNames?: string[]; 'x-enumNames'?: string[]; default?: unknown; format?: string; maxLength?: number; minimum?: number; maximum?: number; properties?: Record<string, Schema>; required?: string[]; 'x-placeholder'?: string; 'x-widget'?: 'textarea' | 'segmented' | string }
 
 /** Offer and prefill the same single slot, preferring the first compatible required input. */
 export function creatorInputFor(c: CreatorInfo, sel: readonly AssetSummary[]): CreatorInput | undefined {
@@ -107,9 +107,11 @@ export function useDialogCreatorResults(lib: string) {
   }
 }
 
-function defaults(schema: Schema): Record<string, unknown> {
+function defaults(schema: Schema, creatorPluginId?: string): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, s] of Object.entries(schema.properties ?? {})) if (s.default !== undefined) out[k] = s.default
+  for (const [k, s] of Object.entries(schema.properties ?? {})) {
+    if (s.default !== undefined) out[k] = creatorPluginId && !('enum' in s) && !('const' in s) && typeof s.default === 'string' ? pluginText(creatorPluginId, s.default) : s.default
+  }
   return out
 }
 
@@ -120,7 +122,7 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
   // the plugin's names, form and input roles in the shell's language (its manifest translations)
   const schema = React.useMemo(() => pluginSchema(c.pluginId, c.params as Schema), [c])
   const name = pluginText(c.pluginId, c.displayName)
-  const [vals, setVals] = React.useState<Record<string, unknown>>(() => defaults(schema))
+  const [vals, setVals] = React.useState<Record<string, unknown>>(() => defaults(schema, c.pluginId))
   const [ins, setIns] = React.useState<Record<string, AssetSummary>>(() => {
     const input = creatorInputFor(c, preselected)
     return input ? { [input.role]: preselected[0]! } : {}
@@ -233,22 +235,44 @@ export function hasParams(a: ActionInfo): boolean {
   return !!s && Object.keys(s.properties ?? {}).length > 0
 }
 
-/** Run an action: its parameter form first when it declares one; the job then shows in 后台处理. */
+/** Pick one target for the selection before asking for action parameters. */
 export async function runPluginAction(a: ActionInfo, ids: readonly string[]): Promise<void> {
+  const target = a.target && await pickAsset({ formats: a.target.formats, title: pluginText(a.pluginId, a.target.title ?? a.title) })
+  if (a.target && !target) return
   let params: Record<string, unknown> | undefined
   if (hasParams(a)) {
     params = await openDialog<Record<string, unknown>>(close => <ActionForm action={a} n={ids.length} onDone={v => close(v)} />)
     if (!params) return
   }
-  await startAction(a, ids, params)
+  await startAction(a, ids, target?.id, params)
 }
 
-async function startAction(a: ActionInfo, ids: readonly string[], params?: Record<string, unknown>): Promise<void> {
-  const { lib, go, qc } = rt()
+async function startAction(a: ActionInfo, ids: readonly string[], target?: string, params?: Record<string, unknown>): Promise<void> {
+  const { lib, go, qc, navigate } = rt()
   try {
-    await api.actions.run(lib, a.id, { ids: [...ids], ...(params ? { params } : {}) })
+    const job = await api.actions.run(lib, a.id, { ids: [...ids], ...(target ? { target } : {}), ...(params ? { params } : {}) })
     void qc.invalidateQueries({ queryKey: qk.jobs(lib) })
-    toast({ title: t('cr.started', { name: pluginText(a.pluginId, a.title) }), action: { label: t('cr.viewJobs'), onClick: () => go(libPath(lib, '/settings/tasks')) } })
+    const started = () => toast({ title: t('cr.started', { name: pluginText(a.pluginId, a.title) }), action: { label: t('cr.viewJobs'), onClick: () => go(libPath(lib, '/settings/tasks')) } })
+    if (target) {
+      const timer = setTimeout(started, 600)
+      let finished = false
+      const finish = (j: JobInfo) => {
+        if (finished || j.id !== job.id || !['done', 'failed', 'cancelled', 'skipped'].includes(j.status)) return
+        finished = true
+        clearTimeout(timer)
+        off()
+        if (j.status === 'failed') toast({ kind: 'error', title: localizeMessage(j.errorI18n ?? j.error ?? a.title, getLocale()) })
+        if (j.status === 'done') toast({
+          kind: 'success', title: j.messageI18n ? localizeMessage(j.messageI18n, getLocale()) : pluginText(a.pluginId, j.message ?? a.title),
+          action: { label: t('common.open'), onClick: () => openAssetDetail(navigate, lib, target) }
+        })
+      }
+      const off = onLibraryEvent((type, data) => { if (type === 'job.updated') finish(data as JobInfo) })
+      finish(job)
+      if (!finished) void api.jobs.get(lib, job.id).then(finish).catch(() => {})
+      return
+    }
+    started()
   } catch (e) { toastError(e) }
 }
 

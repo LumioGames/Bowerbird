@@ -4,7 +4,7 @@
  * (`registerPreparer`, so the compare views load it the same way and show it so). It is shot at `defaults.time`, through the camera of that moment when it has one (the shot
  * playing, else `defaults.camera`); a scene with a look of its own is always drawn as the scene — its look at that
  * moment, background and all post, the aspect of `defaults.size`. The grid's hover preview of a scene starts from the
- * same shot (`shootScene`). A picture with nothing in it is a failure, not a thumbnail.
+ * same shot (`shootScene`). A transparent picture falls back to the empty stage (ADR-139).
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -14,10 +14,11 @@ import { framed } from '@bowerbird/three-kit/web/three/bounds'
 import { analyze } from '@bowerbird/three-kit/web/three/analyze'
 import { HOME } from '@bowerbird/three-kit/web/three/orbit'
 import { currentShell } from '@bowerbird/three-kit/web/lookdev/shell'
-import { BlankRenderError } from '@bowerbird/three-kit/web/failure'
+import { VIEW_DIR, VIEW_ORDER, viewExtent } from '@bowerbird/three-kit/web/lib/turnaround'
+import { SceneContextLost } from './failure'
 import {
   buildLook, forWorker, frame, groundShown, isBlank, prepare as prepareStill, registerPreparer, renderStill, requireHub,
-  sizeFor, summarySheet, THUMB_EDGE, thumbnailChoice, thumbnailPixels, trimmed, trims,
+  sizeFor, THUMB_EDGE, thumbnailChoice, thumbnailPixels, trimmed, trims,
   type Prepared as StillPrepared, type Shootable, type StillView, type ThumbnailChoice
 } from '@bowerbird/three-kit/web/thumbnail'
 import { SceneStage } from './three/stage'
@@ -28,7 +29,6 @@ import { openingTime } from '../shared/v3/evaluate'
 import './i18n'
 // a scene's look (`scene:<path>`, its own look) and its errors, known to the kit before anything is drawn
 import './lookdev/catalog'
-import './failure'
 
 export type { StillView, ThumbnailChoice } from '@bowerbird/three-kit/web/thumbnail'
 
@@ -173,20 +173,43 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellA
   const p = await prepare(source, asset, undefined, shell)
   let shot: Shot | null = null
   try {
-    const hub = requireHub()
     const choice = await thumbnailChoice(asset, undefined, shell)
     shot = await shoot(p, asset, choice, 'thumb', shell)
-    p.stage.setDisplay({ ground: groundShown(choice) })
     const { camera, width: w, height: h } = thumbnailView(p, shot.moment, choice)
-    renderStill(p, w, h, camera, null, shot.time)
-    const picture = hub.snapshot(w, h)
-    // nothing in the picture (no mesh, no bones): say so instead of storing an empty image (ADR-087)
-    if (isBlank(picture)) throw new BlankRenderError()
+    p.stage.setDisplay({ ground: groundShown(choice), grid: false })
+    let picture = draw(p, w, h, camera, shot.time)
+    if (isBlank(picture)) {
+      checkContext()
+      if (trims(choice, 'thumb')) {
+        if (shot.sceneLook) shot.sceneLook.dispose()
+        else p.look?.dispose()
+        p.look = null
+        shot = null
+        shot = await shoot(p, asset, choice, 'summary', shell)
+      }
+      picture = draw(p, w, h, camera, shot.time, true)
+    }
     const thumb = await canvasToBlob(picture, 'image/webp', 0.9)
     return { thumb, aspect: w / h }
   } finally {
     release(p, shot)
   }
+}
+
+function checkContext() {
+  if (requireHub().renderer.getContext().isContextLost()) throw new SceneContextLost()
+}
+
+function draw(p: Prepared, w: number, h: number, camera: THREE.Camera, time: number, stage = false) {
+  checkContext()
+  if (stage) p.stage.setDisplay({ ground: true, grid: true })
+  renderStill(p, w, h, camera, null, time)
+  const picture = requireHub().snapshot(w, h, stage ? ctx => {
+    ctx.fillStyle = '#2a2c31'
+    ctx.fillRect(0, 0, w, h)
+  } : undefined)
+  checkContext()
+  return picture
 }
 
 /** `renderSummary`: front, side, back, top in a 2 × 2 sheet at one scale (1024 × 1024 WebP), at `defaults.time`. */
@@ -198,9 +221,32 @@ async function summaryOf(asset: AssetDetail, source: FileSource, shell: ShellApi
   const p = await prepare(source, asset, undefined, shell)
   let shot: Shot | null = null
   try {
-    requireHub()
     shot = await shoot(p, asset, await thumbnailChoice(asset, undefined, shell), 'summary', shell)
-    return await summarySheet(p, shot.time)
+    const { time } = shot
+    // Match the kit's summarySheet framing, checking each tile before it reaches the opaque sheet.
+    const cell = 512
+    const out = document.createElement('canvas')
+    out.width = out.height = cell * 2
+    const ctx = out.getContext('2d')!
+    ctx.fillStyle = '#2a2c31'
+    ctx.fillRect(0, 0, out.width, out.height)
+    const { bounds, center: c, radius } = p.shot
+    const min: [number, number, number] = [bounds.min.x, bounds.min.y, bounds.min.z]
+    const max: [number, number, number] = [bounds.max.x, bounds.max.y, bounds.max.z]
+    const half = Math.max(...VIEW_ORDER.map(k => { const e = viewExtent(min, max, k); return Math.max(e.xx - e.nx, e.xy - e.ny) })) / 2 / 0.88
+    VIEW_ORDER.forEach((k, i) => {
+      const { dir, up } = VIEW_DIR[k]
+      const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, radius * 20)
+      cam.position.set(c.x + dir[0] * radius * 4, c.y + dir[1] * radius * 4, c.z + dir[2] * radius * 4)
+      cam.up.set(...up)
+      cam.lookAt(c)
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld(true)
+      p.stage.setDisplay({ ground: false, grid: false })
+      const picture = draw(p, cell, cell, cam, time)
+      const tile = isBlank(picture) ? draw(p, cell, cell, cam, time, true) : picture
+      ctx.drawImage(tile, (i % 2) * cell, Math.floor(i / 2) * cell)
+    })
+    return await canvasToBlob(out, 'image/webp', 0.9)
   } finally {
     release(p, shot)
   }

@@ -1,3 +1,4 @@
+import { cleanDiscarded } from '../flows/clean-discarded'
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useNavigationType } from 'react-router'
@@ -8,12 +9,13 @@ import {
 } from '@bowerbird/plugin-sdk/web'
 import { Crumbs, Toolbar, ToolbarButton, ToolbarGrow, ToolbarSep } from '../components/Toolbar'
 import { Icon } from '../components/Icon'
-import { cut, useFit } from '../components/fit'
+import { useFit } from '../components/fit'
+import { useShellHosts } from '../components/hosts'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { getLocale, t } from '../lib/i18n'
 import { kbd } from '../lib/platform'
-import { setPrefs, usePrefs } from '../lib/prefs'
+import { setInspectorAutoClosed, setPrefs, usePrefs } from '../lib/prefs'
 import { setProgressMap } from '../lib/live'
 import { MenuEntries, type MenuEntry } from '../overlays/menu'
 import { toast, toastError } from '../overlays/toast'
@@ -38,6 +40,8 @@ const SORTS: SortKey[] = ['relevance', 'name', 'modified', 'created', 'size', 'f
 /** The steps a crowded bar takes, in order (components/fit.ts): each folds what it names and everything before it. */
 const FOLD = { sort: 1, words: 2, size: 3, search: 4, path: 5 } as const
 
+const REOPEN_MARGIN = 24
+
 let maxIdx = 0
 function useHistoryButtons() {
   const type = useNavigationType()
@@ -50,6 +54,7 @@ function useHistoryButtons() {
 export function BrowseToolbar(p: {
   lib: string
   info: LibraryInfo | undefined
+  selected: string[]
   state: BrowseState
   crumbs: Array<{ label: string; to?: string }>
   sort: { sort: SortKey; order: 'asc' | 'desc' }
@@ -85,50 +90,89 @@ export function BrowseToolbar(p: {
     onSelect: () => p.onSort(k, p.sort.sort === k && k !== 'relevance' ? (p.sort.order === 'asc' ? 'desc' : 'asc') : k === 'name' || k === 'format' ? 'asc' : 'desc')
   }))
 
-  /* out of room (a narrow window, a longer language): the search box shrinks first (flex), then step by step the sort
-     and the buttons with words fold into their icons, the size slider into a button, the search box may get narrower,
-     and last the path's middle levels give way (the current level keeps its full name) */
-  const fit = useFit<HTMLDivElement>(FOLD.path, el => cut(el), [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, menu.creators.length])
+  // The portal spans both content and inspector. Its width stays the same when the inspector folds.
+  const { toolbar } = useShellHosts()
+  const inspectorButton = React.useRef<HTMLButtonElement>(null)
+  const [fitRevision, remeasure] = React.useReducer(n => n + 1, 0)
+  const fits = React.useRef(false)
+  const fit = useFit<HTMLDivElement>(FOLD.path, el => {
+    const button = inspectorButton.current
+    if (!button || el.parentElement !== toolbar) return 0
+    const overflow = Math.ceil(button.getBoundingClientRect().right - el.getBoundingClientRect().right)
+    fits.current = overflow <= 0
+    // useFit remembers width + deficit for undoing this step. Only delay leaving the final fold.
+    return overflow > 0 && el.querySelector('[data-narrow-search]') ? overflow + REOPEN_MARGIN : overflow
+  }, [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, menu.creators.length, fitRevision])
   const fold = (step: number) => fit.level >= step
+  const compact = fold(FOLD.path)
+  const manualOpen = React.useRef(false)
+  const wasClosed = React.useRef(prefs.inspClosed)
+  React.useLayoutEffect(() => {
+    if (wasClosed.current && !prefs.inspClosed) manualOpen.current = compact
+    wasClosed.current = prefs.inspClosed
+    if (manualOpen.current) return
+    if (compact) setInspectorAutoClosed(true)
+    else if (fits.current) setInspectorAutoClosed(false)
+  })
+  React.useLayoutEffect(() => {
+    const reset = () => {
+      if (!manualOpen.current) return
+      manualOpen.current = false
+      remeasure()
+    }
+    window.addEventListener('resize', reset)
+    return () => {
+      window.removeEventListener('resize', reset)
+      setInspectorAutoClosed(false)
+    }
+  }, [])
   const sortLabel = t('sort.' + p.sort.sort)
 
   return (
-    <Toolbar label={t('bar.top')} ref={fit.ref}>
-      <ToolbarButton icon="panel-left" label={t('bar.side')} shortcut={kbd('mod+\\')} pressed={!prefs.sideClosed} onClick={() => setPrefs({ sideClosed: !prefs.sideClosed })} />
-      <ToolbarButton icon="chevron-left" label={t('bar.back')} disabled={!canBack} onClick={() => navigate(-1)} />
-      <ToolbarButton icon="chevron-right" label={t('bar.forward')} disabled={!canForward} onClick={() => navigate(1)} />
-      <Crumbs parts={p.crumbs.map(c => c.label)} fixed={!fold(FOLD.path)} onPick={i => { const to = p.crumbs[i]?.to; if (to != null) navigate(to) }} />
-      <ToolbarGrow />
-      {fold(FOLD.size)
-        ? (
-          <Popover>
-            <PopoverTrigger asChild><ToolbarButton icon="maximize-2" label={t('bar.size')} /></PopoverTrigger>
-            <PopoverContent align="center" className="w-[200px] min-w-0">
-              <Slider min={96} max={320} value={[prefs.cellSize]} onValueChange={v => setPrefs({ cellSize: v[0]! })} aria-label={t('bar.size')} />
-            </PopoverContent>
-          </Popover>
-        )
-        : <Slider className="w-[88px]" min={96} max={320} value={[prefs.cellSize]} onValueChange={v => setPrefs({ cellSize: v[0]! })} aria-label={t('bar.size')} title={t('bar.size')} />}
-      <ToggleGroup type="single" value={prefs.layout} onValueChange={v => v && setPrefs({ layout: v as typeof prefs.layout })} aria-label={t('bar.layout')}>
-        {([['masonry', 'layout-dashboard'], ['grid', 'layout-grid'], ['list', 'list']] as const).map(([v, icon]) => (
-          <ToggleGroupItem key={v} value={v} aria-label={t('layout.' + v)} title={t('layout.' + v)}><Icon name={icon} /></ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button className={fold(FOLD.sort) ? 'px-2' : 'pr-2 pl-3'} title={fold(FOLD.sort) ? `${t('bar.sort')} · ${sortLabel}` : t('bar.sort')}>
-            {fold(FOLD.sort) ? <><Icon name="arrow-up-down" /><span className="sr-only">{sortLabel}</span></> : sortLabel}
-            <Icon name={p.sort.order === 'asc' ? 'chevron-up' : 'chevron-down'} size={12} className="text-ink-2" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent><MenuEntries kind="dropdown" entries={sortEntries} close={() => {}} /></DropdownMenuContent>
-      </DropdownMenu>
-      <ToolbarButton icon="package" label={t('bar.finished')} data-finished-switch pressed={p.finished.on} onClick={p.finished.onToggle}
-        title={p.finished.on && !p.finished.applies ? t(p.finished.userStage ? 'bar.finishedStage' : 'bar.finishedNotHere') : t('bar.finishedTip')}
-        className={cn(p.finished.on && 'aria-pressed:bg-accent-soft aria-pressed:text-accent-ink', p.finished.on && !p.finished.applies && 'opacity-55')}>
-        {fold(FOLD.words) ? null : t('bar.finished')}
-      </ToolbarButton>
-      <ToolbarButton icon="list-filter" label={t('bar.filter')} pressed={p.filterOpen} onClick={() => p.onFilterOpen(!p.filterOpen)} />
+    <Toolbar label={t('bar.top')} ref={fit.ref} className={fold(FOLD.path) ? 'gap-0.5 px-1' : undefined}>
+      {/* At the last step keep the actions reachable even with a widened sidebar. */}
+      <div className={fold(FOLD.path) ? 'bb-no-scrollbar flex min-w-0 !shrink items-center gap-0.5 overflow-x-auto [&>*]:shrink-0' : 'contents [&>*]:shrink-0'}>
+        <ToolbarButton icon="panel-left" label={t('bar.side')} shortcut={kbd('mod+\\')} pressed={!prefs.sideClosed} onClick={() => setPrefs({ sideClosed: !prefs.sideClosed })} />
+        <ToolbarButton icon="chevron-left" label={t('bar.back')} disabled={!canBack} onClick={() => navigate(-1)} />
+        <ToolbarButton icon="chevron-right" label={t('bar.forward')} disabled={!canForward} onClick={() => navigate(1)} />
+        {compact ? (
+          <nav aria-label={t('bar.path')} title={p.crumbs.map(c => c.label).join(' / ')}
+            className="w-40 min-w-0 !shrink [container-type:inline-size]">
+            <b className="hidden truncate font-semibold [@container_(min-width:3em)]:block">{p.crumbs.at(-1)?.label}</b>
+          </nav>
+        ) : <Crumbs parts={p.crumbs.map(c => c.label)} fixed onPick={i => { const to = p.crumbs[i]?.to; if (to != null) navigate(to) }} />}
+        {!compact && <ToolbarGrow />}
+        {fold(FOLD.size)
+          ? (
+            <Popover>
+              <PopoverTrigger asChild><ToolbarButton icon="maximize-2" label={t('bar.size')} /></PopoverTrigger>
+              <PopoverContent align="center" className="w-[200px] min-w-0">
+                <Slider min={96} max={320} value={[prefs.cellSize]} onValueChange={v => setPrefs({ cellSize: v[0]! })} aria-label={t('bar.size')} />
+              </PopoverContent>
+            </Popover>
+          )
+          : <Slider className="w-[88px]" min={96} max={320} value={[prefs.cellSize]} onValueChange={v => setPrefs({ cellSize: v[0]! })} aria-label={t('bar.size')} title={t('bar.size')} />}
+        <ToggleGroup type="single" value={prefs.layout} onValueChange={v => v && setPrefs({ layout: v as typeof prefs.layout })} aria-label={t('bar.layout')}>
+          {([['masonry', 'layout-dashboard'], ['grid', 'layout-grid'], ['list', 'list']] as const).map(([v, icon]) => (
+            <ToggleGroupItem key={v} value={v} aria-label={t('layout.' + v)} title={t('layout.' + v)}><Icon name={icon} /></ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button className={fold(FOLD.sort) ? 'px-2' : 'pr-2 pl-3'} title={fold(FOLD.sort) ? `${t('bar.sort')} · ${sortLabel}` : t('bar.sort')}>
+              {fold(FOLD.sort) ? <><Icon name="arrow-up-down" /><span className="sr-only">{sortLabel}</span></> : sortLabel}
+              <Icon name={p.sort.order === 'asc' ? 'chevron-up' : 'chevron-down'} size={12} className="text-ink-2" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent><MenuEntries kind="dropdown" entries={sortEntries} close={() => {}} /></DropdownMenuContent>
+        </DropdownMenu>
+        <ToolbarButton icon="package" label={t('bar.finished')} data-finished-switch pressed={p.finished.on} onClick={p.finished.onToggle}
+          title={p.finished.on && !p.finished.applies ? t(p.finished.userStage ? 'bar.finishedStage' : 'bar.finishedNotHere') : t('bar.finishedTip')}
+          className={cn(p.finished.on && 'aria-pressed:bg-accent-soft aria-pressed:text-accent-ink', p.finished.on && !p.finished.applies && 'opacity-55')}>
+          {fold(FOLD.words) ? null : t('bar.finished')}
+        </ToolbarButton>
+        <ToolbarButton icon="list-filter" label={t('bar.filter')} pressed={p.filterOpen} onClick={() => p.onFilterOpen(!p.filterOpen)} />
+      </div>
       <SearchBox state={p.state} onCommit={p.onSearch} source={p.source} inputRef={p.searchRef} narrow={fold(FOLD.search)} />
       <ToolbarSep />
       {pendingView && (
@@ -140,10 +184,12 @@ export function BrowseToolbar(p: {
         }}><Icon name="badge-check" /><Words folded={fold(FOLD.words)}>{t('bar.review')}</Words></Button>
       )}
       {reg.ui.toolbarItems.map(it => <PluginToolbarItem key={it.pluginId + it.id} item={it} />)}
+      {p.state.loc.type === 'view' && p.state.loc.id === 'discarded' &&
+        <Button onClick={() => void cleanDiscarded(p.selected)}>{t('discard.clean')}</Button>}
       <NewButton lib={p.lib} {...menu} folder={p.currentFolder} folded={fold(FOLD.words)} />
       <ToolbarButton icon="refresh-cw" label={t('bar.rescan')} onClick={async () => { try { noteOwnScan(); await api.libraries.rescan(p.lib); toast({ title: t('bar.rescanStarted') }) } catch (e) { toastError(e) } }} />
       <JobsButton lib={p.lib} />
-      <ToolbarButton icon="panel-right" label={t('bar.inspector')} shortcut={kbd('mod+I')} pressed={!prefs.inspClosed} onClick={() => setPrefs({ inspClosed: !prefs.inspClosed })} />
+      <ToolbarButton ref={inspectorButton} icon="panel-right" label={t('bar.inspector')} shortcut={kbd('mod+I')} pressed={!prefs.inspClosed} onClick={() => setPrefs({ inspClosed: !prefs.inspClosed })} />
     </Toolbar>
   )
 }

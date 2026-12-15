@@ -5,20 +5,29 @@
  * A commit that fails is not dropped: its paths are handed over again with the next one, and the failure is reported
  * (a library issue, versioning.md「提交失败」) until the failed work itself succeeds.
  */
-import { SIDECAR_SUFFIX } from '@bowerbird/schema'
+import { SIDECAR_SUFFIX, joinMessages, materializeMessage, messageOf, formatMessage, type LocalizedMessage } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
 import type { CoreLogger, LibraryPlugins } from '../contracts.js'
 
 /** The last commit (or set-up of the store) that failed and has not been made up for since. */
-export interface CommitFailure { at: string; error: string; paths: number }
+export interface CommitFailure { at: string; error: string; errorI18n?: LocalizedMessage; paths: number }
 
 export interface CommitReport {
   /** A commit or the store's set-up failed: called again with what is true now each time it fails again. */
-  failed(f: CommitFailure & { plugin: string; store: string }): void
+  failed(f: CommitFailure & { plugin: string; store: string; storeI18n?: LocalizedMessage }): void
   /** What failed has been made since. */
   succeeded(): void
 }
 
-function messageOf(e: unknown): string { return e instanceof Error ? e.message : String(e) }
+function failureReason(e: unknown) {
+  const reason = messageOf(e)
+  return typeof reason === 'string' ? { error: reason } : { error: formatMessage(reason), errorI18n: materializeMessage(reason) }
+}
+
+function storeFields(plugins: LibraryPlugins | null, vs: { pluginId: string; displayName: string }) {
+  const storeI18n = plugins?.manifestText?.(vs.pluginId, vs.displayName)
+  return { plugin: vs.pluginId, store: vs.displayName, ...(storeI18n && { storeI18n }) }
+}
 
 export class VersionCommitter {
   private paths = new Set<string>()
@@ -79,15 +88,16 @@ export class VersionCommitter {
    * commit there, ADR-095); a successful one makes up for an earlier failure only when no failed batch waits.
    */
   setUp(ok: boolean, error?: unknown): void {
-    const vs = this.plugins()?.versionStore()
+    const plugins = this.plugins()
+    const vs = plugins?.versionStore()
     if (ok) {
       this.setupFailure = null
       if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
       return
     }
     if (!vs) return
-    this.setupFailure = this.lastFailure = { at: new Date().toISOString(), error: messageOf(error), paths: this.failedPaths.size }
-    this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
+    this.setupFailure = this.lastFailure = { at: new Date().toISOString(), ...failureReason(error), paths: this.failedPaths.size }
+    this.report?.failed({ ...this.lastFailure, ...storeFields(plugins, vs) })
   }
 
   /** The version store changed or went away: what failed for the old one is not handed to the new one. */
@@ -111,7 +121,8 @@ export class VersionCommitter {
     const actors = [...new Set([...this.failedActors, ...this.actors])]
     const actor = actors[0] ?? 'system:scanner'
     // everyone who changed something in this window is named (P2-14)
-    const message = `${[...new Set([...this.failedMessages, ...this.messages])].join('; ')}（执行者：${actors.join('、') || actor}）`
+    const changes = [...new Set([...this.failedMessages, ...this.messages])].join('; ')
+    const messageI18n = materializeMessage(msg`${changes}（执行者：${joinMessages(actors.length ? actors : [actor], msg`、`)}）`)
     const retried = { paths: [...this.failedPaths], actors: [...this.failedActors], messages: [...this.failedMessages] }
     const fresh = { actors: [...this.actors], messages: [...this.messages] }
     this.paths.clear(); this.actors.clear(); this.messages.clear()
@@ -119,14 +130,15 @@ export class VersionCommitter {
     const at = new Date().toISOString()
     const run = this.running.then(async () => {
       try {
-        await plugins.invoke(vs.pluginId, 'versionStore.commit', () => vs.store.commit({ paths }, { actor, message, at }))
+        const meta = { actor, message: messageI18n.source, messageI18n, at }
+        await plugins.invoke(vs.pluginId, 'versionStore.commit', () => vs.store.commit({ paths }, meta))
         // only what this commit carried: a batch that failed while it waited is still to be made
         for (const p of retried.paths) this.failedPaths.delete(p)
         for (const a of retried.actors) this.failedActors.delete(a)
         for (const m of retried.messages) this.failedMessages.delete(m)
         if (!this.failedPaths.size && this.setupFailure) {
           this.lastFailure = this.setupFailure
-          this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
+          this.report?.failed({ ...this.lastFailure, ...storeFields(plugins, vs) })
         } else if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
       } catch (e) {
         const subset = (e as { failedPaths?: unknown } | null)?.failedPaths
@@ -136,9 +148,9 @@ export class VersionCommitter {
         for (const p of retry.length ? retry : paths) this.failedPaths.add(p)
         for (const a of fresh.actors) this.failedActors.add(a)
         for (const m of fresh.messages) this.failedMessages.add(m)
-        this.lastFailure = { at, error: messageOf(e), paths: this.failedPaths.size }
+        this.lastFailure = { at, ...failureReason(e), paths: this.failedPaths.size }
         this.log.warn('version commit failed', { error: String(e), paths: this.failedPaths.size })
-        this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
+        this.report?.failed({ ...this.lastFailure, ...storeFields(plugins, vs) })
       }
     })
     this.running = run

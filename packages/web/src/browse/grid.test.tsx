@@ -17,7 +17,7 @@ function makeItems(n: number): AssetSummary[] {
       id: `id-${i}`, name: `bench_${i}.png`, path: `bench/bench_${i}.png`, format: 'image', plugin: 'bowerbird.image', stage: 'runtime', review: 'approved',
       tags: [], autoTags: [], description: null, flags: [], thumbnail: null, thumbState: 'ready', aspect: [1, 0.75, 1.5][i % 3]!, badge: null,
       issueLevel: null, issueCount: 0, size: 1, modified: '2026-11-25T00:00:00Z', created: '2026-11-24T00:00:00Z', createdBy: 'user:mo', bundle: false,
-      auxiliary: false, memberCount: 0, cellText: null, missingPlugin: null
+      auxiliary: false, discarded: false, memberCount: 0, cellText: null, missingPlugin: null
     }
   }
   return out
@@ -78,4 +78,11 @@ describe('list columns in a narrow list', () => {
     // not measured yet: nothing is left out
     expect(fitListColumns(all, 0, min, 28)).toEqual(all)
   })
+})
+
+it.each(['grid', 'masonry', 'list'] as const)('marks discarded thumbnails in %s', layout => {
+  const { container } = render(<Grid {...props(layout, scroller(0))} items={[{ ...items[0], discarded: true }]} total={1} />)
+  const cell = container.querySelector('[data-asset-cell]')!
+  expect(cell.textContent).toContain('废弃')
+  expect(cell.querySelector('.brightness-50')).toBeTruthy()
 })

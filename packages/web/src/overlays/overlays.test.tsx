@@ -10,7 +10,7 @@ import { clearUndo, pushUndo, undoDepth, undoLast } from '../lib/undo'
 const asset = (o: Partial<AssetSummary> = {}): AssetSummary => ({
   id: '0192f3a4-7c1e-7b52-9d06-4e8a51c0d201', name: 'chest.glb', path: 'props/chest/chest.glb', format: 'model', plugin: 'bowerbird.model',
   stage: 'runtime', review: 'pending', tags: [], autoTags: [], description: null, flags: [], thumbnail: null, thumbState: 'ready', aspect: 1,
-  badge: null, issueLevel: null, issueCount: 0, size: 1, modified: '', created: '', createdBy: 'user:lin', bundle: false, auxiliary: false,
+  badge: null, issueLevel: null, issueCount: 0, size: 1, modified: '', created: '', createdBy: 'user:lin', bundle: false, auxiliary: false, discarded: false,
   memberCount: 0, cellText: null, missingPlugin: null, ...o
 })
 
@@ -21,7 +21,7 @@ const byId = (es: MenuEntry[], id: string) => items(es).find(e => e.id === id)
 describe('asset menu (copy.md 操作名称表)', () => {
   it('fixed order, local actions on the computer running Bowerbird, trash last and in danger colour', () => {
     const es = assetMenuEntries({ assets: [asset()], isLocal: true, context: 'grid', creators: [], mac: true }, () => {})
-    expect(items(es).map(e => e.id)).toEqual(['open', 'quicklook', 'compare', 'openDefault', 'reveal', 'stage', 'copy', 'move', 'rename', 'replace', 'relate', 'export', 'trash'])
+    expect(items(es).map(e => e.id)).toEqual(['open', 'quicklook', 'compare', 'openDefault', 'reveal', 'stage', 'copy', 'move', 'rename', 'replace', 'relate', 'discard', 'export', 'trash'])
     expect(byId(es, 'trash')!.danger).toBe(true)
     expect(byId(es, 'openDefault')!.kbd).toBe('⌘O')
     expect(byId(es, 'reveal')!.kbd).toBe('⌥⌘R')
@@ -116,7 +116,7 @@ describe('plugin actions in the asset menu (plugin-system.md「动作」)', () =
 
   it('no actions: the menu is unchanged', () => {
     const es = assetMenuEntries({ assets: [asset()], isLocal: true, context: 'grid', creators: [], actions: [] }, () => {})
-    expect(items(es).map(e => e.id)).toEqual(['open', 'quicklook', 'compare', 'openDefault', 'reveal', 'stage', 'copy', 'move', 'rename', 'replace', 'relate', 'export', 'trash'])
+    expect(items(es).map(e => e.id)).toEqual(['open', 'quicklook', 'compare', 'openDefault', 'reveal', 'stage', 'copy', 'move', 'rename', 'replace', 'relate', 'discard', 'export', 'trash'])
   })
 
   it('actionsFor asks the server for the selection; a server without actions (unsupported) gives none', async () => {
@@ -194,4 +194,14 @@ describe('toasts (ADR-021)', () => {
     expect(p.undo).toBeUndefined()
     expect(p.action!.label).toBe('切回')
   })
+})
+
+it.each([
+  [[false, false], ['discard']],
+  [[true, true], ['undiscard']],
+  [[false, true], ['discard', 'undiscard']]
+] as const)('offers the applicable discard actions for %j', (flags, expected) => {
+  const assets = flags.map((discarded, i) => asset({ id: String(i), discarded }))
+  const es = assetMenuEntries({ assets, isLocal: true, creators: [], context: 'graph' }, vi.fn())
+  expect(items(es).map(x => x.id).filter(x => x.endsWith('discard'))).toEqual(expected)
 })

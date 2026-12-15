@@ -22,7 +22,7 @@ export function validLoc(v: unknown): Loc | null {
   const l = v as { type?: unknown; id?: unknown; path?: unknown; name?: unknown } | null
   if (!l || typeof l !== 'object') return null
   if (l.type === 'all') return { type: 'all' }
-  if (l.type === 'view' && (l.id === 'untagged' || l.id === 'pending')) return { type: 'view', id: l.id }
+  if (l.type === 'view' && (l.id === 'untagged' || l.id === 'pending' || l.id === 'discarded')) return { type: 'view', id: l.id }
   if (l.type === 'folder' && typeof l.path === 'string') return { type: 'folder', path: l.path }
   if (l.type === 'smart' && typeof l.name === 'string' && l.name) return { type: 'smart', name: l.name }
   return null

@@ -682,7 +682,15 @@ const ko: Record<string, string> = {
   'cr.needInput': '먼저 {role} 항목을 선택하세요',
 
   /* undo, errors */
-  'undo.nothing': '실행 취소할 작업이 없어요',
+  'undo.done': '실행 취소됨 · {label}',
+  'del.textMany': '이 에셋들에 의존하는 다른 에셋이 없어요. {days}일 동안 휴지통에서 복원할 수 있어요.',
+  'del.textRefMany': '에셋 {n}개가 이 에셋들에 의존해요. 삭제하면 참조할 파일을 찾을 수 없어요. {days}일 동안 휴지통에서 복원할 수 있어요.',
+  'up.comparing': '내용을 비교하고 있어요…',
+  'up.identical': '내용이 같아요',
+  'up.openFolder': '폴더 열기',
+  'up.doneTo': '{dest}에 파일 {n}개를 업로드했어요',
+  'up.doneSkipped': '{n}개를 업로드하고 이름이 같은 {k}개를 건너뛰었어요',
+  'up.doneToSkipped': '{dest}에 파일 {n}개를 업로드하고 이름이 같은 {k}개를 건너뛰었어요',
   'err.generic': '완료하지 못했어요: {message}',
   'err.network': 'Bowerbird 서비스에 연결할 수 없어요',
   'err.notLocal': 'Bowerbird가 실행 중인 컴퓨터에서만 쓸 수 있어요',

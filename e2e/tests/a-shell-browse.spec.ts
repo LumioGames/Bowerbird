@@ -362,7 +362,7 @@ test('关系图：图例是类型开关，参考默认只画中心一层；「�
   // default: sources to the top, the centre's own references only, what it belongs to
   for (const n of ['chest_wip.png', 'chest_concept.png', 'mood.png', 'notes.md']) await expect(node(n)).toBeVisible()
   await expect(node('photo.png')).toHaveCount(0)
-  await expect(legend).toHaveText(/来源\s*参考\s*仅中心\s*引用\s*归属\s*上游已更新\s*断链/)
+  await expect(legend).toHaveText(/来源\s*参考\s*仅中心\s*引用\s*归属\s*废弃\s*折叠\s*上游已更新\s*断链/)
   await expect(type('reference')).toHaveAttribute('aria-pressed', 'mixed')
 
   // 参考: one level → followed → off → one level

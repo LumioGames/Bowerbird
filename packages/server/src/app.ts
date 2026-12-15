@@ -693,7 +693,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const req = parse(ActionRunRequest, body(request))
     const svc = await lib(request)
     if (!svc.runAction) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持插件动作`)
-    const job = await svc.runAction(param(request, 'id'), { ids: req.ids, ...(req.params !== undefined ? { params: req.params } : {}) }, ctx)
+    const job = await svc.runAction(param(request, 'id'), req, ctx)
     reply.code(202)
     return job
   })

@@ -115,12 +115,18 @@ describe('imageFormat', () => {
   })
 
   it('summarises size, colour space, transparency, dominant colours and the grid', async () => {
+    const two = await imageFormat.summarize!(assetFileFor(f('two.png')))
+    expect(two.text).toBe('图片 40×40，sRGB，不透明；主色 #FF0000、#0000FF。')
+    expect(two.textI18n).toEqual({ source: two.text, translations: { en: 'The 40×40 sRGB image is opaque. The dominant colors are #FF0000 and #0000FF.' } })
     const t = await imageFormat.summarize!(assetFileFor(f('alpha.png')))
     expect(t.text).toMatch(/^图片 64×32，sRGB，带透明；主色 #/)
+    expect(t.textI18n?.translations.en).toContain('has transparency')
     const sheet = await imageFormat.summarize!(assetFileFor(f('wide.jpg'), { views: { rows: 2, cols: 2, cells: ['front', 'side', 'back', 'top'] } }))
     expect(sheet.text).toContain('不透明')
     expect(sheet.text).toContain('四视图，格子 2 行 2 列 · 正面 侧面 / 背面 顶面')
+    expect(sheet.textI18n?.translations.en).toContain('The turnaround sheet uses a 2×2 grid (front side / back top).')
     expect((await imageFormat.summarize!(assetFileFor(f('anim.gif')))).text).toContain('动图，3 帧')
+    expect((await imageFormat.summarize!(assetFileFor(f('anim.gif')))).textI18n?.translations.en).toContain('The animation has 3 frames.')
   })
 })
 

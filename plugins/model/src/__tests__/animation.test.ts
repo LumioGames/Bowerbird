@@ -188,16 +188,36 @@ describe('what an animation\'s probe writes', () => {
     expect((r.analysis!.clips as Array<{ name: string; duration: number }>).map(c => [c.name, c.duration])).toEqual([['lean', 2], ['wave', 2], ['walk_off', 1]])
   })
 
+  it('keeps the probe names and limits the animation summary to the first 200 clips', async () => {
+    const b = new GltfBuilder()
+    b.json.animations = Array.from({ length: 600 }, (_, i) => i ? { name: `clip-${i}` } : {})
+    const file = asset(write('many/moves.glb', b.glb()))
+    const p = await animation.probe!(file)
+    expect(p.analysis!.clipNames).toHaveLength(600)
+    const s = await animation.summarize!(file)
+    const en = s.textI18n!.translations.en!
+    expect(en).toContain('600 animation clips')
+    expect(en).toContain(`The ${(p.analysis!.clipNames as string[])[0]} clip lasts`)
+    expect(en.match(/ clip lasts /g)).toHaveLength(200)
+    expect(s.text).toContain('还有 400 项未列出。\n没有配模型')
+    expect(en).toContain('400 more entries are not listed.\nNo model is paired.')
+  })
+
   it('the summary names the clips and the model it is paired with', async () => {
     const p = rig.get('rig/puppet@moves.glb')!
     const none = await animation.summarize!(asset(p))
     expect(none.text).toContain('动画（GLB）· 2 段 · 共 2.00 秒 · 骨骼 12 根 · 30 帧/秒')
     expect(none.text).toContain('片段 jump：1.00 秒 · 31 帧')
     expect(none.text).toContain('没有配模型')
+    expect(none.textI18n?.translations.en).toContain('12 bones and 2 animation clips totaling 2.00 s at 30 fps.')
+    expect(none.textI18n?.translations.en).toContain('The jump clip lasts 1.00 s and has 31 frames.')
+    expect(none.textI18n?.translations.en).toContain('No model is paired. The viewer shows only the skeleton.')
+    expect(none.textI18n?.translations.en).not.toMatch(/[\p{Script=Han}，。；、：（）]/u)
     const ctx = createTestContext({ pluginId: 'bowerbird.model', library: { get: async (id: string) => (id === 'M' ? ({ name: 'puppet.glb', format: 'model' } as never) : id === 'T' ? ({ name: 'skin.png', format: 'image' } as never) : null) } })
     await plugin.activate(ctx)
     const paired = await ctx.registered.formats.find(f => f.id === 'animation')!.summarize!(asset(p, { relations: [{ type: 'uses', to: 'M', slot: 'puppet.glb' }] }))
     expect(paired.text).toContain('配的模型：puppet.glb')
+    expect(paired.textI18n?.translations.en).toContain('The paired model is puppet.glb.')
     // made by hand, without a slot: found by what it points at — a texture it also uses is not its model
     const byHand = await ctx.registered.formats.find(f => f.id === 'animation')!.summarize!(asset(p, { relations: [{ type: 'uses', to: 'T' }, { type: 'uses', to: 'M' }] }))
     expect(byHand.text).toContain('配的模型：puppet.glb')

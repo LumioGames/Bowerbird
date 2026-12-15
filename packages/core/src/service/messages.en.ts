@@ -63,6 +63,8 @@ export const en = {
   '同一个资产出现在两个位置': 'The same asset appears in two locations.',
   '字段命名空间 {0} 由内核使用，不能直接改': 'The kernel reserves the following field namespaces for its own use and does not allow direct edits: {0}.',
   '、': ', ',
+  '，': ', ',
+  '{0}：{1}': '{0}: {1}',
   '该资产被 {0} 个资产引用': 'This asset is referenced by other assets (total: {0}).',
   '回收站里没有这一项：{0}': 'Item not found in the trash: {0}.',
   '回收站里的记录损坏了': 'The metadata in the trash is corrupt.',

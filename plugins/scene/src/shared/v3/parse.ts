@@ -23,6 +23,8 @@ export interface ParseResult {
   doc: SceneDocV3
   /** Reminders, not errors: a component from a plugin that is not enabled. The file opens; the component is kept as written. */
   notices: string[]
+  /** The summary needs the original arguments, separate from any conversion notes. */
+  disabledComponentTypes: string[]
 }
 
 type Obj = Record<string, unknown>
@@ -38,7 +40,7 @@ export function parseSceneV3(json: unknown, file: string, opts: ParseOptions = {
 
 class Reader {
   private readonly decls = new Map<string, ComponentDecl>()
-  private readonly notices: string[] = []
+  private readonly disabledComponentTypes = new Set<string>()
 
   constructor(private readonly file: string, opts: ParseOptions) {
     for (const d of BUILTIN_COMPONENTS) this.decls.set(d.type, d)
@@ -116,7 +118,8 @@ class Reader {
     const defaults = o.defaults === undefined ? undefined : this.readDefaults(o.defaults, index, timeline)
     return {
       doc: { bowerbird: 'scene', version: 3, ...(name !== undefined ? { name } : {}), coordinates, ...(defaults ? { defaults } : {}), objects, ...(timeline ? { timeline } : {}) },
-      notices: this.notices
+      notices: [...this.disabledComponentTypes].map(type => `组件 ${type} 来自没启用的插件 ${type.slice(0, type.indexOf(':'))}`),
+      disabledComponentTypes: [...this.disabledComponentTypes]
     }
   }
 
@@ -171,8 +174,7 @@ class Reader {
       if (!decl) {
         if (!type.includes(':')) this.fail(at, `组件 ${type} 不认识（别的插件的组件要写成 插件标识:类型）`)
         if (!isObj(value)) this.fail(at, '应是对象')
-        const note = `组件 ${type} 来自没启用的插件 ${type.slice(0, type.indexOf(':'))}`
-        if (!this.notices.includes(note)) this.notices.push(note)
+        this.disabledComponentTypes.add(type)
         out[type] = structuredClone(value) as Obj
         continue
       }

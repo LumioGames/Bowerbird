@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { LocalizedMessage } from '@bowerbird/schema'
 import { sceneHandler, type SceneHandlerContext } from '../server/scene'
 import { modelSettings } from '../server/settings'
 import { renderInputs } from '@bowerbird/three-kit/server/render-inputs'
@@ -262,6 +263,26 @@ describe('components of other plugins', () => {
 })
 
 describe('summary, tech and analysis', () => {
+  it('summarises the same object tree and component reminder in Chinese and English', async () => {
+    const s = await handler().summarize!(sceneAsset({
+      bowerbird: 'scene', version: 3, name: 'dock', objects: [
+        { name: 'boat', components: { model: { file: 'boat.glb' }, 'test.audio:player': {} } },
+        { name: 'main', components: { camera: {} } }
+      ]
+    }))
+    expect(s.text).toBe([
+      'dock.scene.json（dock）：3D 场景 · 2 个物体 · 1 个模型 · 1 个镜头 · 坐标 gltf',
+      '物体：', '  - boat：模型 boat.glb · test.audio:player', '  - main：镜头', '镜头：main',
+      '提醒：组件 test.audio:player 来自没启用的插件 test.audio'
+    ].join('\n'))
+    expect(s.textI18n?.source).toBe(s.text)
+    expect(s.textI18n?.translations.en).toBe([
+      'dock.scene.json (dock) is a 3D scene with 2 objects, 1 model and 1 camera in gltf coordinates.',
+      'Objects:', '  - boat: model boat.glb · test.audio:player', '  - main: camera', 'Cameras: main.',
+      'Note: The test.audio:player component comes from the disabled plugin test.audio.'
+    ].join('\n'))
+  })
+
   it('version 2: tech has objects, models, cameras, coordinates, duration and shots; analysis names the look, defaults and timeline', async () => {
     const p = await probe(v2())
     // dock: 画面 + its light, 3 items, the 镜头 group and its camera
@@ -284,7 +305,7 @@ describe('summary, tech and analysis', () => {
   })
 
   it('the summary text names the objects, the look, defaults, timeline, shots and each model\'s animation', async () => {
-    const t = (await handler().summarize!(sceneAsset(v2())))!.text!
+    const { text: t, textI18n } = await handler().summarize!(sceneAsset(v2()))
     expect(t.split('\n')[0]).toBe('dock.scene.json（dock）：3D 场景 · 7 个物体 · 3 个模型 · 1 个镜头 · 坐标 gltf')
     expect(t).toContain('文件是 version 2')
     expect(t).toContain('- boy：模型 ../models/boy.glb · 动作 walk（来自 ../models/boy@walk.glb）')
@@ -293,8 +314,16 @@ describe('summary, tech and analysis', () => {
     expect(t).toContain('时间轴：时长 8 秒 · 30 fps · 2 个分镜')
     expect(t).toContain('分镜：开场（镜头 镜头/main，0–4 秒）、收尾')
     expect(t).toContain('动作轨道 shore：sway（来自 /models/shore@sway.glb） 0–4 秒')
-    const t3 = (await handler().summarize!(sceneAsset(v3())))!.text!
+    const en = textI18n?.translations.en
+    expect(en).toContain('  - 画面: look (base ../look/day.lookdev.json)')
+    expect(en).toContain('The look at 画面 uses ../look/day.lookdev.json as its base with 2 changes.')
+    expect(en).toContain('The default camera is 镜头/main and the default time is 1.5 s.')
+    expect(en).toContain('The timeline lasts 8 s at 30 fps and has 2 shots and 1 track.')
+    expect(en).toContain('Animation track for shore: sway (from /models/shore@sway.glb) 0–4 s, x (from ../models/boy@walk.glb) 4–8 s.')
+    expect(en).toContain('Shots: 开场 (camera 镜头/main, 0–4 s), 收尾')
+    const { text: t3, textI18n: v3Message } = await handler().summarize!(sceneAsset(v3()))
     expect(t3).not.toContain('文件是 version')
+    expect(v3Message?.translations.en).toContain('Cameras: 镜头/main, 镜头/close, 镜头/wide.')
   })
 
   it('version 1 scenes read as the objects they become', async () => {
@@ -306,7 +335,8 @@ describe('summary, tech and analysis', () => {
     // two items, the 镜头 group and its camera
     expect(p.tech).toEqual({ objects: 4, models: 2, cameras: 1, coordinates: 'gltf', version: 1 })
     expect(p.analysis).toMatchObject({ name: '', coordinates: 'gltf', cameras: ['镜头/main'], version: 1 })
-    expect((await handler().summarize!(sceneAsset(v1, 'scenes/a.scene.json')))!.text).toBe([
+    const summary = await handler().summarize!(sceneAsset(v1, 'scenes/a.scene.json'))
+    expect(summary.text).toBe([
       'a.scene.json：3D 场景 · 4 个物体 · 2 个模型 · 1 个镜头 · 坐标 gltf',
       '文件是 version 1，按 version 3 的物体树读出（可用动作 bowerbird.scene:upgrade 升级）',
       '物体：',
@@ -316,6 +346,37 @@ describe('summary, tech and analysis', () => {
       '    - main：镜头 @ [0, 2, 5]',
       '镜头：镜头/main'
     ].join('\n'))
+    expect(summary.textI18n?.translations.en).toContain('  - 镜头\n    - main: camera')
+    expect(summary.textI18n?.translations.en).toContain('Cameras: 镜头/main.')
+  })
+
+  it('lists the exact camera paths returned by the probe in every scene version', async () => {
+    for (const scene of [v1, v2({ items: [{ name: '镜头', file: 'boat.glb' }], timeline: undefined }), v3()]) {
+      const p = await probe(scene)
+      const summary = await handler().summarize!(sceneAsset(scene))
+      const paths = summary.textI18n?.translations.en?.match(/^Cameras: (.+)\.$/m)?.[1]?.split(', ')
+      expect(paths).toEqual(p.analysis!.cameras)
+    }
+  })
+
+  it('lists up to 200 objects and keeps full counts and camera paths for large scenes', async () => {
+    const objects = Array.from({ length: 600 }, (_, i) => ({
+      name: `building-${i}`, components: { model: { file: `../models/building-${i}.glb` } }
+    }))
+    const small = await handler().summarize!(sceneAsset({ bowerbird: 'scene', version: 3, objects: objects.slice(0, 200) }))
+    expect(small.text.split('\n')).toEqual([
+      'dock.scene.json：3D 场景 · 200 个物体 · 200 个模型 · 0 个镜头 · 坐标 gltf', '物体：',
+      ...objects.slice(0, 200).map(o => `  - ${o.name}：模型 ${o.components.model.file}`)
+    ])
+    const scene = { bowerbird: 'scene', version: 3, objects: [...objects.slice(0, 599), { name: 'end', components: { camera: {} } }] }
+    const s = await handler().summarize!(sceneAsset(scene))
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    expect(s.text).toContain('600 个物体 · 599 个模型 · 1 个镜头')
+    expect(en).toContain('600 objects, 599 models and 1 camera')
+    expect(s.text.split('\n').slice(2, 202)).toEqual(small.text.split('\n').slice(2))
+    expect(en.match(/^  - /gm)).toHaveLength(200)
+    expect(s.text).toMatch(/还有 400 个物体未列出。\n镜头：end$/)
+    expect(en).toMatch(/400 more objects are not listed\.\nCameras: end\.$/)
   })
 })
 

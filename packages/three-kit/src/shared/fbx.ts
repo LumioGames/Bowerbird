@@ -493,7 +493,7 @@ export function fbxDefinitions(doc: FbxDocument): Record<string, number> | null 
   return out
 }
 
-export interface FbxClip { name: string; duration: number }
+export interface FbxClip { name: string; duration: number; generatedName?: true }
 
 export interface FbxAnimInfo {
   /** `Geometry` objects of type Mesh. */
@@ -522,7 +522,9 @@ export function fbxAnimInfo(doc: FbxDocument): FbxAnimInfo {
     const local = (prop70(s, 'LocalStop') ?? NaN) - (prop70(s, 'LocalStart') ?? 0)
     const ref = (prop70(s, 'ReferenceStop') ?? NaN) - (prop70(s, 'ReferenceStart') ?? 0)
     const ticks = Number.isFinite(local) && local > 0 ? local : Number.isFinite(ref) && ref > 0 ? ref : span > 0 ? span : 0
-    return { name: fbxObjectName(s.props[1]) || `动画 ${i + 1}`, duration: ticks / FBX_KTIME }
+    const name = fbxObjectName(s.props[1])
+    if (name) return { name, duration: ticks / FBX_KTIME }
+    return { name: `动画 ${i + 1}`, generatedName: true, duration: ticks / FBX_KTIME }
   })
   const models = childrenNamed(objects, 'Model')
   const nameOf = new Map<number, string>()

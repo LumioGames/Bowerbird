@@ -359,15 +359,15 @@ test('任务：管线阶段、扫描（上一次 / 立即扫描）、没有失�
 
 test('任务：创建任务的进度与取消', async ({ page }) => {
   await ensureForgeEnabled()
-  const plugins = (await bb.api.plugins.list()).plugins.map(p => `${p.id}:${p.status}`)
-  expect(plugins).toContain('community.forge:enabled')
-  const c = (await bb.api.creators.list(bb.lib)).creators.find(x => x.pluginId === 'community.forge')!
+  const forge = (await bb.api.plugins.list()).plugins.find(p => p.id === 'community.forge')!
+  expect(forge.status).toBe('enabled')
+  const c = (await bb.api.creators.list(bb.lib)).creators.find(x => x.pluginId === forge.id)!
   const job = await bb.api.creators.run(bb.lib, c.id, { params: { prompt: '提灯，黄铜，暖光' }, inputs: [] } as never)
   await open(page, 'tasks')
   const row1 = body(page).locator(`[data-job="${job.id}"]`)
   await expect(row1).toBeVisible()
   await expect(row1).toContainText(c.displayName)
-  await expect(row1).toContainText('community.forge')
+  await expect(row1).toContainText(forge.displayName)
   await row1.getByRole('button', { name: '取消' }).click()
   await expect(toast(page, `已取消 ${c.displayName}`)).toBeVisible()
 })

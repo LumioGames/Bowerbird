@@ -5,7 +5,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { isNamespacedContributionKey, PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS, type PluginManifest } from '@bowerbird/schema'
+import {
+  formatMessage, isNamespacedContributionKey, joinMessages, PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS,
+  type MessageTemplate, type PluginManifest
+} from '@bowerbird/schema'
+import { msg } from '../messages.en.js'
 
 /** Version of this kernel (packages/core/package.json, or the bundled `bowerbird` package.json). */
 export const KERNEL_VERSION: string = (() => {
@@ -21,11 +25,19 @@ export const KERNEL_VERSION: string = (() => {
 
 function majorMinor(v: string): string { return v.split('.').slice(0, 2).join('.') }
 
+function manifestError(messageTemplate: MessageTemplate) {
+  return { error: formatMessage(messageTemplate), messageTemplate }
+}
+
+function apiVersionStatus(apiVersion: number) {
+  if (SUPPORTED_API_VERSIONS.includes(apiVersion)) return { error: null }
+  if (apiVersion > PLUGIN_API_VERSION) return manifestError(msg`这个插件需要更新版本的 Bowerbird（${apiVersion}.x），现在是 ${majorMinor(KERNEL_VERSION)}`)
+  return manifestError(msg`这个插件是给旧版本 Bowerbird（${apiVersion}.x）写的，现在是 ${majorMinor(KERNEL_VERSION)}，需要插件更新`)
+}
+
 /** Why a manifest's apiVersion cannot be loaded, as shown in the plugin settings (copy.md「加载失败原因」); null = fine. */
 export function apiVersionProblem(apiVersion: number): string | null {
-  if (SUPPORTED_API_VERSIONS.includes(apiVersion)) return null
-  if (apiVersion > PLUGIN_API_VERSION) return `这个插件需要更新版本的 Bowerbird（${apiVersion}.x），现在是 ${majorMinor(KERNEL_VERSION)}`
-  return `这个插件是给旧版本 Bowerbird（${apiVersion}.x）写的，现在是 ${majorMinor(KERNEL_VERSION)}，需要插件更新`
+  return apiVersionStatus(apiVersion).error
 }
 
 export interface ManifestRead {
@@ -38,6 +50,8 @@ export interface ManifestRead {
   manifest: PluginManifest | null
   /** Set when the plugin cannot be loaded. */
   error: string | null
+  /** Keep the source string for existing callers and the template for messageOf() at the output boundary. */
+  messageTemplate?: MessageTemplate
 }
 
 /** Whether a folder holds a plugin package (package.json with a `bowerbird` field). */
@@ -54,7 +68,8 @@ export function readManifest(dir: string): ManifestRead {
   try { raw = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as Record<string, unknown> }
   catch (e) {
     const missing = (e as NodeJS.ErrnoException).code === 'ENOENT'
-    return { id: fallback, packageName: fallback, version: null, displayName: fallback, manifest: null, error: missing ? `找不到插件：${dir}` : '插件的 package.json 不是合法的 JSON' }
+    const problem = missing ? msg`找不到插件：${dir}` : msg`插件的 package.json 不是合法的 JSON`
+    return { id: fallback, packageName: fallback, version: null, displayName: fallback, manifest: null, ...manifestError(problem) }
   }
   const bb = (raw.bowerbird ?? {}) as Record<string, unknown>
   const name = typeof raw.name === 'string' ? raw.name : fallback
@@ -64,12 +79,12 @@ export function readManifest(dir: string): ManifestRead {
   const description = typeof bb.description === 'string' ? bb.description : typeof raw.description === 'string' ? raw.description : undefined
   const parsed = PluginPackageJson.safeParse(raw)
   if (!parsed.success) {
-    const issues = parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('；')
-    return { id, packageName: name, version, displayName, ...(description ? { description } : {}), manifest: null, error: `清单不合法：${issues}` }
+    const issues = parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.') || '(root)'}: ${i.message}`)
+    const problem = msg`清单不合法：${joinMessages(issues, msg`；`)}`
+    return { id, packageName: name, version, displayName, ...(description ? { description } : {}), manifest: null, ...manifestError(problem) }
   }
   const manifest = parsed.data.bowerbird
-  const apiProblem = apiVersionProblem(manifest.apiVersion)
-  return { id: manifest.id, packageName: parsed.data.name, version: parsed.data.version, displayName: manifest.displayName, ...(description ? { description } : {}), manifest, error: apiProblem }
+  return { id: manifest.id, packageName: parsed.data.name, version: parsed.data.version, displayName: manifest.displayName, ...(description ? { description } : {}), manifest, ...apiVersionStatus(manifest.apiVersion) }
 }
 
 /** npm package name of an install spec: `@scope/name@^1` → `@scope/name`, `name@1.2.3` → `name`. */

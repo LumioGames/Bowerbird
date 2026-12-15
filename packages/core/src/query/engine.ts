@@ -10,6 +10,7 @@ import {
 } from '@bowerbird/schema'
 import type { IdSet, ScoredHit, SearchDoc } from '@bowerbird/plugin-sdk'
 import { CoreError, type CreateQueryEngine, type QueryEngine, type SearchOptions } from '../contracts.js'
+import { msg } from '../messages.en.js'
 import { andWhere, buildWhere, hasReviewCondition, mergeFilters, nameMatcher, normalizeFolder, normalizeTime, type Where } from './filter.js'
 import { cursorOffset, decodeCursor, encodeCursor, keysetCursor, keysetWhere, orderBy, resolveSort, sortSelect, type SortSpec } from './sort.js'
 import { fuse, type FusedHit } from './fusion.js'
@@ -305,7 +306,7 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
     const parsed = parseQueryText(query.q ?? '', new Date())
     const q = parsed.q.trim()
     const filter: Filter = mergeFilters(parsed.filter, query.filter ?? {})
-    if (filter.similarTo) throw new CoreError('unsupported', '以图搜图需要语义搜索插件，现在没有安装', { feature: 'similarTo' })
+    if (filter.similarTo) throw new CoreError('unsupported', msg`以图搜图需要语义搜索插件，现在没有安装`, { feature: 'similarTo' })
     let scoped = false
     if (agent?.agent && agent.scope === 'approved' && !hasReviewCondition(filter)) {
       filter.review = ['approved', 'exempt']

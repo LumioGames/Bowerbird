@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { CoreError } from '../contracts.js'
+import { msg } from '../messages.en.js'
 
 /**
  * Normalize a library-relative path to POSIX form without leading/trailing slashes.
@@ -12,9 +13,9 @@ export function normRel(p: string | undefined | null): string {
   if (s === '.' || s === '') return ''
   const parts = s.split('/')
   for (const part of parts) {
-    if (part === '..' || part === '.' || part === '') throw new CoreError('validation_failed', `路径不合法：${p}`, { path: p })
+    if (part === '..' || part === '.' || part === '') throw new CoreError('validation_failed', msg`路径不合法：${p}`, { path: p })
   }
-  if (/^[a-zA-Z]:/.test(s)) throw new CoreError('validation_failed', `路径不合法：${p}`, { path: p })
+  if (/^[a-zA-Z]:/.test(s)) throw new CoreError('validation_failed', msg`路径不合法：${p}`, { path: p })
   return s
 }
 
@@ -32,7 +33,7 @@ export function isSafeRelPath(s: unknown): s is string {
 export function checkName(name: string): string {
   const n = name.trim()
   if (!n || n === '.' || n === '..' || /[\\/]/.test(n) || n.includes('\0')) {
-    throw new CoreError('validation_failed', `名称不合法：${name}`, { name })
+    throw new CoreError('validation_failed', msg`名称不合法：${name}`, { name })
   }
   return n
 }

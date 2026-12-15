@@ -19,6 +19,7 @@ import { createEventBus } from './events.js'
 import { openIndexDb } from './index/db.js'
 import { createQueryEngine } from './index/query.js'
 import { createLogger } from './log.js'
+import { msg } from './messages.en.js'
 import { createPipeline } from './pipeline/index.js'
 import { createPluginHost } from './plugins/index.js'
 import { LocalLibraryFs } from './library/fs.js'
@@ -89,7 +90,7 @@ function takeWriterLock(dataDir: string, root: string): () => void {
         const held = readJson(file) as { pid?: number } | null
         if (held?.pid === process.pid) break
         if (held?.pid && processAlive(held.pid)) {
-          throw new CoreError('conflict', `资产库正被另一个 Bowerbird 进程使用（进程 ${held.pid}）：${root}`, { pid: held.pid, root })
+          throw new CoreError('conflict', msg`资产库正被另一个 Bowerbird 进程使用（进程 ${held.pid}）：${root}`, { pid: held.pid, root, reason: 'library_locked' })
         }
         // left behind by a process that is gone (or half written): take it over
         try { fs.rmSync(file, { force: true }) } catch { /* raced with another taker: try again */ }
@@ -302,7 +303,7 @@ export class HubImpl implements Hub {
 
   library(id: string): Promise<LibraryService> {
     const entry = this.fresh().libraries.find(l => l.id === id) ?? this.ephemeral.get(id)
-    if (!entry) return Promise.reject(new CoreError('not_found', `资产库不存在：${id}`, { id }))
+    if (!entry) return Promise.reject(new CoreError('not_found', msg`资产库不存在：${id}`, { id }))
     let p = this.open.get(id)
     if (!p) {
       p = this.openLibrary(entry)

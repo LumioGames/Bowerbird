@@ -15,6 +15,7 @@ import { issueId, type Integrity } from '../integrity/index.js'
 import { conflictDetails } from '../integrity/merged-record.js'
 import { effectiveDefaults } from '../library/defaults.js'
 import type { LocalLibraryFs } from '../library/fs.js'
+import { msg } from '../messages.en.js'
 import { Lock } from './lock.js'
 
 export const newId = (): Guid => uuidv7()
@@ -156,11 +157,11 @@ export class LibraryCore {
     if (!disk.ok) {
       const sc = path + SIDECAR_SUFFIX
       this.integrity.raise({ id: issueId.conflict(sc), type: 'metadata-conflict', assetId: known?.id ?? null, path, details: conflictDetails(sc, disk.error, disk.raw) })
-      throw new CoreError('conflict', `${baseOf(path)} 的记录文件读不出来，没有覆盖它`, { path: sc })
+      throw new CoreError('conflict', msg`${baseOf(path)} 的记录文件读不出来，没有覆盖它`, { path: sc })
     }
     if (known && disk.meta.id === known.id && canonicalMetaJson(disk.meta) === known.meta_json) { this.store.setStat(known.id, { metaMtimeMs: st.mtimeMs }); return }
     if (known && disk.meta.id === known.id) await this.indexMeta(path, disk.meta, { knownHash: false })
-    throw new CoreError('conflict', `${baseOf(path)} 的记录刚被别处改过，请再试一次`, { path })
+    throw new CoreError('conflict', msg`${baseOf(path)} 的记录刚被别处改过，请再试一次`, { path })
   }
 
   /**

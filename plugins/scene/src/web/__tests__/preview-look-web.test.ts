@@ -433,7 +433,7 @@ describe('version 1 / 2 files: the look\'s errors name the file\'s own fields (a
     // the failure the viewer shows and the render worker reports (2020bf3 failure.test.ts)
     expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: 'scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json' })
     expect(describeFailure(e, en)).toEqual({ title: 'Could not load scene', detail: 'scenes/dock.scene.json, lookdev.base: look/missing.lookdev.json is not in the library' })
-    expect(toRenderFailure(e, zh)).toMatchObject({ retryable: false, message: '无法加载场景: scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json' })
+    expect(toRenderFailure(e)).toMatchObject({ retryable: false, message: '无法加载场景: scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json' })
     // the string form of lookdev is the same field
     const str = await failing((await lookAt('../look/missing.lookdev.json')).create())
     expect(str.message).toBe('scenes/dock.scene.json 的 lookdev.base：资产库里没有 look/missing.lookdev.json')
@@ -614,11 +614,11 @@ describe('thumbnailChoice (P2-3: the render worker hands the shell; without sett
   it('no shell, or settings that cannot be read: a retryable failure, not the built-in studio', async () => {
     const none = await rejection(thumbnailChoice(boy, undefined, null))
     expect(none).toBeInstanceOf(LookSettingsError)
-    expect(toRenderFailure(none, zh)).toMatchObject({ retryable: true, message: expect.stringContaining('资产库设置') })
-    expect(toRenderFailure(none, en).message).toMatch(/library settings/)
+    expect(toRenderFailure(none)).toMatchObject({ retryable: true, message: expect.stringContaining('资产库设置') })
+    expect(toRenderFailure(none).errorI18n?.translations.en).toMatch(/library settings/)
     const offline = await rejection(thumbnailChoice(boy, undefined, library([BOY], 'fails').shell as unknown as ShellApi))
     expect(offline).toBeInstanceOf(LookSettingsError)
-    expect(toRenderFailure(offline, zh)).toMatchObject({ retryable: true, message: expect.stringContaining('offline') })
+    expect(toRenderFailure(offline)).toMatchObject({ retryable: true, message: expect.stringContaining('offline') })
   })
 
   it('the worker\'s entry points take the shell as their third argument; no page-wide wait for one', () => {

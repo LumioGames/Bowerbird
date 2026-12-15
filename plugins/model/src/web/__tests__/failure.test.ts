@@ -2,7 +2,7 @@
  * Draco-compressed meshes and machines without WebGL get a specific sentence, and render failures that cannot
  * change on a retry say so (`retryable: false`), so the pipeline does not retry them forever.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FileSource } from '@bowerbird/plugin-sdk/web'
 import { packGlb } from '../../__tests__/builders'
 import { loadModel, ModelLoadError } from '@bowerbird/three-kit/web/three/load'
@@ -48,11 +48,28 @@ describe('Draco and WebGL failures', () => {
   })
 
   it('render failures carry retryable: false unless a fetch failed', () => {
-    expect(toRenderFailure(new NoWebGLError(), zh)).toMatchObject({ retryable: false, message: expect.stringContaining('WebGL') })
-    expect(toRenderFailure(new ModelLoadError('unsupported', 'x', 'draco'), zh)).toMatchObject({ retryable: false, message: expect.stringContaining('Draco') })
-    expect(toRenderFailure(new ModelLoadError('decode', 'bad bytes'), zh)).toMatchObject({ retryable: false })
-    expect(toRenderFailure(new ModelLoadError('load', 'HTTP 503'), zh)).toMatchObject({ retryable: true })
-    expect(toRenderFailure(new Error('boom'), zh)).toMatchObject({ retryable: true, message: expect.stringContaining('boom') })
+    expect(toRenderFailure(new NoWebGLError())).toMatchObject({ retryable: false, message: expect.stringContaining('WebGL') })
+    expect(toRenderFailure(new ModelLoadError('unsupported', 'x', 'draco'))).toMatchObject({ retryable: false, message: expect.stringContaining('Draco') })
+    expect(toRenderFailure(new ModelLoadError('decode', 'bad bytes'))).toMatchObject({ retryable: false })
+    expect(toRenderFailure(new ModelLoadError('load', 'HTTP 503'))).toMatchObject({ retryable: true })
+    expect(toRenderFailure(new Error('boom'))).toMatchObject({ retryable: true, message: expect.stringContaining('boom') })
+  })
+
+  it.skipIf(typeof document === 'undefined')('returns all WebGL messages on an English worker page', async () => {
+    const lang = document.documentElement.lang
+    document.documentElement.lang = 'en'
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    try {
+      const message = '这台电脑的浏览器没有可用的 WebGL，显示不了 3D 模型: 在浏览器设置里打开硬件加速，或换一台电脑打开这一页'
+      await expect(renderThumbnail(asset('crate.glb'), source(dracoGlb()))).rejects.toMatchObject({
+        retryable: false, message, errorI18n: { source: message, translations: {
+          en: expect.stringContaining('Turn on hardware acceleration'), ja: expect.stringContaining('使えない'), ko: expect.stringContaining('사용할 수 없어서')
+        } }
+      })
+    } finally {
+      context.mockRestore()
+      document.documentElement.lang = lang
+    }
   })
 
   it.skipIf(typeof document !== 'undefined')('the render worker hears「no WebGL」as a final failure (no canvas here)', async () => {
@@ -71,18 +88,18 @@ describe('a look that cannot be used', () => {
   it('a folder listed twice in lookdevByFolder says which folder, and is final', () => {
     const e = new PreviewLookError('folderTwice', { folder: 'rig' })
     expect(describeFailure(e, zh)).toEqual({ title: '读不出这个 LookDev', detail: '设置 lookdevByFolder 里文件夹 rig 写了两行' })
-    expect(toRenderFailure(e, en)).toMatchObject({ retryable: false, message: 'Could not use this LookDev: Setting lookdevByFolder lists the folder rig twice' })
+    expect(toRenderFailure(e)).toMatchObject({ retryable: false, errorI18n: { translations: { en: 'Could not use this LookDev: Setting lookdevByFolder lists the folder rig twice' } } })
   })
 
   it('a LookDev that does not check, or a shader that does not compile, is final; a file that could not be fetched is retried', () => {
     const doc = new LookdevDocError('stage/looks/dusk.lookdev.json', new LookdevError('resolution', 'resolutionConflict'))
     expect(describeFailure(doc, zh).title).toBe('读不出这个 LookDev')
     expect(describeFailure(doc, zh).detail).toMatch(/^stage\/looks\/dusk\.lookdev\.json 的 resolution：/)
-    expect(toRenderFailure(doc, zh)).toMatchObject({ retryable: false, message: expect.stringMatching(/^读不出这个 LookDev: stage\/looks\/dusk\.lookdev\.json 的 resolution：/) })
+    expect(toRenderFailure(doc)).toMatchObject({ retryable: false, message: expect.stringMatching(/^读不出这个 LookDev: stage\/looks\/dusk\.lookdev\.json 的 resolution：/) })
     const shader = new ShaderFileError('look/toon.glsl', 12, "'x' : undeclared identifier", 'compile')
-    expect(toRenderFailure(shader, zh)).toMatchObject({ retryable: false, message: "读不出这个 LookDev: look/toon.glsl 第 12 行编译不过：'x' : undeclared identifier" })
-    expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'missing'), zh)).toMatchObject({ retryable: false, message: '读不出这个 LookDev: 资产库里没有 look/sky.hdr' })
-    expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'http', 503), zh)).toMatchObject({ retryable: true, message: '读不出这个 LookDev: 读不到 look/sky.hdr（HTTP 503）' })
+    expect(toRenderFailure(shader)).toMatchObject({ retryable: false, message: "读不出这个 LookDev: look/toon.glsl 第 12 行编译不过：'x' : undeclared identifier" })
+    expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'missing'))).toMatchObject({ retryable: false, message: '读不出这个 LookDev: 资产库里没有 look/sky.hdr' })
+    expect(toRenderFailure(new LookdevFileError('look/sky.hdr', 'http', 503))).toMatchObject({ retryable: true, message: '读不出这个 LookDev: 读不到 look/sky.hdr（HTTP 503）' })
   })
 
 })

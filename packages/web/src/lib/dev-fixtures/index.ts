@@ -4,7 +4,7 @@
  * builds never import this module. It answers the endpoints the shell calls, close enough for development.
  */
 import {
-  parseQueryText, type AssetDetail, type AssetSummary, type EventType, type Filter, type FolderNode, type Issue, type LibraryInfo,
+  parseQueryText, toAssetSummary as summary, type AssetDetail, type AssetSummary, type EventType, type Filter, type FolderNode, type Issue, type LibraryInfo,
   type Query, type RelationView, type SmartView, type TrashItem
 } from '@bowerbird/schema'
 import { setApiFetch } from '../api'
@@ -60,11 +60,6 @@ function detailOf(s: Seed, n: number): AssetDetail {
     bundleFiles: null, targetSize: s.name === 'chest.md' ? { w: 1.26, h: 0.95, d: 0.87, from: id } : null,
     stages: s.state === 'failed' ? [{ stage: 'thumbnail', status: 'failed', error: '这台电脑的浏览器放不了这种视频（ProRes 4444）' }] : []
   }
-}
-
-function summary(a: AssetDetail): AssetSummary {
-  const { hash: _h, descriptionFull: _d, auto: _a, fields: _f, reviewVerdict: _r, versions: _v, views: _vw, thumbnailManual: _t, provenance: _pv, modifiedBy: _m, tech: _te, analysis: _an, unresolvedRefs: _u, checks: _c, relations: _re, issues: _i, bundleFiles: _b, targetSize: _ts, stages: _s, ...rest } = a
-  return { ...rest, discarded: Boolean(a.discarded) }
 }
 
 function byName(n: string): AssetDetail | undefined { for (const a of assets.values()) if (a.name === n) return a; return undefined }

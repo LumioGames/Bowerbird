@@ -7,7 +7,7 @@ import type {
   ApplyChange, ApplyResponse, AssetDetail, AssetSummary, CreatorInfo, ExportPlan, FolderDefaultsResponse, IssuesResponse, JobInfo, Lineage,
   Provenance, RegisterResponse, SearchResponse, StageDifferences, StageNote, SummaryResponse, Vocabulary, ActionInfo
 } from '@bowerbird/schema'
-import { formatMessage, type Locale, joinMessages, messageOf, type MessageTemplate } from '@bowerbird/schema'
+import { formatMessage, type Locale, joinMessages, messageOf, type MessageTemplate, toAssetSummary } from '@bowerbird/schema'
 import { msg } from './messages.en.js'
 
 function clip(s: string, n: number): string {
@@ -188,7 +188,7 @@ export function stageNotesText(entries: Array<{ path: string | null; note: Stage
 export function registerText(r: RegisterResponse, label?: string, locale?: Locale): string {
   const lines: string[] = []
   if (r.skipped || !r.asset) lines.push(formatMessage(msg`已跳过${label ? ` ${label}` : ''}（同名文件已存在）`, locale))
-  else lines.push(formatMessage(msg`已登记 ${summaryLine(r.asset, locale)}`, locale))
+  else lines.push(formatMessage(msg`已登记 ${summaryLine(toAssetSummary(r.asset), locale)}`, locale))
   lines.push(...newTagsText(r.newTags, locale))
   return lines.join('\n')
 }

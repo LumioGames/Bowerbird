@@ -1,5 +1,5 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
-import type { AssetDetail, AssetSummary, SearchResponse } from '@bowerbird/schema'
+import { toAssetSummary, type AssetDetail, type AssetSummary, type SearchResponse } from '@bowerbird/schema'
 
 /**
  * Optimistic updates (web-shell.md「前端状态」: writes update at once, roll back with a toast on failure).
@@ -76,16 +76,7 @@ export function putSummaries(qc: QueryClient, lib: string, fresh: readonly (Asse
 
 /** Take the summary fields from a detail (keeps the hit snippet / score of the row it replaces). */
 export function toSummary(f: AssetSummary | AssetDetail, prev?: AssetSummary): AssetSummary {
-  const s: AssetSummary = {
-    discarded: Boolean(f.discarded), id: f.id, name: f.name, path: f.path, format: f.format, plugin: f.plugin, stage: f.stage, review: f.review, tags: f.tags,
-    autoTags: f.autoTags, description: f.description, flags: f.flags, thumbnail: f.thumbnail, thumbState: f.thumbState,
-    aspect: f.aspect, badge: f.badge, issueLevel: f.issueLevel, issueCount: f.issueCount, size: f.size, modified: f.modified,
-    created: f.created, createdBy: f.createdBy, bundle: f.bundle, auxiliary: f.auxiliary, memberCount: f.memberCount,
-    hasViews: f.hasViews, metaPath: f.metaPath, cellText: f.cellText, missingPlugin: f.missingPlugin
-  }
-  if (prev?.score != null) s.score = prev.score
-  if (prev?.hit) s.hit = prev.hit
-  return s
+  return toAssetSummary(f, prev ?? {})
 }
 
 /** Take assets out of the shown pages (trash, move out of a folder). Returns the rollback. */

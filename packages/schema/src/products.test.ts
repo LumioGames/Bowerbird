@@ -4,6 +4,7 @@
  * refused when the file of that name is not one of its products.
  */
 import { describe, expect, it } from 'vitest'
+import { formatMessage, messageOf, type LocalizedMessage } from './messages.js'
 import type { ApiClient, FileLike } from './client.js'
 import { writeProducts, type ProductFile } from './products.js'
 
@@ -23,7 +24,7 @@ const bytesOf = async (f: FileLike): Promise<Uint8Array> => (f instanceof Blob ?
 const hashOf = (b: ArrayLike<number>) => `sha256:${Array.from(b).join('.')}`
 
 /** A library in memory behind the client calls `writeProducts` makes; every call is recorded (without the library). */
-function fakeLibrary(assets: Rec[], o: { pageSize?: number; applyError?: string } = {}) {
+function fakeLibrary(assets: Rec[], o: { pageSize?: number; applyError?: string; errorI18n?: LocalizedMessage; skip?: boolean } = {}) {
   const calls: unknown[][] = []
   const all = new Map(assets.map(a => [a.id, structuredClone(a)]))
   let n = 0
@@ -45,6 +46,7 @@ function fakeLibrary(assets: Rec[], o: { pageSize?: number; applyError?: string 
       get: async (_lib: string, id: string) => { calls.push(['get', id]); return detail(id) },
       register: async (_lib: string, fields: { folder: string; name: string; relations: Array<{ type: string; to: string; role?: string }> }, file: FileLike) => {
         calls.push(['register', fields, file])
+        if (o.skip) return { skipped: true }
         const id = `0192f3a4-0000-7000-8000-00000000f00${++n}`
         all.set(id, { id, path: fields.folder ? `${fields.folder}/${fields.name}` : fields.name, hash: hashOf(await bytesOf(file)), outgoing: fields.relations })
         return { asset: detail(id), skipped: false, newTags: [] }
@@ -57,7 +59,7 @@ function fakeLibrary(assets: Rec[], o: { pageSize?: number; applyError?: string 
       apply: async (_lib: string, body: { items: Array<{ id: string; relations: { add?: Array<{ type: string; to: string }>; remove?: Array<{ type: string; to: string }> } }> }) => {
         calls.push(['apply', body])
         const it = body.items[0]!
-        if (o.applyError) return { results: [{ index: 0, id: it.id, path: null, changed: false, changes: [], error: { code: 'validation_failed', message: o.applyError } }], dryRun: false, newTags: [] }
+        if (o.applyError) return { results: [{ index: 0, id: it.id, path: null, changed: false, changes: [], error: { code: 'validation_failed', message: o.applyError, errorI18n: o.errorI18n } }], dryRun: false, newTags: [] }
         const a = all.get(it.id)!
         a.outgoing = [...a.outgoing.filter(r => !(it.relations.remove ?? []).some(x => x.type === r.type && x.to === r.to)), ...(it.relations.add ?? [])]
         return { results: [{ index: 0, id: it.id, path: a.path, changed: true, changes: [] }], dryRun: false, newTags: [] }
@@ -74,6 +76,20 @@ const source = (o: Partial<Rec> = {}): Rec => ({ id: SRC, path: 'props/stool/sto
 const glb = (bytes: number[] = [1, 2, 3], o: Partial<ProductFile> = {}): ProductFile => ({ name: 'stool.glb', role: 'model-source', data: new Uint8Array(bytes), ...o })
 
 describe('writeProducts (ADR-123)', () => {
+  it('preserves the original and English messages for all three failures, including nested errors', async () => {
+    const product: Rec = { id: PRODUCT, path: 'props/stool/stool.glb', hash: 'sha256:9', outgoing: [{ type: 'source', to: SRC }] }
+    const nested = { source: '关系的对方不存在', translations: { en: 'Relation target not found.' } }
+    for (const [lib, file, zh, en] of [
+      [fakeLibrary([]), glb([], { name: '/' }), '成品的文件名「/」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..', 'Invalid product file name “/”. Use a single, nonempty file name without /, \\ or ..'],
+      [fakeLibrary([source()], { skip: true }), glb(), 'props/stool/stool.glb：没有登记上', 'Could not register props/stool/stool.glb.'],
+      [fakeLibrary([source(), product], { applyError: nested.source, errorI18n: nested }), glb(), 'props/stool/stool.glb：关系的对方不存在', 'props/stool/stool.glb: Relation target not found.']
+    ] as const) {
+      const error = await writeProducts(lib.client, 'lib', SRC, [file], BUILD).catch(e => e)
+      expect(error.message).toBe(zh)
+      expect(formatMessage(messageOf(error), 'en')).toBe(en)
+    }
+  })
+
   it('nothing at that path: registered next to the source, with a source relation in its role, the source’s belongs relations and the method', async () => {
     const lib = fakeLibrary([source()])
     const out = await writeProducts(lib.client, 'lib', SRC, [glb()], BUILD)

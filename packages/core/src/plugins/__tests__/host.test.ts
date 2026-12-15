@@ -1,3 +1,5 @@
+import { decodeMessage, formatMessage, messageOf } from '@bowerbird/schema'
+import { LibraryPluginsImpl } from '../library-plugins.js'
 import fs from 'node:fs'
 import { LibraryJson, PluginManifest } from '@bowerbird/schema'
 import path from 'node:path'
@@ -206,7 +208,13 @@ describe('PluginHost activation for a library', () => {
     expect(list['bowerbird.bad']).toMatchObject({ status: 'failed', reason: '启动失败：cannot start' })
     expect(list['bowerbird.noentry']!.status).toBe('failed')
     expect(list['bowerbird.noentry']!.reason).toContain('找不到服务端入口')
-    expect(list['bowerbird.noexport']!.reason).toContain('activate')
+    const stored = (lp as LibraryPluginsImpl).activationErrors.get('bowerbird.noexport')!
+    expect(decodeMessage(stored)).toMatchObject({
+      source: '启动失败：服务端入口没有导出 activate',
+      translations: { en: 'Startup failed: The server entry point does not export activate.' }
+    })
+    expect(h.list(lib, 'en').find(p => p.id === 'bowerbird.noexport')?.reason).toBe('Startup failed: The server entry point does not export activate.')
+    expect(list['bowerbird.noexport']!.reason).toBe('启动失败：服务端入口没有导出 activate')
     expect(list['bowerbird.ok']!.status).toBe('enabled')
     expect(lp.enabled().map(p => p.id)).toEqual(['bowerbird.ok'])
   })
@@ -438,6 +446,9 @@ describe('PluginHost activation for a library', () => {
       }
     })
     await h.discover()
+    const error = await h.install('').catch(e => e)
+    expect(error.message).toBe('请填写 npm 包名或文件夹路径')
+    expect(formatMessage(messageOf(error), 'en')).toBe('Enter an npm package name or a folder path.')
     await expect(h.install(bad)).rejects.toMatchObject({ code: 'validation_failed' })
     await expect(h.install(path.join(base, 'nowhere'))).rejects.toMatchObject({ code: 'validation_failed' })
     await expect(h.install('pkg-bad')).rejects.toMatchObject({ code: 'validation_failed' })

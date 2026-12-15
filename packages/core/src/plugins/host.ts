@@ -7,6 +7,8 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { decodeMessage, encodeMessage, formatMessage, type Locale } from '@bowerbird/schema'
+import { msg } from '../messages.en.js'
 import type { DiagnosticReport, MachineConfig, PluginInfo } from '@bowerbird/schema'
 import { CoreError, type LibraryHandle, type LibraryPlugins, type PluginHost, type PluginHostOptions } from '../contracts.js'
 import { contributedKeys, pluginContributionKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, settingsProps } from './manifest.js'
@@ -40,8 +42,8 @@ const defaultNpm: NpmRunner = (args, cwd) => new Promise((resolve, reject) => {
   const child = spawn(win ? 'npm.cmd' : 'npm', args, { cwd, shell: win, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
   let err = ''
   child.stderr.on('data', (d: Buffer) => { err += d.toString() })
-  child.on('error', e => reject((e as NodeJS.ErrnoException).code === 'ENOENT' ? new Error('需要外部工具 npm，这台电脑上没找到') : e))
-  child.on('close', code => (code === 0 ? resolve() : reject(new Error(`npm ${args[0]} 失败（${code}）：${err.trim().split('\n').slice(-3).join(' ')}`))))
+  child.on('error', e => reject((e as NodeJS.ErrnoException).code === 'ENOENT' ? new CoreError('internal', msg`需要外部工具 npm，这台电脑上没找到`) : e))
+  child.on('close', code => (code === 0 ? resolve() : reject(new CoreError('internal', msg`npm ${args[0]} 失败（${code}）：${err.trim().split('\n').slice(-3).join(' ')}`))))
 })
 
 /** Changes when the package or its server entry changes on disk (path installs under development included). */
@@ -119,11 +121,10 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
 
   function config(): MachineConfig { return opts.machineConfig() }
 
-  function load(dir: string, source: KnownPlugin['source'], spec?: string): KnownPlugin {
-    const m = readManifest(dir)
+  function load(dir: string, source: KnownPlugin['source'], spec?: string, m = readManifest(dir)): KnownPlugin {
     const k: KnownPlugin = {
       id: m.id, dir, source, packageName: m.packageName, version: m.version, displayName: m.displayName,
-      ...(m.description ? { description: m.description } : {}), manifest: m.manifest, error: m.error,
+      ...(m.description ? { description: m.description } : {}), manifest: m.manifest, error: m.messageTemplate ? encodeMessage(m.messageTemplate) : m.error,
       missingTools: new Set(), stamp: stampOf(dir, m.version, m.manifest?.server), ...(spec ? { spec } : {})
     }
     if (k.manifest && !k.error) {
@@ -150,7 +151,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       const k = load(dir, entry.source, entry.spec)
       if (k.error && !fs.existsSync(path.join(dir, 'package.json'))) { k.id = entry.id; k.displayName = entry.id; k.packageName = entry.source === 'npm' ? packageNameOf(entry.spec) : entry.id }
       const lib = entry.source === 'path' ? insideLibrary(dir) : null
-      if (lib) k.error = inLibraryMessage(lib)
+      if (lib) blockLibraryPlugin(k, lib)
       push(k)
     }
     // Packages installed into ~/.bowerbird/plugins by hand (npm or copied folders).
@@ -189,7 +190,12 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
     return null
   }
 
-  function inLibraryMessage(root: string): string { return `插件不能放在资产库里（${root}）：打开资产库不会运行库里的代码，请把插件放到资产库以外的文件夹` }
+  function blockLibraryPlugin(k: KnownPlugin, root: string): void {
+    k.blockedByLibrary = true
+    k.error = encodeMessage(inLibraryMessage(root))
+  }
+
+  function inLibraryMessage(root: string) { return msg`插件不能放在资产库里（${root}）：打开资产库不会运行库里的代码，请把插件放到资产库以外的文件夹` }
 
   /**
    * ADR-012 again whenever libraries may have changed (discovery, listing, opening a library): a plugin installed from
@@ -198,9 +204,9 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
   function recheckLibraryPaths(): string[] {
     const hit: string[] = []
     for (const k of known) {
-      if (k.source === 'builtin' || (k.error && k.error.startsWith('插件不能放在资产库里'))) continue
+      if (k.source === 'builtin' || k.blockedByLibrary) continue
       const lib = insideLibrary(k.dir)
-      if (lib) { k.error = inLibraryMessage(lib); hit.push(k.id) }
+      if (lib) { blockLibraryPlugin(k, lib); hit.push(k.id) }
     }
     if (hit.length) {
       log.warn('plugin folders inside a library are not loaded', { plugins: hit })
@@ -211,11 +217,11 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
 
   function find(id: string): KnownPlugin {
     const k = known.find(x => x.id === id)
-    if (!k) throw new CoreError('not_found', `没有找到插件 ${id}`)
+    if (!k) throw new CoreError('not_found', msg`没有找到插件 ${id}`)
     return k
   }
 
-  function info(k: KnownPlugin, library?: LibraryHandle): PluginInfo {
+  function info(k: KnownPlugin, library?: LibraryHandle, locale?: Locale): PluginInfo {
     const lib = library ? library.libraryJson() : null
     const required = lib?.plugins?.[k.id]
     const lp = library ? bound.get(library.id) : undefined
@@ -248,7 +254,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       ...(optionalBuiltin ? { optionalBuiltin: true } : {}),
       ...(hasDiagnose ? { hasDiagnose: true } : {}),
       status,
-      ...(reason ? { reason } : {}),
+      ...(reason ? { reason: formatMessage(decodeMessage(reason), locale) } : {}),
       ...(required !== undefined ? { required } : {}),
       contributes: m ? contributedKeys(m) : [],
       ...(m?.extensionPoints?.length ? { extensionPoints: m.extensionPoints.map(p => ({ id: p.id, ...(p.description ? { description: p.description } : {}) })) } : {}),
@@ -258,7 +264,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       hasWeb: !!m?.web,
       settings: (m?.contributes.settings as Record<string, unknown> | undefined) ?? null,
       missingTools: [...k.missingTools],
-      consecutiveFailures: f ? { count: f.count, reason: f.reason } : null,
+      consecutiveFailures: f ? { count: f.count, reason: formatMessage(decodeMessage(f.reason), locale) } : null,
       update: null,
       source: k.source,
       installPath: k.dir,
@@ -271,15 +277,15 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
     if (library && typeof library === 'object') {
       const lp = bound.get(library.id)
       if (lp) return lp
-      throw new CoreError('not_found', `资产库 ${library.id} 没有打开`)
+      throw new CoreError('not_found', msg`资产库 ${library.id} 没有打开`)
     }
     if (typeof library === 'string') {
       const lp = bound.get(library)
-      if (!lp) throw new CoreError('not_found', `资产库 ${library} 没有打开`)
+      if (!lp) throw new CoreError('not_found', msg`资产库 ${library} 没有打开`)
       return lp
     }
     if (bound.size === 1) return [...bound.values()][0]!
-    throw new CoreError('validation_failed', bound.size ? '请指明要启用插件的资产库' : '没有打开的资产库')
+    throw new CoreError('validation_failed', bound.size ? msg`请指明要启用插件的资产库` : msg`没有打开的资产库`)
   }
 
   async function refreshBound(ids: string[]): Promise<void> {
@@ -290,24 +296,25 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
   }
 
   async function readValidated(dir: string): Promise<KnownPlugin> {
-    const k = load(dir, 'path')
-    if (k.error) throw new CoreError('validation_failed', k.error, { id: k.id })
+    const manifest = readManifest(dir)
+    const k = load(dir, 'path', undefined, manifest)
+    if (k.error) throw new CoreError('validation_failed', manifest.messageTemplate ?? k.error, { id: k.id })
     const clash = known.find(x => x.id === k.id && x.source === 'builtin')
-    if (clash) throw new CoreError('conflict', `插件 ${k.id} 与内置插件同名`, { id: k.id })
+    if (clash) throw new CoreError('conflict', msg`插件 ${k.id} 与内置插件同名`, { id: k.id })
     return k
   }
 
   const host: PluginHostImpl = {
     discover,
 
-    list(library?: LibraryHandle): PluginInfo[] {
+    list(library?: LibraryHandle, locale?: Locale): PluginInfo[] {
       recheckLibraryPaths()
-      const out = known.map(k => info(k, library))
+      const out = known.map(k => info(k, library, locale))
       const lib = library?.libraryJson()
       for (const [id, range] of Object.entries(lib?.plugins ?? {})) {
         if (known.some(k => k.id === id)) continue
         out.push({
-          id, packageName: id, version: null, displayName: id, builtin: false, status: 'missing', reason: '本机没有安装', required: range,
+          id, packageName: id, version: null, displayName: id, builtin: false, status: 'missing', reason: formatMessage(msg`本机没有安装`, locale), required: range,
           contributes: [], formats: [], hasWeb: false, settings: null, missingTools: [], consecutiveFailures: null, update: null, source: 'npm'
         })
       }
@@ -328,13 +335,13 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
 
     async install(spec: string): Promise<PluginInfo> {
       const s = spec.trim()
-      if (!s) throw new CoreError('validation_failed', '请填写 npm 包名或文件夹路径')
+      if (!s) throw new CoreError('validation_failed', msg`请填写 npm 包名或文件夹路径`)
       let entry: MachineConfig['installed'][number]
       if (isPathSpec(s)) {
         const dir = path.resolve(expandHome(s, home))
         const lib = insideLibrary(dir)
         if (lib) throw new CoreError('validation_failed', inLibraryMessage(lib), { library: lib })
-        if (!fs.existsSync(path.join(dir, 'package.json'))) throw new CoreError('validation_failed', `这个文件夹里没有插件：${dir}`)
+        if (!fs.existsSync(path.join(dir, 'package.json'))) throw new CoreError('validation_failed', msg`这个文件夹里没有插件：${dir}`)
         const k = await readValidated(dir)
         entry = { id: k.id, spec: dir, source: 'path' }
       } else {
@@ -362,7 +369,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
 
     async update(id: string): Promise<PluginInfo> {
       const k = find(id)
-      if (k.source === 'builtin') throw new CoreError('unsupported', '内置插件随 Bowerbird 一起更新')
+      if (k.source === 'builtin') throw new CoreError('unsupported', msg`内置插件随 Bowerbird 一起更新`)
       if (k.source === 'npm') await npm(['install', '--prefix', opts.installDir, '--no-audit', '--no-fund', `${k.packageName}@latest`], opts.installDir)
       await discover()
       await refreshBound([id])
@@ -374,7 +381,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
 
     async remove(id: string): Promise<void> {
       const k = find(id)
-      if (k.source === 'builtin') throw new CoreError('unsupported', '内置插件不能卸载')
+      if (k.source === 'builtin') throw new CoreError('unsupported', msg`内置插件不能卸载`)
       for (const lp of bound.values()) await lp.deactivate(id)
       if (k.source === 'npm') await npm(['uninstall', '--prefix', opts.installDir, k.packageName], opts.installDir)
       const installed = (config().installed ?? []).filter(e => e.id !== id)
@@ -390,9 +397,9 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       const lp = resolveLibrary(library)
       const k = known.find(x => x.id === id)
       if (!k) {
-        if (enabled) throw new CoreError('not_found', `没有找到插件 ${id}`)
+        if (enabled) throw new CoreError('not_found', msg`没有找到插件 ${id}`)
       } else if (k.source === 'builtin' && !k.manifest?.optionalBuiltin) {
-        if (!enabled) throw new CoreError('unsupported', '内置插件始终启用，不能停用')
+        if (!enabled) throw new CoreError('unsupported', msg`内置插件始终启用，不能停用`)
         return info(k, lp.handle)
       }
       await lp.handle.updateLibraryJson(lib => {
@@ -439,8 +446,8 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       const props = settingsProps(k.manifest)
       for (const key of Object.keys(values)) {
         const p = props[key]
-        if (!p) throw new CoreError('validation_failed', `插件 ${k.displayName} 没有设置项「${key}」`, { key })
-        if (p.scope !== 'machine') throw new CoreError('validation_failed', `「${key}」随资产库保存，要在资产库的插件设置里修改`, { key })
+        if (!p) throw new CoreError('validation_failed', msg`插件 ${k.displayName} 没有设置项「${key}」`, { key })
+        if (p.scope !== 'machine') throw new CoreError('validation_failed', msg`「${key}」随资产库保存，要在资产库的插件设置里修改`, { key })
       }
       const cfg = config()
       const next: Record<string, unknown> = { ...((cfg.plugins?.[id] ?? {}) as Record<string, unknown>) }
@@ -454,20 +461,21 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       return (k.manifest?.contributes.settings as Record<string, unknown> | undefined) ?? null
     },
 
-    async diagnose(id: string, library?: string | LibraryHandle): Promise<DiagnosticReport> {
+    async diagnose(id: string, library?: string | LibraryHandle, locale?: Locale): Promise<DiagnosticReport> {
       const k = find(id)
       if (k.error) {
-        return { state: 'error', summary: k.error, steps: [{ id: 'manifest', label: '插件清单', status: 'fail', detail: k.error }] }
+        const summary = formatMessage(decodeMessage(k.error), locale)
+        return { state: 'error', summary, steps: [{ id: 'manifest', label: formatMessage(msg`插件清单`, locale), status: 'fail', detail: summary }] }
       }
       const lp = library ? resolveLibrary(library) : ([...bound.values()].find(b => b.active.has(id)) ?? null)
       if (!lp || !lp.active.has(id)) {
         return {
           state: 'unconfigured',
-          summary: `${k.displayName} 尚未在当前资产库启用`,
-          steps: [{ id: 'enabled', label: '插件启用状态', status: 'warn', detail: '请先在当前资产库启用该插件后再运行诊断' }]
+          summary: formatMessage(msg`${k.displayName} 尚未在当前资产库启用`, locale),
+          steps: [{ id: 'enabled', label: formatMessage(msg`插件启用状态`, locale), status: 'warn', detail: formatMessage(msg`请先在当前资产库启用该插件后再运行诊断`, locale) }]
         }
       }
-      return lp.diagnose(id)
+      return lp.diagnose(id, locale)
     },
 
     async close(): Promise<void> {

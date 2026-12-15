@@ -162,7 +162,7 @@ function redactPrivateKeys(text: string): string {
 
 function redactLiterals(text: string): string {
   return text
-    .replace(/(?<![\p{L}\p{N}_-])(?:(?:sk[-_]|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|ghp_)[\w*-]{24,}|(?:AIza|ya29\.)[\w-]{24,}|AKIA[A-Z0-9]{16})/giu, MASK)
+    .replace(/(?<![\p{L}\p{N}_-])(?:(?:sk[-_]|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|ghp_)[\w*-]{20,}|(?:AIza|ya29\.)[\w-]{20,}|AKIA[A-Z0-9]{16})/giu, MASK)
     .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+\.\s*[\w+/=\\-]+/g, MASK)
     .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+/g, MASK)
 }

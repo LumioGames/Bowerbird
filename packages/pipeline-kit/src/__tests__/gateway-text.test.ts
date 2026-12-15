@@ -124,15 +124,19 @@ describe('credential syntax', () => {
   })
 
   it('keeps short suffixes in names and path segments', () => {
-    for (const name of ['sk-' + 'a'.repeat(23), 'tsk_build_assets_v3', 'tcli_dev', 'AIzaPreview', 'ya29.demo']) {
+    for (const name of ['sk-' + 'a'.repeat(19), 'tsk_build_assets_v3', 'tcli_dev', 'AIzaPreview', 'ya29.demo']) {
       const path = 'cache/' + name + '/data'
       expect(redactGatewayText(path)).toBe(path)
     }
+    for (const plain of ['model sk-lite-preview-2026 is not available', 'task tsk_migrate_assets_v2 failed',
+      'assets/sk-01/hero.png', 'tsk_force.model.ts', '…/tcli_x/20261215/model.glb']) {
+      expect(redactGatewayText(plain)).toBe(plain)
+    }
   })
 
-  it('masks word-initial prefixes with at least 24 token characters', () => {
+  it('masks word-initial prefixes with at least 20 token characters', () => {
     for (const prefix of ['sk-', 'sk_', 'tsk_', 'tcli_', 'gsk_', 'hf_', 'r8_', 'xoxb-', 'xoxp-', 'glpat-', 'github_pat_', 'ghp_', 'AIza', 'ya29.']) {
-      expect(redactGatewayText(prefix + 'a'.repeat(24))).toBe(mask)
+      expect(redactGatewayText(prefix + 'a'.repeat(20))).toBe(mask)
       expect(redactGatewayText('bad (' + prefix + 'Ab-9_'.repeat(8) + ') retry')).toBe('bad ([redacted]) retry')
     }
     expect(redactGatewayText('AKIA' + 'A'.repeat(16))).toBe(mask)

@@ -288,7 +288,7 @@ export interface FormatHandler {
 }
 
 export interface SummaryText {
-  text: string                                      // 中文原文
+  text: string                                      // 原文
   textI18n?: LocalizedMessage                        // 各语言的摘要，source 与 text 相同
 }
 

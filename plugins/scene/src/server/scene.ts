@@ -311,17 +311,9 @@ export function sceneProbeResult({ scenePath, read, raws }: SceneProbeInput): Pr
 
 const num = (n: number): number => Number(n.toFixed(2))
 
-/** Only translated legacy group names are synthetic. A version 3 path is always the author's own text. */
-function summaryPath(read: ReadScene, path: string): MessageArg {
-  if (!read.origins) return path
-  const root = path.split('/', 1)[0]!
-  const kind = read.origins.get(root)?.kind
-  if (kind !== 'group' && kind !== 'volume') return path
-  const suffix = root.match(/\d+$/)?.[0] ?? ''
-  return joinMessages([kind === 'group' ? msg`镜头${suffix}` : msg`画面${suffix}`, path.slice(root.length)], '')
-}
+const MAX_SUMMARY_OBJECTS = 200
 
-function objectLine(read: ReadScene, index: SceneIndex, path: string) {
+function objectLine(index: SceneIndex, path: string) {
   const e = index.get(path)!
   const o = e.object
   const c = o.components ?? {}
@@ -335,7 +327,7 @@ function objectLine(read: ReadScene, index: SceneIndex, path: string) {
   const pos = o.position ? ` @ [${o.position.map(num).join(', ')}]` : ''
   const vis = o.visible === false ? msg` · 隐藏` : ''
   const description = parts.length ? msg`：${joinMessages(parts, ' · ')}` : ''
-  return joinMessages([`${'  '.repeat(e.depth + 1)}- `, e.depth ? e.name : summaryPath(read, path), description, pos, vis], '')
+  return joinMessages([`${'  '.repeat(e.depth + 1)}- `, e.name, description, pos, vis], '')
 }
 
 function sceneSummary(name: string, read: ReadScene) {
@@ -350,17 +342,20 @@ function sceneSummary(name: string, read: ReadScene) {
   const lines: MessageArg[] = [msg`${title}：3D 场景 · ${objects} · ${modelCount} · ${cameraCount} · 坐标 ${doc.coordinates}`]
   if (read.sourceVersion !== 3) lines.push(msg`文件是 version ${read.sourceVersion}，按 version 3 的物体树读出（可用动作 bowerbird.scene:upgrade 升级）`)
   lines.push(msg`物体：`)
-  for (const p of index.order) lines.push(objectLine(read, index, p))
-  if (cameras.length) lines.push(msg`镜头：${joinMessages(cameras.map(p => summaryPath(read, p)), msg`、`)}`)
+  for (const p of index.order.slice(0, MAX_SUMMARY_OBJECTS)) lines.push(objectLine(index, p))
+  const omitted = index.order.length - MAX_SUMMARY_OBJECTS
+  if (omitted > 0) lines.push(omitted === 1 ? msg`还有 1 个物体未列出。` : msg`还有 ${omitted} 个物体未列出。`)
+  // Legacy group names are part of the paths accepted by render and written by upgrade.
+  if (cameras.length) lines.push(msg`镜头：${joinMessages(cameras, msg`、`)}`)
   const g = globalVolume(index)
   if (g?.object.components?.volume) {
     const v = g.object.components.volume
     const base = v.lookdev ? msg`，底子 ${v.lookdev}` : msg`，用默认预览设定`
     const changes = lookChanges(doc, index)
-    lines.push(msg`画面设定：${summaryPath(read, g.path)}${base}，${changes === 1 ? msg`改了 1 处` : msg`改了 ${changes} 处`}`)
+    lines.push(msg`画面设定：${g.path}${base}，${changes === 1 ? msg`改了 1 处` : msg`改了 ${changes} 处`}`)
   }
   const d = doc.defaults
-  if (d?.camera !== undefined) lines.push(msg`默认：镜头 ${summaryPath(read, d.camera)}，时刻 ${num(d.time ?? 0)} 秒`)
+  if (d?.camera !== undefined) lines.push(msg`默认：镜头 ${d.camera}，时刻 ${num(d.time ?? 0)} 秒`)
   else if (d?.time) lines.push(msg`默认：时刻 ${num(d.time)} 秒`)
   if (doc.timeline) {
     const tl = doc.timeline
@@ -372,7 +367,7 @@ function sceneSummary(name: string, read: ReadScene) {
       lines.push(msg`  动作轨道 ${t.object}：${joinMessages(clips, msg`、`)}`)
     }
     if (tl.shots.length) {
-      const shots = tl.shots.map(s => msg`${s.name}（镜头 ${summaryPath(read, s.camera)}，${num(s.from)}–${num(s.to)} 秒）`)
+      const shots = tl.shots.map(s => msg`${s.name}（镜头 ${s.camera}，${num(s.from)}–${num(s.to)} 秒）`)
       lines.push(msg`分镜：${joinMessages(shots, msg`、`)}`)
     }
   }

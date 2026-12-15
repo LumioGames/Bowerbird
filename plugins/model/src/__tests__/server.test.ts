@@ -83,14 +83,44 @@ describe('GLB probe', () => {
     expect(imageUses(json, 'en')).toEqual(new Map([[0, 'Occlusion · Emissive'], [1, 'Roughness · metalness']]))
   })
 
-  it('translates generated labels but keeps identical names supplied by the author', async () => {
+  it('keeps both generated and authored names identical to the probe', async () => {
     const b = new GltfBuilder()
     b.json.materials = [{}, { name: '材质 2' }]
     b.json.animations = [{}, { name: '动画 2' }]
-    const s = await model.summarize!(asset(write('labels/model.glb', b.glb())))
+    const a = asset(write('labels/model.glb', b.glb()))
+    const p = await model.probe!(a)
+    const s = await model.summarize!(a)
     expect(s.text).toContain('材质 1、材质 2')
-    expect(s.textI18n?.translations.en).toContain('Material 1, 材质 2')
-    expect(s.textI18n?.translations.en).toContain('Animation 1, 动画 2')
+    for (const names of [p.analysis!.materialNames, p.analysis!.clipNames]) {
+      expect(s.textI18n?.translations.en).toContain((names as string[]).join(', '))
+    }
+  })
+
+  it('limits each model list to 200 entries without changing totals or probe results', async () => {
+    const b = new GltfBuilder()
+    b.json.materials = Array.from({ length: 201 }, (_, i) => ({ name: `mat-${i}` }))
+    b.json.images = Array.from({ length: 202 }, (_, i) => ({ uri: `tex-${i}.png` }))
+    b.json.animations = Array.from({ length: 203 }, (_, i) => ({ name: `anim-${i}` }))
+    const a = asset(write('many/model.glb', b.glb()))
+    const p = await model.probe!(a)
+    expect(p.analysis!.materialNames).toHaveLength(201)
+    expect(p.references).toHaveLength(202)
+    expect(p.analysis!.clipNames).toHaveLength(203)
+    const s = await model.summarize!(a)
+    const en = s.textI18n!.translations.en!
+    expect(en).toContain('201 materials')
+    expect(en).toContain('202 textures')
+    expect(en).toContain('203 animation clips')
+    for (const text of [s.text, en]) {
+      for (const prefix of ['mat-', 'tex-', 'anim-']) {
+        expect(text).toContain(prefix + '199')
+        expect(text).not.toContain(prefix + '200')
+      }
+    }
+    expect(s.text.match(/还有 \d+ 项未列出。/g)).toEqual(['还有 1 项未列出。', '还有 2 项未列出。', '还有 3 项未列出。'])
+    expect(en).toContain('1 more entry is not listed.')
+    expect(en).toContain('2 more entries are not listed.')
+    expect(en).toContain('3 more entries are not listed.')
   })
 
   it('summarises the same file and its texture roles in Chinese and English', async () => {

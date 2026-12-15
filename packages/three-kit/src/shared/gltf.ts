@@ -5,7 +5,7 @@
  */
 import { embeddedImageSlot, uriSlot } from './slots.js'
 import { imageSize } from './image-size.js'
-import { formatMessage, joinMessages, localizeMessage, type Locale, type LocalizedMessage, type MessageTemplate } from '@bowerbird/schema'
+import { joinMessages, localizeMessage, type Locale, type LocalizedMessage, type MessageTemplate } from '@bowerbird/schema'
 import { bytesSource, sanitizeGltf, imageRoles, type ImageRole, type GltfContainer, type ByteSource } from './gltf-reader.js'
 import { msg } from './summary.en.js'
 
@@ -95,9 +95,6 @@ export interface GltfInfo {
   bounds: Bounds | null
   materialNames: string[]
   clipNames: string[]
-  /** Only generated labels are translatable. Authored names are always data. */
-  materialLabels?: (string | MessageTemplate)[]
-  clipLabels?: (string | MessageTemplate)[]
   images: GltfImageInfo[]
   /** Every slot name in the file: external buffers and images, named packed images (ADR-018). */
   references: string[]
@@ -334,8 +331,6 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
   for (const s of json.skins ?? []) for (const j of s.joints ?? []) joints.add(j)
 
   const bounds = Number.isFinite(min[0]) ? { min, max } : null
-  const materialLabels = (json.materials as Json[]).map((m, i) => (typeof m.name === 'string' && m.name) || msg`材质 ${i + 1}`)
-  const clipLabels = (json.animations as Json[]).map((a, i) => (typeof a.name === 'string' && a.name) || msg`动画 ${i + 1}`)
   return {
     binary: c.binary,
     triangles, vertices, meshes: meshInstances,
@@ -346,8 +341,8 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
     animations: (json.animations ?? []).length,
     hasUV, hasNormals, hasVertexColors, vertexColorSets,
     bounds,
-    materialNames: materialLabels.map(label => formatMessage(label)), materialLabels,
-    clipNames: clipLabels.map(label => formatMessage(label)), clipLabels,
+    materialNames: (json.materials as Json[]).map((m, i) => (typeof m.name === 'string' && m.name) || `材质 ${i + 1}`),
+    clipNames: (json.animations as Json[]).map((a, i) => (typeof a.name === 'string' && a.name) || `动画 ${i + 1}`),
     images, references, embedded, missingBuffers
   }
 }

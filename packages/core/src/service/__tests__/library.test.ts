@@ -369,6 +369,23 @@ describe('thumbnails and summary', () => {
     expect((await t.svc.summary(id, { ...ctx, locale: 'ko' })).text).toBe('An image.')
   })
 
+  it.each([
+    ['source mismatch', { source: '旧原文', translations: { en: 'Old.' } }],
+    ['invalid shape', { source: '原文', translations: { en: 7 } }],
+    ['too long', { source: '原文', translations: { en: 'x'.repeat(16_385) } }],
+    ['too long', { source: '原文', translations: { en: '\u0000'.repeat(12_000) } }]
+  ] as const)('warns when dropping an uncached translation (%s)', async (reason, textI18n) => {
+    const t = await lib()
+    const id = await up(t, 'a.png')
+    const format = t.plugins.format('image')!
+    await t.svc.deps.applyIdentify(id, { pluginId: format.pluginId, pluginVersion: format.pluginVersion, format: 'image', thumbnail: 'server' })
+    t.plugins.format = () => ({ ...format, handler: { id: 'image', match: async () => null, summarize: async () => ({ text: '原文', textI18n: textI18n as never }) } })
+    expect((await t.svc.summary(id, { ...ctx, locale: 'en' })).text).toBe('原文')
+    expect(t.logs.filter(l => l.msg === 'discarded summary textI18n')).toEqual([
+      { level: 'warn', msg: 'discarded summary textI18n', data: { plugin: 'test.image', reason } }
+    ])
+  })
+
   it('manual thumbnail is kept and goes stale when the content changes', async () => {
     const t = await lib()
     const id = await up(t, 'm.gltf', '{}')

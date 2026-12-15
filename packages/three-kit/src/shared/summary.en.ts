@@ -6,9 +6,7 @@ export const en = {
   '遮蔽 · 粗糙 · 金属': 'Occlusion · roughness · metalness',
   '遮蔽': 'Occlusion',
   '粗糙 · 金属': 'Roughness · metalness',
-  '自发光': 'Emissive',
-  '材质 {0}': 'Material {0}',
-  '动画 {0}': 'Animation {0}'
+  '自发光': 'Emissive'
 }
 
 export const msg = createMessageTag(en)

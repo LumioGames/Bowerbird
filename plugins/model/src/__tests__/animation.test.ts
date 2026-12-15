@@ -188,6 +188,21 @@ describe('what an animation\'s probe writes', () => {
     expect((r.analysis!.clips as Array<{ name: string; duration: number }>).map(c => [c.name, c.duration])).toEqual([['lean', 2], ['wave', 2], ['walk_off', 1]])
   })
 
+  it('keeps the probe names and limits the animation summary to the first 200 clips', async () => {
+    const b = new GltfBuilder()
+    b.json.animations = Array.from({ length: 600 }, (_, i) => i ? { name: `clip-${i}` } : {})
+    const file = asset(write('many/moves.glb', b.glb()))
+    const p = await animation.probe!(file)
+    expect(p.analysis!.clipNames).toHaveLength(600)
+    const s = await animation.summarize!(file)
+    const en = s.textI18n!.translations.en!
+    expect(en).toContain('600 animation clips')
+    expect(en).toContain(`The ${(p.analysis!.clipNames as string[])[0]} clip lasts`)
+    expect(en.match(/ clip lasts /g)).toHaveLength(200)
+    expect(s.text).toContain('还有 400 项未列出。\n没有配模型')
+    expect(en).toContain('400 more entries are not listed.\nNo model is paired.')
+  })
+
   it('the summary names the clips and the model it is paired with', async () => {
     const p = rig.get('rig/puppet@moves.glb')!
     const none = await animation.summarize!(asset(p))

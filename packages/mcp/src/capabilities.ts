@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import { LocalApiError, msg } from './messages.en.js'
-import { formatMessage, joinMessages, localizeMessage, LocalizedMessage, localizeText, messageOf, type ActionInfo, type CreatorInfo, type Locale } from '@bowerbird/schema'
+import { formatMessage, joinMessages, localizeText, messageOf, type ActionInfo, type CreatorInfo, type Locale } from '@bowerbird/schema'
 import { en } from './capability-text.en.js'
 import {
   ApplyItem as ApplyItemSchema, BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
@@ -466,11 +466,7 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const id = await ref(ctx, lib, String(a.ref))
-      const [asset, response] = await Promise.all([ctx.client.assets.get(lib, id), ctx.client.assets.summary(lib, id).catch(() => null)])
-      // A client may return the source text. Only use detail translations for that same summary.
-      const cached = asset.summaryI18n && LocalizedMessage.safeParse(asset.summaryI18n)
-      const summary = response && cached?.success && response.text === cached.data.source
-        ? { ...response, text: localizeMessage(cached.data, ctx.locale) } : response
+      const [asset, summary] = await Promise.all([ctx.client.assets.get(lib, id), ctx.client.assets.summary(lib, id).catch(() => null)])
       const img = bool(a.image) && summary?.image ? await fetchImage(ctx, summary.image) : null
       const note = overviewNote(summary, !!(bool(a.image) && summary?.image && !img), ctx.locale)
       return { text: `${detailText(asset, summary, ctx.locale)}\n${note}`, data: { asset, summary }, ...(img ? { images: [img] } : {}) }

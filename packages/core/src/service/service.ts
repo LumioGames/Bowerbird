@@ -624,15 +624,7 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   async get(id: Guid, _ctx: CallContext): Promise<AssetDetail> {
-    const detail = await this.detail(id)
-    // Detail is cache-only. Opening a page must not ask the plugin to decode the asset again.
-    const pipe: Partial<PipelineImpl> | null = this.pipeline
-    const cached = await pipe?.summaryRecord?.(id)
-    if (cached) {
-      detail.summary = cached.text
-      if (cached.textI18n) detail.summaryI18n = cached.textI18n
-    }
-    return detail
+    return this.detail(id)
   }
 
   async precheck(folder: string, names: string[]): Promise<PrecheckResponse> {
@@ -1814,7 +1806,8 @@ export class LibraryServiceImpl implements LibraryService {
       const af = await this.assetFile(id)
       if (af) {
         try {
-          const s = normalizeSummary(await this._plugins!.invoke(format.pluginId, 'summarize', () => format.handler!.summarize!(af)))
+          const result = await this._plugins!.invoke(format.pluginId, 'summarize', () => format.handler!.summarize!(af))
+          const s = normalizeSummary(result, this.log, () => format.pluginId)
           text = localizeMessage(s.textI18n ?? s.text, ctx?.locale)
         } catch (e) {
           this.log.warn('summarize failed', { id, error: String(e) })

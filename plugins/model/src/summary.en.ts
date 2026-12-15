@@ -3,6 +3,8 @@ import { createMessageTag } from '@bowerbird/schema'
 export const en = {
   '、': ', ',
   '：{0}': ' ({0})',
+  '还有 1 项未列出。': '1 more entry is not listed.',
+  '还有 {0} 项未列出。': '{0} more entries are not listed.',
   '1 面': '1 triangle',
   '{0} 面': '{0} triangles',
   '1 顶点': '1 vertex',

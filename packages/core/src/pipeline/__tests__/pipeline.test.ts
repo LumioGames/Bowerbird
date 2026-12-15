@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Action, Creator, JobContext } from '@bowerbird/plugin-sdk'
 import type { JobInfo } from '@bowerbird/schema'
 import { openMemoryIndexDb } from '../../index/db.js'
@@ -566,7 +566,8 @@ describe('cache keys and stale work', () => {
     expect(await next.pipe.summaryText(id, 'en')).toBe('Revised.')
   })
 
-  it('keeps plain plugin summaries and ignores invalid optional translations', async () => {
+  it('keeps plain summaries and warns once when discarding an invalid translation before caching', async () => {
+    const warn = vi.spyOn(silentLogger, 'warn')
     const { db, pipe } = rig([imageFormat({ summarize: async a => a.name === 'plain.png'
       ? { text: '纯文字' } : { text: '原文', textI18n: { source: '原文', translations: { en: 7 } } as never } })])
     const plain = seedAsset(db, { path: 'plain.png', hash: 'sha256:01' })
@@ -575,6 +576,8 @@ describe('cache keys and stale work', () => {
     await pipe.idle()
     expect(await pipe.summaryText(plain, 'en')).toBe('纯文字')
     expect(await pipe.summaryText(bad, 'en')).toBe('原文')
+    expect(warn).toHaveBeenCalledExactlyOnceWith('discarded summary textI18n', { plugin: 'bowerbird.image', reason: 'invalid shape' })
+    warn.mockRestore()
   })
 
   it('the key changes with the plugin version and the referenced assets; start() re-queues what changed', async () => {

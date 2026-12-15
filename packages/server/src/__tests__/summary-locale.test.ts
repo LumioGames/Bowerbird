@@ -3,10 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createHub } from '@bowerbird/core'
-import { AssetDetail } from '@bowerbird/schema'
 import { buildApp } from '../app.js'
 
-it('serves a cached English summary while asset detail keeps the source and translations', async () => {
+it('serves cached summary text in the requested language', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-summary-'))
   const root = path.join(tmp, 'library')
   fs.mkdirSync(root)
@@ -23,9 +22,8 @@ it('serves a cached English summary while asset detail keeps the source and tran
     const source = '标题：note.txt\n\nHello.'
     const en = 'The title is “note.txt”.\n\nHello.'
     await vi.waitFor(async () => {
-      const detail = await app.inject({ url, headers })
-      expect(detail.statusCode).toBe(200)
-      expect(AssetDetail.parse(detail.json())).toMatchObject({ summary: source, summaryI18n: { source, translations: { en } } })
+      const detail = await svc.get(asset!.id, ctx)
+      expect(detail.stages).toContainEqual(expect.objectContaining({ stage: 'summary', status: 'done' }))
     }, { timeout: 4000 })
     const response = await app.inject({ url: url + '/summary', headers })
     expect(response.headers['content-language']).toBe('en')

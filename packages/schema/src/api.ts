@@ -487,7 +487,7 @@ export const CleanDiscardedResponse = z.object({
   rewired: z.number().int(),
   skipped: z.number().int(),
   reasons: z.array(z.object({
-    id: Guid, path: z.string(), reason: z.literal('in_use'),
+    id: Guid, path: z.string(), reason: z.enum(['in_use', 'cycle', 'parked']),
     usedBy: z.array(z.object({ id: Guid, path: z.string(), type: z.string(), slot: z.string().optional() }))
   })),
   /** Absent from the trash on preview or when no asset moved. */
@@ -510,7 +510,7 @@ export const IssueResolveRequest = z.object({
   /** relocate: { path, moveBack }; swap: {}; restore-target: {}; … */
   params: z.record(z.string(), z.unknown()).optional()
 })
-export const IssueBatchResolveRequest = IssueResolveRequest.extend({ ids: z.array(z.string()).optional(), type: IssueType.optional() })
+export const IssueBatchResolveRequest = IssueResolveRequest.extend({ includeDiscarded: z.boolean().optional(), ids: z.array(z.string()).optional(), type: IssueType.optional() })
 export const IssueResolveResponse = z.object({ resolved: z.array(z.string()), failed: z.array(z.object({ id: z.string(), message: z.string() })) })
 export const RelocateCandidates = z.object({
   candidates: z.array(z.object({ path: z.string(), size: z.number(), sameContent: z.boolean(), similarity: z.number(), reason: z.string() }))

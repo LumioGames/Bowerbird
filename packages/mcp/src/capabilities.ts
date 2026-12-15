@@ -818,10 +818,11 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'resolve', title: '处理问题', mcp: false,
-    summary: '对问题执行一种处理：按标识逐条，或对一类问题全部，例如 --type stale-upstream --action acknowledge 把「上游已更新」全部标为已复核',
+    summary: '对问题执行一种处理：按标识逐条，或按类型处理可见问题，例如 --type stale-upstream --action acknowledge',
     args: [
       { name: 'ids', kind: 'strings', positional: 'many', description: '问题标识（bb health 列出的）' },
-      { name: 'type', kind: 'enum', choices: ISSUE_TYPES, description: '这一类的全部问题' },
+      { name: 'type', kind: 'enum', choices: ISSUE_TYPES, description: '这一类的可见问题' },
+      { name: 'includeDiscarded', kind: 'boolean', description: '按类型处理时也包括废弃资产上的问题' },
       { name: 'action', kind: 'string', required: true, description: '处理方式，例如 acknowledge、ignore、remove-relation、confirm' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '处理的参数（JSON）' }
     ],
@@ -829,7 +830,7 @@ export const CAPABILITIES: Capability[] = [
       const lib = await ctx.library()
       const ids = strs(a.ids)
       if (!ids.length && !str(a.type)) throw new LocalApiError(400, 'validation_failed', msg`给出问题标识，或用 --type 指定一类问题`, ctx.locale)
-      const r = await ctx.client.issues.resolveMany(lib, { action: String(a.action), ...(a.params ? { params: a.params as Record<string, unknown> } : {}), ...(ids.length ? { ids } : { type: a.type as never }) })
+      const r = await ctx.client.issues.resolveMany(lib, { action: String(a.action), ...(a.params ? { params: a.params as Record<string, unknown> } : {}), ...(ids.length ? { ids } : { type: a.type as never, includeDiscarded: bool(a.includeDiscarded) }) })
       const lines = [formatMessage(msg`已处理 ${r.resolved.length} 条${r.failed.length ? msg`，${r.failed.length} 条没有处理` : ''}`, ctx.locale), ...r.failed.map(f => formatMessage(msg`  × ${f.id}：${f.message}`, ctx.locale))]
       return { text: lines.join('\n'), data: r, failed: r.failed.length > 0 }
     }
@@ -902,13 +903,16 @@ export const CAPABILITIES: Capability[] = [
     name: 'rm', title: '移入回收站', mcp: false,
     summary: '把资产（文件和 .bmeta）移入回收站。清理废弃资产时改接来源、去掉参考，仍在使用的会跳过，除非加 --force',
     args: [
-      { name: 'refs', kind: 'strings', positional: 'many', description: 'GUID 或路径。用 --discarded 时省略表示全部废弃资产' },
+      { name: 'refs', kind: 'strings', positional: 'many', description: 'GUID 或路径。清理全部废弃资产用 --discarded --all' },
       { name: 'discarded', kind: 'boolean', description: '只清理废弃资产，可以用 GUID 或路径限定范围' },
+      { name: 'all', kind: 'boolean', description: '和 --discarded 一起用，清理全部废弃资产，不能同时指定资产' },
       { name: 'dryRun', kind: 'boolean', description: '和 --discarded 一起用，预演清理，不写入' },
       { name: 'force', kind: 'boolean', description: '被引用时也移入回收站' }
     ],
     async run(ctx, a) {
       const refs = strs(a.refs)
+      if (bool(a.all) && (!bool(a.discarded) || refs.length)) throw new LocalApiError(400, 'validation_failed', msg`--all 只能和 --discarded 一起用，不能同时指定资产`, ctx.locale)
+      if (bool(a.discarded) && !refs.length && !bool(a.all)) throw new LocalApiError(400, 'validation_failed', msg`请指定要清理的资产，清理全部请用 --discarded --all`, ctx.locale)
       if (!bool(a.discarded)) {
         if (bool(a.dryRun)) throw new LocalApiError(400, 'validation_failed', msg`--dry-run 需要和 --discarded 一起用`, ctx.locale)
         if (!refs.length) throw new LocalApiError(400, 'validation_failed', msg`给出要移入回收站的资产，或用 --discarded 清理废弃资产`, ctx.locale)
@@ -924,7 +928,11 @@ export const CAPABILITIES: Capability[] = [
           : msg`已移入回收站 ${res.trashed} 个，改接 ${res.rewired} 条来源，跳过 ${res.skipped} 个`, ctx.locale)]
         for (const reason of res.reasons) {
           const users = reason.usedBy.map(u => `${u.path} (${u.type}, ${u.id})`)
-          lines.push(formatMessage(msg`跳过 ${reason.path}，仍在使用它的资产：${joinMessages(users, msg`、`)}`, ctx.locale))
+          const paths = joinMessages(users, msg`、`)
+          lines.push(formatMessage(reason.reason === 'cycle'
+            ? msg`跳过 ${reason.path}，改接来源会成环：${paths}`
+            : reason.reason === 'parked' ? msg`跳过 ${reason.path}，下游文件缺失且原路径已被占用：${paths}`
+              : msg`跳过 ${reason.path}，仍在使用它的资产：${paths}`, ctx.locale))
         }
         return { text: lines.join('\n'), data: res }
       }

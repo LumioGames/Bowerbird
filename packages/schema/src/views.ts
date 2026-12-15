@@ -295,6 +295,7 @@ export const TagInfo = z.object({
   count: z.number().int(),
   /** Assets carrying it only as an unadopted AI tag. */
   aiCount: z.number().int(),
+  discardedCount: z.number().int().positive().optional(),
   group: z.string().optional(),
   color: z.string().optional(),
   aliases: z.array(z.string()).optional()

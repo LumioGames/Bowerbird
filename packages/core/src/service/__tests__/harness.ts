@@ -104,7 +104,7 @@ export function fakeQuery(o: QueryEngineOptions): QueryEngine & { removed: strin
     let rows = store.allRows()
     if (f.ids) rows = rows.filter(r => f.ids!.includes(r.id))
     if (f.discarded === 'only') rows = rows.filter(r => !!r.discarded)
-    else if (!f.ids && f.discarded !== 'include') rows = rows.filter(r => !r.discarded)
+    else if (f.discarded === 'exclude' || (!f.ids && !f.inTrash && f.discarded === undefined)) rows = rows.filter(r => !r.discarded)
     if (f.folder) rows = rows.filter(r => r.path === f.folder || r.path.startsWith(f.folder!.replace(/\/$/, '') + '/'))
     if (f.review) rows = rows.filter(r => f.review!.includes(r.review as never))
     if (f.batch) rows = rows.filter(r => r.batch === f.batch)

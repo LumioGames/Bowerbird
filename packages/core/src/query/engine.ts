@@ -168,21 +168,23 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
       if (ids.length === 0) return { list: [], total: 0 }
       candidates = idSet(ids)
     }
-    const limit = Math.max(PROVIDER_MIN, want)
-    const lists = await Promise.all(providers.map(({ pluginId, provider }) =>
-      plugins.invoke(pluginId, `search.query:${provider.id}`, () => provider.query(q, candidates ? { candidates, limit } : { limit }))
-        .then(r => (Array.isArray(r) ? r : []))
-        .catch((e: unknown): ScoredHit[] => {
-          log.warn('search provider failed', { plugin: pluginId, provider: provider.id, error: errMessage(e) })
-          return []
-        })))
-    const fused = fuse(lists)
-    if (fused.length === 0) return { list: [], total: 0 }
-    // Post-filter: providers may answer for the whole library or hold stale ids.
-    const ok = new Set(stmt(`SELECT a.id FROM assets a WHERE (${where.sql}) AND a.id IN (SELECT value FROM json_each(?))`)
-      .pluck().all(...where.params, JSON.stringify(fused.map(h => h.id))) as string[])
-    const list = fused.filter(h => ok.has(h.id))
-    return { list, total: list.length }
+    // Providers may rank hidden or stale hits first. Widen only saturated windows.
+    for (let limit = Math.max(PROVIDER_MIN, want); ; limit = Math.min(IDS_CAP, limit * 2)) {
+      const lists = await Promise.all(providers.map(({ pluginId, provider }) =>
+        plugins.invoke(pluginId, `search.query:${provider.id}`, () => provider.query(q, candidates ? { candidates, limit } : { limit }))
+          .then(r => (Array.isArray(r) ? r : []))
+          .catch((e: unknown): ScoredHit[] => {
+            log.warn('search provider failed', { plugin: pluginId, provider: provider.id, error: errMessage(e) })
+            return []
+          })))
+      const fused = fuse(lists)
+      if (fused.length === 0) return { list: [], total: 0 }
+      // Post-filter: providers may answer for the whole library or hold stale ids.
+      const ok = new Set(stmt(`SELECT a.id FROM assets a WHERE (${where.sql}) AND a.id IN (SELECT value FROM json_each(?))`)
+        .pluck().all(...where.params, JSON.stringify(fused.map(h => h.id))) as string[])
+      const list = fused.filter(h => ok.has(h.id))
+      if (list.length >= want || limit >= IDS_CAP || lists.every(l => l.length < limit)) return { list, total: list.length }
+    }
   }
 
   function decorate(items: AssetSummary[], byId: Map<string, FusedHit>, words: string[] | undefined): AssetSummary[] {
@@ -253,7 +255,7 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
       if (filter.untagged === true && (s.tags.length || s.autoTags.length)) return false
       if (filter.untagged === false && !(s.tags.length || s.autoTags.length)) return false
       if (filter.discarded === 'only' && !s.discarded) return false
-      if (!ids && filter.discarded !== 'include' && filter.discarded !== 'only' && s.discarded) return false
+      if (filter.discarded === 'exclude' && s.discarded) return false
       if (!filter.includeAuxiliary && !ids && s.auxiliary) return false
       for (const w of words) {
         const hay = [s.name, ...tagPool, s.description ?? ''].join('\n').toLowerCase()

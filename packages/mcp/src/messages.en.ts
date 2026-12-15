@@ -1,6 +1,10 @@
 import { BowerbirdApiError, createMessageTag, formatMessage, type Locale, type MessageDictionary, type MessageTemplate } from '@bowerbird/schema'
 
 export const en = {
+  '--all 只能和 --discarded 一起用，不能同时指定资产': 'Use --all with --discarded and no asset IDs or paths.',
+  '请指定要清理的资产，清理全部请用 --discarded --all': 'Specify assets to clean up or use --discarded --all to clean them all.',
+  '跳过 {0}，改接来源会成环：{1}': 'Skipped {0}. Rewiring would create a source cycle at {1}.',
+  '跳过 {0}，下游文件缺失且原路径已被占用：{1}': 'Skipped {0}. A downstream file is missing and its original path is occupied: {1}.',
   '废弃': 'Discarded',
   '已废弃': 'Discarded',
   '已废弃 · {0} · {1}{2}': 'Discarded · {0} · {1}{2}',

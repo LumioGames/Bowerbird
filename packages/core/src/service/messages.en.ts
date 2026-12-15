@@ -100,6 +100,7 @@ export const en = {
   '恢复旧版本需要版本插件': 'Restoring an earlier version requires a version plugin.',
   '没有这一版': 'Version not found.',
   '来源关系不能指向自己': 'A source relation cannot point to itself.',
+  '文件夹里的资产刚被别处改过，请再试一次': 'Assets in the folder just changed elsewhere. Try again.',
   '来源关系会成环': 'This source relation would create a loop.',
   '这条关系已经有了': 'This relation already exists.',
   '没有这条关系': 'Relation not found.',

@@ -414,6 +414,18 @@ describe('QueryEngine with search providers', () => {
     id.aux = seedAsset(db, { path: 'z.bin', auxiliary: true })
   })
 
+  it('widens a full provider window when discarded hits hide the next page', async () => {
+    const hidden = Array.from({ length: 1000 }, (_, i) => seedAsset(db, { path: 'draft/' + i }))
+    db.prepare("UPDATE assets SET discarded = 1 WHERE folder = 'draft'").run()
+    const hits = [...hidden, id.a!, id.b!, id.c!].map((id, i) => ({ id, score: 2000 - i }))
+    const p = provider('kw', (_, o) => hits.slice(0, o.limit))
+    const q = engine(db, [{ pluginId: 'p', provider: p }])
+    const result = await q.search({ q: 'red', limit: 2 }, human)
+    expect(result.items.map(x => x.id)).toEqual([id.a, id.b])
+    expect(result.total).toBe(3)
+    expect(p.calls).toHaveLength(2)
+  })
+
   it('uses a single provider order and score directly, with its snippet', async () => {
     const p = provider('kw', () => [{ id: id.c!, score: 9, snippet: { field: 'prompt', text: 'a red chest', ranges: [[2, 5]] } }, { id: id.a!, score: 5 }, { id: id.aux!, score: 4 }, { id: gid(4242), score: 3 }])
     const q = engine(db, [{ pluginId: 'p1', provider: p }])

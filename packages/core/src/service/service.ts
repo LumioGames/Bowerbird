@@ -16,7 +16,7 @@ import {
   type AssetDetail, type AssetPatch, type AssetSummary, type BatchRequest, type BatchResponse, type Bmeta, type CacheCleanResponse,
   type CacheResponse, type CanvasWorkspace, type CopyResponse, type CreateRunRequest, type CreatorInfo, type DynamicParamSchema,
   type ExportPlan, type ExportRequest, type FolderDefaults, type FolderMeta,
-  type FolderNode, type Guid, type Issue, type ActionInfo, type IssueResolveResponse, type IssueType, type JobCandidatesResponse,
+  type FolderNode, type Guid, type IssueBatchResolveRequest, type ActionInfo, type IssueResolveResponse, type IssueType, type JobCandidatesResponse,
   type JobInfo, type JobsResponse,
   type LibraryInfo, type LibraryJson, type LibrarySettings, type Lineage, type LineageEdge, type LineageQuery, type MachineConfig,
   type OnConflict, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type PrecheckResponse, type ProductionRecord, type Query, type ProvenanceInput,
@@ -40,7 +40,7 @@ import { LocalLibraryFs } from '../library/fs.js'
 import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/paths.js'
 import { isLoopbackHost } from './net.js'
 import { LibraryCore, newBatchId, newId, nowIso } from '../model/core.js'
-import { Scanner, type Scope } from '../scanner/index.js'
+import { copyAssetMeta, Scanner, type Scope } from '../scanner/index.js'
 import { planDiscarded } from './discard.js'
 import { planExport } from './export.js'
 import { createHandle } from './handle.js'
@@ -48,17 +48,6 @@ import { similarTags, similarity, tagFieldHint } from './similar.js'
 import { VersionCommitter } from './versions.js'
 import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
 import { CanvasStore } from '../canvases/store.js'
-
-declare module '../contracts.js' {
-  interface QueryEngine {
-    counts(): Required<LibraryInfo['counts']>
-  }
-  interface LibraryService {
-    cleanDiscarded(req: CleanDiscardedRequest, ctx: CallContext): Promise<CleanDiscardedResponse>
-    issues(q: IssuesQuery): Promise<IssuesResponse>
-    summary(id: Guid, ctx?: CallContext): Promise<SummaryResponse>
-  }
-}
 
 const DAY = 86_400_000
 const STAGE_NAMES = { reference: msg`参考素材`, production: msg`生产物料`, runtime: msg`运行时物料` } as const
@@ -1209,7 +1198,7 @@ export class LibraryServiceImpl implements LibraryService {
   }
 
   /** Shared by cleanup and ordinary trash. Plan all survivors before changing a single relation. */
-  private async doCleanDiscarded(req: CleanDiscardedRequest, ctx: CallContext) {
+  private async doCleanDiscarded(req: CleanDiscardedRequest, ctx: CallContext, folder?: { leaving: Set<Guid>; batch: string }) {
     const by = this.actor(ctx)
     const select = () => this.store.prep(`SELECT * FROM assets WHERE discarded = 1
       ${req.ids ? 'AND id IN (SELECT value FROM json_each(?))' : ''} ORDER BY path`)
@@ -1225,31 +1214,49 @@ export class LibraryServiceImpl implements LibraryService {
       }
       rows = select()
     }
-    const { moving, rewrites, rewired, reasons } = planDiscarded(this.store, rows, !!req.force, ctx.locale)
-    for (const { row, added } of rewrites) {
-      if (row.path.startsWith(PARKED_PREFIX)) throw new CoreError('conflict', msg`${row.name} 的文件不见了，先在完整性里处理`, { id: row.id })
-      for (const r of added) this.assertNoCycle(row.id, r.to)
+    const { moving, rewrites, rewired, reasons } = planDiscarded(this.store, rows, !!req.force, (from, to) => {
+      try { this.assertNoCycle(from, to); return false } catch (e) {
+        if (e instanceof CoreError && e.code === 'cycle') return true
+        throw e
+      }
+    }, ctx.locale, folder?.leaving)
+    // Folder deletion is all-or-nothing on preflight. Internal users leave in the same batch.
+    if (folder) {
+      if (reasons.length) throw this.cleanupError(reasons)
+      if (moving.size !== req.ids?.length) throw new CoreError('conflict', msg`文件夹里的资产刚被别处改过，请再试一次`)
+      const users = rewrites.filter(w => w.added.some(r => folder.leaving.has(r.to))).map(w => w.row.id)
+      if (users.length && !req.force) throw new CoreError('referenced', msg`文件夹里的资产被外面 ${users.length} 个资产引用`, { referrers: users })
     }
     const trashIds = new Map<Guid, string>()
-    const batch = !req.dryRun && moving.size ? newId() : null
+    const batch = !req.dryRun && moving.size ? folder?.batch ?? newId() : null
     if (batch) {
       for (const { row, removed, added, kept } of rewrites) {
         const meta = this.store.meta(row)
         if (kept.length || added.length) meta.relations = [...kept, ...added]
         else delete meta.relations
         await this.save(row, meta, by)
+        this.core.hooks.changed([row.path], by, 'relation')
         await this.core.integrity.refresh([row.id, ...added.map(r => r.to)])
         for (const r of removed) this.emit('relation.updated', { from: row.id, type: r.type, to: r.to, op: 'removed' })
         for (const r of added) this.emit('relation.updated', { from: row.id, type: r.type, to: r.to, op: 'added' })
         this.emit('asset.updated', { id: row.id, fields: ['relations'], by })
       }
       for (const row of moving.values()) trashIds.set(row.id, await this.trashRow(row, by, { batch }))
-      this.emit('trash.updated', {})
+      if (!folder) this.emit('trash.updated', {})
     }
     const result: CleanDiscardedResponse = {
       dryRun: !!req.dryRun, trashed: moving.size, rewired, skipped: reasons.length, reasons, batch
     }
     return { result, trashIds }
+  }
+
+  private cleanupError(reasons: CleanDiscardedResponse['reasons']) {
+    const first = reasons[0]!
+    const referrers = [...new Set(reasons.flatMap(r => r.usedBy.map(u => u.id)))]
+    const details = { referrers, reasons }
+    if (first.reason === 'cycle') return new CoreError('cycle', msg`来源关系会成环`, details)
+    if (first.reason === 'parked') return new CoreError('conflict', msg`${first.usedBy[0]!.path} 的文件不见了，先在完整性里处理`, details)
+    return new CoreError('referenced', msg`该资产被 ${referrers.length} 个资产引用`, details)
   }
 
   async trash(id: Guid, opts: { force: boolean }, ctx: CallContext): Promise<{ trashId: string; referrers: Guid[] }> {
@@ -1258,10 +1265,7 @@ export class LibraryServiceImpl implements LibraryService {
       if (row.discarded) {
         const { result, trashIds } = await this.doCleanDiscarded({ ids: [id], force: opts.force }, ctx)
         const referrers = this.store.referrers(id)
-        if (result.skipped) {
-          const users = [...new Set(result.reasons[0]!.usedBy.map(r => r.id))]
-          throw new CoreError('referenced', msg`该资产被 ${users.length} 个资产引用`, { referrers: users, reasons: result.reasons })
-        }
+        if (result.skipped) throw this.cleanupError(result.reasons)
         const trashId = trashIds.get(id)
         if (!trashId) throw new CoreError('conflict', msg`${row.name} 的记录刚被别处改过，请再试一次`, { path: row.path })
         return { trashId, referrers }
@@ -1602,8 +1606,7 @@ export class LibraryServiceImpl implements LibraryService {
       const st = await this.fs.contentStat(target)
       const { meta: orig } = await this.freshRow(row)
       const at = nowIso()
-      const meta = this.core.copyMeta(orig, { hash: orig.hash, size: st?.size ?? row.size, by, at })
-      delete meta.discarded
+      const meta = copyAssetMeta(this.core, orig, { hash: orig.hash, size: st?.size ?? row.size, by, at })
       if (orig.thumbnail) {
         // a manual thumbnail is part of what was copied
         try {
@@ -2009,13 +2012,13 @@ export class LibraryServiceImpl implements LibraryService {
       if (discarded.size) {
         try {
           const { result, trashIds } = await this.doCleanDiscarded({ ids: [...discarded.keys()], force: p.force }, ctx)
-          const blocked = new Map(result.reasons.map(r => [r.id, r.usedBy]))
+          const blocked = new Map(result.reasons.map(r => [r.id, r]))
           for (const [id, name] of discarded) {
             if (trashIds.has(id)) { updated.push(id); continue }
-            const users = blocked.get(id)
-            if (users) {
-              const n = new Set(users.map(u => u.id)).size
-              failed.push({ id, code: 'referenced', message: formatMessage(msg`该资产被 ${n} 个资产引用`, ctx.locale) })
+            const reason = blocked.get(id)
+            if (reason) {
+              const error = this.cleanupError([reason])
+              failed.push({ id, code: error.code, message: formatMessage(messageOf(error), ctx.locale) })
             } else {
               // A sidecar synced in between selection and the write removed the mark.
               failed.push({ id, code: 'conflict', message: formatMessage(msg`${name} 的记录刚被别处改过，请再试一次`, ctx.locale) })
@@ -2483,7 +2486,9 @@ export class LibraryServiceImpl implements LibraryService {
       if (this.store.rowByPath(rel)) throw new CoreError('validation_failed', msg`这是一个包式资产，请按资产删除`, { path: rel })
       const rows = this.store.rowsUnder(rel, true).filter(r => r.path !== rel)
       const inside = new Set(rows.map(r => r.id))
-      const referrers = [...new Set(rows.flatMap(r => this.store.referrers(r.id)).filter(x => !inside.has(x)))]
+      const ordinary = rows.filter(r => !r.discarded)
+      const discarded = rows.filter(r => r.discarded)
+      const referrers = [...new Set(ordinary.flatMap(r => this.store.referrers(r.id)).filter(x => !inside.has(x)))]
       if (referrers.length && !opts.force) {
         throw new CoreError('referenced', msg`文件夹里的资产被外面 ${referrers.length} 个资产引用`, { referrers })
       }
@@ -2498,7 +2503,11 @@ export class LibraryServiceImpl implements LibraryService {
       }
       await collect(rel)
       const batch = rows.length || folderMetas.length ? newId() : null
-      for (const r of rows) await this.trashRow(r, by, { batch: batch! })
+      if (discarded.length) {
+        await this.doCleanDiscarded({ ids: discarded.map(r => r.id), force: opts.force }, ctx,
+          { leaving: new Set(ordinary.map(r => r.id)), batch: batch! })
+      }
+      for (const r of ordinary) await this.trashRow(r, by, { batch: batch! })
       for (const fm of folderMetas) if (await this.fs.exists(fm)) await this.trashLoose(fm, by, { kind: 'folder-meta', batch: batch! })
       // remove folders that are empty now; anything else (ignored, unregistered) keeps its folder
       const prune = async (dir: string): Promise<boolean> => {
@@ -2582,11 +2591,13 @@ export class LibraryServiceImpl implements LibraryService {
     const defs = await this.fs.readTags()
     const human = new Map((this.store.prep('SELECT tag, COUNT(DISTINCT asset_id) n FROM tags WHERE ai = 0 AND asset_id NOT IN (SELECT id FROM assets WHERE discarded = 1) GROUP BY tag').all() as Array<{ tag: string; n: number }>).map(r => [r.tag, r.n]))
     const ai = new Map((this.store.prep('SELECT tag, COUNT(DISTINCT asset_id) n FROM tags WHERE ai = 1 AND asset_id NOT IN (SELECT id FROM assets WHERE discarded = 1) GROUP BY tag').all() as Array<{ tag: string; n: number }>).map(r => [r.tag, r.n]))
-    const names = new Set([...human.keys(), ...ai.keys(), ...Object.keys(defs.tags)])
+    const discarded = new Map((this.store.prep('SELECT tag, COUNT(DISTINCT asset_id) n FROM tags JOIN assets ON assets.id = tags.asset_id WHERE discarded = 1 GROUP BY tag').all() as Array<{ tag: string; n: number }>).map(r => [r.tag, r.n]))
+    const names = new Set([...human.keys(), ...ai.keys(), ...discarded.keys(), ...Object.keys(defs.tags)])
     const tags: TagInfo[] = [...names].sort((a, b) => (human.get(b) ?? 0) - (human.get(a) ?? 0) || (a < b ? -1 : 1)).map(name => {
       const d = defs.tags[name]
       return {
         name, count: human.get(name) ?? 0, aiCount: ai.get(name) ?? 0,
+        ...(discarded.has(name) ? { discardedCount: discarded.get(name)! } : {}),
         ...(d?.group ? { group: d.group } : {}), ...(d?.color ? { color: d.color } : {}), ...(d?.aliases?.length ? { aliases: d.aliases } : {})
       }
     })
@@ -2713,16 +2724,21 @@ export class LibraryServiceImpl implements LibraryService {
 
   /* ───────────── integrity ───────────── */
 
-  async issues(q: { type?: IssueType[]; level?: string[]; assetId?: Guid; includeDiscarded?: boolean }): Promise<IssuesResponse> {
+  private matchingIssues(q: IssuesQuery) {
     let rows = this.store.allIssues()
     if (q.type?.length) rows = rows.filter(r => q.type!.includes(r.type as IssueType))
-    if (q.level?.length) rows = rows.filter(r => q.level!.includes(r.level))
+    if (q.level?.length) rows = rows.filter(r => q.level!.some(level => level === r.level))
     if (q.assetId) rows = rows.filter(r => r.asset_id === q.assetId)
     const matched = rows.length
-    if (!q.includeDiscarded && matched) {
+    if (!q.assetId && !q.includeDiscarded && matched) {
       const hidden = new Set(this.store.prep('SELECT id FROM assets WHERE discarded = 1').pluck().all() as string[])
       rows = rows.filter(r => !r.asset_id || !hidden.has(r.asset_id))
     }
+    return { rows, hiddenDiscarded: matched - rows.length }
+  }
+
+  async issues(q: IssuesQuery): Promise<IssuesResponse> {
+    const { rows, hiddenDiscarded } = this.matchingIssues(q)
     const issues = rows.map(issueView)
     const ids = new Set<string>()
     for (const i of issues) {
@@ -2733,7 +2749,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
     const assets: Record<string, AssetSummary> = {}
     for (const s of summaries(this.vd, [...ids])) assets[s.id] = s
-    return { issues, assets, hiddenDiscarded: matched - rows.length, assetCount: new Set(issues.map(i => i.assetId).filter(Boolean)).size, total: issues.length }
+    return { issues, assets, hiddenDiscarded, assetCount: new Set(issues.map(i => i.assetId).filter(Boolean)).size, total: issues.length }
   }
 
   async resolveIssue(id: string, r: IssueResolution, ctx: CallContext): Promise<IssueResolveResponse> {
@@ -2751,11 +2767,13 @@ export class LibraryServiceImpl implements LibraryService {
     })
   }
 
-  async resolveIssues(r: IssueResolution & { ids?: string[]; type?: IssueType }, ctx: CallContext): Promise<IssueResolveResponse> {
-    const ids = r.ids ?? (r.type ? this.store.allIssues().filter(i => i.type === r.type).map(i => i.id) : [])
+  async resolveIssues(r: IssueBatchResolveRequest, ctx: CallContext): Promise<IssueResolveResponse> {
     const resolved: string[] = []
     const failed: IssueResolveResponse['failed'] = []
-    await this.write('issue.resolve.batch', ctx, { count: ids.length, action: r.action }, async () => {
+    await this.write('issue.resolve.batch', ctx, { count: r.ids?.length, type: r.type, action: r.action }, async () => {
+      const ids = r.ids ?? (r.type
+        ? this.matchingIssues({ type: [r.type], includeDiscarded: r.includeDiscarded }).rows.map(i => i.id)
+        : [])
       for (const id of ids) {
         try { await this.doResolve(id, { action: r.action, params: r.params }, ctx); resolved.push(id) } catch (e) { failed.push({ id, message: formatMessage(messageOf(e), ctx.locale) }) }
       }

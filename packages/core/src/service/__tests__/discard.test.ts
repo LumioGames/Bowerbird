@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { INDEX_SCHEMA_VERSION } from '../../index/ddl.js'
-import { agent, cleanupTmp, ctx, makeLib, type TestLib } from './harness.js'
+import { agent, fakeVersionStore, cleanupTmp, ctx, makeLib, type TestLib } from './harness.js'
 
 let t: TestLib
 afterEach(async () => { await t?.close(); cleanupTmp() })
@@ -79,6 +79,8 @@ describe('discard mark (ADR-132)', () => {
     expect((await search('only')).items.map(x => [x.id, x.discarded])).toEqual([[b, true]])
     expect((await s.search({ q: 'is:discarded' }, ctx)).items.map(x => x.id)).toEqual([b])
     expect((await s.search({ filter: { ids: [b!] } }, agent)).total).toBe(1)
+    expect((await s.search({ filter: { ids: [b!], discarded: 'exclude' } }, ctx)).total).toBe(0)
+    expect((await s.search({ q: '-is:discarded', filter: { ids: [b!] } }, ctx)).total).toBe(0)
     const queue = await s.search({ filter: { review: ['pending'] }, facets: true }, ctx)
     expect(queue.items.map(x => x.id)).toEqual([a])
     expect(queue.facets?.review).toEqual([{ value: 'pending', count: 1 }])
@@ -100,7 +102,12 @@ describe('discard mark (ADR-132)', () => {
     expect(t.sidecar('b')).toMatchObject({
       stage: original.stage, tags: original.tags, review: original.review, provenance: original.provenance
     })
-    expect((await s.tags()).tags).toMatchObject([{ name: 'tag', count: 1 }])
+    expect((await s.tags()).tags).toMatchObject([{ name: 'tag', count: 1, discardedCount: 1 }])
+    await s.apply({ items: [{ id: b, tags: { add: ['draft'] } }, { id: a, tags: { add: ['live'] } }] }, ctx)
+    const tags = (await s.tags()).tags
+    expect(tags.find(x => x.name === 'draft')).toMatchObject({ count: 0, discardedCount: 1 })
+    expect(tags.find(x => x.name === 'live')).not.toHaveProperty('discardedCount')
+    await s.apply({ items: [{ id: a, tags: { remove: ['live'] } }] }, ctx)
     expect((await s.vocabulary()).tags).toEqual([{ name: 'tag', count: 1 }])
     expect((await s.search({ facets: true }, ctx)).facets?.tags).toEqual([{ value: 'tag', count: 1 }])
     t.setSidecar('b', { ...t.sidecar('b'), auxiliary: true })
@@ -129,8 +136,13 @@ describe('discard mark (ADR-132)', () => {
     const res = await t.svc.issues({ type: [...q.type] })
     expect(res).toMatchObject({ total: 1, hiddenDiscarded: 1, assetCount: 1 })
     expect(res.issues[0]?.assetId).toBe(c)
+    expect(await t.svc.issues({ assetId: b })).toMatchObject({ total: 1, hiddenDiscarded: 0 })
     expect(res.assets[b!]?.discarded).toBe(true)
     expect(await t.svc.issues({ includeDiscarded: true, type: [...q.type] })).toMatchObject({ total: 2, hiddenDiscarded: 0 })
+    for (const includeDiscarded of [false, true]) {
+      const r = await t.svc.resolveIssues({ type: 'stale-upstream', action: 'acknowledge', includeDiscarded }, ctx)
+      expect(r.resolved).toHaveLength(1)
+    }
     expect((await t.svc.issues({ type: ['missing-file'] })).hiddenDiscarded).toBe(0)
   })
 })
@@ -170,7 +182,8 @@ describe('discarded cleanup', () => {
     expect(t.issues('broken-reference')).toEqual([])
     const trash = (await s.trashList()).items
     expect(trash.map(x => x.batch)).toEqual([done.batch, done.batch])
-    expect((await s.search({ filter: { inTrash: true } }, ctx)).total).toBe(0)
+    expect((await s.search({ filter: { inTrash: true } }, ctx)).total).toBe(2)
+    expect((await s.search({ filter: { inTrash: true, discarded: 'exclude' } }, ctx)).total).toBe(0)
     expect((await s.search({ filter: { inTrash: true, discarded: 'only' } }, ctx)).total).toBe(2)
     const restored = await s.restore(trash.find(x => x.assetId === b)!.id, false, ctx)
     expect(restored.asset.discarded).toBe(true)
@@ -195,15 +208,87 @@ describe('discarded cleanup', () => {
     await expect(s.addRelation(b!, { type: 'source', to: d! }, ctx)).rejects.toMatchObject({ code: 'cycle' })
   })
 
-  it('rejects a self-edge from a cyclic external sidecar before changing any file', async () => {
-    const [d, x] = await fixture(['d', 'x'])
+  it.each(['missing', 'lfs'])('keeps the indexed fingerprint of a %s upstream', async kind => {
+    const [u, x, d] = await fixture(['u', 'x', 'd'])
+    await t.svc.apply({ items: [{ id: u, tags: { add: ['keep'] } }] }, ctx)
+    await t.svc.addRelation(x!, { type: 'source', to: u! }, ctx)
+    await t.svc.addRelation(d!, { type: 'source', to: x! }, ctx)
+    await discard(x!)
+    if (kind === 'missing') t.rm('u')
+    else t.write('u', 'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a'.repeat(64) + '\nsize 42\n')
+    await t.scan()
+    expect(t.row(u!)?.missing).toBe(1)
+    const toHash = t.row(u!)!.hash
+    for (const dryRun of [true, false]) expect(await t.svc.cleanDiscarded({ dryRun }, ctx)).toMatchObject({ trashed: 1, rewired: 1 })
+    expect(t.sidecar('d').relations).toMatchObject([{ type: 'source', to: u, toHash }])
+  })
+
+  it('reports rewritten downstream paths to the version store', async () => {
+    let store: ReturnType<typeof fakeVersionStore> | null = null
+    t = await makeLib({ plugins: { get versionStore() { return store } } })
+    store = fakeVersionStore(t.root)
+    for (const p of ['x', 'd', 'e']) t.write(p, p)
+    await t.scan()
+    for (const p of ['d', 'e']) await t.svc.addRelation(t.idOf(p), { type: 'source', to: t.idOf('x') }, ctx)
+    await discard(t.idOf('x'))
+    const flush = () => (t.svc as unknown as { committer: { flush(): Promise<void> } }).committer.flush()
+    await flush()
+    store.commits.length = 0
+    const changed = vi.spyOn(t.svc.core.hooks, 'changed')
+    await t.svc.cleanDiscarded({}, ctx)
+    await flush()
+    for (const p of ['d', 'e']) expect(changed).toHaveBeenCalledWith([p], ctx.actor, 'relation')
+    expect(store.commits.flat()).toEqual(expect.arrayContaining(['d.bmeta', 'e.bmeta']))
+  })
+
+  it('rewires external sources and removes references in one mixed folder batch', async () => {
+    const [u, x, d, plain] = await fixture(['u', 'f/x', 'd', 'f/plain'])
+    await t.svc.addRelation(x!, { type: 'source', to: u! }, ctx)
+    await t.svc.addRelation(d!, { type: 'source', to: x! }, ctx)
+    await t.svc.addRelation(d!, { type: 'reference', to: x! }, ctx)
+    await t.svc.addRelation(plain!, { type: 'uses', to: x! }, ctx)
+    await discard(x!)
+    const result = await t.svc.trashFolder('f', ctx)
+    expect(result.trashed).toBe(2)
+    expect((await t.svc.trashList()).items.map(i => i.batch)).toEqual([result.batch, result.batch])
+    expect(t.sidecar('d').relations).toMatchObject([{ type: 'source', to: u }])
+  })
+
+  it.each(['uses', 'belongs'])('preflights the entire folder for external %s before rewriting', async type => {
+    const [x, d, user] = await fixture(['f/x', 'd', 'user', 'f/plain'])
+    await t.svc.addRelation(d!, { type: 'source', to: x! }, ctx)
+    await t.svc.addRelation(user!, { type, to: x! }, ctx)
+    await discard(x!)
+    await expect(t.svc.trashFolder('f', ctx)).rejects.toMatchObject({ code: 'referenced', details: { referrers: [user] } })
+    expect(t.sidecar('d').relations).toMatchObject([{ to: x }])
+    expect(t.exists('f/plain')).toBe(true)
+    expect((await t.svc.trashFolder('f', ctx, { force: true })).trashed).toBe(2)
+    expect(t.sidecar('d').relations).toBeUndefined()
+    expect(t.issues('broken-reference').map(i => i.asset_id)).toEqual([user])
+  })
+
+  it('skips only a parked downstream’s target', async () => {
+    const [d, x, y] = await fixture(['d', 'x', 'y'])
+    await t.svc.addRelation(d!, { type: 'reference', to: x! }, ctx)
+    await discard(x!, y!)
+    t.svc.store.park(d!, 'd')
+    for (const dryRun of [true, false]) expect(await t.svc.cleanDiscarded({ dryRun }, ctx)).toMatchObject({
+      trashed: 1, skipped: 1, reasons: [{ id: x, reason: 'parked', usedBy: [{ id: d, path: 'd' }] }]
+    })
+  })
+
+  it('skips only the target that would create a cycle', async () => {
+    const [d, x, y] = await fixture(['d', 'x', 'y'])
+    await discard(y!)
     await t.svc.addRelation(d!, { type: 'source', to: x! }, ctx)
     await discard(x!)
     t.write('x.bmeta', JSON.stringify({ ...t.sidecar('x'), relations: [{ type: 'source', to: d }] }))
     await t.scan()
     const raw = t.read('d.bmeta')
     for (const dryRun of [true, false]) {
-      await expect(t.svc.cleanDiscarded({ dryRun }, ctx)).rejects.toMatchObject({ code: 'cycle' })
+      expect(await t.svc.cleanDiscarded({ dryRun }, ctx)).toMatchObject({
+        trashed: 1, skipped: 1, reasons: [{ id: x, reason: 'cycle', usedBy: [{ id: d, path: 'd' }] }]
+      })
       expect(t.read('d.bmeta')).toBe(raw)
       expect(t.exists('x')).toBe(true)
     }

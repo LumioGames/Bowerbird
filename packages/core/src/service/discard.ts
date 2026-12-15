@@ -2,7 +2,7 @@ import {
   formatMessage, type CleanDiscardedResponse, type Guid,
   type Locale, type Relation
 } from '@bowerbird/schema'
-import type { AssetRow, IndexStore, RelationRow } from '../index/store.js'
+import { PARKED_PREFIX, type AssetRow, type IndexStore, type RelationRow } from '../index/store.js'
 import { msg } from './messages.en.js'
 
 interface Rewrite {
@@ -15,9 +15,25 @@ interface Rewrite {
 const blocks = (r: RelationRow) => r.type !== 'source' && r.type !== 'reference'
 
 /** Work from the locked index. No writes, even to the index, while preparing a preview. */
-export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: boolean, locale?: Locale) {
+export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: boolean,
+  cycles: (from: Guid, to: Guid) => boolean, locale?: Locale, leaving = new Set<Guid>()) {
+  const skipped = new Map<Guid, CleanDiscardedResponse['reasons'][number]>()
+  // Each new survivor can protect more assets or become a downstream writer.
+  for (;;) {
+    const plan = planPass(store, candidates.filter(r => !skipped.has(r.id)), force, cycles, leaving, locale)
+    if (!plan.blocked.size) {
+      plan.reasons.push(...skipped.values())
+      return plan
+    }
+    for (const [id, reason] of plan.blocked) skipped.set(id, reason)
+  }
+}
+
+function planPass(store: IndexStore, candidates: AssetRow[], force: boolean,
+  cycles: (from: Guid, to: Guid) => boolean, leaving: Set<Guid>, locale?: Locale) {
+  const blocked = new Map<Guid, CleanDiscardedResponse['reasons'][number]>()
   const moving = new Map(candidates.map(row => [row.id, row]))
-  const incoming = new Map(candidates.map(row => [row.id, store.incoming(row.id)]))
+  const incoming = new Map(candidates.map(row => [row.id, store.incoming(row.id).filter(r => !leaving.has(r.from_id))]))
   // A skipped asset is a survivor. Everything it uses must survive too, transitively.
   if (!force) {
     const queue = candidates.filter(row => incoming.get(row.id)!.some(r => blocks(r) && !moving.has(r.from_id)))
@@ -55,7 +71,7 @@ export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: 
     for (const current of seen) {
       if (!moving.has(current)) {
         const row = store.row(current)
-        if (row && !row.missing) found.push(row)
+        if (row) found.push(row)
         continue
       }
       for (const r of store.outgoing(current)) if (r.type === 'source') seen.add(r.to_id)
@@ -77,8 +93,15 @@ export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: 
     const existing = new Set(kept.filter(r => r.type === 'source').map(r => r.to))
     const added: Relation[] = []
     for (const r of removed) {
-      if (r.type !== 'source') continue
-      for (const u of upstream(r.to)) {
+      const targets = r.type === 'source' ? upstream(r.to) : []
+      const reason = row.path.startsWith(PARKED_PREFIX) ? 'parked'
+        : targets.some(u => !existing.has(u.id) && cycles(id, u.id)) ? 'cycle' : null
+      if (reason) {
+        blocked.set(r.to, { id: r.to, path: pathOf(moving.get(r.to)!), reason,
+          usedBy: [{ id, path: pathOf(row), type: r.type, ...(r.slot ? { slot: r.slot } : {}) }] })
+        continue
+      }
+      for (const u of targets) {
         if (existing.has(u.id)) continue
         existing.add(u.id)
         added.push({
@@ -90,5 +113,5 @@ export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: 
     rewired += added.length
     rewrites.push({ row, removed, added, kept })
   }
-  return { moving, rewrites, rewired, reasons }
+  return { moving, rewrites, rewired, reasons, blocked }
 }

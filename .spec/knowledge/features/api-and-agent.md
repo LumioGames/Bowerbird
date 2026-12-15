@@ -732,7 +732,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 下列相对路径均以 `/api/v1/libraries/{库}` 为前缀。[废弃](discard.md)只影响默认查询范围，按标识打开、追溯和导出依赖仍能读到资产。
 
 - `POST /search` 的 `filter.discarded` 取 `exclude`（默认）、`only` 或 `include`。`is:discarded` 等价于 `only`，`filter.ids` 点名可越过默认排除条件。搜索摘要和 `GET /assets/{id}/lineage` 的每个节点都带布尔值 `discarded`，追溯返回完整链路。`GET /assets/{id}` 的同名字段为 `{ by, at, note? }` 或 `null`。
-- 库信息的 `counts.discarded` 和 `GET /views` 中名为 `discarded` 的内置视图的 `count` 都包含废弃的附属文件。`GET /issues` 返回隐藏的问题条数 `hiddenDiscarded`，带 `includeDiscarded=true` 可显示这些问题。命令行用 `bb health --include-discarded`。
+- 库信息的 `counts.discarded` 和 `GET /views` 中名为 `discarded` 的内置视图的 `count` 都包含废弃的附属文件。`GET /issues` 返回隐藏的问题条数 `hiddenDiscarded`，带 `includeDiscarded=true` 可显示这些问题。按 `assetId` 点名时不隐藏。按类型调用 `POST /issues/resolve` 默认只处理可见项，传 `includeDiscarded: true` 可包含废弃资产的问题。命令行的 `bb health` 和 `bb resolve --type …` 都支持 `--include-discarded`。
 - `POST /assets/apply`、`bb apply` 和 `bb_apply` 的条目用 `discarded: true` 标记、`false` 取消、`{ "note": "改用另一稿" }` 标记并写备注。`true` 保留已有备注。结果改变时更新 `modified`，发出带 `fields: ["discarded"]` 的 `asset.updated`。重复提交不改时间和执行者。
-- `POST /discarded/clean` 接受 `{ ids?: Guid[], dryRun?: boolean, force?: boolean }`。省略 `ids` 清理全部废弃资产，空数组不清理。两个开关默认关闭。响应含 `dryRun`、移入数 `trashed`、新增来源线数 `rewired`、跳过数 `skipped`、跳过明细 `reasons` 与回收批次 `batch`。每项明细含 `id`、`path`、`reason: "in_use"` 和使用方数组 `usedBy`，使用方含 `id`、`path`、`type` 和可选的 `slot`。预演或没有移入时 `batch` 为 `null`。命令行用 `bb rm --discarded [资产…] [--dry-run] [--force]`。
+- `POST /discarded/clean` 接受 `{ ids?: Guid[], dryRun?: boolean, force?: boolean }`。省略 `ids` 清理全部废弃资产，空数组不清理。两个开关默认关闭。响应含 `dryRun`、移入数 `trashed`、新增来源线数 `rewired`、跳过数 `skipped`、跳过明细 `reasons` 与回收批次 `batch`。每项明细含 `id`、`path`、`reason`（被使用 `in_use`、改接成环 `cycle`、下游停放 `parked`） 和使用方数组 `usedBy`，使用方含 `id`、`path`、`type` 和可选的 `slot`。预演或没有移入时 `batch` 为 `null`。命令行用 `bb rm --discarded <资产… | --all> [--dry-run] [--force]`。
 - `bb_search` 默认排除废弃资产，`bb_get`、`bb_trace` 和摘要标明已废弃。MCP 不提供清理或删除工具。

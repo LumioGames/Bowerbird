@@ -153,7 +153,7 @@ export function buildWhere(f: Filter): Where {
 
   // Auxiliary files are hidden by default; an explicit id list (batch, review queue) is taken as given.
   if (f.discarded === 'only') add('a.discarded = 1')
-  else if (!f.ids && f.discarded !== 'include') { add('a.discarded = 0'); defaults++ }
+  else if (f.discarded === 'exclude' || (!f.ids && !f.inTrash && f.discarded === undefined)) { add('a.discarded = 0'); defaults++ }
   if (!f.includeAuxiliary && !f.ids) { add('a.auxiliary = 0'); defaults++ }
 
   return { sql: conds.length ? conds.join(' AND ') : '1', params, restrictive: conds.length > defaults }

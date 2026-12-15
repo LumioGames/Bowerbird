@@ -188,9 +188,10 @@ export const en: Record<string, CapabilityText> = {
   },
   resolve: {
     title: 'Resolve issues',
-    summary: 'Apply an action to each issue by ID or to all issues of one type. For example, --type stale-upstream --action acknowledge marks all upstream changes as reviewed.',
+    summary: 'Apply an action to each issue by ID or to visible issues of one type. For example, --type stale-upstream --action acknowledge marks visible upstream changes as reviewed.',
     args: {
-      ...list('ids', 'Issue IDs listed by bb health.', 'Issue ID.'), type: 'All issues of this type.',
+      ...list('ids', 'Issue IDs listed by bb health.', 'Issue ID.'), type: 'Visible issues of this type.',
+      includeDiscarded: 'When resolving by type, also include issues on discarded assets.',
       action: 'Action such as acknowledge, ignore, remove-relation or confirm.', params: 'Action parameters as JSON.'
     }
   },
@@ -216,8 +217,9 @@ export const en: Record<string, CapabilityText> = {
   rm: {
     title: 'Move to trash', summary: 'Move assets (files and .bmeta) to the trash. Cleanup rewires sources, removes references and skips discarded assets still in use unless you specify --force.',
     args: {
-      ...list('refs', 'Asset GUIDs or paths. Omit with --discarded to clean all discarded assets.', ref),
+      ...list('refs', 'Asset GUIDs or paths. Use --discarded --all to clean all discarded assets.', ref),
       discarded: 'Clean discarded assets only. Optionally restrict the selection by GUID or path.',
+      all: 'With --discarded, clean all discarded assets. Cannot be combined with asset IDs or paths.',
       dryRun: 'With --discarded, preview cleanup without writing anything.',
       force: 'Move assets to the trash even when referenced.'
     }

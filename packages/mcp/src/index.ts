@@ -6,10 +6,12 @@
 import type { Readable, Writable } from 'node:stream'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
+import { resolveLocale } from './locale.js'
 import { createMcpServer, type McpOptions } from './tools.js'
 
 export { createMcpServer, capContext, agentActor, encodeActorHeader, TOOL_NAMES, type McpOptions } from './tools.js'
 export * from './capabilities.js'
+export { resolveLocale } from './locale.js'
 export * from './connect.js'
 export * from './format.js'
 export * from './resolve.js'
@@ -26,7 +28,7 @@ export interface StdioOptions {
  */
 export async function runMcpServer(opts: McpOptions & StdioOptions): Promise<void> {
   const { stdin = process.stdin, stdout = process.stdout, ...mcp } = opts
-  const server = createMcpServer(mcp)
+  const server = createMcpServer({ ...mcp, locale: mcp.locale ?? resolveLocale() })
   const transport = new StdioServerTransport(stdin, stdout)
   const closed = new Promise<void>(resolve => { transport.onclose = () => resolve() })
 

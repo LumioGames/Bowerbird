@@ -65,7 +65,7 @@ async function bb(args: string[], extra: Partial<CliIO> & { cwd?: string } = {})
   const err: string[] = []
   const cwd = extra.cwd ?? fs.mkdtempSync(path.join(os.tmpdir(), 'bb-render-'))
   const code = await run(args, {
-    out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_URL: 'http://127.0.0.1:9' }, cwd, fetch: fakeFetch(),
+    out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: 'http://127.0.0.1:9' }, cwd, fetch: fakeFetch(),
     createHub: async () => { throw new Error('not used') }, startServer: async () => { throw new Error('not used') },
     runMcpServer: async () => { throw new Error('not used') }, installSignalHandlers: false, ...extra
   })
@@ -675,7 +675,7 @@ export default { formats: {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  const cli = (args: string[]) => bb(args, { env: { BOWERBIRD_URL: server.url, ...(process.env.BOWERBIRD_BROWSER ? { BOWERBIRD_BROWSER: process.env.BOWERBIRD_BROWSER } : {}) }, fetch: globalThis.fetch.bind(globalThis), cwd: tmp })
+  const cli = (args: string[]) => bb(args, { env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: server.url, ...(process.env.BOWERBIRD_BROWSER ? { BOWERBIRD_BROWSER: process.env.BOWERBIRD_BROWSER } : {}) }, fetch: globalThis.fetch.bind(globalThis), cwd: tmp })
 
   it('paints the picture at the asked size, pixel ratio 1; the same request gives the same image', async () => {
     const r = await cli(['render', 'red.swatch', '--size', '64x32', '--out', 'a.png'])
@@ -780,7 +780,7 @@ describe('build: the capability', () => {
     const api = buildApi([SOURCE])
     const b = builds([glbFile()], { api })
     const r = await bb(['build', 'props/stool.model.ts', '--param', 'p.legs=4', '--params', '{"p.width":0.4}'], {
-      renderer: b.renderer, fetch: api.fetch, env: { BOWERBIRD_URL: 'http://127.0.0.1:9', BOWERBIRD_ACTOR: 'agent:builder' }
+      renderer: b.renderer, fetch: api.fetch, env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: 'http://127.0.0.1:9', BOWERBIRD_ACTOR: 'agent:builder' }
     })
     expect(r.err).toBe('')
     expect(r.code).toBe(0)
@@ -1041,7 +1041,7 @@ export default { formats: {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  const cli = (args: string[]) => bb(args, { env: { BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: 'agent:builder', ...(process.env.BOWERBIRD_BROWSER ? { BOWERBIRD_BROWSER: process.env.BOWERBIRD_BROWSER } : {}) }, fetch: globalThis.fetch.bind(globalThis), cwd: tmp })
+  const cli = (args: string[]) => bb(args, { env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: 'agent:builder', ...(process.env.BOWERBIRD_BROWSER ? { BOWERBIRD_BROWSER: process.env.BOWERBIRD_BROWSER } : {}) }, fetch: globalThis.fetch.bind(globalThis), cwd: tmp })
   const find = async (p: string) => {
     const api = createApiClient({ baseUrl: server.url, actor: 'user:test' })
     const hit = (await api.search(lib, { filter: { folder: '', folderExact: true }, limit: 100 })).items.find(a => a.path === p)!
@@ -1086,4 +1086,25 @@ export default { formats: {
     expect(plain.code).toBe(1)
     expect(plain.err).toBe('错误：unsupported: 插件 test.recipe 不支持生成成品（格式 plain）')
   }, 120_000)
+})
+
+it('reports render progress failures in English and opens the page in that locale', async () => {
+  const fb = fakeBrowser(async send => {
+    await send({ kind: 'plan', frames: 2, width: 2, height: 1, fps: 12 })
+    await send({ kind: 'frame', index: 0, png: B64, info: { time: 0 } })
+    return { ok: true, streamed: true }
+  })
+  const renderer = createBrowserRenderer({ locale: 'en', env: {}, fetch: HTML, find: FOUND, launch: fb.launch })
+  const result = await bb(['render', DETAIL.id, '--lang=en', '--param', 'frames=2'], { renderer })
+  expect(fb.state.contexts[0]).toMatchObject({ locale: 'en' })
+  expect(result.code).toBe(1)
+  expect(result.err).toBe('Error: render_failed: The render page returned only 1 of 2 planned frames.')
+})
+
+it('prints the English render page summary before the output path', async () => {
+  const fb = fakeBrowser(plays(1, { summary: { lines: ['Rendered frame 1.'], data: {}, warnings: [] } }))
+  const renderer = createBrowserRenderer({ locale: 'en', env: {}, fetch: HTML, find: FOUND, launch: fb.launch })
+  const result = await bb(['--lang', 'en', 'render', DETAIL.id, '--out', 'shot.png'], { renderer })
+  expect(result.code, result.err).toBe(0)
+  expect(result.out).toBe('Rendered frame 1.\n' + path.join(result.cwd, 'shot.png'))
 })

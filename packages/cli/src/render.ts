@@ -12,7 +12,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Browser } from 'playwright-core'
-import { BowerbirdApiError, ERROR_CODES, type ErrorCode } from '@bowerbird/schema'
+import { CliApiError, msg } from './messages.en.js'
+import { formatMessage, type Locale, type MessageTemplate, ERROR_CODES, type ErrorCode } from '@bowerbird/schema'
 import {
   isSequenceRequest, pngSize, type BuildFile, type BuildRenderer, type BuildRequest, type Renderer, type RenderRequest, type StreamRenderer, type StreamResult,
   type StreamSink
@@ -37,7 +38,9 @@ export interface FindBrowserDeps {
   list?: (dir: string) => string[]
 }
 
-export const NO_BROWSER = '这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定'
+const noBrowser = msg`这台电脑上没找到浏览器，装 Chrome，或用 BOWERBIRD_BROWSER 指定`
+
+export const NO_BROWSER = formatMessage(noBrowser)
 
 const isFileDefault = (p: string): boolean => { try { return fs.statSync(p).isFile() } catch { return false } }
 const listDefault = (dir: string): string[] => { try { return fs.readdirSync(dir) } catch { return [] } }
@@ -113,12 +116,12 @@ export function findBrowser(d: FindBrowserDeps): BrowserFound {
   const list = d.list ?? listDefault
   const given = d.env.BOWERBIRD_BROWSER?.trim()
   if (given) {
-    if (!isFile(given)) throw new BowerbirdApiError(503, 'unavailable', `BOWERBIRD_BROWSER 指向的浏览器不存在：${given}`)
+    if (!isFile(given)) throw new CliApiError(503, 'unavailable', msg`BOWERBIRD_BROWSER 指向的浏览器不存在：${given}`)
     return { executablePath: given, source: 'env', name: path.basename(given) }
   }
   for (const b of installedBrowsers(platform, d.env, home)) if (isFile(b.path)) return { executablePath: b.path, source: 'installed', name: b.name }
   for (const p of playwrightBrowsers(platform, playwrightCacheDir(platform, d.env, home), list)) if (isFile(p)) return { executablePath: p, source: 'playwright', name: 'Chromium (Playwright)' }
-  throw new BowerbirdApiError(503, 'unavailable', NO_BROWSER)
+  throw new CliApiError(503, 'unavailable', noBrowser)
 }
 
 /* ───────────── the render page's outcome ───────────── */
@@ -135,33 +138,33 @@ export type PageOutcome =
 type Plan = Parameters<StreamSink['plan']>[0]
 
 function throwOutcomeError(o: Extract<PageOutcome, { ok: false }>): never {
-  const who = o.plugin ? `插件 ${o.plugin}` : '格式插件'
+  const who = o.plugin ? msg`插件 ${o.plugin}` : msg`格式插件`
   if (o.code === 'unsupported') {
     const notLoaded = o.failed?.find(f => f.id === o.plugin) ?? (o.plugin ? undefined : o.failed?.[0])
-    if (notLoaded) throw new BowerbirdApiError(501, 'unsupported', `插件 ${notLoaded.id} 的网页部分没有加载，出不了图：${notLoaded.reason}`)
-    throw new BowerbirdApiError(501, 'unsupported', o.plugin
-      ? `${who} 不支持出图（格式 ${o.format ?? '未知'}）`
-      : `没有插件能给这种格式出图（格式 ${o.format ?? '未知'}）`)
+    if (notLoaded) throw new CliApiError(501, 'unsupported', msg`插件 ${notLoaded.id} 的网页部分没有加载，出不了图：${notLoaded.reason}`)
+    throw new CliApiError(501, 'unsupported', o.plugin
+      ? msg`${who} 不支持出图（格式 ${o.format ?? msg`未知`}）`
+      : msg`没有插件能给这种格式出图（格式 ${o.format ?? msg`未知`}）`)
   }
-  if (o.code === 'render_failed') throw new BowerbirdApiError(422, 'render_failed', o.message || `${who} 没有给出图片`)
-  if (o.code === 'validation_failed') throw new BowerbirdApiError(400, 'validation_failed', `出图页的参数不对：${o.message}`)
+  if (o.code === 'render_failed') throw new CliApiError(422, 'render_failed', o.message || msg`${who} 没有给出图片`)
+  if (o.code === 'validation_failed') throw new CliApiError(400, 'validation_failed', msg`出图页的参数不对：${o.message}`)
   const code: ErrorCode = o.code in ERROR_CODES ? (o.code as ErrorCode) : 'internal'
-  throw new BowerbirdApiError(ERROR_CODES[code], code, o.message || '出图页出错了')
+  throw new CliApiError(ERROR_CODES[code], code, o.message || msg`出图页出错了`)
 }
 
 /** The page's error at `mode=build`, as the command says it: the plugin's sentence, or what is missing. */
 function throwBuildError(o: Extract<PageOutcome, { ok: false }>): never {
-  const who = o.plugin ? `插件 ${o.plugin}` : '格式插件'
+  const who = o.plugin ? msg`插件 ${o.plugin}` : msg`格式插件`
   if (o.code === 'unsupported') {
     const notLoaded = o.failed?.find(f => f.id === o.plugin) ?? (o.plugin ? undefined : o.failed?.[0])
-    if (notLoaded) throw new BowerbirdApiError(501, 'unsupported', `插件 ${notLoaded.id} 的网页部分没有加载，生成不了成品：${notLoaded.reason}`)
-    throw new BowerbirdApiError(501, 'unsupported', o.plugin
-      ? `${who} 不支持生成成品（格式 ${o.format ?? '未知'}）`
-      : `没有插件能给这种格式生成成品（格式 ${o.format ?? '未知'}）`)
+    if (notLoaded) throw new CliApiError(501, 'unsupported', msg`插件 ${notLoaded.id} 的网页部分没有加载，生成不了成品：${notLoaded.reason}`)
+    throw new CliApiError(501, 'unsupported', o.plugin
+      ? msg`${who} 不支持生成成品（格式 ${o.format ?? msg`未知`}）`
+      : msg`没有插件能给这种格式生成成品（格式 ${o.format ?? msg`未知`}）`)
   }
   if (o.code === 'build_failed') {
-    if (o.name !== undefined) throw new BowerbirdApiError(422, 'build_failed', `${who} 给出的文件名「${o.name}」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..`)
-    throw new BowerbirdApiError(422, 'build_failed', o.message || `${who} 没有给出成品`)
+    if (o.name !== undefined) throw new CliApiError(422, 'build_failed', msg`${who} 给出的文件名「${o.name}」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..`)
+    throw new CliApiError(422, 'build_failed', o.message || msg`${who} 没有给出成品`)
   }
   return throwOutcomeError(o)
 }
@@ -170,7 +173,7 @@ function throwBuildError(o: Extract<PageOutcome, { ok: false }>): never {
 function outcomePngs(o: PageOutcome): Uint8Array[] {
   if (!o.ok) throwOutcomeError(o)
   const all = 'png' in o ? [o.png] : 'pngs' in o ? o.pngs : []
-  if (!all.length) throw new BowerbirdApiError(422, 'render_failed', '出图页没有给出图片')
+  if (!all.length) throw new CliApiError(422, 'render_failed', msg`出图页没有给出图片`)
   return all.map(s => new Uint8Array(Buffer.from(s, 'base64')))
 }
 
@@ -207,9 +210,9 @@ export function buildPageUrl(r: BuildRequest): string {
 const BUILD_WINDOW = { width: 1024, height: 1024 }
 
 /** The server hosts a built shell (`bb serve`, or the command's own server): its render page answers with HTML. */
-async function shellHosted(baseUrl: string, f: typeof fetch): Promise<boolean> {
+async function shellHosted(baseUrl: string, f: typeof fetch, locale: Locale): Promise<boolean> {
   try {
-    const res = await f(new URL('/render', baseUrl.replace(/\/+$/, '') + '/').href, { headers: { accept: 'text/html' } })
+    const res = await f(new URL('/render', baseUrl.replace(/\/+$/, '') + '/').href, { headers: { accept: 'text/html', 'Accept-Language': locale } })
     if (!res.ok || !/text\/html/i.test(res.headers.get('content-type') ?? '')) return false
     return /<script\b/i.test(await res.text())
   } catch { return false }
@@ -244,6 +247,7 @@ function summaryOf(raw: unknown): StreamResult['summary'] {
 /* ───────────── driving the browser ───────────── */
 
 export interface BrowserRendererOptions {
+  locale?: Locale
   env: NodeJS.ProcessEnv
   fetch?: typeof fetch
   /**
@@ -280,10 +284,10 @@ interface PageRun<T> {
   url: string
   viewport: { width: number; height: number }
   /** Said when the server hosts no built shell. */
-  unhosted: string
-  fail: (message: string) => BowerbirdApiError
+  unhosted: MessageTemplate
+  fail: (message: MessageTemplate) => CliApiError
   /** What the page still owes, with why it stopped (a timeout, the page's own error). */
-  waiting: (why: string) => string
+  waiting: (why: string | MessageTemplate) => MessageTemplate
   /** Something came through the channel: a timeout then says what is owed rather than the page's first error. */
   begun: () => boolean
   /** One message through `__bowerbirdFrame`; the page waits until it is handled. A throw stops the run. */
@@ -295,26 +299,27 @@ interface PageRun<T> {
 }
 
 export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
+  const locale = o.locale ?? 'zh-CN'
   const f = o.fetch ?? globalThis.fetch.bind(globalThis)
   const timeoutMs = o.timeoutMs ?? (Number(o.env.BOWERBIRD_RENDER_TIMEOUT) > 0 ? Number(o.env.BOWERBIRD_RENDER_TIMEOUT) * 1000 : 120_000)
-  const fail = (message: string) => new BowerbirdApiError(422, 'render_failed', message)
-  const failBuild = (message: string) => new BowerbirdApiError(422, 'build_failed', message)
+  const fail = (message: MessageTemplate) => new CliApiError(422, 'render_failed', message)
+  const failBuild = (message: MessageTemplate) => new CliApiError(422, 'build_failed', message)
 
   /** The render page of the connected server in a fresh headless browser, closed when the run is over. */
   const session = async <T>(baseUrl: string, run: PageRun<T>): Promise<T> => {
-    if (!(await shellHosted(baseUrl, f))) throw new BowerbirdApiError(503, 'unavailable', run.unhosted)
+    if (!(await shellHosted(baseUrl, f, locale))) throw new CliApiError(503, 'unavailable', run.unhosted)
     const found = (o.find ?? (() => findBrowser({ env: o.env })))()
     let start = o.launch
     if (!start) {
       let pw: typeof import('playwright-core')
       try { pw = await import('playwright-core') } catch (e) {
-        throw new BowerbirdApiError(503, 'unavailable', `控制浏览器的 playwright-core 没有装好：${(e as Error).message}`)
+        throw new CliApiError(503, 'unavailable', msg`控制浏览器的 playwright-core 没有装好：${(e as Error).message}`)
       }
       start = (executablePath, args) => pw.chromium.launch({ executablePath, headless: true, args })
     }
     const launch = async (args: string[]) => {
       try { return await start(found.executablePath, [...BASE_ARGS, ...args]) } catch (e) {
-        throw new BowerbirdApiError(503, 'unavailable', `打不开浏览器 ${found.executablePath}：${firstLine(e)}`)
+        throw new CliApiError(503, 'unavailable', msg`打不开浏览器 ${found.executablePath}：${firstLine(e)}`)
       }
     }
     const hasWebgl = (browser: Browser) => browser.newPage().then(async p => {
@@ -330,7 +335,7 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
       }
       // the page keeps its own content security policy: the shell's policy and the sandbox's network block both rest on it
       // (ADR-126, ADR-127). So no bypassCSP here, and no waitForFunction, which evaluates its text again on every poll.
-      const context = await browser.newContext({ viewport: run.viewport, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'zh-CN' })
+      const context = await browser.newContext({ viewport: run.viewport, deviceScaleFactor: 1, colorScheme: 'dark', locale })
       if (run.actorHeader) {
         const origin = new URL(baseUrl).origin
         const actor = run.actorHeader
@@ -350,7 +355,7 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
       const arm = () => {
         clearTimeout(timer)
         timer = setTimeout(() => {
-          const why = `超时（${seconds(timeoutMs)} 秒）`
+          const why = msg`超时（${seconds(timeoutMs)} 秒）`
           halt(run.fail(run.waiting(run.begun() ? why : (pageErrors[0] ?? why))))
         }, timeoutMs)
         timer.unref?.()
@@ -397,28 +402,28 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
     return session(req.baseUrl, {
       url: renderPageUrl(req),
       viewport: { width: req.width, height: req.height },
-      unhosted: '这个 Bowerbird 服务没有托管构建好的网页外壳，出不了图（先运行 pnpm build，再重启服务）',
+      unhosted: msg`这个 Bowerbird 服务没有托管构建好的网页外壳，出不了图（先运行 pnpm build，再重启服务）`,
       fail,
       waiting: why => (!plan
-        ? `出图页没有交回图片：${why}`
-        : received < plan.frames ? `出图页没有交回第 ${received + 1} 帧：${why}` : `出图页交回 ${received} 帧后没有收尾：${why}`),
+        ? msg`出图页没有交回图片：${why}`
+        : received < plan.frames ? msg`出图页没有交回第 ${received + 1} 帧：${why}` : msg`出图页交回 ${received} 帧后没有收尾：${why}`),
       begun: () => !!plan,
       handle: async m => {
         if (m.kind === 'plan') {
-          if (plan) throw fail('出图页交了两次出图计划')
+          if (plan) throw fail(msg`出图页交了两次出图计划`)
           const { frames, width, height, fps } = m
           if (!isWhole(frames) || !isWhole(width) || !isWhole(height) || !(fps === null || (typeof fps === 'number' && Number.isFinite(fps) && fps > 0))) {
-            throw fail(`出图页的出图计划不对：${JSON.stringify({ frames, width, height, fps })}`)
+            throw fail(msg`出图页的出图计划不对：${JSON.stringify({ frames, width, height, fps })}`)
           }
           plan = { frames, width, height, fps }
           await sink.plan(plan)
         } else if (m.kind === 'frame') {
-          if (!plan) throw fail('出图页没有先交出图计划就交了帧')
-          if (received >= plan.frames) throw fail(`出图页交回的帧比出图计划的 ${plan.frames} 帧多`)
-          if (m.index !== received) throw fail(`出图页交回的帧序号不对：该是第 ${received + 1} 帧，来的是第 ${Number(m.index) + 1} 帧`)
+          if (!plan) throw fail(msg`出图页没有先交出图计划就交了帧`)
+          if (received >= plan.frames) throw fail(msg`出图页交回的帧比出图计划的 ${plan.frames} 帧多`)
+          if (m.index !== received) throw fail(msg`出图页交回的帧序号不对：该是第 ${received + 1} 帧，来的是第 ${Number(m.index) + 1} 帧`)
           const info = (m.info && typeof m.info === 'object' ? m.info : {}) as Record<string, unknown>
           if (typeof m.png !== 'string' || typeof info.time !== 'number' || !Number.isFinite(info.time)) {
-            throw fail(`出图页交回的第 ${received + 1} 帧不完整：要有 png 和 info.time`)
+            throw fail(msg`出图页交回的第 ${received + 1} 帧不完整：要有 png 和 info.time`)
           }
           await sink.frame(new Uint8Array(Buffer.from(m.png, 'base64')), {
             index: received, time: info.time,
@@ -428,13 +433,13 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
           received++
         } else if (m.kind === 'done') {
           summary = summaryOf(m.summary)
-        } else throw fail(`出图页交来了不认识的消息：${String(m.kind)}`)
+        } else throw fail(msg`出图页交来了不认识的消息：${String(m.kind)}`)
       },
       finish: async outcome => {
         if (!outcome.ok) throwOutcomeError(outcome)
         if ('streamed' in outcome) {
-          if (!plan) throw fail('出图页没有交回出图计划')
-          if (received < (plan as Plan).frames) throw fail(`出图页只交回了 ${received} 帧，出图计划是 ${(plan as Plan).frames} 帧`)
+          if (!plan) throw fail(msg`出图页没有交回出图计划`)
+          if (received < (plan as Plan).frames) throw fail(msg`出图页只交回了 ${received} 帧，出图计划是 ${(plan as Plan).frames} 帧`)
           return { summary }
         }
         return await replay(outcomePngs(outcome), 'pngs' in outcome || isSequenceRequest(req.params), req, sink)
@@ -446,7 +451,7 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
   const single = async (req: RenderRequest): Promise<Uint8Array> => {
     const got: Uint8Array[] = []
     await stream(req, { plan: async () => {}, frame: async png => { got.push(png) } })
-    if (!got.length) throw fail('出图页没有给出图片')
+    if (!got.length) throw fail(msg`出图页没有给出图片`)
     return got[0]!
   }
 
@@ -457,26 +462,26 @@ export function createBrowserRenderer(o: BrowserRendererOptions): Renderer {
     return session(req.baseUrl, {
       url: buildPageUrl(req),
       viewport: BUILD_WINDOW,
-      unhosted: '这个 Bowerbird 服务没有托管构建好的网页外壳，生成不了成品（先运行 pnpm build，再重启服务）',
+      unhosted: msg`这个 Bowerbird 服务没有托管构建好的网页外壳，生成不了成品（先运行 pnpm build，再重启服务）`,
       fail: failBuild,
-      waiting: why => (files.length ? `出图页交回 ${files.length} 个文件后没有收尾：${why}` : `出图页没有交回成品：${why}`),
+      waiting: why => (files.length ? msg`出图页交回 ${files.length} 个文件后没有收尾：${why}` : msg`出图页没有交回成品：${why}`),
       begun: () => files.length > 0,
       ...(req.actorHeader ? { actorHeader: req.actorHeader } : {}),
       handle: async m => {
         if (m.kind === 'file') {
-          if (m.index !== files.length) throw failBuild(`出图页交回的文件序号不对：该是第 ${files.length + 1} 个，来的是第 ${Number(m.index) + 1} 个`)
-          if (typeof m.name !== 'string' || typeof m.data !== 'string') throw failBuild(`出图页交回的第 ${files.length + 1} 个文件不完整：要有 name 和 data`)
+          if (m.index !== files.length) throw failBuild(msg`出图页交回的文件序号不对：该是第 ${files.length + 1} 个，来的是第 ${Number(m.index) + 1} 个`)
+          if (typeof m.name !== 'string' || typeof m.data !== 'string') throw failBuild(msg`出图页交回的第 ${files.length + 1} 个文件不完整：要有 name 和 data`)
           files.push({ name: m.name, ...(typeof m.role === 'string' && m.role ? { role: m.role } : {}), data: new Uint8Array(Buffer.from(m.data, 'base64')) })
         } else if (m.kind === 'done') {
           summary = summaryOf(m.summary)
         } else if (m.kind === 'plan' || m.kind === 'frame') {
           // a render page from before mode=build draws instead
-          throw failBuild('这个服务的出图页还不会生成成品（更新 Bowerbird 后重启服务）')
-        } else throw failBuild(`出图页交来了不认识的消息：${String(m.kind)}`)
+          throw failBuild(msg`这个服务的出图页还不会生成成品（更新 Bowerbird 后重启服务）`)
+        } else throw failBuild(msg`出图页交来了不认识的消息：${String(m.kind)}`)
       },
       finish: outcome => {
         if (!outcome.ok) throwBuildError(outcome)
-        if (!('streamed' in outcome) || !files.length) throw failBuild('出图页没有交回成品')
+        if (!('streamed' in outcome) || !files.length) throw failBuild(msg`出图页没有交回成品`)
         return { files, summary }
       }
     })

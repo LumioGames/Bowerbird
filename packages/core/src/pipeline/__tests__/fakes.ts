@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { AssetDetail, CheckView, Guid, PipelineStage, ThumbVariant } from '@bowerbird/schema'
+import type { AssetDetail, CheckView, Guid, JobInfo, PipelineStage, ThumbVariant } from '@bowerbird/schema'
 import type { AssetFile, Creator, FormatHandler, ProbeResult, RegisterRequest, SearchDoc } from '@bowerbird/plugin-sdk'
 import type { IdentifyResult, IndexDb, LibraryHandle, LibraryPlugins, LoadedFormat, PipelineDeps, StoredThumb } from '../../contracts.js'
 import { fakePlugins, gid, seedAsset } from '../../query/__tests__/seed.js'
@@ -11,7 +11,7 @@ export type Call = { fn: string; id?: string; args?: unknown[] }
 
 export class FakeDeps implements PipelineDeps {
   calls: Call[] = []
-  issues: Array<{ id: string; stage: PipelineStage; error: string | null }> = []
+  issues: Array<{ id: string; stage: PipelineStage; error: string | null } & Pick<JobInfo, 'errorI18n' | 'failureReason'>> = []
   processing: Array<{ id: string; processing: boolean; failed: boolean; error?: string; stage?: PipelineStage }> = []
   probes: Array<{ id: string; plugin: string; probe: ProbeResult }> = []
   thumbs: Array<{ id: string; stored: Partial<Record<ThumbVariant, StoredThumb>>; aspect: number | null }> = []
@@ -75,7 +75,9 @@ export class FakeDeps implements PipelineDeps {
   async setProcessing(id: Guid, state: { processing: boolean; failed: boolean; error?: string; stage?: PipelineStage }): Promise<void> {
     this.processing.push({ id, ...state })
   }
-  async pipelineIssue(id: Guid, stage: PipelineStage, error: string | null): Promise<void> { this.issues.push({ id, stage, error }) }
+  async pipelineIssue(id: Guid, stage: PipelineStage, error: string | null, details?: Pick<JobInfo, 'errorI18n' | 'failureReason'>): Promise<void> {
+    this.issues.push({ id, stage, error, ...details })
+  }
   async register(req: RegisterRequest, ctx: import('../../contracts.js').PluginRegisterContext) {
     this.registered.push({ req, ctx })
     const id = seedAsset(this.db, { path: `out/${req.name ?? (req.file.kind === 'bytes' ? req.file.name : 'out.bin')}`, batch: ctx.batch ?? null })

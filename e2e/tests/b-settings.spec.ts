@@ -32,6 +32,13 @@ const body = (page: Page) => page.locator('.w2-st__body')
 const row = (page: Page, id: string) => body(page).locator(`[data-row="${id}"]`)
 const plugin = (page: Page, id: string) => body(page).locator(`[data-plugin="${id}"]`)
 
+// A worker restart (or running just one test) gives beforeAll a fresh BOWERBIRD_HOME.
+async function ensureForgeEnabled() {
+  const forge = (await bb.api.plugins.list()).plugins.find(p => p.id === 'community.forge')
+  if (!forge || forge.status === 'missing') await bb.api.plugins.install(FORGE)
+  if (forge?.status !== 'enabled') await bb.api.plugins.enable('community.forge', bb.lib)
+}
+
 test('左侧导航：资产库、本机、Agent 接入、插件、任务，再是「插件设置」下每个启用且有设置的插件；插件需要处理时有提示点', async ({ page }) => {
   await open(page)
   const items = nav(page).locator('.w2-st__n')
@@ -169,8 +176,11 @@ test('Agent 接入：地址（可复制）、搜索的默认范围、名字约�
   await expect(row(page, 'agent-name')).toContainText('agent:<名字>')
   await expect(row(page, 'agent-name')).toContainText('每个 Agent 用自己的名字，留痕里分得清是谁')
   const mcp = body(page).getByLabel('MCP', { exact: true })
-  const cfg = JSON.parse(await mcp.innerText())
-  expect(cfg.mcpServers.bowerbird).toMatchObject({ command: 'bb', args: ['mcp', '--url', expect.stringContaining('http://'), '--library', bb.lib] })
+  await expect(body(page)).toContainText('将 <名字> 换成这个 Agent 自己的名字。')
+  const text = await mcp.innerText()
+  expect(JSON.parse(text).mcpServers.bowerbird).toEqual({ command: 'bb', args: ['mcp', '--name', '<名字>', '--server', bb.url, '--library', bb.lib] })
+  await mcp.locator('..').getByRole('button', { name: '复制' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text)
   await expect(body(page).getByLabel('命令行', { exact: true })).toContainText('bb search')
 })
 
@@ -231,6 +241,7 @@ test('插件：「安装插件…」填本机路径安装 Forge；禁用 / 启�
 })
 
 test('插件设置：每项标明「随资产库」或「只在本机」，凭据只在本机且不回显；保存', async ({ page }) => {
+  await ensureForgeEnabled()
   await open(page, 'plugins')
   await nav(page).getByRole('button', { name: 'Forge' }).click()
   await expect(page).toHaveURL(/\/settings\/community\.forge$/)
@@ -260,6 +271,7 @@ test('插件设置：每项标明「随资产库」或「只在本机」，凭�
 })
 
 test('插件：缺少外部工具；连续失败只警告不禁用；有更新时「更新到 vX」先确认', async ({ page }) => {
+  await ensureForgeEnabled()
   await page.route(/\/api\/v1\/plugins(\?.*)?$/, async route => {
     if (route.request().method() !== 'GET') return route.fallback()
     const r = await route.fetch()
@@ -316,8 +328,8 @@ test('任务：管线阶段、扫描（上一次 / 立即扫描）、没有失�
     const r = await route.fetch()
     const j = await r.json()
     j.failed = [
-      { id: 'job-1', kind: 'pipeline', status: 'failed', stage: 'thumbnail', assetName: 'world_map_16k.png', error: '图片太大，浏览器画不出来；换一张小一点的图', retryable: true },
-      { id: 'job-2', kind: 'pipeline', status: 'failed', stage: 'probe', assetName: 'hero_run.skel', error: '需要 Spine 插件，本机没有安装', retryable: false }
+      { id: 'job-1', kind: 'process', status: 'failed', stage: 'thumbnail', assetName: 'world_map_16k.png', error: '图片太大，浏览器画不出来；换一张小一点的图', retryable: true },
+      { id: 'job-2', kind: 'process', status: 'failed', stage: 'probe', pluginId: 'community.spine', assetName: 'hero_run.skel', error: '需要 Spine 插件，本机没有安装', retryable: false }
     ]
     j.stages = [{ stage: 'thumbnail', queued: 3, running: 1, rate: 42, idle: false }, ...j.stages.filter((s: { stage: string }) => s.stage !== 'thumbnail')]
     await route.fulfill({ response: r, json: j })
@@ -331,6 +343,7 @@ test('任务：管线阶段、扫描（上一次 / 立即扫描）、没有失�
   await expect(f1).toContainText('world_map_16k.png')
   await expect(f1).toContainText('图片太大，浏览器画不出来；换一张小一点的图')
   const f2 = body(page).locator('[data-failed="job-2"]')
+  await expect(f2).toContainText('需要 Spine 插件，本机没有安装')
   await expect(f2.getByRole('button', { name: '重试' })).toHaveCount(0)
   await expect(f2.getByRole('button', { name: '去安装' })).toBeVisible()
   await f1.getByRole('button', { name: '重试' }).click()
@@ -339,11 +352,15 @@ test('任务：管线阶段、扫描（上一次 / 立即扫描）、没有失�
   await body(page).getByRole('button', { name: '全部重试' }).click()
   await expect(toast(page, '1 个任务已重新排队')).toBeVisible()
   expect(retried).toEqual({ failed: true })
+  await f2.getByRole('button', { name: '去安装' }).click()
+  await expect(page).toHaveURL(/\/settings\/plugins\?focus=community\.spine$/)
+  await expect(plugin(page, 'community.spine')).toHaveClass(/w2-pl--focus/)
 })
 
 test('任务：创建任务的进度与取消', async ({ page }) => {
+  await ensureForgeEnabled()
   const plugins = (await bb.api.plugins.list()).plugins.map(p => `${p.id}:${p.status}`)
-  expect(plugins, 'Forge is still installed').toContain('community.forge:enabled')
+  expect(plugins).toContain('community.forge:enabled')
   const c = (await bb.api.creators.list(bb.lib)).creators.find(x => x.pluginId === 'community.forge')!
   const job = await bb.api.creators.run(bb.lib, c.id, { params: { prompt: '提灯，黄铜，暖光' }, inputs: [] } as never)
   await open(page, 'tasks')
@@ -370,9 +387,7 @@ test('以 --host 启动时改监听地址：网页反映保存下来的选择并
 
 test('直接打开（或刷新）/settings/community.forge 进入插件设置', async ({ page }) => {
   // plugin ids have dots: the server still answers the page with the shell (only /assets/ and /api/ never fall back)
-  const forge = (await bb.api.plugins.list()).plugins.find(p => p.id === 'community.forge')
-  if (!forge) await bb.api.plugins.install(FORGE) // when this test runs on its own
-  if (forge?.status !== 'enabled') await bb.api.plugins.enable('community.forge', bb.lib)
+  await ensureForgeEnabled()
   await page.goto(libPath(bb, '/settings/community.forge'))
   await expect(page.locator('.w2-st__body h2')).toContainText('Forge')
   await page.reload()

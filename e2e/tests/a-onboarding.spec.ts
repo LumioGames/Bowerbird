@@ -1,12 +1,12 @@
 /**
  * 新手引导（onboarding.md, ADR-064, copy.md「新手引导」）: the browse-page tour, the first-visit hint of each page, the
- * new-file hints and the side bar's「帮助」menu. Hints are on in this file only (helpers/test.ts turns them off elsewhere).
+ * new-file hints and the side bar's「帮助」menu. Opt in to hints (helpers/test.ts turns them off by default).
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '../helpers/test'
 import { REPO, startBowerbird, type Bowerbird } from '../helpers/a-server'
-import { assetByPath, cell, inspector, libUrl, menuItem, openBrowse, openLibrary, sidebar, toolbar, viewRow, waitScanned } from '../helpers/a-app'
+import { assetByPath, cell, inspector, libUrl, menuItem, openBrowse, openLibrary, openUpload, sidebar, viewRow, waitScanned } from '../helpers/a-app'
 import { axeViolations } from '../helpers/axe'
 
 test.use({ hints: true })
@@ -15,6 +15,7 @@ let bb: Bowerbird | undefined
 test.afterEach(async () => { await bb?.stop(); bb = undefined })
 
 const ALL_FORMATS = ['image', 'video', 'audio', 'model', 'doc'].map(f => `format:${f}`)
+const VIEWS_TEXT = '在左栏查看待审、完整性和回收站。下面是磁盘上的文件夹。'
 const bubble = (page: Page) => page.locator('[data-onboard-bubble]')
 const ring = (page: Page) => page.locator('[data-onboard-ring]')
 const button = (page: Page, name: string) => bubble(page).getByRole('button', { name, exact: true })
@@ -51,9 +52,8 @@ const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getIt
 
 const BATCH = path.join(REPO, 'fixtures/upload-batch')
 async function uploadOne(page: Page, name: string) {
-  const chooser = page.waitForEvent('filechooser')
-  await toolbar(page).getByRole('button', { name: '上传' }).click()
-  await (await chooser).setFiles([{ name, mimeType: 'image/png', buffer: fs.readFileSync(path.join(BATCH, name)) }])
+  const chooser = await openUpload(page)
+  await chooser.setFiles([{ name, mimeType: 'image/png', buffer: fs.readFileSync(path.join(BATCH, name)) }])
   await page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '上传 1 个文件' }) }).getByRole('button', { name: '上传' }).click()
 }
 
@@ -66,7 +66,7 @@ test('空资产库不出导览；有了第一个资产，五步导览从「待�
   await uploadOne(page, 'lantern_concept.png')
   await expect(cell(page, 'lantern_concept.png')).toBeVisible()
 
-  await expectHint(page, '左栏', '按状态看：待审、有问题、回收站。下面是磁盘上的文件夹。', viewRow(page, 'pending'))
+  await expectHint(page, '左栏', VIEWS_TEXT, viewRow(page, 'pending'))
   await expect(bubble(page)).toContainText('1/5')
   await expect(page.locator('.bb-coach-hand')).toHaveCount(1)
   await button(page, '下一步').click()
@@ -91,6 +91,7 @@ test('空资产库不出导览；有了第一个资产，五步导览从「待�
 
   // the new-file hint waits until the place changes
   await expectNoHint(page)
+  await expect(sidebar(page).getByRole('tree', { name: '画布' })).toHaveCount(0)
   await viewRow(page, 'pending').click()
   await expectHint(page, '图片', '能看单个通道、取色，平铺检查接缝。', cell(page, 'lantern_concept.png'))
   await button(page, '打开看看').click()
@@ -118,14 +119,14 @@ test('Esc 跳过导览，各页提示照常；「帮助」菜单关掉、打开�
   bb = await startBowerbird()
   await preset(page, { seen: ALL_FORMATS })
   await openBrowse(page, bb)
-  await expectHint(page, '左栏', '按状态看：待审、有问题、回收站。下面是磁盘上的文件夹。')
+  await expectHint(page, '左栏', VIEWS_TEXT)
   // a menu puts the bubble away until it closes
   await cell(page, 'chest.glb').click({ button: 'right' })
   await expect(page.getByRole('menu')).toBeVisible()
   await expect(bubble(page)).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
-  await expectHint(page, '左栏', '按状态看：待审、有问题、回收站。下面是磁盘上的文件夹。')
+  await expectHint(page, '左栏', VIEWS_TEXT)
   // Esc does the page's own things first: the selection the right click made, then the tour
   await expect(cell(page, 'chest.glb')).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('Escape')
@@ -168,7 +169,7 @@ test('Esc 跳过导览，各页提示照常；「帮助」菜单关掉、打开�
   await sidebar(page).getByRole('button', { name: '帮助' }).click()
   await menuItem(page, '重新看导览').click()
   await expect(page).toHaveURL(new RegExp(`/libraries/${bb.lib}$`))
-  await expectHint(page, '左栏', '按状态看：待审、有问题、回收站。下面是磁盘上的文件夹。')
+  await expectHint(page, '左栏', VIEWS_TEXT)
   await expect(bubble(page)).toContainText('1/5')
   expect(await stored(page)).toMatchObject({ off: false, tourDone: false, seen: [] })
   await button(page, '跳过').click()
@@ -278,7 +279,7 @@ test('截图：深色 / 浅色，1440 与 1100 宽；气泡没有读屏与对比
       await page.setViewportSize({ width, height: 900 })
       await write({ seen: ALL_FORMATS })
       await openBrowse(page, bb)
-      await expectHint(page, '左栏', '按状态看：待审、有问题、回收站。下面是磁盘上的文件夹。')
+      await expectHint(page, '左栏', VIEWS_TEXT)
       await page.screenshot({ path: path.join(out, `tour-1-${scheme}-${width}.png`) })
       for (let i = 0; i < 3; i++) await button(page, '下一步').click()
       await expectHint(page, '检查器', '选中一个资产，在这里改标签、阶段，看关系。')

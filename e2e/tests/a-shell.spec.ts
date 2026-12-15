@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { startBowerbird, type Bowerbird } from '../helpers/a-server'
 import {
-  alert, assetByPath, cell, contextMenu, dialog, folderRow, grid, inspector, libUrl, menuItem, MOD, openBrowse, sidebar, smartRow, toast, toolbar, viewRow, waitScanned
+  alert, assetByPath, cell, contextMenu, dialog, folderRow, grid, inspector, libUrl, menuItem, MOD, openBrowse, openNewMenu, sidebar, smartRow, toast, toolbar, viewRow, waitScanned
 } from '../helpers/a-app'
 
 let bb: Bowerbird
@@ -28,14 +28,14 @@ test.describe('左栏', () => {
     await expect(page).toHaveURL(/\/settings\/library/)
   })
 
-  test('五个视图带数量，与服务端一致；「有问题」与完整性页页头同一口径', async ({ page }) => {
+  test('五个视图带数量，与服务端一致；「完整性」与完整性页页头同一口径', async ({ page }) => {
     await openBrowse(page, bb)
     const info = await bb.api.libraries.get(bb.lib)
     await expect(viewRow(page, 'all')).toContainText(`全部${info.counts.all}`)
     await expect(viewRow(page, 'untagged')).toContainText(`未打标签${info.counts.untagged}`)
     await expect(viewRow(page, 'pending')).toContainText(`待审${info.counts.pending}`)
     await expect(viewRow(page, 'trash')).toContainText(`回收站${info.counts.trash}`)
-    await expect(viewRow(page, 'issues')).toContainText(`有问题${info.stats.issueAssets}`)
+    await expect(viewRow(page, 'issues')).toContainText(`完整性${info.stats.issueAssets}`)
     // the inspector's overview of 全部 counts the same way (any level, 提示 included)
     await expect(inspector(page).locator('dt', { hasText: /^有问题$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(String(info.stats.issueAssets))
     expect(info.counts.all).toBe(72)
@@ -277,7 +277,11 @@ test.describe('顶栏', () => {
     await expect(page.locator('[data-filter-panel]')).toHaveCount(0)
 
     await expect(bar.getByRole('button', { name: '开始校验' })).toHaveCount(0)
-    await expect(bar.getByRole('button', { name: '上传' })).toBeVisible()
+    const create = await openNewMenu(page)
+    await expect(create.getByRole('menuitem')).toHaveText(['上传文件…', '新建场景…'])
+    await expect(bar.getByRole('button', { name: '上传', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(create).toBeHidden()
 
     await bar.getByRole('button', { name: '检查器' }).click()
     await expect(inspector(page)).toBeHidden()

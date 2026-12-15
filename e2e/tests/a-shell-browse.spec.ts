@@ -8,7 +8,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { expect, test, type Page } from '../helpers/test'
 import { startBowerbird, type Bowerbird } from '../helpers/a-server'
-import { cell, dialog, folderRow, grid, inspector, libUrl, openBrowse, toast, toolbar, viewRow, waitScanned } from '../helpers/a-app'
+import { cell, dialog, folderRow, grid, inspector, libUrl, openBrowse, openUpload, toast, toolbar, viewRow, waitScanned } from '../helpers/a-app'
 
 let bb: Bowerbird
 const ids = new Map<string, string>()
@@ -252,9 +252,8 @@ test('只看成品：只留运行时的；已隐藏 N 个 · 显示；记在浏�
   await folderRow(page, 'ui').click()
   await expect(cell(page, 'icon_ok.png')).toBeVisible()
   await expect(cell(page, 'icon_old_preview.png')).toHaveCount(0)
-  const chooser = page.waitForEvent('filechooser')
-  await toolbar(page).getByRole('button', { name: '上传' }).click()
-  await (await chooser).setFiles([{ name: 'icon_new.png', mimeType: 'image/png', buffer: png(77) }])
+  const chooser = await openUpload(page)
+  await chooser.setFiles([{ name: 'icon_new.png', mimeType: 'image/png', buffer: png(77) }])
   await page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '上传 1 个文件' }) }).getByRole('button', { name: '上传' }).click()
   await expect(cell(page, 'icon_new.png')).toBeVisible({ timeout: 30_000 })
   await expect(note(page)).toContainText('正在显示全部')

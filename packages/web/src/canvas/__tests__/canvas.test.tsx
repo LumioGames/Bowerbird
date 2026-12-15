@@ -167,7 +167,7 @@ describe('CreationCanvas & DynamicInspector', () => {
 
   it('only saves changed content and uses the last successful save as the next baseline', async () => {
     vi.useFakeTimers()
-    const view = wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    const view = wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const title = screen.getByLabelText('画布名称') as HTMLInputElement
     const initial = title.value
@@ -191,7 +191,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     const board = buildBlankBoard()
     Object.assign(board.versions[0]!.nodes[0]!, { title: 'Concept', x: 620, y: 640 })
     fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     await screen.findByTestId('creation-canvas')
     if (!open) fireEvent.click(screen.getByTitle('切换右侧参数栏 (I)'))
     const stage = document.querySelector<HTMLElement>('.bb-cv-stage')!
@@ -329,7 +329,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     branch.nodes.push({ ...branch.nodes[0]!, id: 'source', assetId: 'asset', format: 'image', title: 'Forest' })
     branch.edges.push({ id: 'wire', from: 'source', to: 'n-start', relType: 'source' })
     fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     const refs = await screen.findByTestId('inspector-refs')
     if (refControlMode === 'adapter-weight') await within(refs).findByRole('slider')
     expect(refs.textContent).toContain('Guide picture')
@@ -369,7 +369,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     fakeApi.jobs.candidates.mockResolvedValue({ candidates: [{
       cid: 'one', label: '方案 #1', kind: 'image', mime: 'image/png', meta: { warnings: ['请求尺寸 1024x1024，网关返回 512x512'] }
     }] })
-    wrap(<><CreationCanvas lib="lib1" workspaceId="ws-test" standalone /><QuickLookHost /></>)
+    wrap(<><CreationCanvas lib="lib1" workspaceId="ws-test" /><QuickLookHost /></>)
     fireEvent.change(await screen.findByLabelText('Generation prompt'), { target: { value: 'Forest' } })
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
     await screen.findByText('Option #1')
@@ -386,14 +386,14 @@ describe('CreationCanvas & DynamicInspector', () => {
     } } }
     setPluginTexts([translatedPlugin(creator.pluginId, { 表面: 'Surface', 粗糙: 'Rough' })])
     fakeApi.creators.list.mockResolvedValue({ creators: [creator] })
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     const surface = await screen.findByLabelText('Surface')
     expect(within(surface).getByRole('option', { name: 'Rough' }).getAttribute('value')).toBe('rough')
   })
 
   it.each([['ja', 'キャンバス名', '生成'], ['ko', '캔버스 이름', '생성']] as const)('renders the canvas in %s', async (locale, title, generate) => {
     setLocale(locale)
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     expect(await screen.findByLabelText(title)).toBeTruthy()
     expect(screen.getByRole('button', { name: generate })).toBeTruthy()
   })
@@ -409,7 +409,7 @@ describe('CreationCanvas & DynamicInspector', () => {
       kind: { type: 'string', title: '美术类型', enum: ['concept', 'sketch'], enumNames: ['概念原画', '结构线稿'] },
       background: { type: 'string', title: '背景 (background)', enum: ['opaque', 'transparent'], enumNames: ['不透明', '透明'], 'x-widget': 'segmented' }
     } } })
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     const style = await screen.findByLabelText('Style')
     expect(within(style).getByRole('option', { name: 'Hand-painted' }).getAttribute('value')).toBe('paint')
     expect(within(screen.getByLabelText('Art type')).getByRole('option', { name: 'Construction sketch' }).getAttribute('value')).toBe('sketch')
@@ -425,16 +425,15 @@ describe('CreationCanvas & DynamicInspector', () => {
     expect(validateCustomSize('1000x1000')).toContain('multiples of 16')
   })
 
-  it('gives standalone and detail canvas routes the full workspace and restores the browse inspector for the classic graph', () => {
-    expect(usesFullWorkspace('/canvas/ws-test', false)).toBe(true)
-    expect(usesFullWorkspace('/asset/123', true)).toBe(true)
-    expect(usesFullWorkspace('/asset/123', false)).toBe(false)
-    expect(usesFullWorkspace('', false)).toBe(false)
+  it('gives only the canvas its own inspector and keeps the shell inspector for detail and browse', () => {
+    expect(usesFullWorkspace('/canvas/ws-test')).toBe(true)
+    expect(usesFullWorkspace('/asset/123')).toBe(false)
+    expect(usesFullWorkspace('')).toBe(false)
   })
 
   it('starts from a Day-0 empty image node, switches real model schemas (2.6 / 1.5 / Diffusion), validates custom size, and supports delete + ⌘Z undo', async () => {
     answerServerForms()
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     await screen.findByTestId('creation-canvas')
 
     // Default gpt-image-2.6-sunburst shows complexity + xhigh/max, NO input_fidelity, NO CFG/Seed
@@ -491,7 +490,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     }]
     fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
     fakeApi.creators.run.mockResolvedValue({ id: 'child', kind: 'create', status: 'done' })
-    wrap(<><CreationCanvas lib="lib1" workspaceId="ws-test" standalone /><QuickLookHost /></>)
+    wrap(<><CreationCanvas lib="lib1" workspaceId="ws-test" /><QuickLookHost /></>)
   }
 
   it('picks the active candidate from the card after switching the preview to the second image', async () => {
@@ -595,7 +594,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     it('leaves the previous model\'s settings out after a switch and brings them back with their model', async () => {
       answerServerForms()
       fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
-      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
       await screen.findByTestId('creation-canvas')
       fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a wide banner' } })
 
@@ -627,7 +626,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     it('does not show or block on a setting that only the previous model\'s form had', async () => {
       answerServerForms()
       fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
-      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
       await screen.findByTestId('creation-canvas')
       fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a sticker' } })
       // GIF on the GPT form brings its frame fields, and rules out a transparent background there
@@ -650,7 +649,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     it('hides a follow-up control whose field the new form does not declare', async () => {
       answerServerForms()
       fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
-      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
       await screen.findByTestId('creation-canvas')
       fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a castle' } })
       fireEvent.change(await screen.findByLabelText('尺寸 (size)'), { target: { value: 'custom' } })
@@ -670,7 +669,7 @@ describe('CreationCanvas & DynamicInspector', () => {
     it('still cuts by the form it already has when asking for it again fails', async () => {
       answerServerForms()
       fakeApi.creators.run.mockResolvedValue({ id: 'job', kind: 'create', status: 'done' })
-      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+      wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
       await screen.findByTestId('creation-canvas')
       fireEvent.change(screen.getByLabelText('生成提示词'), { target: { value: 'a wide banner' } })
       fireEvent.change(await screen.findByLabelText('模型'), { target: { value: NB3 } })
@@ -714,7 +713,7 @@ describe('CreationCanvas & DynamicInspector', () => {
 
   it('uploads a dropped file in the active library folder and persists its world position on navigation', async () => {
     fakeApi.assets.register.mockResolvedValue({ asset: { id: 'upload', name: 'concept.png' } })
-    const view = wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" folder="props" standalone />)
+    const view = wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" folder="props" />)
     await screen.findByTestId('creation-canvas')
     const stage = document.querySelector('.bb-cv-stage')!
     const event = new Event('drop', { bubbles: true })
@@ -742,7 +741,7 @@ describe('CreationCanvas & DynamicInspector', () => {
       assets: [{ id: 'asset-new-1', name: 'concept.png' }]
     })
 
-    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" standalone />)
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     await screen.findByTestId('creation-canvas')
 
     const scroll = screen.getByTestId('canvas-inspector').querySelector('.bb-cv-inspector-scroll')!

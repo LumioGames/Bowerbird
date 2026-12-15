@@ -359,6 +359,111 @@ describe('summary, tech and analysis', () => {
     }
   })
 
+  it('keeps English for 200 objects with 93-character rows, including position and model path', async () => {
+    const objects = Array.from({ length: 200 }, (_, i) => ({
+      name: String(i).padStart(20, 'x'), position: [12.34, 56.78, 90.12],
+      components: { model: { file: '../models/environment/props/buildings.glb' } }
+    }))
+    const scene = { bowerbird: 'scene', version: 3, objects }
+    expect((await probe(scene)).analysis!.objects).toHaveLength(200)
+    const s = await handler().summarize!(sceneAsset(scene))
+    expect(s.text.split('\n')[2]).toHaveLength(93)
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    const rows = en.split('\n').filter(line => line.startsWith('  - '))
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.length).toBeLessThan(200)
+    expect(s.text.match(/^  - /gm)).toHaveLength(rows.length)
+    expect(s.text).toContain(`还有 ${200 - rows.length} 个物体未列出。`)
+    expect(en).toContain(`${200 - rows.length} more objects are not listed.`)
+    expect(Math.max(s.text.length, en.length)).toBeLessThanOrEqual(12_000)
+    expect(en.length + 1 + rows[0]!.length).toBeGreaterThan(12_000)
+  })
+
+  it('keeps the last whole item at exactly 12,000 characters and omits it one character over', async () => {
+    const summarize = (padding: number) => handler().summarize!(sceneAsset({
+      bowerbird: 'scene', version: 3, objects: [{ name: 'first' }, { name: 'last' + 'x'.repeat(padding) }]
+    }))
+    const base = await summarize(0)
+    const extra = 12_000 - base.textI18n!.translations.en!.length
+    const exact = await summarize(extra)
+    expect(exact.textI18n!.translations.en).toHaveLength(12_000)
+    expect(exact.text).toContain('  - last')
+    expect(exact.text).not.toContain('未列出')
+    const over = await summarize(extra + 1)
+    expect(over.text).toMatch(/  - first\n还有 1 个物体未列出。$/)
+    expect(over.textI18n!.translations.en).toMatch(/  - first\n1 more object is not listed\.$/)
+  })
+
+  it('does not reserve an omission line longer than the complete list at the boundary', async () => {
+    const summary = (name: string) => handler().summarize!(sceneAsset({ bowerbird: 'scene', version: 3, name, objects: [{ name: 'a' }] }))
+    const sample = await summary('n')
+    const exact = await summary('n'.repeat(12_001 - sample.textI18n!.translations.en!.length))
+    expect(exact.textI18n!.translations.en).toHaveLength(12_000)
+    expect(exact.text).toMatch(/  - a$/)
+  })
+
+  it('also keeps English when JSON escaping would exceed the limit on the stored message', async () => {
+    const objects = [{ name: 'first' }, { name: 'escaped' + '\u0001'.repeat(6000) }, { name: 'last' }]
+    const s = await handler().summarize!(sceneAsset({ bowerbird: 'scene', version: 3, objects }))
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    expect(en).toMatch(/  - first\n2 more objects are not listed\.$/)
+    expect(s.text).toMatch(/  - first\n还有 2 个物体未列出。$/)
+  })
+
+  it('shares space with camera paths, keeping the same complete path prefix in both languages', async () => {
+    const objects = Array.from({ length: 220 }, (_, i) => ({ name: `view-${i}-${'x'.repeat(60)}`, components: { camera: {} } }))
+    const scene = { bowerbird: 'scene', version: 3, objects: [{ name: '镜头', children: objects }] }
+    const cameras = (await probe(scene)).analysis!.cameras as string[]
+    expect(cameras).toHaveLength(220)
+    const s = await handler().summarize!(sceneAsset(scene))
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    expect(Math.max(s.text.length, en.length)).toBeLessThanOrEqual(12_000)
+    const shown = en.match(/^Cameras: (.+)\.$/m)![1]!.split(', ')
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown.length).toBeLessThan(200)
+    expect(shown).toEqual(cameras.slice(0, shown.length))
+    expect(s.text).toContain(`镜头：${shown.join('、')}\n还有 ${220 - shown.length} 个镜头未列出。`)
+    expect(en).toContain(`${220 - shown.length} more cameras are not listed.`)
+    expect(en).toContain('    - view-0-')
+  })
+
+  it('caps even short camera lists at 200 paths', async () => {
+    const objects = Array.from({ length: 201 }, (_, i) => ({ name: `cam${i}`, components: { camera: {} } }))
+    const s = await handler().summarize!(sceneAsset({ bowerbird: 'scene', version: 3, objects }))
+    expect(s.text).toMatch(/cam198、cam199\n还有 1 个镜头未列出。$/)
+    expect(s.textI18n!.translations.en).toMatch(/cam198, cam199\.\n1 more camera is not listed\.$/)
+  })
+
+  it('keeps room for objects and cameras even when there are hundreds of animation tracks', async () => {
+    const actors = Array.from({ length: 400 }, (_, i) => ({ name: `actor-${i}`, components: { model: { file: 'a.glb' }, animator: {} } }))
+    const tracks = actors.map(o => ({ object: o.name, component: 'animator', clips: [{ clip: 'go', from: 0, to: 1 }] }))
+    const scene = { bowerbird: 'scene', version: 3, objects: [...actors, { name: 'main', components: { camera: {} } }], timeline: { duration: 1, tracks } }
+    const s = await handler().summarize!(sceneAsset(scene))
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    expect(en.length).toBeLessThanOrEqual(12_000)
+    expect(en).toContain('  - actor-0: model a.glb')
+    expect(en).toContain('Cameras: main.')
+    const shown = en.match(/Animation track for /g)!.length
+    expect(shown).toBeLessThanOrEqual(200)
+    expect(en).toContain(`${400 - shown} more animation clips are not listed.`)
+  })
+
+  it('includes the timeline, shots and action segments in the same budget', async () => {
+    const spans = Array.from({ length: 200 }, (_, from) => ({ from, to: from + 1 }))
+    const shots = spans.map(span => ({ ...span, name: `shot-${span.from}-${'s'.repeat(50)}`, camera: '镜头/main' }))
+    const clips = spans.map(span => ({ ...span, clip: `move-${span.from}-${'m'.repeat(50)}` }))
+    const scene = v3({ timeline: { duration: 200, shots, tracks: [{ object: 'shore', component: 'animator', clips }] } })
+    const s = await handler().summarize!(sceneAsset(scene))
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    expect(Math.max(s.text.length, en.length)).toBeLessThanOrEqual(12_000)
+    expect(en).toContain('Cameras: 镜头/main, 镜头/close, 镜头/wide.')
+    expect(en).toContain('Animation track for shore: move-0-')
+    expect(en).toContain('Shots: shot-0-')
+    expect(en).toContain(`${200 - en.match(/move-/g)!.length} more animation clips are not listed.`)
+    expect(en).toContain(`${200 - en.match(/shot-/g)!.length} more shots are not listed.`)
+    expect((await probe(scene)).analysis!.timeline).toMatchObject({ shots: shots.map(s => s.name) })
+  })
+
   it('lists up to 200 objects and keeps full counts and camera paths for large scenes', async () => {
     const objects = Array.from({ length: 600 }, (_, i) => ({
       name: `building-${i}`, components: { model: { file: `../models/building-${i}.glb` } }

@@ -577,6 +577,10 @@ export const PickCandidatesResponse = z.object({
   assets: z.array(AssetSummary)
 })
 export type PickCandidatesResponse = z.infer<typeof PickCandidatesResponse>
+export const CanvasSummary = z.object({ id: z.string(), title: z.string(), updatedAt: IsoTime })
+export type CanvasSummary = z.infer<typeof CanvasSummary>
+export const CanvasListResponse = z.object({ canvases: z.array(CanvasSummary) })
+export type CanvasListResponse = z.infer<typeof CanvasListResponse>
 export const CanvasResponse = z.object({ workspace: CanvasWorkspace.nullable() })
 export type CanvasResponse = z.infer<typeof CanvasResponse>
 export const CanvasPutRequest = CanvasWorkspace
@@ -825,6 +829,8 @@ export const ENDPOINTS = {
   jobDiscardCandidates: 'DELETE L/jobs/:id/candidates',
   jobCancel: 'DELETE L/jobs/:id',
   jobsRetry: 'POST L/jobs/retry',
+  canvasList: 'GET L/canvases',
+  canvasDelete: 'DELETE L/canvases/:workspaceId',
   canvasGet: 'GET L/canvases/:workspaceId',
   canvasPut: 'PUT L/canvases/:workspaceId',
   exportPlan: 'POST L/export/plan',

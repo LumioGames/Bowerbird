@@ -261,7 +261,7 @@ test('没有问题：「资产库没有问题」空状态', async ({ page }) => 
   try {
     await page.goto(`${empty.url}/libraries/${encodeURIComponent(empty.lib)}/issues`)
     await expect(page.getByText('资产库没有问题')).toBeVisible()
-    await expect(page.getByText('扫描会随时发现新问题，并显示在这里和左栏的「有问题」里。')).toBeVisible()
+    await expect(page.getByText('扫描发现的新问题会显示在这里和左栏的「完整性」里。', { exact: true })).toBeVisible()
     await expect(page.getByRole('radiogroup', { name: '级别' })).toHaveCount(0)
   } finally { await empty.stop() }
 })

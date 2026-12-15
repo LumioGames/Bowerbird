@@ -10,10 +10,12 @@
  * - Tripo3D: topology, maxTriangles, retopo, pbrBake, autoRig.
  */
 import * as React from 'react'
+import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import type { CreatorInfo, DynamicParamSchema } from '@bowerbird/schema'
 import { Button, Switch } from '@bowerbird/plugin-sdk/web'
 import { t, useLocale } from '../lib/i18n'
+import { libPath } from '../shell/runtime'
 import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugins/text'
 import { Icon, kindIcon } from '../components/Icon'
 import { connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
@@ -53,6 +55,7 @@ export function DynamicInspector({
   nodes,
   edges,
   creators,
+  noCreators,
   running,
   onUpdateNode,
   onDeleteNode,
@@ -72,6 +75,7 @@ export function DynamicInspector({
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   creators: CreatorInfo[]
+  noCreators: boolean
   running: boolean
   onUpdateNode: (id: string, patch: Partial<CanvasNode>) => void
   onDeleteNode: (id: string) => void
@@ -116,13 +120,19 @@ export function DynamicInspector({
     return { ...form, schema: pluginSchema(pluginId, form.schema, locale) }
   }, [schemaQuery.data, node, creator, pluginId, locale])
 
+  const pluginHint = noCreators && (
+    <div className="shrink-0 bg-accent-soft px-3 py-2 text-[12px] text-ink-2">
+      <p className="m-0">{t('canvas.noCreators')}</p>
+      <Link className="text-accent-ink hover:underline" to={libPath(lib, '/settings/plugins')}>{t('canvas.enablePlugin')}</Link>
+    </div>
+  )
   if (!node) {
     return (
       <aside className="bb-cv-inspector" data-testid="canvas-inspector">
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-ink-3">
+        {pluginHint || <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-ink-3">
           <Icon name="sliders-horizontal" size={20} />
           <p className="m-0 text-[12px]">{t('canvas.selectNodeHint')}</p>
-        </div>
+        </div>}
       </aside>
     )
   }
@@ -178,6 +188,7 @@ export function DynamicInspector({
   if (node.kind === 'prompt') {
     return (
       <aside className="bb-cv-inspector" data-testid="canvas-inspector">
+        {pluginHint}
         <div className="flex items-center gap-1.5 border-b border-line-hairline px-3 py-2.5">
           <Icon name="type" size={16} className="text-ink-2" />
           <input
@@ -213,6 +224,7 @@ export function DynamicInspector({
 
   return (
     <aside className="bb-cv-inspector" data-testid="canvas-inspector">
+      {pluginHint}
       {/* Node Header */}
       <div className="flex items-center gap-1.5 border-b border-line-hairline px-3 py-2.5">
         <Icon name={kindIcon(node.format ?? node.kind)} size={16} className="text-ink-2" />

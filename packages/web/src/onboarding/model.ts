@@ -41,6 +41,8 @@ export interface PageHint {
 
 /** First visit of each page (onboarding.md「各页提示」), in the order they are looked for. */
 export const PAGE_HINTS: readonly PageHint[] = [
+  { id: 'canvas', selector: '[data-onboard="canvas.newNode"]', side: 'right', title: 'ob.page.canvas.title', text: 'ob.page.canvas.text' },
+  { id: 'side.canvases', selector: '[data-onboard="side.canvases"]', side: 'right', title: 'ob.page.canvases.title', text: 'ob.page.canvases.text' },
   { id: 'detail.view', selector: '[role="tab"][data-value="rel"]', when: '[role="tab"][data-value="view"][aria-selected="true"]', side: 'bottom', title: 'ob.page.view.title', text: 'ob.page.view.text' },
   { id: 'detail.rel', selector: '[data-onboard="graph.center"]', side: 'bottom', title: 'ob.page.rel.title', text: 'ob.page.rel.text' },
   { id: 'detail.ver', selector: '[data-onboard="ver.pick"]', side: 'bottom', title: 'ob.page.ver.title', text: 'ob.page.ver.none' },

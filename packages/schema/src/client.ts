@@ -270,6 +270,8 @@ export function createApiClient(opts: ClientOptions = {}) {
     },
 
     canvases: {
+      list: (lib: string) => json<Out<typeof A.CanvasListResponse>>('GET', `${L(lib)}/canvases`),
+      remove: (lib: string, workspaceId: string) => json<void>('DELETE', `${L(lib)}/canvases/${enc(workspaceId)}`),
       get: (lib: string, workspaceId: string) => json<Out<typeof A.CanvasResponse>>('GET', `${L(lib)}/canvases/${enc(workspaceId)}`),
       put: (lib: string, workspaceId: string, body: In<typeof A.CanvasPutRequest>) => json<Out<typeof A.CanvasResponse>>('PUT', `${L(lib)}/canvases/${enc(workspaceId)}`, { body })
     },

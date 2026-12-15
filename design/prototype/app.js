@@ -16,7 +16,7 @@
     libs: [{ id: 'xingluo', name: '星落镇', root: '~/Art/星落镇' }, { id: 'pixel', name: '像素小队', root: '~/Projects/pixel-squad/assets' }], libId: 'xingluo'
   };
   var KIND = { image: '图片', video: '视频', audio: '音频', model: '模型', doc: '文档', unknown: '其他' };
-  var VIEWS = { all: ['inbox', '全部'], untagged: ['tag', '未打标签'], pending: ['clock', '待审'], issues: ['triangle-alert', '有问题'], trash: ['trash-2', '回收站'] };
+  var VIEWS = { all: ['inbox', '全部'], untagged: ['tag', '未打标签'], pending: ['clock', '待审'], issues: ['triangle-alert', '完整性'], trash: ['trash-2', '回收站'] };
   var App = window.App = { S: S, D: D, el: el, $: $, $$: $$, KIND: KIND, VIEWS: VIEWS, emptyCond: emptyCond };
   App.lib = function () { return S.libs.filter(function (l) { return l.id === S.libId; })[0] || S.libs[0]; };
   App.libName = function () { return App.lib().name; };
@@ -151,7 +151,7 @@
     '<span class="bb-toolbar__sep"></span>' +
     '<button class="bb-btn" data-act="review" id="reviewbtn" hidden>' + I('badge-check') + '开始校验</button>' +
     '<span id="slotbar"></span>' +
-    '<button class="bb-btn bb-btn--primary" data-act="upload" id="newbtn">' + I('upload') + '上传</button>' +
+    '<button class="bb-btn bb-btn--primary" data-act="new" id="newbtn" aria-haspopup="menu">' + I('plus') + '新建' + I('chevron-down', 'bb-icon--12') + '</button>' +
     '<button class="bb-btn bb-btn--ghost bb-btn--icon" data-act="scan" aria-label="重新扫描" title="重新扫描">' + I('refresh-cw') + '</button>' +
     '<button class="bb-btn bb-btn--ghost" data-act="jobs" id="jobs" title="后台处理"></button>' +
     '<button class="bb-btn bb-btn--ghost bb-btn--icon" data-act="insp" aria-pressed="true" aria-label="检查器" title="检查器 ⌘I">' + I('panel-right') + '</button>';
@@ -187,8 +187,6 @@
     var nJobs = S.jobs.busy + (App.dream ? App.dream.jobs().filter(function (j) { return j.state === 'running'; }).length : 0);
     $('#jobs').innerHTML = '<svg class="bb-icon" viewBox="0 0 16 16" style="transform:rotate(-90deg)"><circle cx="8" cy="8" r="6" stroke="var(--fill-press)" stroke-width="2.5"/>' + (nJobs ? '<circle cx="8" cy="8" r="6" stroke-width="2.5" stroke-dasharray="37.7" stroke-dashoffset="14"/>' : '') + '</svg>' + nJobs;
     $('#jobs').style.fontVariantNumeric = 'tabular-nums';
-    var cre = !!(App.dream && App.dream.on()), nb = $('#newbtn');
-    if (nb.dataset.mode !== String(cre)) { nb.dataset.mode = String(cre); nb.innerHTML = cre ? I('plus') + '新建' + I('chevron-down', 'bb-icon--12') : I('upload') + '上传'; nb.setAttribute('aria-haspopup', cre ? 'menu' : 'false'); }
     $('#slotbar').innerHTML = App.dream ? App.dream.toolbar() : '';
   }
   App.syncBar = syncBar;
@@ -273,8 +271,12 @@
     if (act === 'fwd' && S.hi < S.hist.length - 1) return go(S.hist[++S.hi], true);
     if (act === 'filter') { S.filterOpen = !S.filterOpen; return render(false, true); }
     if (act === 'sort') return App.menu(Object.keys(SORTS).map(function (k) { return { label: SORTS[k], disabled: k === 'relevance' && !S.q, hint: k === 'relevance' && !S.q ? '有查询词时' : '', check: S.sort.key === k && (k !== 'relevance' || !!S.q), act: function () { S.sortPicked = true; S.sort = { key: k, dir: S.sort.key === k && k !== 'relevance' ? -S.sort.dir : (k === 'name' || k === 'format' ? 1 : -1) }; render(); } }; }), b);
-    /* with a creation plugin the button becomes 新建: 上传文件… first, then the ways plugins register (ADR-016) */
-    if (act === 'upload') return App.dream && App.dream.on() ? App.dream.newMenu(b) : App.upload();
+    if (act === 'new') return App.menu([
+      { icon: 'upload', label: '上传文件…', act: function () { App.upload(); } },
+      'sep', { header: '3D 场景' },
+      /* The built-in creator is always listed. The prototype has no scene editor. */
+      { icon: 'sparkles', label: '新建场景…', disabled: true }
+    ].concat(App.dream ? App.dream.creatorItems() : []), b);
     if (act === 'scan') { S.state = 'loading'; render(); return setTimeout(function () { S.state = 'ready'; render(true); App.toast('扫描完成，没有发现变化'); }, 900); }
     if (act === 'jobs') return App.jobsPop(b);
     if (act === 'review') return App.startReview();

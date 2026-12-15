@@ -14,7 +14,7 @@ import {
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type CleanDiscardedRequest, type CleanDiscardedResponse, type IssuesQuery, type IssuesResponse,
   type AssetDetail, type AssetPatch, type AssetSummary, type BatchRequest, type BatchResponse, type Bmeta, type CacheCleanResponse,
-  type CacheResponse, type CanvasWorkspace, type CopyResponse, type CreateRunRequest, type CreatorInfo, type DynamicParamSchema,
+  type CacheResponse, type CanvasSummary, type CanvasWorkspace, type CopyResponse, type CreateRunRequest, type CreatorInfo, type DynamicParamSchema,
   type ExportPlan, type ExportRequest, type FolderDefaults, type FolderMeta,
   type FolderNode, type Guid, type IssueBatchResolveRequest, type ActionInfo, type IssueResolveResponse, type IssueType, type JobCandidatesResponse,
   type JobInfo, type JobsResponse,
@@ -3176,6 +3176,15 @@ export class LibraryServiceImpl implements LibraryService {
     if (!p.discardCandidates) throw new CoreError('unsupported', msg`当前管线不支持丢弃候选`)
     this.log.info('write', { op: 'job.discard', actor: this.actor(ctx), library: this.id, job: jobId })
     await p.discardCandidates(jobId)
+  }
+
+  async listCanvases(): Promise<CanvasSummary[]> {
+    return this.canvases.list()
+  }
+
+  async deleteCanvas(workspaceId: string, ctx: CallContext): Promise<void> {
+    this.log.debug('canvas.delete', { actor: this.actor(ctx), library: this.id, workspaceId })
+    return this.canvases.delete(workspaceId)
   }
 
   async canvas(workspaceId: string): Promise<CanvasWorkspace | null> {

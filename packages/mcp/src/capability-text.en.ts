@@ -57,7 +57,7 @@ export const en: Record<string, CapabilityText> = {
     summary: 'Search assets. Discarded assets are hidden by default. Use is:discarded to find only discarded assets. Use text queries such as stage:runtime format:model tag:chest tris:<5000 folder:props/ name:chest_*.png review:approved is:issue editor:agent:me batch:<batch-id> red chest. Prefix a key with a minus sign to exclude matches. You can combine exclusions, for example -tag:discarded -folder:explore/ -format:doc. Exclusions work with tag stage format folder name review is by editor method. Use name: to match file names. Plain text matches anywhere in the name. With * or ?, the pattern must match the entire file name.',
     args: {
       ...list('query', 'Query in text syntax.', 'Query term.'),
-      filter: 'Structured filter (JSON). Overrides conditions with the same keys in the text query. The name array uses name: syntax and every entry must match. Under not, stage format folder name review issue by modifiedBy method are arrays. A match for any value excludes the asset. Use tags.none to exclude tags.',
+      filter: 'Structured filter (JSON). Overrides conditions with the same keys in the text query. Set discarded to exclude (default), only (discarded assets only) or include (all assets). The name array uses name: syntax and every entry must match. Under not, stage format folder name review issue by modifiedBy method are arrays. A match for any value excludes the asset. Use tags.none to exclude tags.',
       ...filterLists,
       'filter.tags': 'Tag conditions.',
       ...list('filter.tags.all', 'Require every tag.', 'Required tag.'),
@@ -116,7 +116,7 @@ export const en: Record<string, CapabilityText> = {
   },
   apply: {
     title: 'Apply desired state',
-    summary: 'Specify the desired stage, tags, description, discard status, provenance, sources, references, four-view grid and custom fields. Only differences are written. Repeating the same manifest makes no extra writes. Individual entries can fail while others succeed. With dryRun, compare only and write nothing. If recording information for the first time without a stage, the reply explains which default was used and which stage was recorded. It also flags stages that differ from the folder default. The CLI reads a JSONL manifest (one entry per line) or a JSON array. Use - for standard input.',
+    summary: 'Specify the desired stage, tags, description, discard status, provenance, sources, references, four-view grid and custom fields. Only differences are written. Repeating the same manifest makes no extra writes. Set discarded to true to discard, false to undo, or { "note": "…" } to discard with a note. Individual entries can fail while others succeed. With dryRun, compare only and write nothing. If recording information for the first time without a stage, the reply explains which default was used and which stage was recorded. It also flags stages that differ from the folder default. The CLI reads a JSONL manifest (one entry per line) or a JSON array. Use - for standard input.',
     args: {
       file: 'JSONL or JSON manifest file. Use - for standard input.', dryRun,
       ...list('items', 'Manifest as a JSON array. Identify each asset by id or path.', 'Desired information for one asset.'),

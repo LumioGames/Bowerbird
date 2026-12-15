@@ -178,10 +178,6 @@ export function bundleInnerPath(
   return matches.length === 1 ? matches[0]! : null
 }
 
-export function commandErrorText(e: unknown, locale?: Locale): string {
-  return formatMessage(msg`错误：${errorText(e, locale)}`, locale)
-}
-
 export function errorText(e: unknown, locale?: Locale): string {
   if (e instanceof LocalApiError) locale ??= e.locale
   const reason = messageOf(e)

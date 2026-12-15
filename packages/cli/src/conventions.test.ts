@@ -29,7 +29,7 @@ async function bb(args: string[], extra: Partial<CliIO> = {}) {
   const o: string[] = []
   const e: string[] = []
   const code = await run(args, {
-    out: t => o.push(t), err: t => e.push(t), env: { BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: 'agent:tester' }, cwd: root,
+    out: t => o.push(t), err: t => e.push(t), env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: 'agent:tester' }, cwd: root,
     createHub: async () => { throw new Error('not used') }, startServer: async () => { throw new Error('not used') },
     runMcpServer: async () => { throw new Error('not used') }, installSignalHandlers: false, ...extra
   })

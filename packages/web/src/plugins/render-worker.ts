@@ -1,10 +1,10 @@
 import * as React from 'react'
-import type { AssetDetail, RenderTask } from '@bowerbird/schema'
-import type { FileSource, FormatView, RenderedSet, ShellApi } from '@bowerbird/plugin-sdk/web'
+import { LocalizedMessage, type AssetDetail, type RenderResultFields, type RenderTask } from '@bowerbird/schema'
+import { localizedMessage, type FileSource, type FormatView, type RenderedSet, type ShellApi } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { onLibraryEvent } from '../lib/events'
 import { setRendering, visibleWaiting } from '../lib/live'
-import { t } from '../lib/i18n'
+import { DICTS, LOCALES, t } from '../lib/i18n'
 import { createFileSource, type PluginRegistry } from './registry'
 
 /**
@@ -14,7 +14,7 @@ import { createFileSource, type PluginRegistry } from './registry'
  * hands the result back. It only works when the page is idle and limits how many it does per minute. No switch.
  */
 type Parts = Partial<Record<'thumb' | 'poster' | 'scrub' | 'turnaround' | 'preview', Blob>>
-type Fields = { tech?: Record<string, number | string | boolean>; aspect?: number; error?: string; retryable?: boolean }
+type Fields = RenderResultFields
 
 export interface RenderWorkerDeps {
   next: (visible: string[]) => Promise<RenderTask | null>
@@ -42,16 +42,36 @@ export function partsOf(set: RenderedSet): Parts {
   return out
 }
 
+function shellFailure(key: 'cell.failed' | 'render.noPlugin', detail?: string) {
+  const errorI18n = localizedMessage<string>(DICTS, key)
+  if (detail) {
+    errorI18n.source += `: ${detail}`
+    for (const { id } of LOCALES) {
+      const title = errorI18n.translations[id]
+      if (title) errorI18n.translations[id] = `${title}: ${detail}`
+    }
+  }
+  return { error: errorI18n.source, errorI18n, retryable: true }
+}
+
 /**
  * What a failed render reports back (RenderResultFields): the plugin's own words for people (`message`, e.g.
  * 「这台电脑的浏览器放不了这种视频（ProRes 4444）」) and whether a retry can help (`retryable: false` for a codec the
  * browser cannot decode). Plugins throw an Error subclass or a plain object carrying both; anything else is a
  * retryable failure with its text.
  */
-export function renderFailure(e: unknown): { error: string; retryable: boolean } {
-  const o = (e != null && typeof e === 'object' ? e : {}) as { message?: unknown; retryable?: unknown }
+export function renderFailure(e: unknown) {
+  const o = (e != null && typeof e === 'object' ? e : {}) as Record<string, unknown>
+  const errorI18n = LocalizedMessage.safeParse(o.errorI18n).data
+  const reason = typeof o.failureReason === 'string' ? { failureReason: o.failureReason } : {}
+  if (e instanceof Error && !errorI18n && typeof o.retryable !== 'boolean') {
+    return { ...shellFailure('cell.failed', e.message), ...reason }
+  }
   const message = typeof o.message === 'string' && o.message.trim() ? o.message : typeof e === 'string' && e.trim() ? e : t('cell.failed')
-  return { error: message, retryable: typeof o.retryable === 'boolean' ? o.retryable : true }
+  return {
+    error: errorI18n?.source ?? message, retryable: typeof o.retryable === 'boolean' ? o.retryable : true,
+    ...(errorI18n ? { errorI18n } : {}), ...reason
+  }
 }
 
 /** Do one task; returns false when there was none. Errors are reported back to the server with a reason. */
@@ -61,7 +81,7 @@ export async function runOneRender(d: RenderWorkerDeps): Promise<boolean> {
   const view = d.viewFor(task.format)
   const fn = task.kind === 'thumbnail' ? view?.renderThumbnail : view?.renderSummary
   if (!view || !fn) {
-    await d.submit(task.job, {}, { error: t('render.noPlugin'), retryable: true })
+    await d.submit(task.job, {}, shellFailure('render.noPlugin'))
     return true
   }
   d.onRendering?.(task.assetId, true)

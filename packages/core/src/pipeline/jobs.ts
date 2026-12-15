@@ -2,7 +2,9 @@
  * Rows of the `jobs` table (ddl.ts, owned by the pipeline) and their API shape, plus the pipeline's own
  * bookkeeping table of what each stage last ran with (to find work after plugin or reference changes).
  */
-import { PIPELINE_STAGES, type CreateDelivery, type Guid, type JobAction, type JobInfo, type PipelineStage } from '@bowerbird/schema'
+import {
+  PIPELINE_STAGES, decodeMessage, messageSource, type CreateDelivery, type Guid, type JobAction, type JobInfo, type PipelineStage
+} from '@bowerbird/schema'
 
 export interface JobRow {
   id: string
@@ -105,6 +107,32 @@ function parseJson<T>(raw: string | null, fallback: T): T {
   try { return JSON.parse(raw) as T } catch { return fallback }
 }
 
+/** A reason is task metadata, separate from the translated sentence and the browser's transient lease. */
+export function failureReasonOf(params: string | null): string | undefined {
+  const reason = parseJson<{ failureReason?: unknown } | null>(params, null)?.failureReason
+  return typeof reason === 'string' ? reason : undefined
+}
+
+/* The creator/action request stays intact, including the plugin's own nested params. */
+export function runReasonFields(row: JobRow, failureReason?: string): Partial<Pick<JobRow, 'params_json'>> {
+  const request = parseJson<Record<string, unknown> | null>(row.params_json, null)
+  if (request?.failureReason === failureReason) return {}
+  return { params_json: JSON.stringify({ ...request, failureReason }) }
+}
+
+export type JobFailure = { error: string } & Pick<JobInfo, 'errorI18n' | 'failureReason'>
+
+/** Jobs, stage views and pipeline issues expose the same source text, even for a non-Chinese plugin. */
+export function jobFailure(stored: string, params: string | null = null): JobFailure {
+  const decoded = decodeMessage(stored)
+  const failureReason = failureReasonOf(params)
+  return {
+    error: typeof decoded === 'string' ? decoded : messageSource(decoded),
+    ...(typeof decoded === 'string' ? {} : { errorI18n: decoded }),
+    ...(failureReason !== undefined ? { failureReason } : {})
+  }
+}
+
 export function toJobInfo(r: JobRow, extra: { assetName?: string | null; creatorName?: string | null }): JobInfo {
   const action = parseJson<JobAction | null>(r.action_json, null)
   const info: JobInfo = {
@@ -125,9 +153,19 @@ export function toJobInfo(r: JobRow, extra: { assetName?: string | null; creator
   if (extra.creatorName) info.creatorName = extra.creatorName
   if (r.plugin) info.pluginId = r.plugin.split('@')[0]!
   if (r.progress != null) info.progress = Math.max(0, Math.min(1, r.progress))
-  if (r.message) info.message = r.message
+  if (r.message) {
+    const message = decodeMessage(r.message)
+    const source = typeof message === 'string' ? message : messageSource(message)
+    if (source) {
+      info.message = source
+      if (typeof message !== 'string') info.messageI18n = message
+    }
+  }
   if (action) info.action = action
-  if (r.error) info.error = r.error
+  if (r.error) {
+    const failure = jobFailure(r.error, r.params_json)
+    if (failure.error) Object.assign(info, failure)
+  }
   if (r.error || r.status === 'failed') info.retryable = r.retryable !== 0
   if (r.delivery === 'pick' || r.delivery === 'auto') info.delivery = r.delivery as CreateDelivery
   if (r.replace_asset_id) info.replaceAssetId = r.replace_asset_id as Guid

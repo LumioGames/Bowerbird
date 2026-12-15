@@ -48,7 +48,7 @@ async function bb(args: string[], extra: Partial<CliIO> = {}): Promise<Ran> {
   const out: string[] = []
   const err: string[] = []
   const io: CliIO = {
-    out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_URL: server.url, BOWERBIRD_HOME: path.join(tmp, 'home') }, cwd: tmp,
+    out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: server.url, BOWERBIRD_HOME: path.join(tmp, 'home') }, cwd: tmp,
     createHub: async () => { throw new Error('createHub not expected') },
     startServer: async () => { throw new Error('startServer not expected') },
     runMcpServer: async () => { throw new Error('runMcpServer not expected') },
@@ -187,7 +187,7 @@ describe('add', () => {
 
 describe('BOWERBIRD_ACTOR', () => {
   it('a bare name counts as user:<name>; prefixed actors pass through; non-ASCII is encoded once', async () => {
-    const env = (actor: string) => ({ env: { BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: actor } })
+    const env = (actor: string) => ({ env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: server.url, BOWERBIRD_ACTOR: actor } })
     for (const [given, recorded] of [['lin', 'user:lin'], ['林', 'user:林'], ['agent:cutter', 'agent:cutter'], ['user:莫', 'user:莫']]) {
       const r = await bb(['tag', ID1, '--add', 'x'], env(given!))
       expect(r.code, given).toBe(0)
@@ -213,8 +213,12 @@ describe('export of a bundle asset from another machine', () => {
     })
     const srv = await startServer({ hub: remote.hub, host: '127.0.0.1', port: 0, print: () => undefined })
     // seen from the server, this client is another machine (relayed): no server-side export to a directory
-    const viaProxy: typeof fetch = (input, init) => fetch(input, { ...init, headers: { ...(init?.headers as Record<string, string> ?? {}), 'x-forwarded-for': '192.0.2.7' } })
-    const r = await bb(['export', BUNDLE, '--to', 'bundle-out', '--json'], { env: { BOWERBIRD_URL: srv.url }, fetch: viaProxy })
+    const viaProxy: typeof fetch = (input, init) => {
+      const request = new Request(input, init)
+      request.headers.set('x-forwarded-for', '192.0.2.7')
+      return fetch(request)
+    }
+    const r = await bb(['export', BUNDLE, '--to', 'bundle-out', '--json'], { env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: srv.url }, fetch: viaProxy })
     expect(r.code).toBe(0)
     expect(remote.last('exportToDir')).toBeUndefined()
     for (const [rel, text] of Object.entries(files)) expect(fs.readFileSync(path.join(tmp, 'bundle-out/ui/proto', rel), 'utf8'), rel).toBe(text)
@@ -347,11 +351,11 @@ describe('local commands', () => {
     expect(r.code).toBe(0)
     expect(r.out).toBe('')
     // bb_render draws in a browser of this computer (ADR-077)
-    expect(got).toEqual({ baseUrl: server.url, library: LIB, actor: 'modeler', cwd: tmp, renderer: expect.any(Function) })
-    await bb(['mcp'], { runMcpServer: async o => { got = o }, env: { BOWERBIRD_URL: 'http://h:1', BOWERBIRD_AGENT: 'cutter' } })
-    expect(got).toEqual({ baseUrl: 'http://h:1', actor: 'cutter', cwd: tmp, renderer: expect.any(Function) })
+    expect(got).toEqual({ locale: 'zh-CN', baseUrl: server.url, library: LIB, actor: 'modeler', cwd: tmp, renderer: expect.any(Function) })
+    await bb(['mcp'], { runMcpServer: async o => { got = o }, env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: 'http://h:1', BOWERBIRD_AGENT: 'cutter' } })
+    expect(got).toEqual({ locale: 'zh-CN', baseUrl: 'http://h:1', actor: 'cutter', cwd: tmp, renderer: expect.any(Function) })
     // no server named: the MCP server finds one per call, or opens the library itself (ADR-069)
-    await bb(['mcp'], { runMcpServer: async o => { got = o }, env: { BOWERBIRD_HOME: path.join(tmp, 'home') } })
+    await bb(['mcp'], { runMcpServer: async o => { got = o }, env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_HOME: path.join(tmp, 'home') } })
     expect(got).toMatchObject({ home: path.join(tmp, 'home'), openLocal: expect.any(Function), defaultUrl: 'http://127.0.0.1:7420' })
   })
 

@@ -397,7 +397,7 @@ export const CAPABILITIES: Capability[] = [
         name: 'filter', kind: 'json', schema: Filter.extend({
           discarded: Filter.shape.discarded.describe('exclude 默认排除废弃资产，only 只查废弃的，include 包含两者。按 ids 点名时不默认排除')
         }),
-        description: '结构化筛选（JSON），盖过文本里的同名条件。name 是文件名条件的数组，每一条都要符合，写法同 name:；'
+        description: '结构化筛选（JSON），盖过文本里的同名条件。discarded 可选 exclude（默认排除废弃资产）、only（只查废弃资产）或 include（全部）。name 是文件名条件的数组，每一条都要符合，写法同 name:；'
           + 'not 是排除，里面 stage format folder name review issue by modifiedBy method 各是一个数组，符合其中任何一个值就排除；排除标签用 tags.none'
       },
       { name: 'sort', kind: 'enum', choices: SORT_KEYS, description: '排序' },
@@ -528,7 +528,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'apply', title: '按结果写入',
-    summary: '说出资产应该有的信息（阶段、标签、描述、废弃标记、出处、来源与参考、四视图、自定义字段），只写有差别的部分；同样的清单重跑不会多写。dryRun 只比较不写入。第一次给一个文件记信息又没写阶段时，回复会说按哪个默认值记成了什么；写的阶段和所在文件夹的默认值不同时也会提一句。命令行读一份 JSONL 清单（每行一项），也可以读 JSON 数组；- 表示标准输入',
+    summary: '说出资产应该有的信息（阶段、标签、描述、废弃标记、出处、来源与参考、四视图、自定义字段），只写有差别的部分；同样的清单重跑不会多写。discarded 设为 true 标为废弃，false 取消废弃，{ "note": "…" } 标为废弃并写备注。dryRun 只比较不写入。第一次给一个文件记信息又没写阶段时，回复会说按哪个默认值记成了什么；写的阶段和所在文件夹的默认值不同时也会提一句。命令行读一份 JSONL 清单（每行一项），也可以读 JSON 数组；- 表示标准输入',
     args: [
       { name: 'file', kind: 'string', positional: 'one', only: 'cli', description: 'JSONL / JSON 清单文件，- 表示标准输入' },
       { name: 'items', kind: 'json', schema: z.array(ApplyItemZ), description: '清单（JSON 数组），每项用 id 或 path 指明资产' },

@@ -171,3 +171,5 @@
 | [ADR-134](ADR-134-pick-is-final-iterate-as-version-derive-as-asset.md) | 选一张就是定稿；迭代是同一个资产的新版本，衍生才是新资产；没有人选用的候选不入库；画布没有分支 | 生效 |
 | [ADR-135](ADR-135-built-in-version-snapshots.md) | 默认带一个保存旧版本内容的内置版本插件「版本快照」，版本的预览、对比、恢复开箱可用 | 生效 |
 | [ADR-136](ADR-136-messages-outside-the-shell-in-the-callers-language.md) | 命令行、MCP、接口报错与存下来的消息按调用者的语言给：语言怎么选、中文模板当键、存下来的消息带各语言；这一版只出英文 | 生效 |
+| [ADR-137](ADR-137-an-action-may-ask-for-a-target-asset.md) | 动作可以声明一个要使用者另选的目标资产，并可以把内容写回它；第一个使用者是场景插件的「放进场景…」 | 生效 |
+| [ADR-138](ADR-138-an-empty-scene-is-not-a-failed-render.md) | 空场景的缩略图画出空舞台、任务记为完成；有可画的物体却画成空的仍算失败（细化 ADR-087） | 生效 |

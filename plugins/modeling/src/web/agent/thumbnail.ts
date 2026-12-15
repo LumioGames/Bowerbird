@@ -11,13 +11,13 @@
  * A source with no model of its own (only for other sources to import) gets a placeholder with its file name.
  */
 import type { AssetDetail } from '@bowerbird/schema'
-import type { FileSource, RenderedSet, ShellApi, ThumbnailOptions } from '@bowerbird/plugin-sdk/web'
+import { localizedMessage, type FileSource, type RenderedSet, type ShellApi, type ThumbnailOptions } from '@bowerbird/plugin-sdk/web'
 import type { BuiltModel } from '@bowerbird/modeling-kernel/contract'
 import { writeGlb } from '@bowerbird/modeling-kernel/glb/write'
 import { forWorker, renderSummary as kitSummary, renderThumbnail as kitThumbnail, THUMB_EDGE } from '@bowerbird/three-kit/web/thumbnail'
 import { RenderFailure } from '@bowerbird/three-kit/web/failure'
 import { FORMAT_MODEL } from '@bowerbird/three-kit/shared/anim'
-import { t } from '../i18n'
+import { messages } from '../i18n'
 import { runSource } from '../sandbox/run'
 import { glbName, modelTech, sourceText, withGlbSource } from './glb'
 import { runErrorSentence } from './report'
@@ -37,7 +37,7 @@ const noModel = (asset: AssetDetail): boolean => asset.tech?.hasModel === false
 /** Run the source and write its GLB, keeping the sandbox's retry decision. */
 async function built(asset: AssetDetail, source: FileSource, shell: ShellApi): Promise<{ model: BuiltModel; bytes: Uint8Array }> {
   const outcome = await runSource(shell, asset, await sourceText(source))
-  if (!outcome.ok) throw new RenderFailure(runErrorSentence(outcome.error), outcome.retryable === true)
+  if (!outcome.ok) throw new RenderFailure(outcome.errorI18n ?? runErrorSentence(outcome.error), outcome.retryable === true)
   try {
     return { model: outcome.model, bytes: writeGlb(outcome.model) }
   } catch (e) {
@@ -50,7 +50,7 @@ const shellFor = (options: ThumbnailOptions | undefined): Promise<ShellApi> => f
 
 function encode(canvas: HTMLCanvasElement, type: string): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob(b => (b ? resolve(b) : reject(new RenderFailure(t('agent.placeholder'), true))), type, 0.9)
+    canvas.toBlob(b => (b ? resolve(b) : reject(new RenderFailure(localizedMessage(messages, 'agent.placeholder'), true))), type, 0.9)
   })
 }
 
@@ -60,7 +60,7 @@ export async function placeholder(name: string, width: number, height: number): 
   canvas.width = width
   canvas.height = height
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new RenderFailure(t('agent.placeholder'), true)
+  if (!ctx) throw new RenderFailure(localizedMessage(messages, 'agent.placeholder'), true)
   ctx.fillStyle = BACKGROUND
   ctx.fillRect(0, 0, width, height)
   let size = Math.round(width / 14)

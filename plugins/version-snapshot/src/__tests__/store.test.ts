@@ -71,20 +71,39 @@ describe('version snapshots', () => {
     await expect(store.read('a', first!.id)).rejects.toThrow()
   })
 
-  it('keeps ten points by default, counts repeated versions and never drops a shared or current object', async () => {
-    await open(10, true)
+  it('keeps the first and latest three snapshots until manual cleanup leaves only the current one', async () => {
+    await open(3, true)
+    for (let i = 1; i <= 6; i++) await write('a', 'v' + i)
+    const versions = async () => Promise.all((await store.history('a')).map(p => read('a', p.id)))
+    expect(await versions()).toEqual(['v6', 'v5', 'v4', 'v1'])
+    await route('cleanup')
+    expect(await versions()).toEqual(['v6'])
+    for (let i = 7; i <= 10; i++) await write('a', 'v' + i)
+    expect(await versions()).toEqual(['v10', 'v9', 'v8', 'v6'])
+  })
+
+  it('skips missing content when selecting the earliest surviving snapshot', async () => {
+    await open(2)
+    for (const v of ['v1', 'v2', 'v3']) await write('a', v)
+    await fs.unlink(blob('v1'))
+    await write('a', 'v4')
+    expect((await store.history('a')).map(p => p.hash)).toEqual(['v4', 'v3', 'v2'].map(sha))
+  })
+
+  it('keeps the first plus ten recent points by default, counts repeated versions and never drops a shared or current object', async () => {
+    await open(undefined, true)
     for (let n = 1; n <= 11; n++) await write('a', String(n))
-    expect(await store.history('a')).toHaveLength(10)
-    expect(await store.has('a', sha('1'))).toBe(false)
-    expect(await fs.stat(blob('1'))).toBeDefined() // physical sweep is deferred
+    expect(await store.history('a')).toHaveLength(11)
+    expect(await store.has('a', sha('1'))).toBe(true)
     await write('b', '11')
     await open(2, true)
     await write('a', '12')
+    expect(await fs.stat(blob('2'))).toBeDefined() // physical sweep is deferred
     await write('a', '13')
-    expect((await store.history('a')).map(p => p.hash)).toEqual([sha('13'), sha('12')])
+    expect((await store.history('a')).map(p => p.hash)).toEqual([sha('13'), sha('12'), sha('1')])
     expect(await store.has('b', sha('11'))).toBe(true)
     await write('a', '12')
-    expect((await store.history('a')).map(p => p.hash)).toEqual([sha('12'), sha('13')])
+    expect((await store.history('a')).map(p => p.hash)).toEqual([sha('12'), sha('13'), sha('1')])
     await write('b', 'other')
     expect(await route('usage')).toMatchObject({ objects: 14, old: 12 })
     expect(await route('cleanup')).toMatchObject({ objects: 14, reason: 'gracePeriod' })
@@ -161,7 +180,7 @@ describe('version snapshots', () => {
     expect((await fs.readdir(dir)).sort()).toEqual(['history', 'objects'])
     await commit('a')
     expect(await store.has('a', sha('new'))).toBe(true)
-    expect(await store.has('a', sha('old'))).toBe(false)
+    expect(await store.has('a', sha('old'))).toBe(true)
   })
 
   it('does not follow symlinks, trust paths from the index, or delete unrecognised files', async () => {
@@ -190,7 +209,7 @@ it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interrupti
     return { items: [{ path: paths[cursor ? 1 : 0], metaPath: 'x.bmeta', flags: [] }], cursor: cursor ? null : 'next' }
   })
   const reader = { root, search, getByPath: async (p: string) => ({ path: p, hash: sha('stale') }) } as unknown as LibraryReader
-  const settings = { get: (k: string) => k === 'preSave' ? mode : undefined } as SettingsReader
+  const settings = { get: (k: string) => k === 'preSave' ? mode : 1 } as SettingsReader
   const s = new SnapshotStore(reader, settings)
   if (mode === 'auto') vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(new Error('unsupported'))
   await s.init()
@@ -215,6 +234,11 @@ it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interrupti
   await s.init()
   await vi.waitFor(async () => expect(await s.has('second', sha('second'))).toBe(true))
   expect(await s.history('first')).toEqual([point])
+  for (const v of ['next', 'latest']) {
+    await fs.writeFile(file('first'), v)
+    await s.commit({ paths: ['first'] }, meta)
+  }
+  expect(await s.history('first')).toEqual([expect.objectContaining({ hash: sha('latest') }), point])
   expect(search.mock.calls.map(([q]) => q.cursor)).toEqual([null, 'next', null, 'next'])
   await s.stop()
 })
@@ -270,6 +294,7 @@ it('auto starts on a successful clone probe and skips an unreadable asset', asyn
 
 it('protects an unreferenced object reused after history enumeration starts', async () => {
   await open(1)
+  await write('a', 'original')
   await write('a', 'candidate')
   await write('a', 'current')
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_001)
@@ -298,7 +323,8 @@ it('keeps every referenced object through 100 interleaved sweeps, commits and ov
       await Promise.all([s.sweep(), s.commit({ paths: ['a'] }, meta), s.beforeOverwrite({ path: 'b', assetId: 'b', hash: '' })])
       for (const p of ['a', 'b']) {
         const points = await s.history(p)
-        expect(points.length).toBe(Math.min(i + 1, 10))
+        expect(points.length).toBe(Math.min(i + 1, 11))
+        expect(points.at(-1)?.hash).toBe(sha('0'))
         await Promise.all(points.map(point => fs.access(path.join(dir, 'objects', point.hash.slice(7, 9), point.hash.slice(7)))))
       }
     }
@@ -516,7 +542,10 @@ it('checks every registered asset again regardless of its date, skipping stored 
 })
 
 it('stops a running traversal before the next history and never sweeps a partial reference set', async () => {
+  await open(1)
   await write('a', 'first')
+  await write('a', 'middle')
+  await write('a', 'latest')
   await write('b', 'second')
   const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
   const original = fs.readFile
@@ -526,9 +555,7 @@ it('stops a running traversal before the next history and never sweeps a partial
     return original(...args)
   })
   const s = store as SnapshotStore
-  await fs.mkdir(path.dirname(blob('released')), { recursive: true })
-  await fs.writeFile(blob('released'), 'released')
-  await fs.writeFile(file('.data/data/released.log'), '1 ' + sha('released') + '\n')
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_001)
   const sweep = s.sweep()
   await paused.promise
   const stopped = s.stop()
@@ -537,12 +564,13 @@ it('stops a running traversal before the next history and never sweeps a partial
   expect(await sweep).toBe('notReady')
   expect(reads).toBe(1)
   await Promise.all([fs.access(blob('first')), fs.access(blob('second'))])
-  await fs.access(blob('released'))
+  await fs.access(blob('middle'))
   expect(s['nextSweepAt']).toBe(0)
   await s.init()
   expect(s['nextSweepAt']).toBe(0)
   await s.sweep()
-  await expect(fs.access(blob('released'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await s.history('a')).map(p => p.hash)).toEqual([sha('latest'), sha('first')])
+  await expect(fs.access(blob('middle'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('waits for the initial scan without polling, and stops even if the signal never arrives', async () => {
@@ -580,6 +608,7 @@ it('runs after five minutes, skips idle hours and resumes on trims, expiry of th
       await fs.writeFile(file('asset'), text)
       await s.commit({ paths: ['asset'] }, meta)
     }
+    await save('original')
     await save('v1')
     await advance(3_600_000)
     expect(sweep).toHaveBeenCalledTimes(1)
@@ -592,6 +621,7 @@ it('runs after five minutes, skips idle hours and resumes on trims, expiry of th
     await advance(23 * 3_600_000)
     await expect(fs.access(blob('v1'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(sweep).toHaveBeenCalledTimes(2)
+    await fs.access(blob('original'))
     await s.forget(['asset'])
     await advance(3_600_000)
     expect(sweep).toHaveBeenCalledTimes(2)

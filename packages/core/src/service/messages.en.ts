@@ -1,6 +1,9 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '{0} 的记录刚被别处改过，请再试一次': 'The record for {0} just changed elsewhere. Try again.',
+  '经由已清理的 {0}': 'Via discarded asset {0} (moved to trash)',
+  '已废弃 · {0}': 'Discarded · {0}',
   '参考素材': 'Reference',
   '生产物料': 'Production',
   '运行时物料': 'Runtime',
@@ -60,6 +63,8 @@ export const en = {
   '同一个资产出现在两个位置': 'The same asset appears in two locations.',
   '字段命名空间 {0} 由内核使用，不能直接改': 'The kernel reserves the following field namespaces for its own use and does not allow direct edits: {0}.',
   '、': ', ',
+  '，': ', ',
+  '{0}：{1}': '{0}: {1}',
   '该资产被 {0} 个资产引用': 'This asset is referenced by other assets (total: {0}).',
   '回收站里没有这一项：{0}': 'Item not found in the trash: {0}.',
   '回收站里的记录损坏了': 'The metadata in the trash is corrupt.',
@@ -97,6 +102,9 @@ export const en = {
   '恢复旧版本需要版本插件': 'Restoring an earlier version requires a version plugin.',
   '没有这一版': 'Version not found.',
   '来源关系不能指向自己': 'A source relation cannot point to itself.',
+  '文件夹里的资产刚被别处改过，请再试一次': 'Assets in the folder just changed elsewhere. Try again.',
+  '清理 {0} 时，改接 {1} 的来源会成环': 'Removing {0} would create a loop when rewiring the source of {1}.',
+  '{0} 的文件不见了，无法更新它与 {1} 的关系，请先在完整性里处理': 'The file for {0} is missing, so its relation to {1} cannot be updated. Resolve this in Integrity first.',
   '来源关系会成环': 'This source relation would create a loop.',
   '这条关系已经有了': 'This relation already exists.',
   '没有这条关系': 'Relation not found.',

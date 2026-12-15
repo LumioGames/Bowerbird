@@ -59,11 +59,11 @@
     }
   },
   "dependencies": {
-    "@bowerbird/plugin-sdk": "workspace:*"
+    "@bowerbird/plugin-sdk": "workspace:*",
+    "@bowerbird/schema": "workspace:*"
   },
   "devDependencies": {
     "@bowerbird/plugin-build": "workspace:*",
-    "@bowerbird/schema": "workspace:*",
     "@types/react": "19.3.2",
     "lucide-react": "1.80.0",
     "react": "19.2.9"

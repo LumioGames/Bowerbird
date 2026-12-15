@@ -5,7 +5,7 @@
  */
 import { z } from 'zod'
 import { CreateDelivery, Guid, Hash, IsoTime, MediaKind, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant } from './primitives.js'
-import { FolderDefaults, LibrarySettings, TagDef } from './disk.js'
+import { Discarded, FolderDefaults, LibrarySettings, TagDef } from './disk.js'
 import { Query, IssueType } from './query.js'
 import { LocalizedMessage } from './messages.js'
 import {
@@ -147,8 +147,10 @@ export const SearchRequest = Query.extend({
 export type SearchRequest = z.infer<typeof SearchRequest>
 
 export const FacetCount = z.object({ value: z.string(), count: z.number().int() })
+// The wire format is narrower than the shared cache, which also accepts details and legacy rows.
+export const AssetSummaryResponse = AssetSummary.extend({ discarded: z.boolean() })
 export const SearchResponse = z.object({
-  items: z.array(AssetSummary),
+  items: z.array(AssetSummaryResponse),
   /** Estimated total matches. */
   total: z.number().int(),
   cursor: z.string().nullable(),
@@ -161,7 +163,7 @@ export const SearchResponse = z.object({
   /** Agent scope narrowed to approved + exempt because the library says so and no review filter was given. */
   scopedToApproved: z.boolean().optional()
 })
-export type SearchResponse = z.infer<typeof SearchResponse>
+export type SearchResponse = Omit<z.infer<typeof SearchResponse>, 'items'> & { items: AssetSummary[] }
 
 /* ───────────── assets ───────────── */
 
@@ -199,6 +201,8 @@ export const ApplyItem = z.object({
   description: z.string().nullable().optional(),
   /** `exempt` = review-free; `pending` = needs review (drops an exemption; a verdict of others is kept). */
   review: z.enum(['pending', 'exempt']).optional(),
+  /** true keeps any existing note, false removes the entire mark. */
+  discarded: z.union([z.boolean(), z.object({ note: z.string() })]).optional(),
   /** null clears it. */
   provenance: ProvenanceInput.nullable().optional(),
   /** Relations the asset has / does not have (a relation is its type, counterpart and slot). */
@@ -468,8 +472,32 @@ export const ViewPutRequest = z.object({ query: Query, rename: z.string().option
 
 /* ───────────── issues & trash ───────────── */
 
-export const IssuesQuery = z.object({ type: z.array(IssueType).optional(), level: z.array(IssueLevel).optional(), assetId: Guid.optional() })
+export const CleanDiscardedRequest = z.strictObject({
+  /** Omitted = every discarded asset. An empty selection matches nothing. */
+  ids: z.array(Guid).optional(),
+  dryRun: z.boolean().optional(),
+  force: z.boolean().optional()
+})
+export type CleanDiscardedRequest = z.infer<typeof CleanDiscardedRequest>
+
+export const CleanDiscardedResponse = z.object({
+  dryRun: z.boolean(),
+  trashed: z.number().int(),
+  /** New source edges, after deduplication. */
+  rewired: z.number().int(),
+  skipped: z.number().int(),
+  reasons: z.array(z.object({
+    id: Guid, path: z.string(), reason: z.enum(['in_use', 'cycle', 'parked']),
+    usedBy: z.array(z.object({ id: Guid, path: z.string(), type: z.string(), slot: z.string().optional() }))
+  })),
+  /** Absent from the trash on preview or when no asset moved. */
+  batch: z.string().nullable()
+})
+export type CleanDiscardedResponse = z.infer<typeof CleanDiscardedResponse>
+
+export const IssuesQuery = z.object({ includeDiscarded: z.boolean().optional(), type: z.array(IssueType).optional(), level: z.array(IssueLevel).optional(), assetId: Guid.optional() })
 export const IssuesResponse = z.object({
+  hiddenDiscarded: z.number().int(),
   issues: z.array(Issue),
   /** Assets referenced by the issues (for rows), keyed by id. */
   assets: z.record(z.string(), AssetSummary),
@@ -482,7 +510,7 @@ export const IssueResolveRequest = z.object({
   /** relocate: { path, moveBack }; swap: {}; restore-target: {}; … */
   params: z.record(z.string(), z.unknown()).optional()
 })
-export const IssueBatchResolveRequest = IssueResolveRequest.extend({ ids: z.array(z.string()).optional(), type: IssueType.optional() })
+export const IssueBatchResolveRequest = IssueResolveRequest.extend({ includeDiscarded: z.boolean().optional(), ids: z.array(z.string()).optional(), type: IssueType.optional() })
 export const IssueResolveResponse = z.object({ resolved: z.array(z.string()), failed: z.array(z.object({ id: z.string(), message: z.string() })) })
 export const RelocateCandidates = z.object({
   candidates: z.array(z.object({ path: z.string(), size: z.number(), sameContent: z.boolean(), similarity: z.number(), reason: z.string() }))
@@ -686,9 +714,11 @@ export const HealthResponse = z.object({
 })
 
 export const VocabularyResponse = Vocabulary
-export const AssetResponse = AssetDetail
-export const LineageResponse = Lineage
-export const LibraryResponse = LibraryInfo
+export const AssetResponse = AssetDetail.extend({ discarded: Discarded.nullable() })
+export const LineageResponse = Lineage.extend({ nodes: z.array(AssetSummaryResponse) })
+export const LibraryResponse = LibraryInfo.extend({
+  counts: LibraryInfo.shape.counts.extend({ discarded: z.number().int() })
+})
 export const JobResponse = JobInfo
 export type { FolderNode }
 
@@ -773,6 +803,7 @@ export const ENDPOINTS = {
   views: 'GET L/views',
   viewPut: 'PUT L/views/:name',
   viewDelete: 'DELETE L/views/:name',
+  cleanDiscarded: 'POST L/discarded/clean',
   issues: 'GET L/issues',
   issueResolve: 'POST L/issues/:id/resolve',
   issuesResolve: 'POST L/issues/resolve',

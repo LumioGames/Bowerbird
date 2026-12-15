@@ -116,7 +116,7 @@ describe('get / trace', () => {
     const b = await bb(['get', 'props/chest.png'])
     expect(b.out).toContain(`chest.png  ${ID1}`)
     expect(b.out).toContain('阶段=production 校验=pending')
-    expect((fake.last('search')!.args[0] as { filter: unknown }).filter).toEqual({ folder: 'props', folderExact: true, includeAuxiliary: true, review: ['pending', 'approved', 'rejected', 'exempt'] })
+    expect((fake.last('search')!.args[0] as { filter: unknown }).filter).toEqual({ folder: 'props', folderExact: true, includeAuxiliary: true, discarded: 'include', review: ['pending', 'approved', 'rejected', 'exempt'] })
   })
   it('get by a local file path inside the library', async () => {
     const root = (await fake.svc.info({ actor: 'user:unnamed', isLocal: true })).root

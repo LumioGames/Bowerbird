@@ -24,6 +24,7 @@ export function summaryLine(s: AssetSummary, locale?: Locale): string
 export function summaryLine(s: AssetSummary, language?: Locale | number): string {
   const locale = typeof language === 'string' ? language : undefined
   const parts = [s.id, quoteIfSpace(s.path), s.format, formatMessage(msg`阶段=${s.stage}`, locale), formatMessage(msg`校验=${s.review}`, locale)]
+  if (s.discarded) parts.push(formatMessage(msg`已废弃`, locale))
   if (s.issueLevel) parts.push(formatMessage(msg`问题=${s.issueLevel}×${s.issueCount}`, locale))
   if (s.flags.length) parts.push(formatMessage(msg`标记=${s.flags.join(',')}`, locale))
   if (s.tags.length) parts.push(formatMessage(msg`标签=${s.tags.map(quoteIfSpace).join(',')}`, locale))
@@ -64,6 +65,10 @@ export function detailText(d: AssetDetail, summary?: SummaryResponse | null, loc
   lines.push(`${d.name}  ${d.id}`)
   lines.push(formatMessage(msg`路径=${quoteIfSpace(d.path)} 格式=${d.format} 阶段=${d.stage} 校验=${d.review} 大小=${d.size} 指纹=${d.hash}`, locale))
   lines.push(d.metaPath ? formatMessage(msg`元数据文件=${quoteIfSpace(d.metaPath)}${d.modifiedBy ? msg` 最后修改者=${d.modifiedBy}` : ''}`, locale) : formatMessage(msg`元数据文件：没有（还没有人给它记下信息）`, locale))
+  if (d.discarded) {
+    const mark = d.discarded
+    lines.push(formatMessage(msg`已废弃 · ${mark.by} · ${mark.at}${mark.note ? ' · ' + mark.note : ''}`, locale))
+  }
   const v = d.reviewVerdict
   if (v) lines.push(formatMessage(msg`校验结论：${v.status}${v.by ? ` ${v.by}` : ''}${v.at ? ` ${v.at}` : ''}${v.note ? msg` 意见=${JSON.stringify(v.note)}` : ''}`, locale))
   if (d.tags.length || d.autoTags.length) lines.push(formatMessage(msg`标签=${d.tags.join(',') || '-'}${d.autoTags.length ? msg` AI标签=${d.autoTags.join(',')}` : ''}`, locale))
@@ -189,7 +194,7 @@ export function registerText(r: RegisterResponse, label?: string, locale?: Local
 }
 
 const FIELD_NAMES: Record<string, MessageTemplate> = {
-  stage: msg`阶段`, tags: msg`标签`, description: msg`描述`, review: msg`校验`, provenance: msg`出处`, relations: msg`关系`, views: msg`四视图`, auxiliary: msg`附属文件`
+  stage: msg`阶段`, tags: msg`标签`, description: msg`描述`, review: msg`校验`, discarded: msg`废弃`, provenance: msg`出处`, relations: msg`关系`, views: msg`四视图`, auxiliary: msg`附属文件`
 }
 const fieldName = (f: string) => FIELD_NAMES[f] ?? (f.startsWith('fields.') ? msg`自定义字段 ${f.slice(7)}` : f)
 const brief = (v: unknown) => (v === null || v === undefined ? msg`（空）` : clip(typeof v === 'string' ? v : JSON.stringify(v), 120))
@@ -213,6 +218,7 @@ export function applyText(r: ApplyResponse, locale?: Locale): string {
 
 export function issuesText(r: IssuesResponse, locale?: Locale): string {
   const lines = [formatMessage(msg`${r.assetCount} 个资产上共 ${r.total} 条问题`, locale)]
+  if (r.hiddenDiscarded) lines.push(formatMessage(msg`已隐藏废弃资产上的 ${r.hiddenDiscarded} 条问题`, locale))
   let lfsCount = 0
   for (const i of r.issues) {
     const a = i.assetId ? r.assets[i.assetId] : undefined

@@ -412,6 +412,8 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 
 设计对象的目标尺寸是建模、生成四视图等任务的依据：Agent 通过 `get` 或沿归属关系追溯读到它。生成四视图时把目标尺寸与格子排布写进提示词，登记时带上 `views`；交给建模 Agent 的任务带上同一个尺寸。
 
+`GET /assets/{id}/summary` 的 `text` 按调用方语言、英文、中文的顺序取值，缺少对应译文时保留原文。未指定语言时默认用中文。`bb get` 和 `bb_get` 直接使用这个接口返回的摘要。
+
 ### 命令行与 MCP 的能力表
 
 每个能力只定义一次：名字、参数、说明、输出的文字（ADR-071）。定义在 `packages/mcp` 的 `capabilities.ts`。命令行的命令 `bb <能力名>` 与 MCP 的工具 `bb_<能力名>` 都从这张表生成，两处的参数与输出文字相同。输出文字只有中文（ADR-061）。HTTP 接口不从这张表生成：接口是内核的边界，命令行与 MCP 是它上面的两种说法（ADR-074）。
@@ -726,3 +728,13 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 - 复制与删除的行为：[`sync-and-integrity.md`](sync-and-integrity.md)。
 - 创建方式、动作、访问控制与插件自己的接口：[`plugin-system.md`](plugin-system.md)。
 - 决策：ADR-009、ADR-011、ADR-016、ADR-018、ADR-019、ADR-020、ADR-023、ADR-024、ADR-025、ADR-026、ADR-029、ADR-036、ADR-038、ADR-042、ADR-043、ADR-047、ADR-048、ADR-049、ADR-050、ADR-052、ADR-061、ADR-067、ADR-068、ADR-069、ADR-070、ADR-071、ADR-072、ADR-073、ADR-074、ADR-077、ADR-090、ADR-091、ADR-092、ADR-100、ADR-101、ADR-102、ADR-103、ADR-122、ADR-123、ADR-127、ADR-129。
+
+## 废弃资产（ADR-132）
+
+下列相对路径均以 `/api/v1/libraries/{库}` 为前缀。[废弃](discard.md)只影响默认查询范围，按标识打开、追溯和导出依赖仍能读到资产。
+
+- `POST /search` 的 `filter.discarded` 取 `exclude`（默认）、`only` 或 `include`。`is:discarded` 等价于 `only`，`filter.ids` 点名可越过默认排除条件。搜索摘要和 `GET /assets/{id}/lineage` 的每个节点都带布尔值 `discarded`，追溯返回完整链路。`GET /assets/{id}` 的同名字段为 `{ by, at, note? }` 或 `null`。
+- 库信息的 `counts.discarded` 和 `GET /views` 中名为 `discarded` 的内置视图的 `count` 都包含废弃的附属文件。`GET /issues` 返回隐藏的问题条数 `hiddenDiscarded`，带 `includeDiscarded=true` 可显示这些问题。按 `assetId` 点名时不隐藏。按类型调用 `POST /issues/resolve` 默认只处理可见项，传 `includeDiscarded: true` 可包含废弃资产的问题。命令行的 `bb health` 和 `bb resolve --type …` 都支持 `--include-discarded`。
+- `POST /assets/apply`、`bb apply` 和 `bb_apply` 的条目用 `discarded: true` 标记、`false` 取消、`{ "note": "改用另一稿" }` 标记并写备注。`true` 保留已有备注。结果改变时更新 `modified`，发出带 `fields: ["discarded"]` 的 `asset.updated`。重复提交不改时间和执行者。
+- `POST /discarded/clean` 接受 `{ ids?: Guid[], dryRun?: boolean, force?: boolean }`。省略 `ids` 清理全部废弃资产，空数组不清理。两个开关默认关闭。响应含 `dryRun`、移入数 `trashed`、新增来源线数 `rewired`、跳过数 `skipped`、跳过明细 `reasons` 与回收批次 `batch`。每项明细含 `id`、`path`、`reason`（被使用 `in_use`、改接成环 `cycle`、下游停放 `parked`） 和使用方数组 `usedBy`，使用方含 `id`、`path`、`type` 和可选的 `slot`。预演或没有移入时 `batch` 为 `null`。命令行用 `bb rm --discarded <资产… | --all> [--dry-run] [--force]`。
+- `bb_search` 默认排除废弃资产，`bb_get`、`bb_trace` 和摘要标明已废弃。MCP 不提供清理或删除工具。

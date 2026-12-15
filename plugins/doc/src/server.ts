@@ -10,7 +10,8 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { parseTargetSize } from '@bowerbird/schema'
+import { joinMessages, parseTargetSize, type MessageArg } from '@bowerbird/schema'
+import { msg } from './summary.en.js'
 import { defineServerPlugin, type AssetFile, type FileRef, type FormatHandler, type ProbeResult } from '@bowerbird/plugin-sdk'
 import {
   countLines, countWords, decodeText, excerptOf, formatOfName, kindOfName, labelOf, looksLikeText, markdownImageRefs,
@@ -128,15 +129,17 @@ export function probeText(kind: DocKind, src: string, name: string, truncated = 
   return result
 }
 
-export function summaryText(kind: DocKind, src: string, name: string): string {
+function docSummary(kind: DocKind, src: string, name: string) {
   const title = titleOf(kind, src, name)
-  const lines = [`标题：${title}`]
+  const lines: MessageArg[] = [msg`标题：${title}`]
   const size = targetSizeOf(kind, src)
-  if (size) lines.push(`目标尺寸：${size.w} × ${size.h} × ${size.d} m（宽 × 高 × 深）`)
+  if (size) lines.push(msg`目标尺寸：${size.w} × ${size.h} × ${size.d} m（宽 × 高 × 深）`)
   const body = openingLines(kind, src, title, 10)
   if (body.length) lines.push('', ...body)
-  return lines.join('\n')
+  return joinMessages(lines)
 }
+
+export function summaryText(kind: DocKind, src: string, name: string): string { return docSummary(kind, src, name).source }
 
 export const docFormat: FormatHandler = {
   id: FORMAT_ID,
@@ -155,7 +158,8 @@ export const docFormat: FormatHandler = {
 
   async summarize(asset) {
     const { kind, src, name } = await load(asset)
-    return { text: summaryText(kind, src, name) }
+    const textI18n = docSummary(kind, src, name)
+    return { text: textI18n.source, textI18n }
   }
 }
 

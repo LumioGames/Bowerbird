@@ -313,7 +313,7 @@ describe('bb_get', () => {
   })
   it('accepts a library path, looking it up in every review state (agent scope does not hide it)', async () => {
     const r = await call('bb_get', { ref: 'props/tex.png' })
-    expect((seen.find(s => s.url.endsWith('/search'))!.body as { filter: unknown }).filter).toEqual({ folder: 'props', folderExact: true, includeAuxiliary: true, review: ['pending', 'approved', 'rejected', 'exempt'] })
+    expect((seen.find(s => s.url.endsWith('/search'))!.body as { filter: unknown }).filter).toEqual({ folder: 'props', folderExact: true, includeAuxiliary: true, discarded: 'include', review: ['pending', 'approved', 'rejected', 'exempt'] })
     expect(seen.some(s => s.url === `/libraries/${LIB}/assets/${ID2}`)).toBe(true)
     expect(r.text).toContain(ID2)
   })

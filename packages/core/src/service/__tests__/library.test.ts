@@ -197,10 +197,14 @@ describe('versions', () => {
     const id = await up(t, 'a.png', 'v1')
     const down = await up(t, 'down.png', 'down')
     await t.svc.addRelation(down, { type: 'source', to: id }, ctx)
+    await t.svc.apply({ items: [{ id, discarded: { note: '旧稿' } }] }, ctx)
+    const mark = t.sidecar('a.png').discarded
+    expect(mark?.note).toBe('旧稿')
     // commits are batched; flush by hand for the test
     await (t.svc as unknown as { committer: { flush(): Promise<void> } }).committer.flush()
     await t.svc.replaceContent(id, { name: 'a.png', data: bytes('v2 longer') }, undefined, ctx)
     await (t.svc as unknown as { committer: { flush(): Promise<void> } }).committer.flush()
+    expect(t.sidecar('a.png').discarded).toEqual(mark)
     const v = await t.svc.versions(id)
     expect(v.store).toEqual({ id: 'test.version', displayName: '测试版本' })
     expect(v.versions.map(x => x.hasContent)).toEqual([true, true])
@@ -208,6 +212,7 @@ describe('versions', () => {
     expect(Buffer.from(await new Response(old.stream).arrayBuffer()).toString()).toBe('v1')
     await t.svc.acknowledgeUpstream(down, id, ctx)
     const r = await t.svc.restoreVersion(id, v.versions[0]!.hash, ctx)
+    expect(t.sidecar('a.png').discarded).toEqual(mark)
     expect(r.version).toBe(3)
     expect(r.staleDownstream).toBe(1)
     expect(t.read('a.png')).toBe('v1')
@@ -285,7 +290,7 @@ describe('smart folders', () => {
     const t = await lib()
     await up(t, 'a.png')
     const views = await t.svc.putView('AI 生成待审', { filter: { review: ['pending'], method: ['ai-generate'] } }, undefined, ctx)
-    expect(views.map(v => [v.name, v.builtin])).toEqual([['all', true], ['untagged', true], ['pending', true], ['issues', true], ['trash', true], ['AI 生成待审', false]])
+    expect(views.map(v => [v.name, v.builtin])).toEqual([['all', true], ['untagged', true], ['pending', true], ['issues', true], ['discarded', true], ['trash', true], ['AI 生成待审', false]])
     expect(views[0]!.count).toBe(1)
     expect(fs.readdirSync(t.abs('.bowerbird/views'))).toEqual(['AI 生成待审.json'])
     await t.svc.putView('AI 生成待审', { filter: { review: ['pending'] } }, '待审 2', ctx)
@@ -352,6 +357,35 @@ describe('issues', () => {
 })
 
 describe('thumbnails and summary', () => {
+  it('selects the caller’s language for an uncached plugin summary', async () => {
+    const t = await lib()
+    const id = await up(t, 'a.png')
+    await t.svc.deps.applyIdentify(id, { pluginId: 'test.image', pluginVersion: '1.0.0', format: 'image', thumbnail: 'server' })
+    const format = t.plugins.format('image')!
+    const textI18n = { source: '图片。', translations: { en: 'An image.' } }
+    t.plugins.format = () => ({ ...format, handler: { id: 'image', match: async () => null, summarize: async () => ({ text: textI18n.source, textI18n }) } })
+    expect((await t.svc.summary(id)).text).toBe('图片。')
+    expect((await t.svc.summary(id, { ...ctx, locale: 'en' })).text).toBe('An image.')
+    expect((await t.svc.summary(id, { ...ctx, locale: 'ko' })).text).toBe('An image.')
+  })
+
+  it.each([
+    ['source mismatch', { source: '旧原文', translations: { en: 'Old.' } }],
+    ['invalid shape', { source: '原文', translations: { en: 7 } }],
+    ['too long', { source: '原文', translations: { en: 'x'.repeat(16_385) } }],
+    ['too long', { source: '原文', translations: { en: '\u0000'.repeat(12_000) } }]
+  ] as const)('warns when dropping an uncached translation (%s)', async (reason, textI18n) => {
+    const t = await lib()
+    const id = await up(t, 'a.png')
+    const format = t.plugins.format('image')!
+    await t.svc.deps.applyIdentify(id, { pluginId: format.pluginId, pluginVersion: format.pluginVersion, format: 'image', thumbnail: 'server' })
+    t.plugins.format = () => ({ ...format, handler: { id: 'image', match: async () => null, summarize: async () => ({ text: '原文', textI18n: textI18n as never }) } })
+    expect((await t.svc.summary(id, { ...ctx, locale: 'en' })).text).toBe('原文')
+    expect(t.logs.filter(l => l.msg === 'discarded summary textI18n')).toEqual([
+      { level: 'warn', msg: 'discarded summary textI18n', data: { plugin: 'test.image', reason } }
+    ])
+  })
+
   it('manual thumbnail is kept and goes stale when the content changes', async () => {
     const t = await lib()
     const id = await up(t, 'm.gltf', '{}')

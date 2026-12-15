@@ -65,6 +65,8 @@ export const Filter = z.object({
   /** Outputs of one run: assets whose provenance carries this batch id (ADR-070). */
   batch: z.string().optional(),
   includeAuxiliary: z.boolean().optional(),
+  /** Hidden by default unless named by id (ADR-132). */
+  discarded: z.enum(['exclude', 'only', 'include']).optional(),
   humanTagsOnly: z.boolean().optional(),
   inTrash: z.boolean().optional(),
   /** Restrict to these ids (used by batch operations and the review queue). */
@@ -118,7 +120,7 @@ export const SmartViewFile = z.looseObject({
 export type SmartViewFile = z.infer<typeof SmartViewFile>
 
 /** Built-in, undeletable views (search.md「智能文件夹」). */
-export const BUILTIN_VIEWS = ['all', 'untagged', 'pending', 'issues', 'trash'] as const
+export const BUILTIN_VIEWS = ['all', 'untagged', 'pending', 'issues', 'discarded', 'trash'] as const
 export type BuiltinView = (typeof BUILTIN_VIEWS)[number]
 
 /* ───────────────────────────── text syntax ───────────────────────────── */
@@ -271,7 +273,8 @@ export function parseQueryText(text: string, now: Date = new Date()): ParsedQuer
         }
         case 'is': {
           const type = value === 'stale' ? 'stale-upstream' : value === 'missing' ? 'missing-file' : value === 'lfs' ? 'lfs-pointer' : null
-          if (value === 'issue') filter.hasIssues = !neg
+          if (value === 'discarded') filter.discarded = neg ? 'exclude' : 'only'
+          else if (value === 'issue') filter.hasIssues = !neg
           else if (!type) words.push(token)
           else if (neg) exclude(filter, 'issue', type)
           else (filter.issue ??= []).includes(type) || filter.issue.push(type)
@@ -331,6 +334,8 @@ export function filterChips(filter: Filter, extras: { when?: WhenValue; createdW
   filter.tags?.none?.forEach(v => out.push({ key: '-tag', value: v }))
   filter.review?.forEach(v => out.push({ key: 'review', value: v }))
   not.review?.forEach(v => out.push({ key: '-review', value: v }))
+  if (filter.discarded === 'only') out.push({ key: 'is', value: 'discarded' })
+  if (filter.discarded === 'exclude') out.push({ key: '-is', value: 'discarded' })
   if (filter.hasIssues) out.push({ key: 'is', value: 'issue' })
   if (filter.hasIssues === false) out.push({ key: '-is', value: 'issue' })
   if (filter.issue?.includes('stale-upstream')) out.push({ key: 'is', value: 'stale' })

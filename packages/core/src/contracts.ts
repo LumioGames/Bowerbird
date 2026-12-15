@@ -14,7 +14,7 @@ import type {
   AssetDetail, AssetPatch, AssetSummary, BatchRequest, BatchResponse, Bmeta, CacheResponse, CandidateFileView,
   CanvasSummary, CanvasWorkspace, CheckView, ConfigResponse, CopyResponse, CreateDelivery, CreateRunRequest, CreatorInfo, DiagnosticReport,
   DynamicParamSchema, EventType, EventPayload, ExportPlan, ExportRequest, FolderDefaults, FolderNode, Guid,
-  Issue, IssueType, JobAction, JobCandidatesResponse, JobInfo, JobsResponse, LibraryInfo, LibraryJson, LibraryRef,
+  CleanDiscardedRequest, CleanDiscardedResponse, IssuesQuery, IssuesResponse, IssueBatchResolveRequest, JobAction, JobCandidatesResponse, JobInfo, JobsResponse, LibraryInfo, LibraryJson, LibraryRef,
   LibrarySettings, Lineage, LineageQuery, MachineConfig, OnConflict, PickCandidatesRequest, PickCandidatesResponse,
   PipelineStage, PluginInfo, PrecheckResponse, ApplyRequest, ApplyResponse, UntrackResponse, RegisterFields,
   RegisterResponse, RelationInput, RenderTask, RetargetResponse, ReviewStatus, SearchRequest, SearchResponse,
@@ -222,7 +222,7 @@ export interface QueryEngine {
   /** Ids matching a query (batch by query, review queue), unpaged, capped. */
   ids(query: Query, cap?: number): Promise<Guid[]>
   /** Counts of the built-in views and smart folders. */
-  counts(): { all: number; untagged: number; pending: number; issues: number; trash: number }
+  counts(): Required<LibraryInfo['counts']>
   countFor(query: Query): Promise<number>
   /** Summaries for ids in the given order (missing ids skipped). Used by every read that returns AssetSummary. */
   summaries(ids: Guid[]): AssetSummary[]
@@ -429,9 +429,10 @@ export interface LibraryService {
   putView(name: string, query: Query, rename: string | undefined, ctx: CallContext): Promise<SmartView[]>
   deleteView(name: string, ctx: CallContext): Promise<SmartView[]>
 
-  issues(q: { type?: IssueType[]; level?: string[]; assetId?: Guid }): Promise<{ issues: Issue[]; assets: Record<string, AssetSummary>; assetCount: number; total: number }>
+  cleanDiscarded(req: CleanDiscardedRequest, ctx: CallContext): Promise<CleanDiscardedResponse>
+  issues(q: IssuesQuery): Promise<IssuesResponse>
   resolveIssue(id: string, r: IssueResolution, ctx: CallContext): Promise<IssueResolveResponse>
-  resolveIssues(r: IssueResolution & { ids?: string[]; type?: IssueType }, ctx: CallContext): Promise<IssueResolveResponse>
+  resolveIssues(r: IssueBatchResolveRequest, ctx: CallContext): Promise<IssueResolveResponse>
   relocateCandidates(issueId: string, ctx?: CallContext): Promise<RelocateCandidates>
   trashList(): Promise<{ items: TrashItem[]; trashDays: number }>
   /** `rename` undefined = rename automatically when the original path is taken; false = `conflict` instead. */

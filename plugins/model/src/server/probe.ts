@@ -6,6 +6,8 @@
 import fs from 'node:fs/promises'
 import { inflateSync } from 'node:zlib'
 import type { AssetFile, ProbeResult } from '@bowerbird/plugin-sdk'
+import { joinMessages, type MessageTemplate } from '@bowerbird/schema'
+import { msg } from '../summary.en.js'
 import { boundsSize, gltfInfo, openGltf, bytesSource, type ByteSource, type GltfInfo } from '@bowerbird/three-kit/shared/gltf'
 import { fbxAnimInfo, fbxInfo, parseFbx, type FbxInfo } from '@bowerbird/three-kit/shared/fbx'
 import { animationBadge, clipInfo, gltfAnimInfo, type ClipInfo } from '@bowerbird/three-kit/shared/anim'
@@ -169,41 +171,63 @@ const KIND_LABEL: Record<ModelKind, string> = { glb: 'GLB', gltf: 'glTF', fbx: '
 
 function n(v: number): string { return v.toLocaleString('en-US') }
 
+const bones = (count: number) => count === 1 ? msg`骨骼 1 根` : msg`骨骼 ${count} 根`
+const clips = (count: number) => count === 1 ? msg`1 段` : msg`${count} 段`
+const MAX_SUMMARY_ITEMS = 200
+const names = (values: string[]) => values.length ? msg`：${joinMessages(values.slice(0, MAX_SUMMARY_ITEMS), msg`、`)}` : ''
+
+function noteOmitted(lines: MessageTemplate[], total: number): void {
+  const omitted = total - MAX_SUMMARY_ITEMS
+  if (omitted > 0) lines.push(omitted === 1 ? msg`还有 1 项未列出。` : msg`还有 ${omitted} 项未列出。`)
+}
+
 /** Agent summary of an animation file: 片段数与总时长、每段的名字、时长、帧数、骨骼数、配的模型. */
+export function animationSummary(info: ModelInfo, name: string, modelName: string | null) {
+  const anim = info.anim
+  const rate = anim.frameRate ? msg` · ${anim.frameRate} 帧/秒` : ''
+  const lines = [msg`${name}：动画（${KIND_LABEL[info.kind]}）· ${clips(anim.clips.length)} · 共 ${totalDuration(anim.clips).toFixed(2)} 秒 · ${bones(animationBones(info))}${rate}`]
+  for (const c of anim.clips.slice(0, MAX_SUMMARY_ITEMS)) {
+    const frames = c.frames === 1 ? msg`1 帧` : msg`${c.frames} 帧`
+    lines.push(msg`片段 ${c.name}：${c.duration.toFixed(2)} 秒 · ${frames}`)
+  }
+  noteOmitted(lines, anim.clips.length)
+  lines.push(modelName ? msg`配的模型：${modelName}` : msg`没有配模型（查看时只画骨骼）`)
+  return joinMessages(lines)
+}
+
 export function animationSummaryText(info: ModelInfo, name: string, modelName: string | null): string {
-  const clips = info.anim.clips
-  const lines = [`${name}：动画（${KIND_LABEL[info.kind]}）· ${clips.length} 段 · 共 ${totalDuration(clips).toFixed(2)} 秒 · 骨骼 ${animationBones(info)} 根${info.anim.frameRate ? ` · ${info.anim.frameRate} 帧/秒` : ''}`]
-  for (const c of clips) lines.push(`片段 ${c.name}：${c.duration.toFixed(2)} 秒 · ${c.frames} 帧`)
-  lines.push(modelName ? `配的模型：${modelName}` : '没有配模型（查看时只画骨骼）')
-  return lines.join('\n')
+  return animationSummary(info, name, modelName).source
 }
 
 /** Agent summary (builtin-plugins.md「Agent 摘要」): 面数、材质数、贴图清单与尺寸、骨骼数、动画片段名. */
-export function summaryText(info: ModelInfo, name: string): string {
-  const lines: string[] = []
-  if (info.kind === 'fbx') {
-    const f = info.fbx
-    lines.push(`${name}：3D 模型（${KIND_LABEL.fbx}）· ${n(f.triangles)} 面 · ${n(f.vertices)} 顶点 · ${f.meshes} 个网格`)
-    lines.push(`材质 ${f.materials} 个${f.materialNames.length ? '：' + f.materialNames.join('、') : ''}`)
-    lines.push(f.textureList.length
-      ? `贴图 ${f.textureList.length} 张：` + f.textureList.map(t => t.slot + (t.width ? ` ${t.width}×${t.height}` : '') + (t.embedded ? '（打包在文件内）' : '')).join('、')
-      : '贴图 0 张')
-    lines.push(`骨骼 ${f.bones} 根；动画 ${f.animations} 段${f.clipNames.length ? '：' + f.clipNames.join('、') : ''}`)
-    if (!f.complete) lines.push('（文件过大或部分数据读不出来，以上计数不完整）')
-    return lines.join('\n')
-  }
-  const g = info.gltf
-  lines.push(`${name}：3D 模型（${KIND_LABEL[info.kind]}）· ${n(g.triangles)} 面 · ${n(g.vertices)} 顶点 · ${g.meshes} 个网格`)
-  lines.push(`材质 ${g.materials} 个${g.materialNames.length ? '：' + g.materialNames.join('、') : ''}`)
-  lines.push(g.images.length
-    ? `贴图 ${g.images.length} 张：` + g.images.map(im => {
-      const label = im.slot ?? `图像 ${im.index + 1}`
+export function modelSummary(info: ModelInfo, name: string) {
+  const model = info.kind === 'fbx' ? info.fbx : info.gltf
+  const triangles = model.triangles === 1 ? msg`1 面` : msg`${n(model.triangles)} 面`
+  const vertices = model.vertices === 1 ? msg`1 顶点` : msg`${n(model.vertices)} 顶点`
+  const meshes = model.meshes === 1 ? msg`1 个网格` : msg`${model.meshes} 个网格`
+  const lines = [msg`${name}：3D 模型（${KIND_LABEL[info.kind]}）· ${triangles} · ${vertices} · ${meshes}`]
+  const materials = names(model.materialNames)
+  lines.push(model.materials === 1 ? msg`材质 1 个${materials}` : msg`材质 ${model.materials} 个${materials}`)
+  noteOmitted(lines, model.materialNames.length)
+  const textureCount = info.kind === 'fbx' ? info.fbx.textureList.length : info.gltf.images.length
+  const textures = info.kind === 'fbx'
+    ? info.fbx.textureList.slice(0, MAX_SUMMARY_ITEMS).map(t => joinMessages([t.slot, t.width ? ` ${t.width}×${t.height}` : '', t.embedded ? msg`（打包在文件内）` : ''], ''))
+    : info.gltf.images.slice(0, MAX_SUMMARY_ITEMS).map(im => {
+      const label = im.slot ?? msg`图像 ${im.index + 1}`
       const size = im.width ? ` ${im.width}×${im.height}` : ''
-      const use = im.use ? `（${im.use}）` : ''
-      return label + size + use
-    }).join('、')
-    : '贴图 0 张')
-  lines.push(`骨骼 ${g.bones} 根；动画 ${g.animations} 段${g.clipNames.length ? '：' + g.clipNames.join('、') : ''}`)
-  if (info.size) lines.push(`包围盒 ${info.size.x.toFixed(2)} × ${info.size.y.toFixed(2)} × ${info.size.z.toFixed(2)} m`)
-  return lines.join('\n')
+      const use = im.use ? msg`（${im.useI18n ?? im.use}）` : ''
+      return joinMessages([label, size, use], '')
+    })
+  if (!textures.length) lines.push(msg`贴图 0 张`)
+  else if (textures.length === 1) lines.push(msg`贴图 1 张：${textures[0]}`)
+  else lines.push(msg`贴图 ${textureCount} 张：${joinMessages(textures, msg`、`)}`)
+  noteOmitted(lines, textureCount)
+  const animations = names(model.clipNames)
+  lines.push(msg`${bones(model.bones)}；动画 ${clips(model.animations)}${animations}`)
+  noteOmitted(lines, model.clipNames.length)
+  if (info.kind === 'fbx' && !info.fbx.complete) lines.push(msg`（文件过大或部分数据读不出来，以上计数不完整）`)
+  if (info.kind !== 'fbx' && info.size) lines.push(msg`包围盒 ${info.size.x.toFixed(2)} × ${info.size.y.toFixed(2)} × ${info.size.z.toFixed(2)} m`)
+  return joinMessages(lines)
 }
+
+export function summaryText(info: ModelInfo, name: string): string { return modelSummary(info, name).source }

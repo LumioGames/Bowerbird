@@ -43,16 +43,6 @@ export function cellPixels(grid: ViewGridLike, view: ViewName, w: number, h: num
   return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) }
 }
 
-/** `2 行 2 列 · 正面 侧面 / 背面 顶面` (copy.md「检查器的格子」). Empty cells read as「空」. */
-export function describeGrid(grid: ViewGridLike): string {
-  const rows: string[] = []
-  for (let r = 0; r < grid.rows; r++) {
-    const cells = grid.cells.slice(r * grid.cols, (r + 1) * grid.cols).map(v => (v ? VIEW_LONG[v] : '空'))
-    rows.push(cells.join(' '))
-  }
-  return `${grid.rows} 行 ${grid.cols} 列 · ${rows.join(' / ')}`
-}
-
 /**
  * Where the drawing sits inside a cell: the bounding box of pixels that differ from the cell's corner colour
  * (the sheet background). Returns a normalised rect of the whole sheet; null when the cell is empty.

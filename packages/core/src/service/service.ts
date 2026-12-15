@@ -9,7 +9,7 @@ import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
-  formatMessage, joinMessages, materializeMessage, messageOf, type Locale, type RenderResultFields,
+  formatMessage, joinMessages, localizeMessage, materializeMessage, messageOf, type Locale, type RenderResultFields,
   BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type CleanDiscardedRequest, type CleanDiscardedResponse, type IssuesQuery, type IssuesResponse,
@@ -41,6 +41,7 @@ import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/p
 import { isLoopbackHost } from './net.js'
 import { LibraryCore, newBatchId, newId, nowIso } from '../model/core.js'
 import { Scanner, type Scope } from '../scanner/index.js'
+import { normalizeSummary, type PipelineImpl } from '../pipeline/pipeline.js'
 import { planDiscarded } from './discard.js'
 import { planExport } from './export.js'
 import { createHandle } from './handle.js'
@@ -622,7 +623,9 @@ export class LibraryServiceImpl implements LibraryService {
     return { ...req, filter: { ...req.filter, relation: { ...rel, to: r.id } } }
   }
 
-  async get(id: Guid, _ctx: CallContext): Promise<AssetDetail> { return this.detail(id) }
+  async get(id: Guid, _ctx: CallContext): Promise<AssetDetail> {
+    return this.detail(id)
+  }
 
   async precheck(folder: string, names: string[]): Promise<PrecheckResponse> {
     const f = normRel(folder)
@@ -1800,22 +1803,26 @@ export class LibraryServiceImpl implements LibraryService {
 
   async summary(id: Guid, ctx?: CallContext): Promise<SummaryResponse> {
     const row = this.row404(id)
-    const pipe = this.pipeline as (Pipeline & { summaryText?: (id: Guid) => Promise<string | null>; summaryImage?: (id: Guid) => { variant: ThumbVariant; path: string } | null }) | null
+    const pipe: Partial<PipelineImpl> | null = this.pipeline
     let text = ''
-    try { text = (await pipe?.summaryText?.(id)) ?? '' } catch { text = '' }
+    try { text = (await pipe?.summaryText?.(id, ctx?.locale)) ?? '' } catch { text = '' }
     const format = row.format !== 'unknown' ? this._plugins?.format(row.format) : null
     if (!text && format?.handler?.summarize && !row.missing) {
       const af = await this.assetFile(id)
       if (af) {
-        try { text = (await this._plugins!.invoke(format.pluginId, 'summarize', () => format.handler!.summarize!(af))).text } catch (e) {
+        try {
+          const result = await this._plugins!.invoke(format.pluginId, 'summarize', () => format.handler!.summarize!(af))
+          const s = normalizeSummary(result, this.log, () => format.pluginId)
+          text = localizeMessage(s.textI18n ?? s.text, ctx?.locale)
+        } catch (e) {
           this.log.warn('summarize failed', { id, error: String(e) })
         }
       }
     }
     if (!text) {
       const tech = this.store.tech(id)
-      const facts = Object.entries(tech).slice(0, 12).map(([k, v]) => `${k}: ${v}`).join('，')
-      text = [row.name, facts].filter(Boolean).join('：')
+      const facts = Object.entries(tech).slice(0, 12).map(([k, v]) => `${k}: ${v}`)
+      text = facts.length ? formatMessage(msg`${row.name}：${joinMessages(facts, msg`，`)}`, ctx?.locale) : row.name
     }
     let image: string | null = null
     if (row.discarded) text = formatMessage(msg`已废弃 · ${text}`, ctx?.locale)

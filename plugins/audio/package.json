@@ -60,6 +60,7 @@
   },
   "dependencies": {
     "@bowerbird/plugin-sdk": "workspace:*",
+    "@bowerbird/schema": "workspace:*",
     "@wasm-audio-decoders/flac": "0.2.11",
     "@wasm-audio-decoders/ogg-vorbis": "0.1.20",
     "mpg123-decoder": "1.0.3",
@@ -68,7 +69,6 @@
   },
   "devDependencies": {
     "@bowerbird/plugin-build": "workspace:*",
-    "@bowerbird/schema": "workspace:*",
     "@types/react": "19.3.2",
     "lucide-react": "1.80.0",
     "react": "19.2.9"

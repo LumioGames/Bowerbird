@@ -70,7 +70,7 @@ const SCENARIOS: Scenario[] = [
       const inspector = root.locator('aside[aria-label="检查器"]')
       await expect(inspector).toContainText(/\d+ 个 · [\d.]+ [KMG]?B/)
       await expect(inspector.locator('dt:text-is("最近修改") + dd')).toContainText('·')
-      await expect(inspector.locator('dt:text-is("有问题") + dd')).toHaveText(/\d+/)
+      await expect(inspector.locator('dt:text-is("完整性问题") + dd')).toHaveText(/\d+/)
     },
     app: async page => { await browseFolder(page, bb, 'props/chest') },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`) } },

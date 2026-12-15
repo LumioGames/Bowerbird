@@ -10,11 +10,12 @@ import path from 'node:path'
 import { TripoRest, tripoBase } from './rest.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ViewGrid } from '@bowerbird/schema'
-import { defineServerPlugin, type CandidateFile, type PluginContext } from '@bowerbird/plugin-sdk'
-import type { DiagnosticStep, DynamicParamSchema, IoRouteRule } from '@bowerbird/schema'
+import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginContext } from '@bowerbird/plugin-sdk'
+import { msg } from './messages.en.js'
+import { materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
 import {
-  cropTurnaroundViews, installCommandFor, locateExecutable, McpClientPool, scanLocalMcpConfigs,
-  summarizeDiagnostics, type McpTransportConfig
+  cropTurnaroundViews, gatewayError, gatewayFailureMessage, gatewayKey, installCommandFor, invalidGatewayUrl, invalidMcpUrl, isGatewayUrl, isMcpUrl,
+  locateExecutable, McpClientPool, redactGatewayText, scanLocalMcpConfigs, summarizeDiagnostics, type McpTransportConfig
 } from '@bowerbird/pipeline-kit'
 
 const IO_ROUTES: IoRouteRule[] = [
@@ -53,9 +54,10 @@ function readTransport(ctx: PluginContext): 'mcp-stdio' | 'mcp-http' | 'http-api
 
 function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   const transport = readTransport(ctx)
-  const apiKey = (ctx.settings.get<string>('apiKey') ?? '').trim()
+  const apiKey = gatewayKey(ctx.settings.get('apiKey'))
   if (transport === 'mcp-http') {
     const url = (ctx.settings.get<string>('httpUrl') ?? 'http://127.0.0.1:8931/mcp').trim()
+    if (!isMcpUrl(url)) throw new LocalizedError(invalidMcpUrl)
     return {
       kind: 'http',
       url,
@@ -69,10 +71,10 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   const launcher = path.basename(command).replace(/\.exe$/i, '')
   const managed = ['uvx', 'npx', 'bunx'].includes(launcher)
   if (['uv', 'npm', 'pnpm', 'yarn', 'bun', 'pip', 'pipx'].includes(launcher)) {
-    throw new Error('请配置本机已安装的 MCP 可执行文件')
+    throw new LocalizedError(materializeMessage(msg`请配置本机已安装的 MCP 可执行文件`))
   }
   if (managed && (!args[0] || args[0].startsWith('-') || !/^[\w.-]+$/.test(args[0]))) {
-    throw new Error('请配置已安装的 MCP 可执行文件')
+    throw new LocalizedError(materializeMessage(msg`请配置已安装的 MCP 可执行文件`))
   }
   return {
     kind: 'stdio',
@@ -184,18 +186,18 @@ async function resolveModelBytes(payload: Record<string, unknown>, signal: Abort
     const file = fs.realpathSync(path.resolve(localDir, payload.file_path))
     const rel = path.relative(fs.realpathSync(localDir), file)
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !/\.(glb|gltf|fbx)$/i.test(file) || !fs.statSync(file).isFile()) {
-      throw new Error('模型文件必须位于当前任务输出目录内')
+      throw new LocalizedError(materializeMessage(msg`模型文件必须位于当前任务输出目录内`))
     }
     return { bytes: await fs.promises.readFile(file), ext: path.extname(file).slice(1).toLowerCase() }
   }
   const url = modelUrl(payload)
   if (typeof url === 'string' && /^https?:\/\//.test(url)) {
     const res = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) })
-    if (!res.ok) throw new Error(`下载生成的 3D 模型失败（HTTP ${res.status}）`)
+    if (!res.ok) throw new LocalizedError(materializeMessage(msg`下载生成的 3D 模型失败（HTTP ${res.status}）`))
     const extM = /\.(glb|fbx|gltf)(?:\?|$)/i.exec(url)
     return { bytes: new Uint8Array(await res.arrayBuffer()), ext: extM ? extM[1]!.toLowerCase() : 'glb' }
   }
-  throw new Error('Tripo 响应中未找到可用的模型文件')
+  throw new LocalizedError(materializeMessage(msg`Tripo 响应中未找到可用的模型文件`))
 }
 
 export default defineServerPlugin({
@@ -227,9 +229,9 @@ export default defineServerPlugin({
         const pbrBake = p.pbrBake ?? ctx.settings.get<boolean>('pbrBake') ?? true
         const autoRig = p.autoRig ?? ctx.settings.get<boolean>('autoRig') ?? false
         const count = Number(p.n ?? 1)
-        if (!Number.isInteger(count) || count < 1 || count > 2) throw new Error('模型候选数量必须为 1 或 2')
+        if (!Number.isInteger(count) || count < 1 || count > 2) throw new LocalizedError(materializeMessage(msg`模型候选数量必须为 1 或 2`))
         if (retopo && (!['quad', 'tri'].includes(topology) || !Number.isInteger(maxTriangles) || maxTriangles < 500 || maxTriangles > 50000)) {
-          throw new Error('请检查拓扑和面数上限')
+          throw new LocalizedError(materializeMessage(msg`请检查拓扑和面数上限`))
         }
 
         // Gather input images & design-object targetSize if present
@@ -242,15 +244,15 @@ export default defineServerPlugin({
           if (('candidate' in inp ? inp.candidate.kind : inp.asset.format) === 'model') {
             const file = 'candidate' in inp ? inp.candidate.path : await ctx.library.filePath(inp.asset.id)
             const meta = 'candidate' in inp ? inp.candidate.meta : (await ctx.library.get(inp.asset.id))?.provenance?.params
-            if (!file || inputModel) throw new Error('此路线需要一个模型文件')
+            if (!file || inputModel) throw new LocalizedError(materializeMessage(msg`此路线需要一个模型文件`))
             inputModel = { file, taskId: typeof meta?.remoteTaskId === 'string' ? meta.remoteTaskId : undefined }
           } else if ('candidate' in inp) {
-            if (inp.candidate.kind !== 'image') throw new Error('此路线需要图片输入')
+            if (inp.candidate.kind !== 'image') throw new LocalizedError(materializeMessage(msg`此路线需要图片输入`))
             images.push({ path: inp.candidate.path, views: inp.candidate.views, sheet: !!inp.candidate.views })
           } else {
-            if (inp.asset.format !== 'image') throw new Error('此路线需要图片输入')
+            if (inp.asset.format !== 'image') throw new LocalizedError(materializeMessage(msg`此路线需要图片输入`))
             const fp = await ctx.library.filePath(inp.asset.id)
-            if (!fp) throw new Error(`找不到输入图：${inp.asset.name}`)
+            if (!fp) throw new LocalizedError(materializeMessage(msg`找不到输入图：${inp.asset.name}`))
             const detail = await ctx.library.get(inp.asset.id)
             images.push({ path: fp, views: detail?.views, sheet: !!detail?.views || inp.role === 'turnaround' })
             if (detail?.targetSize && !targetSizeNote) {
@@ -260,10 +262,10 @@ export default defineServerPlugin({
           }
         }
         const turnaround = images.find(i => i.sheet)
-        if (images.length > 4 || (turnaround && images.length > 1)) throw new Error('请选择一张四视图或最多四张独立视图')
-        if (inputModel && images.length) throw new Error('模型处理仅接受一个模型')
-        if (p.modelOperation && !['rig', 'retopology'].includes(p.modelOperation)) throw new Error('未知模型处理方式')
-        if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new Error('替换资产时只能生成一个输出')
+        if (images.length > 4 || (turnaround && images.length > 1)) throw new LocalizedError(materializeMessage(msg`请选择一张四视图或最多四张独立视图`))
+        if (inputModel && images.length) throw new LocalizedError(materializeMessage(msg`模型处理仅接受一个模型`))
+        if (p.modelOperation && !['rig', 'retopology'].includes(p.modelOperation)) throw new LocalizedError(materializeMessage(msg`未知模型处理方式`))
+        if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new LocalizedError(materializeMessage(msg`替换资产时只能生成一个输出`))
         const promptText = [String(p.prompt ?? '').trim(), targetSizeNote].filter(Boolean).join(', ')
         let toolName = 'text_to_model'
         const toolArgs: Record<string, unknown> = {
@@ -294,12 +296,14 @@ export default defineServerPlugin({
           toolName = 'image_to_model'
           toolArgs.image = images[0]!.path
         } else if (!promptText) {
-          throw new Error('文生 3D 需要填写提示词或连接输入图')
+          throw new LocalizedError(materializeMessage(msg`文生 3D 需要填写提示词或连接输入图`))
         }
 
+        const apiKey = gatewayKey(ctx.settings.get('apiKey'))
         const rest = transport === 'http-api'
-          ? new TripoRest(tripoBase(ctx.settings.get<string>('apiBase')), ctx.settings.get<string>('apiKey')?.trim() ?? '', job.signal)
+          ? new TripoRest(tripoBase(ctx.settings.get<string>('apiBase')), apiKey, job.signal)
           : undefined
+        const cfg = rest || (request.dryRun && transport === 'mcp-stdio') ? undefined : buildMcpConfig(ctx)
         if (request.dryRun) {
           job.progress(1, JSON.stringify({ dryRun: true, transport, tool: toolName, modelVersion, topology, inputCount: images.length }))
           return
@@ -308,15 +312,13 @@ export default defineServerPlugin({
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
         const candidates: CandidateFile[] = []
 
-        const apiKey = ctx.settings.get<string>('apiKey')?.trim() ?? ''
-        if (rest && !apiKey) throw new Error('请先配置 Tripo API Key')
+        if (rest && !apiKey) throw new LocalizedError(materializeMessage(msg`请先配置 Tripo API Key`))
         const upstream = job.checkpoint
-        if (upstream?.transport && upstream.transport !== transport) throw new Error('请恢复此任务原先使用的传输方式')
+        if (upstream?.transport && upstream.transport !== transport) throw new LocalizedError(materializeMessage(msg`请恢复此任务原先使用的传输方式`))
         const taskIds: Array<string | null> = Array.isArray(upstream?.taskIds) ? [...upstream.taskIds] : []
         const rigIds: Array<string | null> = Array.isArray(upstream?.rigIds) ? [...upstream.rigIds] : []
         if (typeof upstream?.remoteTaskId === 'string') taskIds[Number(upstream.index ?? 0)] = upstream.remoteTaskId
         let restArgs: Record<string, unknown> | undefined
-        const cfg = rest ? undefined : buildMcpConfig(ctx)
         if (cfg?.kind === 'stdio') cfg.cwd = jobDir
         const discovered = cfg ? (await mcpPool.inspect(cfg)).tools : []
         const tools = discovered.map(tool => tool.name)
@@ -324,12 +326,12 @@ export default defineServerPlugin({
         const submitTool = findTool(toolName)
         const rigTool = findTool('rig_model')
         const statusTool = ['get_task', 'get_task_status', 'tripo_get_model_task', 'tripo_get_task'].find(name => tools.includes(name))
-        if (cfg && !submitTool && taskIds.filter(Boolean).length < count) throw new Error(`MCP 未提供生成工具：${toolName}`)
-        if (cfg && autoRig && !rigTool && rigIds.filter(Boolean).length < count) throw new Error('MCP 未提供绑骨工具')
+        if (cfg && !submitTool && taskIds.filter(Boolean).length < count) throw new LocalizedError(materializeMessage(msg`MCP 未提供生成工具：${toolName}`))
+        if (cfg && autoRig && !rigTool && rigIds.filter(Boolean).length < count) throw new LocalizedError(materializeMessage(msg`MCP 未提供绑骨工具`))
         if (cfg?.kind === 'http' && images.length && taskIds.length < count) {
           const inline = async (file: string) => {
             const ext = path.extname(file).slice(1).toLowerCase()
-            if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) throw new Error('远程 MCP 输入应为 PNG、WebP 或 JPEG')
+            if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) throw new LocalizedError(materializeMessage(msg`远程 MCP 输入应为 PNG、WebP 或 JPEG`))
             const bytes = await fs.promises.readFile(file)
             return `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${bytes.toString('base64')}`
           }
@@ -362,22 +364,25 @@ export default defineServerPlugin({
             }
           }
           const res = await mcpPool.callTool(cfg!, name, adapted, { timeoutMs: 300_000, signal: job.signal })
-          if (res.isError) throw new Error(`Tripo MCP 工具 ${name} 执行失败`)
+          if (res.isError) {
+            throw new LocalizedError(gatewayFailureMessage(msg`Tripo MCP 工具 ${name} 执行失败`, res.content, apiKey, 'mcp'))
+          }
           return parseMcpPayload(res)
         }
         const waitForModel = async (id: string, i: number) => {
-          if (!rest && !statusTool) throw new Error('MCP 未提供状态查询工具，远程任务 ID 已保存')
+          if (!rest && !statusTool) throw new LocalizedError(materializeMessage(msg`MCP 未提供状态查询工具，远程任务 ID 已保存`))
           for (let poll = 0; poll < 240; poll++) {
             job.signal.throwIfAborted()
             const payload = rest ? await rest.status(id) : await call(statusTool!, { task_id: id })
             if (payload.files_expired || ['failed', 'cancelled', 'canceled', 'banned', 'expired', 'unknown'].includes(String(payload.status))) {
-              throw new Error(`Tripo 任务无法继续（${payload.files_expired ? 'expired' : payload.status}）`)
+              const status = payload.files_expired ? 'expired' : String(payload.status)
+              throw new LocalizedError(gatewayFailureMessage(msg`Tripo 任务无法继续（${status}）`, payload, apiKey, 'tripo'))
             }
             if (hasModel(payload)) return payload
-            job.progress(0.2 + Math.min(1, Number(payload.progress) / 100 || 0) * 0.7, `Tripo 建模中 (${i + 1}/${count})…`)
+            job.progress(0.2 + Math.min(1, Number(payload.progress) / 100 || 0) * 0.7, materializeMessage(msg`Tripo 建模中 (${i + 1}/${count})…`))
             await delay(1500, undefined, { signal: job.signal })
           }
-          throw new Error('等待 Tripo 任务超时，可以重试以继续查询同一任务')
+          throw new LocalizedError(materializeMessage(msg`等待 Tripo 任务超时，可以重试以继续查询同一任务`))
         }
         const submitProcessing = async (rig: boolean, source: string) => {
           const options = rig ? { rig_type: 'biped', out_format: 'glb' } : { quad: topology === 'quad', face_limit: maxTriangles }
@@ -389,17 +394,17 @@ export default defineServerPlugin({
           return call((rig ? rigTool : submitTool)!, { original_model_task_id: source, ...options })
         }
         if (inputModel && toolName === 'retopo_model' && maxTriangles > (topology === 'quad' ? 10000 : 20000)) {
-          throw new Error('独立重拓扑的面数上限为 Quad 10000 或 Tri 20000')
+          throw new LocalizedError(materializeMessage(msg`独立重拓扑的面数上限为 Quad 10000 或 Tri 20000`))
         }
         let processingSource: string | undefined
         for (let i = 0; i < count; i++) {
           const save = () => job.saveCheckpoint?.({ remoteTaskId: taskIds[i], taskIds: [...taskIds], rigIds: [...rigIds], index: i, transport, toolName })
           let payload: Record<string, unknown> = {}
           if (!taskIds[i]) {
-            job.progress(0.15, `正在提交 Tripo 任务 (${i + 1}/${count})…`)
+            job.progress(0.15, materializeMessage(msg`正在提交 Tripo 任务 (${i + 1}/${count})…`))
             if (inputModel) {
               processingSource ??= rest ? (await rest.upload(inputModel.file, true)).file_token : inputModel.taskId
-              if (!processingSource) throw new Error('MCP 处理需要原模型任务 ID，本地模型请切换为 Tripo REST v3')
+              if (!processingSource) throw new LocalizedError(materializeMessage(msg`MCP 处理需要原模型任务 ID，本地模型请切换为 Tripo REST v3`))
               payload = await submitProcessing(toolName === 'rig_model', processingSource)
             } else if (rest) {
               restArgs ??= await rest.generationArgs(toolName, toolArgs)
@@ -414,7 +419,7 @@ export default defineServerPlugin({
           if (baseId && !rigIds[i] && !hasModel(payload)) payload = await waitForModel(baseId, i)
           if (autoRig && toolName !== 'rig_model') {
             if (!rigIds[i]) {
-              if (!baseId) throw new Error('绑骨需要生成网关返回模型任务 ID')
+              if (!baseId) throw new LocalizedError(materializeMessage(msg`绑骨需要生成网关返回模型任务 ID`))
               payload = await submitProcessing(true, baseId)
               if (typeof payload.task_id === 'string') {
                 rigIds[i] = payload.task_id
@@ -426,6 +431,7 @@ export default defineServerPlugin({
           const remoteTaskId = rigIds[i] ?? baseId
           const output = (payload.output ?? payload) as Record<string, unknown>
           const { bytes, ext } = await resolveModelBytes(output, job.signal, cfg?.kind === 'stdio' ? jobDir : undefined)
+            .catch(e => { throw e instanceof LocalizedError ? e : gatewayError(e, apiKey) })
           const fileName = `model-${stamp}${count > 1 ? `-${i + 1}` : ''}.${ext}`
           const tempPath = path.join(jobDir, fileName)
           await fs.promises.writeFile(tempPath, bytes)
@@ -442,7 +448,7 @@ export default defineServerPlugin({
 
         if (job.delivery === 'pick' && job.stageCandidates) {
           await job.stageCandidates(candidates)
-          job.progress(1, `已生成 ${candidates.length} 个 3D 候选，待画布检验定稿`)
+          job.progress(1, materializeMessage(msg`已生成 ${candidates.length} 个 3D 候选，待画布检验定稿`))
           return
         }
 
@@ -455,7 +461,7 @@ export default defineServerPlugin({
           }
         }
         fs.rmSync(jobDir, { recursive: true, force: true })
-        job.progress(1, `已生成并登记 ${candidates.length} 个 3D 模型`)
+        job.progress(1, materializeMessage(msg`已生成并登记 ${candidates.length} 个 3D 模型`))
       }
     })
 
@@ -475,27 +481,19 @@ export default defineServerPlugin({
       return summarizeDiagnostics([{ id: 'config', label: '插件状态', status: 'fail', detail: '插件尚未激活' }])
     }
     const transport = readTransport(activeCtx)
-    const apiKey = (activeCtx.settings.get<string>('apiKey') ?? '').trim()
+    const apiKey = gatewayKey(activeCtx.settings.get('apiKey'))
     const steps: DiagnosticStep[] = []
     let discoveredTools: Array<{ name: string; role?: string }> | undefined
 
     // Step 1: Configuration completeness
-    if (transport === 'mcp-http') {
-      const url = (activeCtx.settings.get<string>('httpUrl') ?? '').trim()
-      steps.push({
-        id: 'config',
-        label: '1. 配置完整性',
-        status: /^https?:\/\//.test(url) ? 'pass' : 'fail',
-        detail: /^https?:\/\//.test(url) ? '已配置远程 MCP 地址' : '远程 MCP 地址必须以 http:// 或 https:// 开头'
-      })
-    } else if (transport === 'http-api') {
-      const apiBase = tripoBase(activeCtx.settings.get<string>('apiBase'))
-      steps.push({
-        id: 'config',
-        label: '1. 配置完整性',
-        status: /^https?:\/\//.test(apiBase) ? 'pass' : 'fail',
-        detail: /^https?:\/\//.test(apiBase) ? '已配置 Tripo REST 接口' : 'Tripo REST Base URL 格式无效'
-      })
+    if (transport === 'mcp-http' || transport === 'http-api') {
+      const mcp = transport === 'mcp-http'
+      const url = mcp ? (activeCtx.settings.get<string>('httpUrl') ?? '').trim() : tripoBase(activeCtx.settings.get<string>('apiBase'))
+      if (!(mcp ? isMcpUrl(url) : isGatewayUrl(url))) {
+        const detail = mcp ? invalidMcpUrl.source : invalidGatewayUrl.source
+        return summarizeDiagnostics([{ id: 'config', label: '1. 配置完整性', status: 'fail', detail }])
+      }
+      steps.push({ id: 'config', label: '1. 配置完整性', status: 'pass', detail: mcp ? '已配置远程 MCP 地址' : '已配置 Tripo REST 接口' })
     } else {
       const cmd = (activeCtx.settings.get<string>('command') ?? 'uvx').trim()
       steps.push({
@@ -539,13 +537,13 @@ export default defineServerPlugin({
     if (transport === 'mcp-stdio' || transport === 'mcp-http') {
       try {
         const res = await pools.get(activeCtx)!.inspect(buildMcpConfig(activeCtx))
-        discoveredTools = res.tools.map(t => ({ name: t.name, role: EXPECTED_TOOLS[t.name.replace(/^tripo_/, '')] }))
+        discoveredTools = res.tools.map(t => ({ name: redactGatewayText(t.name, apiKey), role: EXPECTED_TOOLS[t.name.replace(/^tripo_/, '')] }))
         const recognized = discoveredTools.filter(t => t.role).length
         steps.push({
           id: 'handshake',
           label: '3. MCP 握手与工具列表',
           status: recognized ? 'pass' : 'warn',
-          detail: `${res.serverName ?? 'MCP Server'} ${res.serverVersion ?? ''} · 发现 ${res.tools.length} 个工具，其中 ${recognized} 个支持生成或处理（${res.latencyMs} ms）`.trim(),
+          detail: redactGatewayText(`${res.serverName ?? 'MCP Server'} ${res.serverVersion ?? ''} · 发现 ${res.tools.length} 个工具，其中 ${recognized} 个支持生成或处理（${res.latencyMs} ms）`.trim(), apiKey),
           latencyMs: res.latencyMs
         })
       } catch (e) {
@@ -553,7 +551,7 @@ export default defineServerPlugin({
           id: 'handshake',
           label: '3. MCP 握手与工具列表',
           status: 'fail',
-          detail: 'MCP 握手失败，请检查地址、运行器和鉴权配置'
+          detail: e instanceof Error && 'errorI18n' in e ? e.message : 'MCP 握手失败，请检查地址、运行器和鉴权配置'
         })
       }
     } else {
@@ -563,8 +561,9 @@ export default defineServerPlugin({
           await rest.balance()
           steps.push({ id: 'handshake', label: '3. 服务接口', status: 'pass', detail: '已验证账户接口' })
         } else steps.push({ id: 'handshake', label: '3. 服务接口', status: 'skipped', detail: '等待配置访问凭据' })
-      } catch {
-        steps.push({ id: 'handshake', label: '3. 服务接口', status: 'fail', detail: '无法连接 REST 接口' })
+      } catch (e) {
+        steps.push({ id: 'handshake', label: '3. 服务接口', status: 'fail',
+          detail: e instanceof LocalizedError ? e.message : '无法连接 REST 接口' })
       }
     }
 

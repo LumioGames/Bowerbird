@@ -184,14 +184,15 @@
         "等待配置访问凭据": "Waiting for credentials.",
         "全部检查项通过，已就绪": "All checks passed. Ready to use.",
         "连通正常（{ms} ms）": "Connected ({ms} ms)",
-        "无法连接网关，请检查地址和网络": "Unable to connect. Check the gateway URL and your network.",
+        "网关返回的格式不符合预期（HTTP {code}）": "The gateway returned an unexpected response format (HTTP {code}).",
+        "HTTP {code}，{detail}": "HTTP {code}. {detail}",
+        "无法连接网关，请检查地址和网络（{reason}）": "Unable to connect. Check the gateway URL and your network. {reason}",
         "未找到指定网关": "Gateway not found.",
         "尚未填写 API Key": "Enter an API key.",
         "尚未填写 API Key，填好并保存后再拉取": "Enter and save an API key before fetching models.",
-        "网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码": "Use an HTTP or HTTPS gateway URL without a username or password.",
+        "网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码、查询串或片段": "Use an HTTP or HTTPS gateway URL without a username, password, query string or fragment.",
         "拉取模型清单失败：HTTP {code}，{detail}": "Could not fetch models (HTTP {code}). {detail}",
-        "拉取模型清单失败：HTTP {code}": "Could not fetch models (HTTP {code}).",
-        "拉取模型清单失败：{host} 的回应里没有模型清单（{field} 字段）": "The response from {host} has no model list in the {field} field.",
+        "这个网关没有提供模型清单": "This gateway did not provide a model list.",
         "拉取模型清单失败：{host} 在限定时间内没有回应": "The request to {host} timed out.",
         "拉取模型清单失败：无法连接 {host}（{reason}）": "Could not connect to {host} ({reason}).",
         "拉取模型清单失败：{host} 返回的清单是空的": "{host} returned an empty model list.",
@@ -248,10 +249,9 @@
         "复杂度只能是 low / medium / high（收到 \"{complexity}\"）": "“{complexity}” is not a supported complexity level. Choose low, medium or high.",
         "输入图合计 {mb} MB，超过 {model} 的内联上限 14 MB；请缩小或少连几张": "The input images total {mb} MB. {model} accepts up to 14 MB inline. Resize the images or connect fewer of them.",
         "无法连接 Gemini 接口（{host}）：{reason}": "Could not connect to Gemini at {host}. {reason}",
-        "Gemini 接口的回应不是 JSON（HTTP {status}）：{detail}": "Gemini returned invalid JSON (HTTP {status}). {detail}",
-        "Gemini 接口没有返回图片（状态 {status}），模型只回了文字：{text}": "Gemini returned only text (status {status}). {text}",
-        "Gemini 接口没有返回图片（状态 {status}）": "Gemini returned no image (status {status}).",
-        "Gemini 接口没有返回图片，模型只回了文字：{text}": "Gemini returned only text. {text}",
+        "尚未配置 Gemini API Key": "Set a Gemini API key before generating images.",
+        "Gemini 接口没有返回图片（HTTP {status}，原因 {reason}）": "Gemini returned no image (HTTP {status}, reason {reason}).",
+        "Gemini 接口没有返回图片（HTTP {status}）": "Gemini returned no image (HTTP {status}).",
         "底图「{name}」有透明或半透明的像素（不到 0.1%），{model} 的遮罩局部编辑只接受完全不透明的底图：实测接口遇到带透明像素的底图会直接拒绝，而且不说原因。请先在别的工具里给这张图垫上不透明的底色再改；带遮罩改出来的图也不会是透明底": "“{name}” contains transparent or translucent pixels (less than 0.1%). {model} requires a fully opaque base for masked edits. The API rejects transparent images without explanation. Add an opaque background in another editor first. The result will also be opaque.",
         "底图「{name}」有透明或半透明的像素（不到 0.1%），{model} 的遮罩局部编辑只接受完全不透明的底图：实测接口遇到带全透明像素的底图会直接拒绝，而且不说原因；只有半透明像素的没有测过，这里同样不发。请先在别的工具里给这张图垫上不透明的底色再改；带遮罩改出来的图也不会是透明底": "“{name}” contains transparent or translucent pixels (less than 0.1%). {model} requires a fully opaque base for masked edits. The API rejects fully transparent pixels without explanation. Images with only translucent pixels are untested and are also blocked. Add an opaque background in another editor first. The result will also be opaque.",
         "底图「{name}」有透明或半透明的像素（{share}%），{model} 的遮罩局部编辑只接受完全不透明的底图：实测接口遇到带透明像素的底图会直接拒绝，而且不说原因。请先在别的工具里给这张图垫上不透明的底色再改；带遮罩改出来的图也不会是透明底": "“{name}” contains transparent or translucent pixels ({share}%). {model} requires a fully opaque base for masked edits. The API rejects transparent images without explanation. Add an opaque background in another editor first. The result will also be opaque.",
@@ -266,7 +266,6 @@
         "尺寸 {size} 单边不得超过 {max}": "The image size is {size}. Neither side can exceed {max} pixels.",
         "尺寸 {size} 宽高比须在 1:3 至 3:1 之间": "The aspect ratio of {size} must be between 1:3 and 3:1.",
         "尺寸 {size} 总像素 {pixels} 须在 {min} 至 {max}（4K 上限）之间": "The image size {size} has {pixels} pixels. Use between {min} and {max} pixels (4K).",
-        "baseUrl 必须以 http:// 或 https:// 开头：{url}": "The base URL must start with http:// or https://. Received “{url}”.",
         "模型名称不能为空": "Enter a model name.",
         "提示词不能为空": "Enter a prompt.",
         "output_format 仅支持 {formats}": "Supported output formats: {formats}",
@@ -292,7 +291,6 @@
         "HTTP {status}（request id: (无)）{detail}": "HTTP {status} (no request ID) {detail}",
         "Gemini HTTP {status}（(无)）": "Gemini HTTP {status} (no request ID)",
         "Imagen 文生图不接受参考图": "Imagen text-to-image does not accept reference images.",
-        "Gemini 响应未包含图片数据": "Gemini returned no image data.",
         "没有可用的生图网关配置": "No image gateway is configured.",
         "请填写提示词": "Enter a prompt.",
         "不支持的美术类型": "Unsupported art type.",
@@ -302,22 +300,17 @@
         "候选数量必须为 1 到 4 的整数": "Enter a whole number of candidates from 1 to 4.",
         "替换资产时只能生成一个输出": "Generate a single output when replacing an asset.",
         "网关返回的文件并非 PNG": "The gateway returned a file in a format other than PNG.",
-        "网关地址无效：需要 http:// 或 https:// 开头": "The gateway URL must start with http:// or https://.",
-        "网关地址无效：地址里不能带账号密码": "Remove the username and password from the gateway URL.",
         "带遮罩时出不了透明底：结果和底图一样是不透明的，没有发透明背景这个参数": "Masked edits produce opaque images. The transparent background option was omitted.",
         "遮罩局部编辑需要一张底图": "Masked editing requires a base image.",
         "遮罩上没有涂抹任何区域，至少要涂一处": "Paint at least one area on the mask.",
         "调用 Gemini 接口超时，没有等到结果": "The Gemini request timed out.",
-        "Gemini 接口没有返回图片": "Gemini returned no image.",
         "任务已取消": "Job cancelled."
       }
     }
   },
   "dependencies": {
     "@bowerbird/pipeline-kit": "workspace:*",
-    "@bowerbird/plugin-sdk": "workspace:*"
-  },
-  "devDependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*",
     "@bowerbird/schema": "workspace:*"
   }
 }

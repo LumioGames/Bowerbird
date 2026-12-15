@@ -11,6 +11,7 @@
  */
 import sharp from 'sharp'
 import type { ViewGrid, ViewName } from '@bowerbird/schema'
+import { GenerationError } from './openai-images.js'
 
 export async function normalizeImagePng(image: Uint8Array): Promise<Uint8Array> {
   return sharp(image, { limitInputPixels: 32_000_000 }).autoOrient().png().toBuffer()
@@ -21,7 +22,7 @@ export async function validateEditLayer(original: Uint8Array | string, layer: Ui
   const [base, mask] = await Promise.all([sharp(original).metadata(), sharp(layer).metadata()])
   const { width, height } = base.autoOrient
   if (mask.format !== 'png' || !mask.hasAlpha || mask.width !== width || mask.height !== height) {
-    throw new Error('编辑图层必须是与原图同尺寸的透明 PNG')
+    throw new GenerationError('编辑图层必须是与原图同尺寸的透明 PNG', 'Use a transparent PNG the same size as the original image for the edit layer.')
   }
   return { width, height }
 }
@@ -189,7 +190,7 @@ export async function compositeMaskedEdit(
 export async function decodeRgba(bytes: Uint8Array): Promise<{ width: number; height: number; rgba: Uint8Array }> {
   const { data, info } = await sharp(bytes, { limitInputPixels: 32_000_000 })
     .autoOrient().toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true })
-  if (info.channels !== 4) throw new Error(`解码出 ${info.channels} 个通道，应当是 RGBA 4 个`)
+  if (info.channels !== 4) throw new GenerationError(`解码出 ${info.channels} 个通道，应当是 RGBA 4 个`, `RGBA requires 4 channels. The decoder returned ${info.channels}.`)
   return { width: info.width, height: info.height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
 }
 
@@ -219,7 +220,7 @@ export async function cropTurnaroundViews(
   const meta = await sharp(sheet).metadata()
   const W = meta.width
   const H = meta.height
-  if (!W || !H) throw new Error('无法读取四视图尺寸')
+  if (!W || !H) throw new GenerationError('无法读取四视图尺寸', 'Could not read the turnaround sheet dimensions.')
 
   const cellW = Math.floor(W / g.cols)
   const cellH = Math.floor(H / g.rows)

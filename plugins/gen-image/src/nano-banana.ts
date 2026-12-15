@@ -7,7 +7,14 @@
  * models accept the same request has not been tried, so they stay on `generateContent`.
  */
 import fs from 'node:fs'
-import { alphaMaskToBinaryMask, countTransparentPixels, normalizeImagePng, type OpenAiImageInput } from '@bowerbird/pipeline-kit'
+import { LocalizedError } from '@bowerbird/plugin-sdk'
+import { joinMessages, materializeMessage } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
+import {
+  alphaMaskToBinaryMask, boundedGatewayMessage, countTransparentPixels, gatewayDetail, gatewayError, gatewayKey, gatewayObject,
+  invalidGatewayUrl, isGatewayUrl,
+  normalizeImagePng, readGatewayJson, redactGatewayText as redact, unexpectedGatewayResponse, type OpenAiImageInput
+} from '@bowerbird/pipeline-kit'
 
 export const NANO_BANANA_API_REVISION = '2026-05-20'
 /** The model has no pixel sizes: 14 aspect ratios × 4 size tiers. */
@@ -18,7 +25,6 @@ export const NANO_BANANA_THINKING: Record<string, string> = { low: 'minimal', me
 /** Inline input images may add up to about 14 MB; larger ones need the Files API, which is not wired up. */
 export const NANO_BANANA_INLINE_MAX = 14 * 1024 * 1024
 const INPUT_MIMES = ['image/png', 'image/jpeg', 'image/webp']
-const redact = (text: string, key: string) => (key ? text.replaceAll(key, '[redacted]') : text)
 /** Parameters of the other models that this one does not have. Left out of the request and reported, never sent. */
 const FOREIGN_PARAMS = ['size', 'quality', 'moderation', 'outputFormat', 'outputCompression', 'frameCount', 'frameDurationMs',
   'inputFidelity', 'negativePrompt', 'cfg', 'seed', 'refWeights', 'denoise'] as const
@@ -56,7 +62,7 @@ export interface NanoBananaPlanInput {
   mask?: Uint8Array
   params: NanoBananaParams & Record<string, unknown>
   /** The art-type preset: its default size gives the default aspect ratio. */
-  preset?: { label: string; defaultSize: string }
+  preset?: { id?: string; label: string; defaultSize: string }
 }
 
 export interface NanoBananaPlan {
@@ -90,37 +96,34 @@ function aspectOfSize(size: string): string | undefined {
 
 function inputMime(inp: OpenAiImageInput): string {
   const mime = inp.mime === 'image/jpg' ? 'image/jpeg' : inp.mime
-  if (!mime || !INPUT_MIMES.includes(mime)) throw new Error(`输入图仅支持 png / jpg / webp：${inp.name}`)
+  if (!mime || !INPUT_MIMES.includes(mime)) throw new LocalizedError(materializeMessage(msg`输入图仅支持 png / jpg / webp：${inp.name}`))
   return mime
 }
 
 async function inputBytes(inp: OpenAiImageInput): Promise<Uint8Array> {
   if (inp.bytes) return inp.bytes
   if (inp.path && fs.existsSync(inp.path)) return fs.promises.readFile(inp.path)
-  throw new Error(`找不到输入图文件：${inp.name}`)
+  throw new LocalizedError(materializeMessage(msg`找不到输入图文件：${inp.name}`))
 }
 
 /** Validate the parameters and lay out the request. Throws on anything the model cannot do; changes nothing silently. */
 export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBananaPlan> {
   const base = req.baseUrl.trim().replace(/\/+$/, '')
-  let parsed: URL | undefined
-  try { parsed = new URL(base) } catch { /* reported below */ }
-  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) throw new Error('网关地址无效：需要 http:// 或 https:// 开头')
-  // The address is shown in previews and errors, so it must not carry a login of its own.
-  if (parsed.username || parsed.password) throw new Error('网关地址无效：地址里不能带账号密码')
+  if (!isGatewayUrl(base)) throw new LocalizedError(invalidGatewayUrl)
   const url = `${base}/interactions`
   const p = req.params
-  const all = NANO_BANANA_ASPECTS.join('、')
+  const all = joinMessages(NANO_BANANA_ASPECTS, msg`、`)
 
   // Aspect ratio: the one given, else the art type's. A masked edit sends none: the result has to match its base image.
   let aspect = p.aspect && p.aspect !== 'auto' ? String(p.aspect).trim() : undefined
   if (aspect && !(NANO_BANANA_ASPECTS as readonly string[]).includes(aspect)) {
-    throw new Error(`${req.model} 没有 ${aspect} 这个画幅，只有 ${all}`)
+    throw new LocalizedError(materializeMessage(msg`${req.model} 没有 ${aspect} 这个画幅，只有 ${all}`))
   }
   if (!aspect && req.preset && !req.mask) {
     aspect = aspectOfSize(req.preset.defaultSize)
     if (aspect && !(NANO_BANANA_ASPECTS as readonly string[]).includes(aspect)) {
-      throw new Error(`美术类型「${req.preset.label}」的默认画幅是 ${aspect}，${req.model} 没有这个画幅（只有 ${all}）。请另选一个画幅，或换用 GPT-Image 模型`)
+      const label = req.preset.id === 'panorama' ? msg`2:1 全景图` : req.preset.label
+      throw new LocalizedError(materializeMessage(msg`美术类型「${label}」的默认画幅是 ${aspect}，${req.model} 没有这个画幅（只有 ${all}）。请另选一个画幅，或换用 GPT-Image 模型`))
     }
   }
   // An aspect ratio picked by hand has no say next to a mask either; that is told, not passed over.
@@ -128,11 +131,11 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
   if (req.mask) aspect = undefined
 
   const res = p.res ? String(p.res).trim().toLowerCase() : undefined
-  if (res && !(NANO_BANANA_RES as readonly string[]).includes(res)) throw new Error(`清晰度只能是 ${NANO_BANANA_RES.join(' / ')}（收到 "${p.res}"）`)
+  if (res && !(NANO_BANANA_RES as readonly string[]).includes(res)) throw new LocalizedError(materializeMessage(msg`清晰度只能是 ${NANO_BANANA_RES.join(' / ')}（收到 "${p.res}"）`))
   const imageSize = res?.toUpperCase()
 
   let background = p.background && p.background !== 'auto' ? String(p.background) : undefined
-  if (background && background !== 'opaque' && background !== 'transparent') throw new Error(`背景只能是 auto / opaque / transparent（收到 "${p.background}"）`)
+  if (background && background !== 'opaque' && background !== 'transparent') throw new LocalizedError(materializeMessage(msg`背景只能是 auto / opaque / transparent（收到 "${p.background}"）`))
   // Next to a mask no background is sent. Called with a real key, `transparent` there came back fully opaque and took
   // twice as long; the only form known to work is none at all, and the result is as opaque as its base picture.
   const droppedBackground = req.mask ? background : undefined
@@ -141,7 +144,7 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
   let thinkingLevel: string | undefined
   if (p.complexity) {
     thinkingLevel = NANO_BANANA_THINKING[String(p.complexity)]
-    if (!thinkingLevel) throw new Error(`复杂度只能是 low / medium / high（收到 "${p.complexity}"）`)
+    if (!thinkingLevel) throw new LocalizedError(materializeMessage(msg`复杂度只能是 low / medium / high（收到 "${p.complexity}"）`))
   }
 
   const foreign = FOREIGN_PARAMS.filter(key => {
@@ -158,10 +161,10 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
   for (const inp of req.inputs) inputMime(inp)
   let binaryMask: Awaited<ReturnType<typeof alphaMaskToBinaryMask>> | undefined
   if (req.mask) {
-    if (!req.inputs.length) throw new Error('遮罩局部编辑需要一张底图')
+    if (!req.inputs.length) throw new LocalizedError(materializeMessage(msg`遮罩局部编辑需要一张底图`))
     // The canvas mask is transparent where painted; this model wants white there and black where the picture is kept.
     binaryMask = await alphaMaskToBinaryMask(req.mask)
-    if (!binaryMask.selected) throw new Error('遮罩上没有涂抹任何区域，至少要涂一处')
+    if (!binaryMask.selected) throw new LocalizedError(materializeMessage(msg`遮罩上没有涂抹任何区域，至少要涂一处`))
     // The API answers a base picture with transparent pixels with a bare "invalid argument" (called with a real key:
     // an opaque alpha channel is fine, clear pixels are not). Refused here, before anything is sent or paid for.
     // A picture with half-clear pixels only was never tried against the API; it is refused the same, and told so.
@@ -169,13 +172,13 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
     const alpha = await countTransparentPixels(await inputBytes(base))
     if (alpha.nonOpaque) {
       const share = alpha.nonOpaque / alpha.total * 100
-      throw new Error(
-        `底图「${base.name}」有透明或半透明的像素（${share < 0.1 ? '不到 0.1' : share.toFixed(1)}%），${req.model} 的遮罩局部编辑只接受完全不透明的底图：`
-        + (alpha.clear
-          ? '实测接口遇到带透明像素的底图会直接拒绝，而且不说原因。'
-          : '实测接口遇到带全透明像素的底图会直接拒绝，而且不说原因；只有半透明像素的没有测过，这里同样不发。')
-        + '请先在别的工具里给这张图垫上不透明的底色再改；带遮罩改出来的图也不会是透明底'
-      )
+      const percent = share < 0.1 ? msg`不到 0.1` : share.toFixed(1)
+      const reason = alpha.clear
+        ? msg`实测接口遇到带透明像素的底图会直接拒绝，而且不说原因。`
+        : msg`实测接口遇到带全透明像素的底图会直接拒绝，而且不说原因；只有半透明像素的没有测过，这里同样不发。`
+      throw new LocalizedError(materializeMessage(
+        msg`底图「${base.name}」有透明或半透明的像素（${percent}%），${req.model} 的遮罩局部编辑只接受完全不透明的底图：${reason}请先在别的工具里给这张图垫上不透明的底色再改；带遮罩改出来的图也不会是透明底`
+      ))
     }
   }
 
@@ -245,7 +248,7 @@ export async function planNanoBanana(req: NanoBananaPlanInput): Promise<NanoBana
         }
       }
       if (total > NANO_BANANA_INLINE_MAX) {
-        throw new Error(`输入图合计 ${(total / 1048576).toFixed(1)} MB，超过 ${req.model} 的内联上限 14 MB；请缩小或少连几张`)
+        throw new LocalizedError(materializeMessage(msg`输入图合计 ${(total / 1048576).toFixed(1)} MB，超过 ${req.model} 的内联上限 14 MB；请缩小或少连几张`))
       }
       return body(images)
     }
@@ -263,11 +266,36 @@ export interface NanoBananaResult {
 }
 
 const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
-  if (signal?.aborted) { reject(new Error('任务已取消')); return }
+  if (signal?.aborted) { reject(new LocalizedError(materializeMessage(msg`任务已取消`))); return }
   const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
-  const onAbort = () => { clearTimeout(t); reject(new Error('任务已取消')) }
+  const onAbort = () => { clearTimeout(t); reject(new LocalizedError(materializeMessage(msg`任务已取消`))) }
   signal?.addEventListener('abort', onAbort, { once: true })
 })
+
+const INTERACTION_FAILURES = new Set(['failed', 'incomplete', 'cancelled', 'requires_action'])
+
+/** Only a provider enum may explain a refusal. Keep model prose and echoed keys out of both locales. */
+export function geminiNoImage(status: number, key: string, fields: {
+  blockReason?: unknown
+  finishReasons?: unknown[]
+  interactionStatus?: unknown
+}, hasOutputArray = true): LocalizedError {
+  const { blockReason, finishReasons, interactionStatus } = fields
+  const isReason = (v: unknown): v is string =>
+    typeof v === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(v) && redact(v, key) === v
+  let reason: string | undefined
+  if (typeof interactionStatus === 'string' && INTERACTION_FAILURES.has(interactionStatus)) {
+    if (redact(interactionStatus, key) === interactionStatus) reason = interactionStatus
+  } else if (isReason(blockReason)) {
+    reason = blockReason
+  } else {
+    reason = finishReasons?.find((v): v is string => v !== 'STOP' && v !== 'FINISH_REASON_UNSPECIFIED' && isReason(v))
+  }
+  if (!hasOutputArray && !reason) return new LocalizedError(unexpectedGatewayResponse(status))
+  return new LocalizedError(materializeMessage(reason
+    ? msg`Gemini 接口没有返回图片（HTTP ${status}，原因 ${reason}）`
+    : msg`Gemini 接口没有返回图片（HTTP ${status}）`))
+}
 
 /**
  * One call. A reply may carry several pictures (layers, several cut-outs): all of them are returned. Rate limits and
@@ -284,7 +312,9 @@ export async function callNanoBanana(req: {
   retryDelayMs?: number
   fetch?: typeof fetch
 }): Promise<NanoBananaResult> {
-  const apiKey = req.apiKey.trim()
+  const apiKey = gatewayKey(req.apiKey)
+  if (!apiKey) throw new LocalizedError(materializeMessage(msg`尚未配置 Gemini API Key`))
+  if (!isGatewayUrl(req.url)) throw new LocalizedError(invalidGatewayUrl)
   const f = req.fetch ?? globalThis.fetch.bind(globalThis)
   const payload = JSON.stringify(req.body)
   const maxRetries = req.maxRetries ?? 3
@@ -299,48 +329,42 @@ export async function callNanoBanana(req: {
         signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
       })
     } catch (e) {
-      if (req.signal?.aborted) throw e
-      if (timeout.aborted) throw new Error('调用 Gemini 接口超时，没有等到结果')
-      const cause = (e as { cause?: { code?: string; message?: string } }).cause
-      throw new Error(redact(`无法连接 Gemini 接口（${new URL(req.url).host}）：${cause?.code ?? cause?.message ?? (e as Error).message}`, apiKey))
+      if (req.signal?.aborted) throw gatewayError(e, apiKey)
+      if (timeout.aborted) throw new LocalizedError(materializeMessage(msg`调用 Gemini 接口超时，没有等到结果`))
+      const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause
+      const host = redact(new URL(req.url).host, apiKey)
+      const reason = gatewayError(cause?.code ?? cause?.message ?? e, apiKey).message
+      throw new LocalizedError(materializeMessage(msg`无法连接 Gemini 接口（${host}）：${reason}`))
     }
     const headerId = res.headers.get('x-request-id')
-
-    if (res.ok) {
-      const body = await res.text()
-      let json: {
-        id?: string
-        status?: string
-        steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
-        usage?: Record<string, unknown>
+    const reply = await readGatewayJson(res, apiKey)
+    const err = gatewayObject(reply?.error)
+    if (!res.ok || err) {
+      const transient = (res.status === 429 && err?.code !== 'insufficient_quota' && err?.code !== 'quota_exceeded') || res.status >= 500
+      if (transient && attempt < maxRetries) {
+        await sleep((req.retryDelayMs ?? 2000) * 2 ** attempt, req.signal)
+        continue
       }
-      try { json = JSON.parse(body) } catch {
-        // a gateway or proxy answering 200 with a page of its own
-        throw new Error(`Gemini 接口的回应不是 JSON（HTTP ${res.status}）：${redact(body, apiKey).slice(0, 300)}`)
-      }
-      // `thought` steps hold drafts and reasoning; only what the model finally put out counts.
-      const out = (json.steps ?? []).filter(s => s.type === 'model_output').flatMap(s => s.content ?? [])
-      const images = out.filter(c => c.type === 'image' && c.data)
-        .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
-      const text = out.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n')
-      const requestId = json.id ?? headerId ?? '(无)'
-      if (!images.length) {
-        throw new Error(`Gemini 接口没有返回图片${json.status ? `（状态 ${json.status}）` : ''}${text ? `，模型只回了文字：${redact(text, apiKey).slice(0, 500)}` : ''}`)
-      }
-      return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }
+      const detail = gatewayDetail('gemini', reply, apiKey)
+      if (!detail) throw new LocalizedError(unexpectedGatewayResponse(res.status))
+      const id = headerId ? msg`（request id: ${redact(headerId, apiKey)}）` : ''
+      throw new LocalizedError(boundedGatewayMessage(materializeMessage(msg`Gemini HTTP ${res.status}${id}：${detail}`)))
     }
 
-    const raw = await res.text()
-    let err: { message?: string; code?: string | number; status?: string; type?: string } = {}
-    try { err = (JSON.parse(raw) as { error?: typeof err }).error ?? {} } catch { /* not JSON: report the text as it is */ }
-    const transient = (res.status === 429 && !['insufficient_quota', 'quota_exceeded'].includes(String(err.code))) || res.status >= 500
-    if (transient && attempt < maxRetries) {
-      await sleep((req.retryDelayMs ?? 2000) * 2 ** attempt, req.signal)
-      continue
-    }
-    const label = [err.type ?? err.status, err.code].filter(v => v !== undefined && v !== '').join(' ')
-    // The key is taken out of the whole text before it is cut: a cut through the middle of a key would leave most of it.
-    const detail = err.message ? `${label ? `${label}: ` : ''}${err.message}` : redact(raw, apiKey).slice(0, 500)
-    throw new Error(redact(`Gemini HTTP ${res.status}${headerId ? `（request id: ${headerId}）` : ''}：${detail}`, apiKey))
+    const json = reply as {
+      id?: string
+      status?: unknown
+      steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
+      usage?: Record<string, unknown>
+    } | undefined
+    if (!Array.isArray(json?.steps)) throw geminiNoImage(res.status, apiKey, { interactionStatus: json?.status }, false)
+    // Only final model outputs count. Model-generated text is not a gateway error description.
+    const out = json.steps.flatMap(s => s?.type === 'model_output' && Array.isArray(s.content) ? s.content : [])
+    const images = out.filter(c => c?.type === 'image' && typeof c.data === 'string' && c.data)
+      .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
+    if (!images.length) throw geminiNoImage(res.status, apiKey, { interactionStatus: json.status })
+    const text = out.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+    const requestId = redact(typeof json.id === 'string' ? json.id : headerId ?? '(无)', apiKey)
+    return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }
   }
 }

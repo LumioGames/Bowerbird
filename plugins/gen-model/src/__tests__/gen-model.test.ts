@@ -3,10 +3,10 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
-import { localizeText } from '@bowerbird/schema'
+import { localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
 import manifest from '../../package.json'
-import type { CandidateFile, JobContext } from '@bowerbird/plugin-sdk'
-import { createSolidPng } from '@bowerbird/pipeline-kit'
+import { LocalizedError, type CandidateFile, type JobContext } from '@bowerbird/plugin-sdk'
+import { createSolidPng, McpClientPool } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
 
 const servers: http.Server[] = []
@@ -17,6 +17,169 @@ afterEach(async () => {
 })
 
 describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
+  it('keeps the preview as JSON and reports submission, polling and registration in both languages', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
+    await plugin.activate(ctx)
+    const creator = ctx.registered.creators[0]!
+    const request = { inputs: [], params: { prompt: 'chest' }, actor: 'user:test' }
+    const progress = vi.fn()
+    const job = { id: 'auto', signal: new AbortController().signal, progress, register: vi.fn() }
+    const gateway = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: 'running', progress: 50 } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: 'success', glb_base64: 'Z2xURg==' } }))
+    await creator.run({ ...request, dryRun: true }, job)
+    expect(gateway).not.toHaveBeenCalled()
+    const preview = progress.mock.calls[0]![1]
+    expect(typeof preview).toBe('string')
+    expect(JSON.parse(preview)).toMatchObject({ dryRun: true, transport: 'http-api', tool: 'text_to_model', inputCount: 0 })
+    progress.mockClear()
+    await creator.run(request, job)
+    expect(progress.mock.calls.map(([, m]) => m)).toEqual([
+      { source: '正在提交 Tripo 任务 (1/1)…', translations: { en: 'Submitting Tripo job (1/1)…' } },
+      { source: 'Tripo 建模中 (1/1)…', translations: { en: 'Generating Tripo model (1/1)…' } },
+      { source: '已生成并登记 1 个 3D 模型', translations: { en: 'Generated 3D models added to the library (1)' } }
+    ])
+  })
+
+  it.each([['http-api', 'apiBase'], ['mcp-http', 'httpUrl']].flatMap(([transport, field]) =>
+    ['https://svc:假密码@gateway.invalid/v1', 'https://gateway.invalid/v1#fake', 'https://gateway.invalid/v1?#',
+      ...(transport === 'http-api' ? ['https://gateway.invalid/v1?api-key=fake'] : [])]
+      .map(url => ({ transport, field: field!, url }))))('rejects unsafe $transport addresses before generation and diagnostics ($url)', async ({ transport, field, url }) => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: {
+      transport, apiKey: 'fake-key', [field]: url
+    } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
+    const inspect = vi.spyOn(McpClientPool.prototype, 'inspect').mockRejectedValue(new Error('unexpected handshake'))
+    await plugin.activate(ctx)
+    const run = (dryRun: boolean) => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test', dryRun },
+      { id: 'bad-url', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() })
+    for (const dryRun of [true, false]) {
+      const err = await run(dryRun).catch(e => e)
+      expect(err.message).toContain('账号密码')
+      expect(err.errorI18n.translations.en).toMatch(/username.*password/)
+      expect(JSON.stringify(err)).not.toMatch(/svc|假密码|gateway\.invalid/)
+    }
+    const report = await plugin.diagnose!(ctx)
+    expect(report.steps[0]).toMatchObject({ status: 'fail' })
+    const english = localizeText(report.summary, 'en', manifest.bowerbird.l10n)
+    expect(english).toMatch(/username.*password.*fragment/)
+    expect(english.includes('query string')).toBe(transport === 'http-api')
+    expect(JSON.stringify(report)).not.toMatch(/svc|假密码|gateway\.invalid/)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it('uses the full MCP endpoint for requests and keeps it out of previews, failures and diagnostics', async () => {
+    const httpUrl = 'https://gateway.invalid/mcp?profile=studio&api_key=fake%2Bquery'
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'mcp-http', httpUrl } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', {
+      cause: { code: 'ENOTFOUND', message: httpUrl }
+    }))
+    await plugin.activate(ctx)
+    const progress = vi.fn()
+    const run = (dryRun: boolean) => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test', dryRun },
+      { id: 'query', signal: new AbortController().signal, progress, register: vi.fn() })
+    await run(true)
+    expect(fetch).not.toHaveBeenCalled()
+    const err = await run(false).catch(e => e)
+    const report = await plugin.diagnose!(ctx)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (const [url] of fetch.mock.calls) expect(String(url)).toBe(httpUrl)
+    expect(err.message).toBe('fetch failed (ENOTFOUND)')
+    expect(report.steps.find(step => step.id === 'handshake')?.detail).toBe(err.message)
+    expect(JSON.stringify([progress.mock.calls, err, report])).not.toMatch(/gateway\.invalid|api_key|fake%2Bquery|studio/)
+    fetch.mockResolvedValueOnce(new Response(httpUrl, { status: 401 }))
+    const handshake = (await plugin.diagnose!(ctx)).steps.find(step => step.id === 'handshake')!
+    expect(handshake.detail).toBe('MCP 服务返回 HTTP 401')
+    expect(localizeText(handshake.detail, 'en', manifest.bowerbird.l10n)).toBe('The MCP server returned HTTP 401.')
+  })
+
+  it('translates an immediate local MCP exit, including exit code zero', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: {
+      transport: 'mcp-stdio', command: process.execPath, args: ['-e', 'process.exit(0)']
+    } })
+    await plugin.activate(ctx)
+    const handshake = (await plugin.diagnose!(ctx)).steps.find(step => step.id === 'handshake')!
+    expect(handshake.detail).toBe('MCP 连接已断开（退出码 0）')
+    expect(localizeText(handshake.detail, 'en', manifest.bowerbird.l10n)).toBe('The MCP connection closed (exit code 0).')
+  })
+
+  it('treats a malformed saved key as missing for REST and diagnostics', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: {} } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
+    await plugin.activate(ctx)
+    await expect(ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test' },
+      { id: 'bad-key', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() })).rejects.toThrow('请先配置 Tripo API Key')
+    expect((await plugin.diagnose!(ctx)).steps.find(s => s.id === 'auth')?.status).toBe('warn')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('only includes bounded MCP text blocks in tool failures', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'mcp-http', apiKey: 'fake:key42' } })
+    await plugin.activate(ctx)
+    vi.spyOn(McpClientPool.prototype, 'inspect').mockResolvedValue({ tools: [{ name: 'text_to_model' }], latencyMs: 1 })
+    const call = vi.spyOn(McpClientPool.prototype, 'callTool').mockResolvedValue({
+      isError: true, structuredContent: { message: 'raw-marker' },
+      content: [{ type: 'image', text: 'raw-marker' }, ...Array.from({ length: 6 }, () => ({
+        type: 'text', text: 'denied Bearer fake:key42 ' + 'x'.repeat(500) + 'raw-marker'
+      }))]
+    })
+    const run = () => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test' },
+      { id: 'bad-mcp', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+    const err = await run()
+    for (const text of [err.message, err.errorI18n.translations.en]) {
+      expect(text).toContain('denied Bearer [redacted]')
+      expect(text).not.toMatch(/raw-marker|fake|key42/)
+      expect(text.length).toBeLessThanOrEqual(2000)
+    }
+    call.mockResolvedValueOnce({ isError: true, structuredContent: { message: 'raw-marker' }, content: [] })
+    expect(JSON.stringify(await run())).not.toContain('raw-marker')
+  })
+
+  it('reports only a status and a fixed sentence for unexpected Tripo responses', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'fake-key' } })
+    await plugin.activate(ctx)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    for (const status of [200, 502]) for (const body of ['raw-marker', '<html>raw-marker</html>', '{"msg":"raw-marker"}', '{"error":{"message":"raw-marker"}}']) {
+      fetch.mockResolvedValueOnce(new Response(body, { status }))
+      const err = await ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test' },
+        { id: 'bad-rest', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+      expect(err.message).toContain(`HTTP ${status}`)
+      expect(err.errorI18n.translations.en).toContain('unexpected response format')
+      expect(JSON.stringify(err)).not.toContain('raw-marker')
+    }
+  })
+
+  it('retains validation and Tripo REST failure details', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
+    await plugin.activate(ctx)
+    const run = (prompt: string) => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt }, actor: 'user:test' },
+      { id: 'error', signal: new AbortController().signal, progress() {}, register: vi.fn() })
+    const failure = await run('').catch(e => e)
+    expect(failure).toBeInstanceOf(LocalizedError)
+    expect(failure.message).toBe('文生 3D 需要填写提示词或连接输入图')
+    expect(failure.errorI18n.translations.en).toContain('connect an input image')
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 403 }))
+    const denied = await run('chest').catch(e => e)
+    expect(denied).toBeInstanceOf(LocalizedError)
+    expect(denied.message).toBe('网关返回的格式不符合预期（HTTP 403）')
+    expect(denied.errorI18n.translations.en).toBe('The gateway returned an unexpected response format (HTTP 403).')
+    const detail = '账户受限 {0} $&. Key test-key Bearer other42-FAKE-token /file?sig=hidden'
+    fetch.mockResolvedValueOnce(Response.json({ message: detail }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ code: 401, message: detail }))
+      .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))
+      .mockResolvedValueOnce(Response.json({ data: { status: 'failed', message: detail, error: { message: 'raw-marker' } } }))
+    for (const source of ['请求失败（HTTP 403）', '请求失败（HTTP 200）：401', '任务无法继续（failed）']) {
+      const error = await run('chest').catch(e => e)
+      expect(error.message).toContain(source)
+      for (const text of [error.message, error.errorI18n.translations.en]) {
+        expect(text).toContain('账户受限 {0} $&. Key [redacted] Bearer [redacted] /file?[redacted]')
+        expect(text).not.toMatch(/test-key|raw-marker/)
+      }
+    }
+  })
+
   it('diagnoses missing local runner with explicit OS remediation command without installing', async () => {
     const ctx = createTestContext({
       pluginId: 'bowerbird.gen-model',
@@ -203,7 +366,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const checkpoints: Record<string, unknown>[] = []
     let staged: CandidateFile[] = []
 
-    const messages: string[] = []
+    const messages: Array<string | LocalizedMessage> = []
     const job: JobContext = {
       id: 'job_tripo_1',
       delivery: 'pick',
@@ -229,7 +392,10 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     expect(staged.map(c => c.meta?.remoteTaskId)).toEqual(['tripo_1', 'tripo_2'])
     const english = (text: string) => localizeText(text, 'en', manifest.bowerbird.l10n)
     expect(staged.map(c => english(c.label))).toEqual(['Model #1', 'Model #2'])
-    expect(messages.map(english)).toEqual([
+    expect(messages.map(messageSource)).toEqual([
+      '正在提交 Tripo 任务 (1/2)…', '正在提交 Tripo 任务 (2/2)…', '已生成 2 个 3D 候选，待画布检验定稿'
+    ])
+    expect(messages.map(m => localizeMessage(m, 'en'))).toEqual([
       'Submitting Tripo job (1/2)…',
       'Submitting Tripo job (2/2)…',
       '3D candidates ready for review on the canvas (2)'

@@ -9,6 +9,7 @@
  * and the field.
  */
 import fs from 'node:fs/promises'
+import { jobMessage, LocalizedError } from '@bowerbird/plugin-sdk'
 import { formatMessage, joinMessages, type MessageArg } from '@bowerbird/schema'
 import { boundedSummary, type SummaryPart } from '@bowerbird/three-kit/shared/summary.en'
 import { msg } from '../shared/summary.en.js'
@@ -43,11 +44,17 @@ export async function matchScene(file: FileRef): Promise<MatchResult | null> {
   return { format: FORMAT_SCENE, confidence: 1 }
 }
 
+function tooLarge(name: string): LocalizedError {
+  return new LocalizedError(jobMessage(`${name} 超过大小上限（${MAX_SCENE_BYTES} 字节）`, {
+    en: `${name} exceeds the size limit of ${MAX_SCENE_BYTES} bytes.`
+  }))
+}
+
 export async function readSceneText(asset: Pick<AssetFile, 'absPath' | 'name' | 'read'>): Promise<string> {
   let bytes: Uint8Array
   try {
     const st = await fs.stat(asset.absPath)
-    if (st.size > MAX_SCENE_BYTES) throw new Error(`${asset.name} 超过大小上限（${MAX_SCENE_BYTES} 字节）`)
+    if (st.size > MAX_SCENE_BYTES) throw tooLarge(asset.name)
     bytes = new Uint8Array(await fs.readFile(asset.absPath))
   } catch (e) {
     if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') bytes = await asset.read()
@@ -58,13 +65,16 @@ export async function readSceneText(asset: Pick<AssetFile, 'absPath' | 'name' | 
 
 /** A scene file's bytes as text (UTF-8), refused over the size limit. */
 export function sceneText(name: string, bytes: Uint8Array): string {
-  if (bytes.byteLength > MAX_SCENE_BYTES) throw new Error(`${name} 超过大小上限（${MAX_SCENE_BYTES} 字节）`)
+  if (bytes.byteLength > MAX_SCENE_BYTES) throw tooLarge(name)
   return new TextDecoder('utf-8').decode(bytes)
 }
 
 /** The file as JSON, or a sentence that names the file. */
 export function parseSceneJson(scenePath: string, text: string): unknown {
-  try { return JSON.parse(text) } catch (e) { throw new Error(`${scenePath} 不是合法的 JSON（${(e as Error).message}）`) }
+  try { return JSON.parse(text) } catch (e) {
+    const reason = (e as Error).message
+    throw new LocalizedError(jobMessage(`${scenePath} 不是合法的 JSON（${reason}）`, { en: `${scenePath} contains invalid JSON. ${reason}` }))
+  }
 }
 
 /**
@@ -73,7 +83,9 @@ export function parseSceneJson(scenePath: string, text: string): unknown {
  */
 export function readSceneFile(json: unknown, scenePath: string, opts: Parameters<typeof readScene>[2] = {}): ReadScene {
   try { return readScene(json, scenePath, opts) } catch (e) {
-    if (e instanceof SceneError) throw new Error(`${scenePath}：${e.message}`)
+    if (e instanceof SceneError) throw new LocalizedError(jobMessage(`${scenePath}：${e.message}`, {
+      en: `Invalid scene in ${scenePath}. ${e.message}`
+    }))
     throw e
   }
 }
@@ -149,22 +161,47 @@ function composedLook(scenePath: string, doc: SceneDocV3, index: SceneIndex, cam
 }
 
 /** The sentence for a look that does not compose: the scene file, the object, the field, and what is wrong. */
-function lookProblem(scenePath: string, e: unknown): Error | null {
+function lookProblem(scenePath: string, e: unknown, index: SceneIndex, camera: string | null, legacy: LegacyPlaces | null): Error | null {
   const look = (e as { look?: VolumeLook } | null)?.look
   if (!look) return null
-  if (e instanceof SceneLookError) {
-    const d = e.detail
-    // the web says the same (scene.err.look.badBase / noBase)
-    const why = e.code === 'badBase' ? `底子 ${d.base} 不是有效的画面设定（${d.reason}）`
-      : e.code === 'noBase' ? `资产库里没有 ${d.base}`
-      : e.code === 'noLight' ? `底子 ${d.base} 里没有灯 ${d.id}，要加新灯就写出它的 type`
-      : e.code === 'lightType' ? `灯 ${d.id} 在底子里是 ${d.base} 类型，场景里写成了 ${d.scene}`
-      : e.code === 'noPath' ? `底子 ${d.base} 里没有 ${d.path}（${d.reason}）`
-      : e.code === 'valueType' ? `${d.path} 要写成 ${d.expected}`
-      : `合成后的画面设定不合格（${d.reason}）`
-    return new Error(`${scenePath} 的 ${look.where(e.field)}：${why}`)
+  if (!(e instanceof SceneLookError || e instanceof LookdevError)) return null
+  const field = e instanceof SceneLookError ? e.field : 'lookdev'
+  const where = look.where(field)
+  // Legacy files already use field paths. For v3, name the object and component from the scene data.
+  let at = field
+  if (legacy) at = where
+  else if (field.startsWith('lookdev.base')) at = `volume.lookdev on ${look.baseObject}`
+  else if (field.startsWith('lookdev.set[')) at = `volume.${field.slice('lookdev.'.length)} on ${look.baseObject}`
+  else if (field.startsWith('lookdev.lights[')) {
+    const match = /^lookdev\.lights\[(\d+)\](.*)$/.exec(field)
+    if (match) {
+      const global = globalVolume(index)
+      const paths = index.order.filter(p => {
+        const obj = index.get(p)!
+        return obj.object.components?.light && !(camera === look.baseObject && obj.parent === global?.path)
+      })
+      at = `light${match[2]} on ${paths[Number(match[1])] ?? '?'}`
+    }
+  } else if (camera && e instanceof SceneLookError && typeof e.detail.path === 'string' && Object.hasOwn(look.extraSet, e.detail.path)) {
+    at = `volume.set[${JSON.stringify(e.detail.path)}] on ${camera}`
   }
-  if (e instanceof LookdevError) return new Error(`${scenePath} 的 ${look.where('lookdev')}：合成后的画面设定不合格（${e.field || '(document)'}: ${e.code}）`)
+  const failure = (why: string, en: string) => new LocalizedError(jobMessage(`${scenePath} 的 ${where}：${why}`, {
+    en: `${scenePath} (${at}). ${en}`
+  }))
+  if (e instanceof LookdevError) {
+    const reason = `${e.field || '(document)'}: ${e.code}`
+    return failure(`合成后的画面设定不合格（${reason}）`, `The composed LookDev is invalid (${reason}).`)
+  }
+  const d = e.detail
+  switch (e.code) {
+    case 'badBase': return failure(`底子 ${d.base} 不是有效的画面设定（${d.reason}）`, `The base ${d.base} is not a valid LookDev (${d.reason}).`)
+    case 'noBase': return failure(`资产库里没有 ${d.base}`, `The library does not contain ${d.base}.`)
+    case 'noLight': return failure(`底子 ${d.base} 里没有灯 ${d.id}，要加新灯就写出它的 type`, `The base ${d.base} has no light named ${d.id}. To add a light, specify its type.`)
+    case 'lightType': return failure(`灯 ${d.id} 在底子里是 ${d.base} 类型，场景里写成了 ${d.scene}`, `Light ${d.id} has type ${d.base} in the base and ${d.scene} in the scene.`)
+    case 'noPath': return failure(`底子 ${d.base} 里没有 ${d.path}（${d.reason}）`, `The base ${d.base} does not contain ${d.path} (${d.reason}).`)
+    case 'valueType': return failure(`${d.path} 要写成 ${d.expected}`, `Use ${d.expected} for ${d.path}.`)
+    case 'invalid': return failure(`合成后的画面设定不合格（${d.reason}）`, `The composed LookDev is invalid (${d.reason}).`)
+  }
   return null
 }
 
@@ -191,7 +228,7 @@ function lookFiles(scenePath: string, doc: SceneDocV3, index: SceneIndex, raws: 
  */
 export function checkLooks(scenePath: string, doc: SceneDocV3, index: SceneIndex, raws: BaseRaws, legacy: LegacyPlaces | null = null): void {
   for (const cam of lookCameras(doc, index)) {
-    try { composedLook(scenePath, doc, index, cam, raws, legacy) } catch (e) { throw lookProblem(scenePath, e) ?? e }
+    try { composedLook(scenePath, doc, index, cam, raws, legacy) } catch (e) { throw lookProblem(scenePath, e, index, cam, legacy) ?? e }
   }
 }
 
@@ -463,7 +500,10 @@ export function sceneHandler(ctx: SceneHandlerContext): FormatHandler {
     async probe(asset) {
       const s = await loadScene(ctx, asset)
       const b = s.bases.broken[0]
-      if (b) throw new Error(`${asset.path} 的 ${s.read.sourceVersion === 3 ? `${b.object} 上的 volume.lookdev` : 'lookdev.base'}：指向的 ${b.path} 在资产库里，但读不出来（不是有效的 JSON 对象）`)
+      if (b) throw new LocalizedError(jobMessage(
+        `${asset.path} 的 ${s.read.sourceVersion === 3 ? `${b.object} 上的 volume.lookdev` : 'lookdev.base'}：指向的 ${b.path} 在资产库里，但读不出来（不是有效的 JSON 对象）`,
+        { en: `${asset.path} (${s.read.sourceVersion === 3 ? `volume.lookdev on ${b.object}` : 'lookdev.base'}) points to ${b.path} in the library. It could not be read as a valid JSON object.` }
+      ))
       return sceneProbeResult({ scenePath: asset.path, read: s.read, raws: s.bases.raws })
     },
     async summarize(asset) {

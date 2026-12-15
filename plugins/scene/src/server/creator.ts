@@ -1,4 +1,4 @@
-import type { Creator } from '@bowerbird/plugin-sdk'
+import { jobMessage, LocalizedError, type Creator } from '@bowerbird/plugin-sdk'
 import { serializeV3 } from '../shared/v3/write.js'
 
 export const sceneCreator: Creator = {
@@ -12,7 +12,9 @@ export const sceneCreator: Creator = {
   async run(request, job) {
     const given = (request.params as { name?: unknown } | null)?.name
     const name = (typeof given === 'string' && given.trim()) || '新场景'
-    if (/[/\\]/.test(name)) throw new Error('场景名字不能包含斜杠或反斜杠')
+    if (/[/\\]/.test(name)) throw new LocalizedError(jobMessage('场景名字不能包含斜杠或反斜杠', {
+      en: 'Scene names cannot contain slashes or backslashes.'
+    }))
     if (request.dryRun) return
     const text = serializeV3({
       bowerbird: 'scene', version: 3, name, coordinates: 'gltf',

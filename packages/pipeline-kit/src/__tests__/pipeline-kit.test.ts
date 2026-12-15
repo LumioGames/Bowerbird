@@ -2,14 +2,93 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { createMessageTag, formatMessage, messageOf } from '@bowerbird/schema'
 import {
   alphaMaskToBinaryMask, analyzePng, callOpenAiImages, compositeMaskedEdit, countTransparentPixels, cropTurnaroundViews, installCommandFor,
-  locateExecutable, previewOpenAiImagesRequest, resolveSizeFromResAspect, scanLocalMcpConfigs,
-  validateOpenAiImageSize, SOLID_ALPHA
+  gatewayFailureMessage, readGatewayJson, redactGatewayText, locateExecutable, McpClientPool, previewOpenAiImagesRequest, resolveSizeFromResAspect, scanLocalMcpConfigs,
+  validateEditLayer, validateOpenAiImageSize, SOLID_ALPHA
 } from '../index.js'
 
+it('redacts keys, bearer tokens and signed URLs in Gemini and Tripo gateway details in both languages', async () => {
+  const msg = createMessageTag({ '请求失败': 'Request failed.' })
+  const reply = Response.json({ error: {
+    message: 'Denied. Key test-key. Authorization: Bearer test-token-fake-123\nhttps://cdn.example.invalid/file?X-Amz-Signature=test-signature'
+  } }, { status: 403 })
+  const failure = gatewayFailureMessage(msg`请求失败`, await readGatewayJson(reply, 'test-key'), 'test-key', 'gemini')
+  for (const text of [failure.source, failure.translations.en]) {
+    expect(text).toContain('\nDenied.')
+    expect.soft(text).not.toMatch(/test-key|test-token-fake-123|test-signature/)
+  }
+})
+
+describe('gateway diagnostics', () => {
+  it.each([
+    ['Bearer unrelated12345+==', 'Bearer [redacted]'],
+    ['Authorization: Basic QWxhZGRpbjpvcGVu', 'Authorization: Basic [redacted]'],
+    ['x-api-key: private-fixture123', 'x-api-key: [redacted]'],
+    ['API-Key: private-fixture123', 'API-Key: [redacted]'],
+    ['x-goog-api-key: private-fixture123', 'x-goog-api-key: [redacted]'],
+    [`sk-proj-1${'a'.repeat(40)} AIza2${'b'.repeat(35)} tsk_3${'c'.repeat(32)}`, '[redacted] [redacted] [redacted]'],
+    ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.fake-signature', '[redacted]'],
+    ['configured.secret', '[redacted]']
+  ])('removes %s from both translations without dropping the explanation', async (input, expected) => {
+    const msg = createMessageTag({ '失败': 'Failed' })
+    const result = gatewayFailureMessage(msg`失败`, { message: `HTTP 403 DENIED ${input}\n请重试` }, 'configured.secret', 'tripo')
+    expect(result.source).toBe(`失败\nHTTP 403 DENIED ${expected}\n请重试`)
+    expect(result.translations.en).toBe(`Failed\nHTTP 403 DENIED ${expected}\n请重试`)
+  })
+
+  it.each([
+    'key', 'api_key', 'apikey', 'token', 'access_token', 'sig', 'signature', 'X-Amz-Signature',
+    'X-Amz-Credential', 'X-Amz-Security-Token', 'X-Goog-Signature', 'X-Goog-Credential', 'ACCESS%5Ftoken'
+  ])('removes the whole query containing %s', name => {
+    expect(redactGatewayText(`GET https://cdn.example.org/file?part=1&${name}=secret&more=data expired`))
+      .toBe('GET https://cdn.example.org/file?[redacted] expired')
+  })
+
+  it('drops Azure SAS parameters on either side of sig and preserves ordinary text', () => {
+    const plain = 'HTTP 429 quota_exceeded: API key required. Retry v1.2.3 at https://gateway.example.org/help?page=2&sort=date'
+    expect(redactGatewayText(plain)).toBe(plain)
+    expect(redactGatewayText('/upload?se=date&sp=w&sv=1&sig=private&sr=b&Expires=123，已过期')).toBe('/upload?[redacted]，已过期')
+  })
+})
+
 describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () => {
+  it('keeps legacy size strings and makes validation failures available in English', () => {
+    const result = validateOpenAiImageSize('bad {0}')
+    expect(result.error).toBe('尺寸格式应为 宽x高（如 1536x1024）或 auto，收到 "bad {0}"')
+    expect(result.errorI18n?.source).toBe(result.error)
+    expect(result.errorI18n?.translations.en).toContain('“bad {0}”')
+    expect(() => previewOpenAiImagesRequest({ prompt: 'x', model: 'm', apiKey: '', size: 'bad {0}' }))
+      .toThrow(expect.objectContaining({ message: result.error, errorI18n: result.errorI18n }))
+  })
+
+  it('preserves the provider detail and error fields, redacts the key and translates a missing request ID', async () => {
+    const error = await callOpenAiImages({ prompt: 'x', model: 'm', apiKey: 'sk-secret',
+      fetch: async () => Response.json({ error: { code: 'denied', message: '拒绝: {0} $& sk-secret', moderation_details: { flagged: true } } }, { status: 401 })
+    }).catch(e => e)
+    expect(error).toMatchObject({ status: 401, requestId: '(无)', code: 'denied', moderationDetails: { flagged: true } })
+    expect(error.message).toBe('HTTP 401（request id: (无)）denied: 拒绝: {0} $& [redacted] | moderation_details: {"flagged":true}')
+    const en = formatMessage(messageOf(error), 'ja')
+    expect(en).toContain('denied: 拒绝: {0} $& [redacted] | moderation_details: {"flagged":true}')
+    expect(en).not.toContain('(无)')
+    expect(en).not.toContain('sk-secret')
+  })
+
+  it('redacts structured OpenAI error fields that can be logged separately', async () => {
+    const error = await callOpenAiImages({ prompt: 'x', model: 'm', apiKey: 'sk-secret',
+      fetch: async () => Response.json({ error: { code: 'denied', message: 'retry',
+        moderation_details: { Authorization: 'private', url: '/file?sig=private', request: { prompt: 'raw-marker' },
+          reason: 'blocked /file?sig=private', categories: ['violence', 'sk-secret'] }
+      } }, { status: 403, headers: { 'x-request-id': 'Bearer private42-example' } })
+    }).catch(e => e)
+    expect(error).toMatchObject({ code: 'denied', requestId: 'Bearer [redacted]',
+      moderationDetails: { reason: 'blocked /file?[redacted]', categories: ['violence', '[redacted]'] } })
+    expect(JSON.stringify(error)).not.toMatch(/private|raw-marker|sk-secret|Authorization/)
+  })
+
   it('validates multiples of 16, ratio 1:3..3:1, max edge 3840, total pixels 4K cap, and GIF rules', () => {
     expect(validateOpenAiImageSize('auto').ok).toBe(true)
     expect(validateOpenAiImageSize('1536x1024').ok).toBe(true)
@@ -123,6 +202,18 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
 })
 
 describe('png-inspect & sharp image-ops', () => {
+  it('reports PNG limits and invalid edit layers with both languages', async () => {
+    const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).png().toBuffer()
+    const failure = await validateEditLayer(png, png).catch(e => e)
+    expect(failure.message).toBe('编辑图层必须是与原图同尺寸的透明 PNG')
+    expect(formatMessage(messageOf(failure), 'en')).toContain('transparent PNG')
+    png.writeUInt32BE(32_000_001, 16)
+    expect(() => analyzePng(png)).toThrow(expect.objectContaining({
+      message: 'PNG 超过体检尺寸上限',
+      errorI18n: { source: 'PNG 超过体检尺寸上限', translations: { en: 'The PNG is too large to inspect.' } }
+    }))
+  })
+
   it('measures real dimensions, SOLID_ALPHA=250 alpha stats, transparent warnings, and seamless seam ratios', async () => {
     // 16x16 RGBA where half is clear (alpha 0) and half is solid alpha 253 (simulating gpt-image-2.6 solid pixels)
     const raw = Buffer.alloc(16 * 16 * 4)
@@ -319,4 +410,50 @@ describe('diagnostics & read-only local MCP scanner', () => {
     expect(JSON.stringify(found)).not.toContain('tsk_secret_never_return')
     fs.rmSync(fakeHome, { recursive: true, force: true })
   })
+})
+
+it('reports a repeated MCP cursor in Chinese and English', async () => {
+  const pool = new McpClientPool()
+  const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue(undefined)
+  const list = vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [], nextCursor: 'same' })
+  try {
+    await expect(pool.inspect({ kind: 'stdio', command: 'unused' })).rejects.toMatchObject({
+      message: 'MCP 返回了重复的工具列表页',
+      errorI18n: { source: 'MCP 返回了重复的工具列表页', translations: { en: 'MCP returned the same page of tools twice.' } }
+    })
+    expect(list).toHaveBeenCalledTimes(2)
+    list.mockRejectedValueOnce(new Error('HTTP 401 configured Bearer other42 /page?sig=private'))
+    await expect(pool.inspect({ kind: 'stdio', command: 'unused', env: { TRIPO_API_KEY: 'configured' } }))
+      .rejects.toThrow('MCP 返回的格式不符合预期')
+  } finally {
+    await pool.closeAll()
+    list.mockRestore()
+    connect.mockRestore()
+  }
+})
+
+it('does not expose the HTTP body or JSON parser excerpts from the MCP transport', async () => {
+  const pool = new McpClientPool()
+  const mock = vi.spyOn(globalThis, 'fetch')
+  try {
+    for (const [status, type, text] of [
+      [200, 'application/json', 'raw-marker'],
+      [200, 'text/html', 'raw-marker'], [201, 'text/plain', 'raw-marker'], [200, 'application/json', '{"different":"raw-marker"}']
+    ] as const) {
+      mock.mockImplementation(async () => new Response(text, { status, headers: { 'content-type': type } }))
+      const err = await pool.inspect({ kind: 'http', url: 'https://gateway.invalid/mcp' }).catch(e => e)
+      expect(err.message).toBe('MCP 返回的格式不符合预期')
+      expect(err.errorI18n.translations.en).toContain('unexpected response format')
+      expect(JSON.stringify(err)).not.toContain('raw-marker')
+    }
+    mock.mockImplementation(async (_url, init) => Response.json({
+      jsonrpc: '2.0', id: JSON.parse(String(init?.body)).id, error: { code: -32602, message: 'raw-marker' }
+    }))
+    const rpc = await pool.inspect({ kind: 'http', url: 'https://gateway.invalid/mcp' }).catch(e => e)
+    expect(rpc.message).toBe('MCP 返回的格式不符合预期')
+    expect(rpc.message).not.toContain('raw-marker')
+  } finally {
+    mock.mockRestore()
+    await pool.closeAll()
+  }
 })

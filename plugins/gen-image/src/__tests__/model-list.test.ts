@@ -1,6 +1,8 @@
 /** The model list a gateway reports itself (ADR-111): what is asked, what is kept, and how failures are told. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext, type TestContext } from '@bowerbird/plugin-sdk/testing'
+import { localizeText } from '@bowerbird/schema'
+import manifest from '../../package.json'
 import plugin from '../server.js'
 import { listGatewayModels, looksLikeImageModel, type ModelListResult } from '../model-list.js'
 
@@ -57,12 +59,14 @@ async function activate(): Promise<TestContext> {
   return ctx
 }
 
-async function listModels(ctx: TestContext, body: unknown): Promise<{ status: number; body: ModelListResult }> {
-  const route = ctx.registered.routes.find(r => r.path === 'list-models')!
+async function settingsRoute(ctx: TestContext, path: string, body: unknown): Promise<{ status: number; body: ModelListResult }> {
+  const route = ctx.registered.routes.find(r => r.path === path)!
   expect(route.method).toBe('POST')
   const res = await route.handler({ body, params: {}, query: {}, headers: {} } as never)
   return { status: res.status ?? 200, body: res.body as ModelListResult }
 }
+
+const listModels = (ctx: TestContext, body: unknown) => settingsRoute(ctx, 'list-models', body)
 
 describe('model list · Google', () => {
   it('asks {baseUrl}/models with the key in a header, follows the pages and keeps the image models apart', async () => {
@@ -140,6 +144,102 @@ describe('model list · OpenAI and compatible gateways', () => {
   })
 })
 
+describe('connectivity and model listing', () => {
+  it('accepts a 2xx without an error even when there is no recognizable list', async () => {
+    const ctx = await activate()
+    fakeBackend((_, i) => i === 0 ? new Response(null, { status: 204 }) : new Response('<html>raw-marker</html>'))
+    for (const profileId of ['google', 'openai']) {
+      const result = await settingsRoute(ctx, 'test-profile', { profileId })
+      expect(result.body).toMatchObject({ ok: true, message: expect.stringContaining('连通正常') })
+      const { body } = await listModels(ctx, { profileId })
+      expect(body).toMatchObject({ ok: false, message: '这个网关没有提供模型清单' })
+      for (const locale of ['en', 'ja', 'ko']) {
+        expect(localizeText(body.message, locale, manifest.bowerbird.l10n)).not.toMatch(/\p{Script=Han}/u)
+      }
+    }
+  })
+
+  it('translates invalid addresses in both settings routes and diagnostics', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
+      { id: 'bad', name: 'Bad', protocol: 'openai-images', baseUrl: OPENAI_BASE + '?key=fake', apiKey: OPENAI_KEY, models: ['flux'] }
+    ] } })
+    const asked = fakeBackend(() => { throw new Error('unexpected request') })
+    await plugin.activate(ctx)
+    const report = await plugin.diagnose!(ctx)
+    for (const path of ['test-profile', 'list-models']) {
+      const { body } = await settingsRoute(ctx, path, { profileId: 'bad' })
+      expect(body.message).toContain('账号密码、查询串或片段')
+      expect(report.summary).toBe(body.message)
+      for (const locale of ['en', 'ja', 'ko']) {
+        expect(localizeText(body.message, locale, manifest.bowerbird.l10n)).not.toMatch(/\p{Script=Han}/u)
+      }
+    }
+    expect(asked).toHaveLength(0)
+  })
+
+  it.each(['openai', 'google'])('reports a top-level %s error on HTTP 200 in both settings routes', async profileId => {
+    const ctx = await activate()
+    fakeBackend(() => Response.json({ error: {
+      type: 'auth', status: 'UNAUTHENTICATED', message: 'denied ' + (profileId === 'google' ? GOOGLE_KEY : OPENAI_KEY)
+    }, message: 'raw-marker' }))
+    const detail = profileId === 'google' ? 'UNAUTHENTICATED' : 'auth'
+    for (const path of ['test-profile', 'list-models']) {
+      const { body } = await settingsRoute(ctx, path, { profileId })
+      expect(body).toMatchObject({ ok: false, status: 200 })
+      expect(body.message).toBe((path === 'test-profile' ? '' : '拉取模型清单失败：') + `HTTP 200，${detail}: denied [redacted]`)
+    }
+  })
+
+  it('checks only the top-level error and never uses unstructured error text', async () => {
+    const ctx = await activate()
+    fakeBackend((_, i) => Response.json(i === 0 ? { data: [{ error: 'raw-marker' }] } : { error: 'raw-marker' }))
+    const probe = async () => (await settingsRoute(ctx, 'test-profile', { profileId: 'openai' })).body
+    expect(await probe()).toMatchObject({ ok: true, status: 200 })
+    expect(await probe()).toMatchObject({ ok: false, status: 200, message: '网关返回的格式不符合预期（HTTP 200）' })
+  })
+
+  it('keeps a 2xx connected on read failure or overflow, cancelling oversized streams', async () => {
+    const ctx = await activate()
+    const cancel = vi.fn()
+    let chunks = 0
+    fakeBackend((_, i) => new Response(new ReadableStream({
+      pull(controller) {
+        if (i === 0) controller.error(new Error('raw-marker'))
+        else if (chunks++ < 3) controller.enqueue(new Uint8Array(32 * 1024))
+        else controller.close()
+      },
+      cancel
+    }, { highWaterMark: 0 })))
+    for (const profileId of ['openai', 'google']) {
+      expect((await settingsRoute(ctx, 'test-profile', { profileId })).body).toMatchObject({ ok: true, status: 200 })
+    }
+    expect(chunks).toBe(3)
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it('reads compatible top-level model arrays with IDs or string names', async () => {
+    const ctx = await activate()
+    fakeBackend(() => Response.json([{ id: 'flux-demo' }, 'chat-demo', null]))
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({
+      ok: true, models: ['flux-demo'], others: ['chat-demo']
+    })
+  })
+
+  it('does not send a malformed key through either settings route or diagnostics', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
+      { id: 'broken', name: 'Broken', protocol: 'openai-images', baseUrl: OPENAI_BASE, apiKey: [], models: ['gpt-image-2'] }
+    ] } })
+    const asked = fakeBackend(() => { throw new Error('unexpected request') })
+    await plugin.activate(ctx)
+    for (const route of ctx.registered.routes.filter(r => ['test-profile', 'list-models'].includes(r.path))) {
+      const result = await route.handler({ body: { profileId: 'broken' }, params: {}, query: {}, headers: {} } as never)
+      expect(result.body).toMatchObject({ ok: false, message: expect.stringContaining('尚未填写 API Key') })
+    }
+    expect((await plugin.diagnose!(ctx)).steps.find(s => s.id === 'handshake')?.status).toBe('skipped')
+    expect(asked).toHaveLength(0)
+  })
+})
+
 describe('model list · long lists', () => {
   it('stops after 20 pages and says the list was cut short', async () => {
     const asked = fakeBackend((_one, call) => Response.json({ models: [googleModel(`gemini-image-${call}`)], nextPageToken: `page-${call + 1}` }))
@@ -152,6 +252,30 @@ describe('model list · long lists', () => {
 })
 
 describe('model list · failures are reported, never papered over', () => {
+  it.each(['test-profile', 'list-models'])('%s accepts only protocol-specific error fields and localizes the fallback', async path => {
+    const ctx = await activate()
+    const reply = async (profileId: string) => (await settingsRoute(ctx, path, { profileId })).body
+    fakeBackend((_req, i) => i === 0 ? new Response('<html>raw-marker</html>', { status: 502 })
+      : Response.json({ error: {
+        status: 'INVALID_ARGUMENT', type: 'openai-type', code: 'openai-code', message: 'denied ' + (i === 1 ? GOOGLE_KEY : OPENAI_KEY) + 'x'.repeat(500) + 'raw-marker'
+      }, msg: 'raw-marker' }, { status: 403 }))
+    const page = await reply('google')
+    expect(page.message).toBe('网关返回的格式不符合预期（HTTP 502）')
+    expect(localizeText(page.message, 'ja', manifest.bowerbird.l10n)).toBe('The gateway returned an unexpected response format (HTTP 502).')
+    const google = await reply('google')
+    const openai = await reply('openai')
+    expect(google.message).toContain('INVALID_ARGUMENT: denied [redacted]')
+    expect(google.message).not.toContain('openai-')
+    expect(openai.message).toContain('openai-type openai-code: denied [redacted]')
+    expect(openai.message).not.toContain('INVALID_ARGUMENT')
+    for (const body of [google, openai]) {
+      expect(body.ok).toBe(false)
+      expect(body.message.length).toBeLessThanOrEqual(2000)
+      expect(JSON.stringify(body)).not.toMatch(/raw-marker|list-key/)
+      expect(localizeText(body.message, 'en', manifest.bowerbird.l10n)).not.toMatch(/\p{Script=Han}/u)
+    }
+  })
+
   it('passes on the backend\'s own words for a refused key, without the key', async () => {
     fakeBackend(() => Response.json({ error: { code: 400, status: 'INVALID_ARGUMENT', message: `API key not valid: ${GOOGLE_KEY}. Please pass a valid API key.` } }, { status: 400 }))
     const ctx = await activate()
@@ -159,23 +283,23 @@ describe('model list · failures are reported, never papered over', () => {
     expect(status).toBe(200)
     expect(body.ok).toBe(false)
     expect(body.status).toBe(400)
-    expect(body.message).toBe('拉取模型清单失败：HTTP 400，INVALID_ARGUMENT 400: API key not valid: [redacted]. Please pass a valid API key.')
+    expect(body.message).toBe('拉取模型清单失败：HTTP 400，INVALID_ARGUMENT: API key not valid: [redacted]. Please pass a valid API key.')
     // no list of any kind comes back with a failure
     expect(body.models).toBeUndefined()
     expect(body.others).toBeUndefined()
     expect(JSON.stringify(body)).not.toContain(GOOGLE_KEY)
   })
 
-  it('takes the key out before cutting a long error page short, so a cut through the key cannot leave most of it', async () => {
+  it('discards a long gateway page including the echoed key', async () => {
     // an error page echoing the request header, with the key lying across the 300th character
-    const text = `${'x'.repeat(288)}${OPENAI_KEY} ${'y'.repeat(200)}`
+    const text = `${'x'.repeat(288)}${OPENAI_KEY} ${'y'.repeat(200)} /file?signature=private denied`
     expect(text.indexOf(OPENAI_KEY)).toBeLessThan(300)
     expect(text.indexOf(OPENAI_KEY) + OPENAI_KEY.length).toBeGreaterThan(300)
     fakeBackend(() => new Response(text, { status: 502 }))
     const ctx = await activate()
     const { body } = await listModels(ctx, { profileId: 'openai' })
     expect(body.ok).toBe(false)
-    expect(body.message).toContain('[redacted]')
+    expect(body.message).toBe('网关返回的格式不符合预期（HTTP 502）')
     for (let n = 6; n <= OPENAI_KEY.length; n++) expect(JSON.stringify(body), `first ${n} characters of the key`).not.toContain(OPENAI_KEY.slice(0, n))
   })
 
@@ -186,11 +310,11 @@ describe('model list · failures are reported, never papered over', () => {
 
     vi.restoreAllMocks()
     fakeBackend(() => new Response('<html>404 page not found</html>', { status: 404 }))
-    expect((await listModels(ctx, { profileId: 'openai' })).body).toEqual({ ok: false, status: 404, message: '拉取模型清单失败：HTTP 404，<html>404 page not found</html>' })
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toEqual({ ok: false, status: 404, message: '网关返回的格式不符合预期（HTTP 404）' })
 
     vi.restoreAllMocks()
     fakeBackend(() => Response.json({ object: 'list', models: [] }))
-    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({ ok: false, message: '拉取模型清单失败：api.openai.example 的回应里没有模型清单（data 字段）' })
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({ ok: false, message: '这个网关没有提供模型清单' })
 
     vi.restoreAllMocks()
     fakeBackend(() => Response.json({ models: [] }))
@@ -206,9 +330,10 @@ describe('model list · failures are reported, never papered over', () => {
     const ctx = await activate()
     expect(await listModels(ctx, { profileId: 'empty' })).toEqual({ status: 200, body: { ok: false, message: '尚未填写 API Key，填好并保存后再拉取' } })
     expect(await listModels(ctx, { profileId: 'nobody' })).toEqual({ status: 404, body: { ok: false, message: '未找到指定网关' } })
-    for (const baseUrl of ['ftp://gateway.example/v1', 'not a url', `https://user:${OPENAI_KEY}@gateway.example/v1`]) {
+    for (const baseUrl of ['ftp://gateway.example/v1', 'not a url', OPENAI_BASE + '?key=fake', OPENAI_BASE + '#fake', `https://user:${OPENAI_KEY}@gateway.example/v1`]) {
       const result = await listGatewayModels({ id: 'g', name: 'G', protocol: 'openai-compatible', baseUrl, apiKey: OPENAI_KEY, models: [] })
-      expect(result).toEqual({ ok: false, message: '网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码' })
+      expect(result).toEqual({ ok: false, message: expect.stringContaining('网关地址无效') })
+      expect(result.message).not.toMatch(/gateway\.example|api\.openai\.example|list-key|fake/)
     }
     expect(asked).toHaveLength(0)
   })

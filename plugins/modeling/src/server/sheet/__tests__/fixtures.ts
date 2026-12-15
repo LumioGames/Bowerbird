@@ -5,7 +5,8 @@
  */
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import type { AssetDetail } from '@bowerbird/schema'
+import { expect } from 'vitest'
+import type { AssetDetail, LocalizedMessage } from '@bowerbird/schema'
 import type { AssetInfo, JobContext, LibraryReader, RegisterRequest } from '@bowerbird/plugin-sdk'
 import { sampleDir } from '@bowerbird/plugin-sdk/testing'
 import * as kernel from '@bowerbird/modeling-kernel'
@@ -66,11 +67,11 @@ export function library(assets: AssetDetail[], paths: Record<string, string> = {
 
 /** A job that keeps what it was asked to register or replace; `replaceAssetId` as `--replace` gives it. */
 export function job(opts: { replaceAssetId?: string; canReplace?: boolean } = {}): JobContext & {
-  registered: RegisterRequest[]; replaced: Array<{ id: string; output: RegisterRequest }>; messages: string[]
+  registered: RegisterRequest[]; replaced: Array<{ id: string; output: RegisterRequest }>; messages: Array<string | LocalizedMessage>
 } {
   const registered: RegisterRequest[] = []
   const replaced: Array<{ id: string; output: RegisterRequest }> = []
-  const messages: string[] = []
+  const messages: Array<string | LocalizedMessage> = []
   return {
     id: 'job-1',
     registered,
@@ -78,7 +79,11 @@ export function job(opts: { replaceAssetId?: string; canReplace?: boolean } = {}
     messages,
     signal: new AbortController().signal,
     ...(opts.replaceAssetId ? { replaceAssetId: opts.replaceAssetId } : {}),
-    progress: (_v, m) => { if (m) messages.push(m) },
+    progress: (_v, m) => {
+      if (!m) return
+      if (typeof m !== 'string') expect(m.translations.en).toMatch(/\S/)
+      messages.push(m)
+    },
     register: async out => { registered.push(out); return { id: guid(999), name: out.name ?? '', path: out.name ?? '' } as AssetInfo },
     ...(opts.canReplace === false ? {} : {
       replaceAsset: async (id: string, output: RegisterRequest) => { replaced.push({ id, output }); return { id, name: '', path: '' } as AssetInfo }

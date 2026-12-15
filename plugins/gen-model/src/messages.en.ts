@@ -1,0 +1,43 @@
+import { createMessageTag } from '@bowerbird/schema'
+
+export const en = {
+  '请配置本机已安装的 MCP 可执行文件': 'Set the path to a locally installed MCP executable.',
+  '请配置已安装的 MCP 可执行文件': 'Set the path to an installed MCP executable.',
+  '模型文件必须位于当前任务输出目录内': 'The model file must be in this job’s output folder.',
+  '下载生成的 3D 模型失败（HTTP {0}）': 'Could not download the generated 3D model (HTTP {0}).',
+  'Tripo 响应中未找到可用的模型文件': 'Tripo returned no usable model file.',
+  '模型候选数量必须为 1 或 2': 'Choose 1 or 2 model candidates.',
+  '请检查拓扑和面数上限': 'Check the topology and face limit.',
+  '此路线需要一个模型文件': 'This operation requires one model file.',
+  '此路线需要图片输入': 'This operation requires image input.',
+  '找不到输入图：{0}': 'Could not find the input image “{0}”.',
+  '请选择一张四视图或最多四张独立视图': 'Select one turnaround sheet or up to four separate views.',
+  '模型处理仅接受一个模型': 'Model processing accepts just one model.',
+  '未知模型处理方式': 'Unknown model operation.',
+  '替换资产时只能生成一个输出': 'Generate a single output when replacing an asset.',
+  '文生 3D 需要填写提示词或连接输入图': 'Enter a prompt or connect an input image to generate a 3D model.',
+  '请先配置 Tripo API Key': 'Set a Tripo API key first.',
+  '请恢复此任务原先使用的传输方式': 'Restore this job’s original connection method.',
+  'MCP 未提供生成工具：{0}': 'The MCP server does not provide the generation tool “{0}”.',
+  'MCP 未提供绑骨工具': 'The MCP server has no rigging tool.',
+  '远程 MCP 输入应为 PNG、WebP 或 JPEG': 'Use PNG, WebP or JPEG for remote MCP input.',
+  'Tripo MCP 工具 {0} 执行失败': 'The Tripo MCP tool “{0}” failed.',
+  'MCP 未提供状态查询工具，远程任务 ID 已保存': 'The MCP server has no status tool. The remote task ID was saved.',
+  'Tripo 任务无法继续（{0}）': 'The Tripo job cannot continue ({0}).',
+  '等待 Tripo 任务超时，可以重试以继续查询同一任务': 'The Tripo task timed out. Retry to check the same task again.',
+  '独立重拓扑的面数上限为 Quad 10000 或 Tri 20000': 'Standalone retopology supports up to 10,000 Quad or 20,000 Tri faces.',
+  'MCP 处理需要原模型任务 ID，本地模型请切换为 Tripo REST v3': 'MCP requires the original model task ID. Use Tripo REST v3 for local models.',
+  '绑骨需要生成网关返回模型任务 ID': 'Rigging requires a model task ID from the generation gateway.',
+  'Tripo 建模中 ({0}/{1})…': 'Generating Tripo model ({0}/{1})…',
+  '正在提交 Tripo 任务 ({0}/{1})…': 'Submitting Tripo job ({0}/{1})…',
+  '已生成 {0} 个 3D 候选，待画布检验定稿': '3D candidates ready for review on the canvas ({0})',
+  '已生成并登记 {0} 个 3D 模型': 'Generated 3D models added to the library ({0})',
+  'Tripo {0} 请求失败（HTTP {1}）：{2}': 'The Tripo request to {0} failed (HTTP {1}). {2}',
+  'Tripo 不支持此输入文件格式': 'Tripo does not support this file format.',
+  '文件超过 Tripo 上传大小限制': 'The file exceeds Tripo’s upload limit.',
+  'Tripo 未返回上传标识': 'Tripo returned no upload token.',
+  '多视图需要正面和至少一个侧面或背面': 'Include the front view and at least one side or back view.',
+  'Tripo 未返回任务 ID': 'Tripo returned no task ID.'
+}
+
+export const msg = createMessageTag(en)

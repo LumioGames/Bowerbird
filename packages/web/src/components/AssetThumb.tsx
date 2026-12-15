@@ -30,6 +30,15 @@ export function thumbKind(a: AssetSummary): ThumbKind {
   return 'none'
 }
 
+/** The quick look strip only has space for a picture or a format icon. */
+export function FilmstripThumb({ asset }: { asset?: AssetSummary }) {
+  const src = asset?.thumbState === 'ready' ? asset.thumbnail : null
+  const [failed, setFailed] = React.useState<string | null>(null)
+  return src && src !== failed
+    ? <img src={src} alt="" className="size-full object-cover" loading="lazy" onError={() => setFailed(src)} />
+    : <Icon name={kindIcon(asset?.format ?? 'unknown')} size={20} className="mx-auto text-ink-3" />
+}
+
 function ext(name: string): string { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i) : '' }
 
 function Placeholder({ icon, text, children }: { icon: string; text?: React.ReactNode; children?: React.ReactNode }) {

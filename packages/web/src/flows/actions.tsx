@@ -361,7 +361,12 @@ export async function knownReferrers(ids: readonly string[]): Promise<{ referrer
 }
 
 function TrashConfirm({ ids, referrers, days, onDone }: { ids: string[]; referrers: AssetSummary[] | null; days: number; onDone: (ok: boolean) => void }) {
-  const body = referrers == null ? t('del.textUnknown', { days }) : referrers.length ? t('del.textRef', { n: referrers.length, days }) : t('del.text', { days })
+  const many = ids.length > 1
+  const body = referrers == null ? t('del.textUnknown', { days })
+    : !many ? (referrers.length ? t('del.textRef', { n: referrers.length, days }) : t('del.text', { days }))
+    : referrers.length
+      ? t('del.textRefMany', { n: referrers.length, days })
+      : t('del.textMany', { days })
   return (
     <ConfirmDialog title={t('del.title', { name: label(ids) })} body={body} confirmLabel={t('del.ok')} icon="trash-2" danger onDone={onDone}>
       {referrers && referrers.length > 0 && <ReferrerList referrers={referrers} />}

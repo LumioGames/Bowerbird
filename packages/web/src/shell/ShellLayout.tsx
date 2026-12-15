@@ -145,7 +145,7 @@ function Frame({ lib }: { lib: string }) {
   }, [])
   React.useEffect(() => { window.dispatchEvent(new CustomEvent(INSPECTOR_STATE, { detail: { open: !prefs.inspClosed } })) }, [prefs.inspClosed])
   useShortcut('mod+,', () => { void navigate(libPath(lib, '/settings')) }, { inInput: true })
-  useShortcut('mod+z', () => { undoLast().then(e => { if (!e) toast({ title: t('undo.nothing') }) }, err => toastError(err)) })
+  useShortcut('mod+z', () => { undoLast().then(e => { if (e) toast({ title: t('undo.done', { label: e.label }) }) }, err => toastError(err)) })
 
   /* creation jobs report back on toasts: a follow-up (「挑选…」, ADR-042) or a failure */
   React.useEffect(() => {

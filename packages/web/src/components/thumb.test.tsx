@@ -1,11 +1,22 @@
 import * as React from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
-import { AssetThumb } from './AssetThumb'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { AssetThumb, FilmstripThumb } from './AssetThumb'
 import { KIND_ICON, hasIcon, kindIcon } from './Icon'
 import { gid, summary } from '../pages/shared/test/fake'
 
 afterEach(cleanup)
+
+it('uses the format icon in the filmstrip without requesting unavailable thumbnails and after a load failure', () => {
+  const asset = summary({ id: gid(7), name: 'chest.md', format: 'doc', thumbnail: '/thumb', thumbState: 'none' })
+  const { container, rerender } = render(<FilmstripThumb asset={asset} />)
+  expect(container.querySelector('img')).toBeNull()
+  const icon = container.querySelector('svg')!.outerHTML
+  rerender(<FilmstripThumb asset={{ ...asset, thumbState: 'ready' }} />)
+  fireEvent.error(container.querySelector('img')!)
+  expect(container.querySelector('img')).toBeNull()
+  expect(container.querySelector('svg')!.outerHTML).toBe(icon)
+})
 
 describe('AssetThumb', () => {
   it.each([undefined, 32, 128])('queries both cell dimensions before showing the failure label (size %s)', size => {

@@ -682,7 +682,15 @@ const ja: Record<string, string> = {
   'cr.needInput': '先に{role}を選んでください',
 
   /* undo, errors */
-  'undo.nothing': '元に戻せる操作はありません',
+  'undo.done': '「{label}」を元に戻しました',
+  'del.textMany': 'これらに依存しているアセットはありません。ゴミ箱から {days} 日間は復元できます。',
+  'del.textRefMany': '{n} 個のアセットがこれらに依存しています。削除すると参照先のファイルが見つからなくなります。ゴミ箱から {days} 日間は復元できます。',
+  'up.comparing': '内容を比較しています…',
+  'up.identical': '内容は同じです',
+  'up.openFolder': 'フォルダを開く',
+  'up.doneTo': '{dest} に {n} 件のファイルをアップロードしました',
+  'up.doneSkipped': '{n} 件をアップロードし、同名の {k} 件をスキップしました',
+  'up.doneToSkipped': '{dest} に {n} 件をアップロードし、同名の {k} 件をスキップしました',
   'err.generic': '完了しませんでした：{message}',
   'err.network': 'Bowerbird サービスに接続できません',
   'err.notLocal': 'Bowerbird を実行しているコンピュータでのみ使えます',

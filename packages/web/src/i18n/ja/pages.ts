@@ -442,7 +442,7 @@ const ja: Record<string, string> = {
   'iss.done.slotFixed': '不正なスロット名を取り除きました',
   'iss.done.rewrite': 'ライブラリの記録で書き直し、読み取れないファイルをゴミ箱に移動しました',
   'iss.emptyTitle': 'ライブラリに問題はありません',
-  'iss.emptyText': 'スキャンで新しい問題が見つかると、こことサイドバーの「問題あり」に表示されます。',
+  'iss.emptyText': 'スキャンで新しい問題が見つかると、こことサイドバーの「整合性」に表示されます。',
 
   /* trash */
   'trash.title': 'ゴミ箱',
@@ -748,8 +748,7 @@ const ja: Record<string, string> = {
   'graph.legend.hideTip': '押すとこの関係を描きません',
   'graph.legend.showTip': '押すとこの関係を描きます',
   'set.p.optionalBuiltin': 'オプション内蔵',
-  'detail.returnToCanvas': '作成キャンバスに戻る',
-  'detail.tab.canvas': 'キャンバス'
+  'detail.createOnCanvas': 'キャンバスで作成'
 }
 
 export default ja

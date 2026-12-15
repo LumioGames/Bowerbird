@@ -16,7 +16,7 @@ import * as A from '../flows/actions'
 import { exportDialog } from '../flows/export'
 import { openRelationDialog } from '../graph/RelationDialog'
 import { rt } from '../shell/runtime'
-import { actionsFor, creatorFits, hasParams, runPluginAction, startCreator } from '../flows/creators'
+import { actionsFor, creatorFits, hasParams, isRouted, runPluginAction, startCreator } from '../flows/creators'
 import { pluginText } from '../plugins/text'
 
 /**
@@ -55,13 +55,16 @@ export function assetMenuEntries(i: AssetMenuInput, run: (id: string) => void): 
   const k = (spec: string) => kbd(spec, mac)
   const item = (id: string, icon: string, label: string, o: Partial<Extract<MenuEntry, { id: string }>> = {}): MenuEntry => ({ id, icon, label, onSelect: () => run(id), ...o })
   const fitting = i.creators.filter(c => creatorFits(c, as))
+  const creatorItem = (c: CreatorInfo) => item(`creator:${c.id}`, 'sparkles', `${pluginText(c.pluginId, c.displayName)}…`, { hint: pluginText(c.pluginId, c.pluginName) })
+  const generate = fitting.filter(isRouted).map(creatorItem)
   return [
     ...(many ? [{ header: t('act.selected', { n: as.length }) }] : []),
     ...(i.context === 'detail' ? [] : [item('open', 'maximize-2', t('act.open'), { kbd: mac ? '↵' : 'Enter', disabled: many })]),
     item('quicklook', 'eye', t('act.quicklook'), { kbd: t('common.space') }),
     item('compare', 'git-compare-arrows', t('act.compare'), { disabled: as.length !== 2 }),
     'sep',
-    ...fitting.map(c => item(`creator:${c.id}`, 'sparkles', `${pluginText(c.pluginId, c.displayName)}…`, { hint: pluginText(c.pluginId, c.pluginName) })),
+    ...(generate.length ? [{ id: 'generate', icon: 'sparkles', label: t('act.generate'), sub: generate }] : []),
+    ...fitting.filter(c => !isRouted(c)).map(creatorItem),
     'sep',
     ...(i.isLocal
       ? [
@@ -127,7 +130,7 @@ function useMenuContext() {
   const lib = useLibraryId()
   const info = useQuery({ queryKey: qk.library(lib), queryFn: () => api.libraries.get(lib) })
   const creators = useQuery({ queryKey: qk.creators(lib), queryFn: () => api.creators.list(lib), enabled: !!info.data?.hasCreators, staleTime: 60_000 })
-  return { isLocal: info.data?.isLocal ?? false, creators: creators.data?.creators ?? [] }
+  return { isLocal: info.data?.isLocal ?? false, creators: info.data?.hasCreators ? creators.data?.creators ?? [] : [] }
 }
 
 /** Plugin actions for the selection, asked for when the menu opens; none when the server cannot list them. */

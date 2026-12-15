@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
 import type { FolderNode, LibraryInfo, SmartView } from '@bowerbird/schema'
 import {
@@ -10,7 +10,9 @@ import { Icon } from '../components/Icon'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
-import { fmtInt } from '../lib/format'
+import { deleteDraft, renameDraft } from '../canvas/drafts'
+import { openCanvas, type CanvasLocation } from '../canvas/navigation'
+import { fmtDateTime, fmtInt } from '../lib/format'
 import { kbd } from '../lib/platform'
 import { MenuEntries, type MenuEntry } from '../overlays/menu'
 import { toast } from '../overlays/toast'
@@ -18,6 +20,7 @@ import { usePluginRegistry, PluginSlot } from '../plugins/registry'
 import { bundleFolder, deleteSmart, newFolder, renameFolder, renameSmart, saveSmart, scanFolder, trashFolder, updateSmart } from '../flows/folders'
 import { revealLibrary, switchLibraryDialog } from '../flows/library'
 import { moveAssets } from '../flows/actions'
+import { useCreatorMenu } from '../flows/creators'
 import { hasConditions, paramsFromState, smartQueryOf, stateFromParams, stateFromSmart, chipsOf } from '../browse/query'
 import { libPath } from './runtime'
 import { DRAG_TYPE } from './drag'
@@ -25,7 +28,7 @@ import { TasksRing, tasksLabel, useTasksState } from './TasksRing'
 import { HelpMenu } from '../onboarding/HelpMenu'
 
 /**
- * Side bar (web-shell.md 左栏, pages.md 外壳): the library menu, the five views with counts (「有问题」counts the
+ * Side bar (web-shell.md 左栏, pages.md 外壳): the library menu, the five views with counts (「完整性」counts the
  * same way as the integrity page and flashes when it changes), smart folders, the real folder tree (display name,
  * icon, note; drag assets onto a folder to move them), plugin sections, and the footer「设置」「帮助」「标签」「任务」.
  */
@@ -53,6 +56,14 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
   const curView = onBrowse && curFolder == null && !curSmart ? sp.get('view') ?? 'all' : page === 'issues' ? 'issues' : page === 'trash' ? 'trash' : null
 
   const folders = useQuery({ queryKey: qk.folders(lib), queryFn: () => api.folders.tree(lib) })
+  const qc = useQueryClient()
+  const canvases = useQuery({ queryKey: qk.canvases(lib), queryFn: () => api.canvases.list(lib) })
+  const { canCreateCanvas } = useCreatorMenu(lib, !!info?.hasCreators)
+  const showCanvas = (workspaceId?: string) => {
+    if (workspaceId && loc.pathname === libPath(lib, `/canvas/${encodeURIComponent(workspaceId)}`)) return
+    const replaceCanvas = page === 'canvas' ? (loc.state as CanvasLocation | null) ?? { back: false } : undefined
+    openCanvas(navigate, lib, { workspaceId, folder: workspaceId ? null : curFolder, replaceCanvas })
+  }
   const views = useQuery({ queryKey: qk.views(lib), queryFn: () => api.views.list(lib) })
   const reg = usePluginRegistry()
   const smart = (views.data?.views ?? []).filter(v => !v.builtin)
@@ -65,7 +76,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
     setOpen(o => { const n = new Set(o); for (let i = 1; i < parts.length; i++) n.add(parts.slice(0, i).join('/')); return n.size === o.size ? o : n })
   }, [curFolder])
 
-  // 「有问题」flashes when its number changes.
+  // 「完整性」flashes when its number changes.
   // Same count as the integrity page header (「N 个资产」, every level), E-09.
   const issues = info?.stats.issueAssets
   const prevIssues = React.useRef(issues)
@@ -147,8 +158,9 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
 
   const counts = info?.counts
   const tops = folders.data?.root.children ?? []
-  // three trees (views, smart folders, folders), each with roving focus and the tree keys
+  // Each tree has its own roving focus and keyboard navigation.
   const viewKeys = useTreeKeys<HTMLDivElement>()
+  const canvasKeys = useTreeKeys<HTMLDivElement>()
   const smartKeys = useTreeKeys<HTMLDivElement>()
   const folderKeys = useTreeKeys<HTMLDivElement>()
   return (
@@ -180,6 +192,31 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
               count={counts ? fmtInt(v.id === 'issues' ? info!.stats.issueAssets : counts[v.id]) : undefined} selected={curView === v.id} onClick={() => openView(v.id)} data-view={v.id} />
           ))}
         </div>
+        {(canCreateCanvas || canvases.isError || !!canvases.data?.canvases.length) && <>
+          <SectionLabel><span title={t('side.canvasesHint')}>{t('side.canvases')}</span></SectionLabel>
+          <div role="tree" aria-label={t('side.canvases')} {...canvasKeys}>
+            {canCreateCanvas && <Row icon="plus" label={t('bar.newCanvas')} data-onboard={onBrowse ? 'side.canvases' : undefined} onClick={() => showCanvas()} />}
+            {canvases.data?.canvases.map(c => (
+              <ContextMenu key={c.id} modal={false}>
+                <ContextMenuTrigger asChild>
+                  <Row icon="waypoints" label={c.title} title={c.title} sub={fmtDateTime(c.updatedAt)} subBlock
+                    selected={loc.pathname === libPath(lib, `/canvas/${encodeURIComponent(c.id)}`)} onClick={() => showCanvas(c.id)}
+                    onKeyDown={e => {
+                      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (!e.repeat) void deleteDraft(qc, lib, c)
+                    }} />
+                </ContextMenuTrigger>
+                <ContextMenuContent><MenuEntries kind="context" close={() => {}} entries={[
+                  { id: 'rename', icon: 'pencil', label: t('canvas.rename'), onSelect: () => void renameDraft(qc, lib, c) },
+                  { id: 'delete', icon: 'trash-2', label: t('canvas.remove'), danger: true, onSelect: () => void deleteDraft(qc, lib, c) }
+                ]} /></ContextMenuContent>
+              </ContextMenu>
+            ))}
+            {canvases.isError && <Row icon="refresh-cw" label={t('common.retry')} onClick={() => void canvases.refetch()} />}
+          </div>
+        </>}
           <SectionLabel action={
             <Button variant="ghost" size="icon-sm" aria-label={t('side.saveSmart')} title={t('side.saveSmart')}
               onClick={() => { if (!curState || !hasCond) { toast({ title: t('smart.needCond') }); return } void saveSmart(smartQueryOf(curState, smart.find(s => s.name === curSmart)), suggestedName, smart) }}>

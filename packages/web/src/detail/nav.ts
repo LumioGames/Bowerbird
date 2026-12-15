@@ -1,4 +1,5 @@
 import type { NavigateFunction } from 'react-router'
+import { canvasDetailOrigin } from '../canvas/navigation'
 
 /**
  * Detail page navigation (web-shell.md 浏览路径): moving from one asset to another inside the detail page pushes a
@@ -12,9 +13,11 @@ import type { NavigateFunction } from 'react-router'
 export interface TrailStep { id: string; tab: string; name?: string }
 export interface DetailState {
   trail?: TrailStep[]
-  /** Browse URL (path + search) the detail page was opened from, and its title for the first crumb. */
+  /** Origin URL (path + search) and title for the first crumb. */
   from?: string
   fromLabel?: string
+  /** Return to the original canvas history entry, which holds its own way back. Independent of the capped trail. */
+  canvasDelta?: number
 }
 
 export const assetPath = (lib: string, id: string, tab?: string | null) =>
@@ -24,13 +27,16 @@ export const assetPath = (lib: string, id: string, tab?: string | null) =>
 export function openAssetDetail(navigate: NavigateFunction, lib: string, id: string, o: { tab?: string; from?: string; fromLabel?: string; list?: string[] } = {}): void {
   if (o.list) setDetailList(o.list)
   const from = o.from ?? (typeof location !== 'undefined' ? location.pathname + location.search : undefined)
-  navigate(assetPath(lib, id, o.tab), { state: { from, fromLabel: o.fromLabel, trail: [] } satisfies DetailState })
+  const state: DetailState = { from, fromLabel: o.fromLabel, trail: [], ...canvasDetailOrigin(lib, from) }
+  navigate(assetPath(lib, id, o.tab), { state })
 }
 
 /** From inside the detail page (graph node, related asset): push one step. */
 export function stepTo(navigate: NavigateFunction, lib: string, cur: { id: string; tab: string; name?: string; state: DetailState }, id: string, tab: string): void {
   const trail = [...(cur.state.trail ?? []), { id: cur.id, tab: cur.tab, name: cur.name }].slice(-20)
-  navigate(assetPath(lib, id, tab), { state: { ...cur.state, trail } satisfies DetailState })
+  const state = { ...cur.state, trail }
+  if (state.canvasDelta) state.canvasDelta--
+  navigate(assetPath(lib, id, tab), { state })
 }
 
 /** Which crumbs show: with more than two steps, the earlier ones fold into「…」(pages.md 详情页). */
@@ -44,8 +50,8 @@ export function crumbs(trail: TrailStep[]): { shown: number[]; hidden: number[] 
 export function backDelta(trail: TrailStep[], k = trail.length - 1): number { return -(trail.length - k) }
 
 /**
- * Where Esc / the first crumb goes: straight to the page the detail page was opened from (its exact URL), else the
- * library. Not a history step count — the trail keeps only the last 20 steps, so counting back could stop half way.
+ * Outside a canvas, Esc / the first crumb returns to the origin URL, or the library.
+ * The visible trail keeps only the last 20 steps and cannot tell us how far back to go.
  */
 export function closeTarget(lib: string, state: DetailState): { to: string } {
   return { to: state.from ?? `/libraries/${encodeURIComponent(lib)}` }

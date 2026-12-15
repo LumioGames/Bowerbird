@@ -397,6 +397,11 @@ function videoContent(v: FbxNode): Uint8Array | null {
   return null
 }
 
+/** The summary needs the original material indices, including names the probe filters out. */
+export function fbxMaterialLabels(doc: FbxDocument): string[] {
+  return childrenNamed(doc.nodes.find(n => n.name === 'Objects'), 'Material').map(m => fbxObjectName(m.props[1]))
+}
+
 export function fbxInfo(doc: FbxDocument): FbxInfo {
   const objects = doc.nodes.find(n => n.name === 'Objects')
   let triangles = 0, vertices = 0, complete = !doc.truncated

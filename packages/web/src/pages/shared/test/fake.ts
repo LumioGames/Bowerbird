@@ -14,7 +14,8 @@ export const fakeApi = {
   config: { get: fn(), patch: fn() },
   plugins: { list: fn(), install: fn(), update: fn(), enable: fn(), disable: fn(), diagnose: fn(), machineSettings: fn(), putMachineSettings: fn(), librarySettings: fn(), putLibrarySettings: fn(), webUrl: (id: string) => `/api/v1/plugins/${id}/web` },
   creators: { list: fn(), schema: fn(), run: fn() },
-  canvases: { get: fn(), put: fn() },
+  canvases: { list: fn(), get: fn(), put: fn(), remove: fn() },
+  views: { list: fn() },
   search: fn(),
   assets: {
     register: fn(), get: fn(), review: fn(), versions: fn(), lineage: fn(), restoreVersion: fn(), replaceContent: fn(), acceptTags: fn(), dismissTags: fn(), remove: fn(), batch: fn(), patch: fn(), apply: fn(), untrack: fn(),

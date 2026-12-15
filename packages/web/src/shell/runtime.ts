@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { NavigateFunction } from 'react-router'
-import type { LibraryInfo } from '@bowerbird/schema'
+import type { JobInfo, LibraryInfo } from '@bowerbird/schema'
 
 /**
  * What operations started from menus, shortcuts and dialogs need to know, wherever they are started:
@@ -17,6 +17,8 @@ export interface ShellRuntime {
   navigate: NavigateFunction
   /** The browse page's current folder (upload target), '' = library root, null = not in a folder. */
   currentFolder: () => string | null
+  /** Bound to the page that submitted a dialog-based creation job. */
+  trackCreator?: (job: JobInfo) => void
 }
 
 let current: ShellRuntime | null = null

@@ -37,6 +37,7 @@ export const en = {
   '{0} 的记录刚被别处改过，请再试一次': 'The record for {0} just changed elsewhere. Try again.',
   '画布标识不合法：{0}': 'Invalid canvas ID: {0}.',
   '画布目录无效': 'The canvas folder is invalid.',
+  '找不到画布 {0}': 'Canvas not found: {0}.',
   '以图搜图需要语义搜索插件，现在没有安装': 'Search by image requires a semantic search plugin. None is installed.',
   '这个插件需要更新版本的 Bowerbird（{0}.x），现在是 {1}': 'This plugin requires a newer version of Bowerbird ({0}.x). You are running {1}.',
   '这个插件是给旧版本 Bowerbird（{0}.x）写的，现在是 {1}，需要插件更新': 'This plugin was written for an older version of Bowerbird ({0}.x). You are running {1}. Update the plugin.',

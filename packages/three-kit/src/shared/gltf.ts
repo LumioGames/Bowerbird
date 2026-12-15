@@ -95,6 +95,9 @@ export interface GltfInfo {
   bounds: Bounds | null
   materialNames: string[]
   clipNames: string[]
+  /** Empty entries mark missing names, even when an authored name looks like a generated one. */
+  materialLabels: string[]
+  clipLabels: string[]
   images: GltfImageInfo[]
   /** Every slot name in the file: external buffers and images, named packed images (ADR-018). */
   references: string[]
@@ -331,6 +334,9 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
   for (const s of json.skins ?? []) for (const j of s.joints ?? []) joints.add(j)
 
   const bounds = Number.isFinite(min[0]) ? { min, max } : null
+  const authoredName = (item: Json): string => typeof item.name === 'string' ? item.name : ''
+  const materialLabels = (json.materials as Json[]).map(authoredName)
+  const clipLabels = (json.animations as Json[]).map(authoredName)
   return {
     binary: c.binary,
     triangles, vertices, meshes: meshInstances,
@@ -341,8 +347,8 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
     animations: (json.animations ?? []).length,
     hasUV, hasNormals, hasVertexColors, vertexColorSets,
     bounds,
-    materialNames: (json.materials as Json[]).map((m, i) => (typeof m.name === 'string' && m.name) || `材质 ${i + 1}`),
-    clipNames: (json.animations as Json[]).map((a, i) => (typeof a.name === 'string' && a.name) || `动画 ${i + 1}`),
+    materialNames: materialLabels.map((name, i) => name || `材质 ${i + 1}`), materialLabels,
+    clipNames: clipLabels.map((name, i) => name || `动画 ${i + 1}`), clipLabels,
     images, references, embedded, missingBuffers
   }
 }

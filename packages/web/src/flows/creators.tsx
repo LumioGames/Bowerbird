@@ -1,6 +1,10 @@
 import * as React from 'react'
-import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput } from '@bowerbird/schema'
+import { useQuery } from '@tanstack/react-query'
+import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput, type JobInfo } from '@bowerbird/schema'
 import { Button, Input, Switch, Textarea, ToggleGroup, ToggleGroupItem } from '@bowerbird/plugin-sdk/web'
+import { useLocation, useNavigate } from 'react-router'
+import { openAssetDetail } from '../detail/nav'
+import { onLibraryEvent } from '../lib/events'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
@@ -9,13 +13,14 @@ import { FormDialog, openDialog } from '../overlays/dialogs'
 import { pickAsset } from '../shell/picker'
 import { Icon } from '../components/Icon'
 import { AssetThumb } from '../components/AssetThumb'
+import { openCanvas } from '../canvas/navigation'
+import { uid } from '../canvas/types'
 import { libPath, rt } from '../shell/runtime'
 import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugins/text'
 
 /**
- * Creation ways from creator plugins (ADR-016): the shell draws the form each one declares — inputs by role
- * (assets, chosen with the picker), parameters from its JSON Schema — shows「某插件提供」, and starts a job that
- * shows up with the pipeline's tasks. A creation way with its own page opens that page instead.
+ * Routed creators open a canvas (ADR-133). Other creators open their own page or a shell dialog with
+ * asset inputs by role, parameters from their JSON Schema and the plugin name (ADR-016).
  * Plugin actions on a selection (right-click menu, plugin-system.md「动作」) use the same parameter form.
  */
 export type Schema = { type?: string; title?: string; description?: string; enum?: unknown[]; enumNames?: string[]; 'x-enumNames'?: string[]; default?: unknown; format?: string; maxLength?: number; minimum?: number; maximum?: number; properties?: Record<string, Schema>; required?: string[]; 'x-placeholder'?: string; 'x-widget'?: 'textarea' | 'segmented' | string }
@@ -33,10 +38,73 @@ export function creatorFits(c: CreatorInfo, sel: readonly AssetSummary[]): boole
   return !!creatorInputFor(c, sel)
 }
 
+export function isRouted(c: CreatorInfo): boolean { return !!c.ioRoutes?.length }
+
+/** Both the sidebar and New menu follow the current library, even while disabled plugins are still cached. */
+export function useCreatorMenu(lib: string, enabled: boolean) {
+  const query = useQuery({ queryKey: qk.creators(lib), queryFn: () => api.creators.list(lib), enabled, staleTime: 60_000 })
+  const creators = enabled ? query.data?.creators ?? [] : []
+  return { creators, canCreateCanvas: creators.some(isRouted) }
+}
+
 export async function startCreator(c: CreatorInfo, preselected: readonly AssetSummary[] = []): Promise<void> {
-  const { go, lib } = rt()
+  const { go, lib, navigate, currentFolder } = rt()
+  if (isRouted(c)) {
+    const source = preselected[0]
+    const input = creatorInputFor(c, preselected)
+    if (source && !input) return
+    const routes = c.ioRoutes!
+    const route = routes.find(r => source
+      ? r.accepts.some(slot => slot.kind === source.format && (!slot.views || source.hasViews))
+      : r.accepts.every(slot => slot.kind === 'text' || slot.min === 0)) ?? routes[0]!
+    openCanvas(navigate, lib, {
+      workspaceId: source ? `asset-${source.id}` : undefined,
+      folder: source ? undefined : currentFolder(),
+      seed: { nodeId: uid('n'), creatorId: c.id, output: route.produces, role: input?.role }
+    })
+    return
+  }
   if (c.page) { go(libPath(lib, `/plugins/${encodeURIComponent(c.pluginId)}/${encodeURIComponent(c.page)}`)); return }
   await openDialog(close => <CreatorForm creator={c} preselected={preselected} onClose={() => close()} />)
+}
+
+/**
+ * Only a dialog started in this tab may take the user to its results. Bind the initiating page before
+ * submitting, and check the job once after the response in case the final event already went by.
+ */
+export function useDialogCreatorResults(lib: string) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const pending = React.useMemo(() => new Map<string, symbol>(), [lib])
+  // A history POP can reuse a key. Only the uninterrupted visit that started the job may auto-open it.
+  const visit = React.useMemo(() => Symbol(), [location.key])
+  const current = React.useRef(visit)
+  current.current = visit
+  const finish = React.useCallback((job: JobInfo) => {
+    const origin = pending.get(job.id)
+    if (!origin || !['done', 'failed', 'cancelled', 'skipped'].includes(job.status)) return
+    pending.delete(job.id)
+    if (job.status !== 'done' || !job.outputs.length) return
+    const outputs = job.outputs
+    const open = () => openAssetDetail(navigate, lib, outputs[0]!, { list: outputs })
+    if (outputs.length === 1 && current.current === origin) return open()
+    toast({ kind: 'success', title: outputs.length === 1 ? t('cr.completedOne') : t('cr.completed', { n: outputs.length }),
+      action: { label: t('common.open'), onClick: open } })
+  }, [lib, navigate, pending])
+
+  React.useEffect(() => {
+    const off = onLibraryEvent((type, data) => {
+      if (type === 'job.updated') finish(data as JobInfo)
+    })
+    return off
+  }, [finish])
+  React.useEffect(() => () => pending.clear(), [pending])
+
+  return (job: JobInfo) => {
+    pending.set(job.id, visit)
+    finish(job)
+    if (pending.has(job.id)) void api.jobs.get(lib, job.id).then(finish).catch(() => { /* SSE still reports completion */ })
+  }
 }
 
 function defaults(schema: Schema): Record<string, unknown> {
@@ -48,7 +116,7 @@ function defaults(schema: Schema): Record<string, unknown> {
 function folderOf(a: AssetSummary): string { const i = a.path.lastIndexOf('/'); return i < 0 ? '' : a.path.slice(0, i) }
 
 function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInfo; preselected: readonly AssetSummary[]; onClose: () => void }) {
-  const { lib, currentFolder, go } = rt()
+  const { lib, currentFolder, go, trackCreator } = rt()
   // the plugin's names, form and input roles in the shell's language (its manifest translations)
   const schema = React.useMemo(() => pluginSchema(c.pluginId, c.params as Schema), [c])
   const name = pluginText(c.pluginId, c.displayName)
@@ -70,7 +138,7 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
       const job = await api.creators.run(lib, c.id, { params: vals, inputs: Object.entries(ins).map(([role, a]) => ({ role, id: a.id })), folder })
       onClose()
       toast({ title: t('cr.started', { name }), action: { label: t('cr.viewJobs'), onClick: () => go(libPath(lib, '/settings/tasks')) } })
-      void job
+      trackCreator?.(job)
     } catch (e) { toastError(e) }
   }
 

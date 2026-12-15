@@ -100,11 +100,13 @@ test('the editor opens it: the run ok, body, grip and grip_left in the outliner'
   await expect.poll(async () => names.evaluateAll(els => els.map(e => e.getAttribute('data-part')))).toEqual(['body', 'grip', 'grip_left'])
 })
 
-test('only the modeling plugin\'s creator (no I/O routes): the source\'s second detail tab is「关系」, not「画布」(ADR-131)', async ({ page }) => {
+test('only the modeling plugin\'s creator (no I/O routes): the source opens in View with a Relations tab and no canvas entry (ADR-133)', async ({ page }) => {
   await openDetail(page, bb, IMPORTED)
+  await expect(detailTabs(page).getByRole('tab', { name: '查看' })).toHaveAttribute('aria-selected', 'true')
   const second = detailTabs(page).getByRole('tab').nth(1)
   await expect(second).toHaveText(/^关系/)
   await second.click()
   await expect(second).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('button', { name: '返回创作画布' })).toHaveCount(0)
+  await expect(page.locator('.w2-rg__view')).toBeVisible()
+  await expect(page.getByRole('button', { name: '在画布里创作' })).toHaveCount(0)
 })

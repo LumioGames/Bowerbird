@@ -219,6 +219,26 @@ describe('PluginHost activation for a library', () => {
     expect(lp.enabled().map(p => p.id)).toEqual(['bowerbird.ok'])
   })
 
+  it('validates a whole machine patch before saving and defaults invalid stored values', async () => {
+    const id = 'bowerbird.options'
+    writePlugin(builtin, 'options', { id, manifest: { contributes: { settings: { type: 'object', properties: {
+      ratio: { type: 'number', minimum: 1, maximum: 3, default: 2 }, enabled: { type: 'boolean' },
+      rows: { type: 'array' }, key: { type: 'string', writeOnly: true }
+    } } } } })
+    const cfg = machine({ plugins: { [id]: { ratio: 4 } } })
+    const h = host(cfg)
+    await h.discover()
+    expect(h.machineSettings(id)).toEqual({ ratio: 2 })
+    for (const patch of [{ ratio: 0 }, { ratio: 4 }, { ratio: '2' }, { rows: {} }, { enabled: 1 }, { key: ['sensitive'] }]) {
+      await expect(h.setMachineSettings(id, { enabled: true, ...patch })).rejects.toMatchObject({
+        code: 'validation_failed', message: expect.not.stringContaining('sensitive')
+      })
+      expect(cfg.get().plugins[id]).toEqual({ ratio: 4 })
+    }
+    await h.setMachineSettings(id, { ratio: 1, enabled: false, rows: [] })
+    expect(h.machineSettings(id)).toEqual({ ratio: 1, enabled: false, rows: [] })
+  })
+
   it('binds a plugin context to the library: settings, data and temp dirs, change events, routes, creators', async () => {
     writePlugin(builtin, 'ctx', {
       id: 'bowerbird.ctx',

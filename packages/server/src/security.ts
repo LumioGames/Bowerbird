@@ -207,7 +207,9 @@ export function parseActor(raw: string | string[] | undefined): string {
 }
 
 /** LAN warning printed at startup (copy.md「局域网常驻警告」, plugin-system.md「信任模型」). */
-export function lanWarning(address: string, locale: Locale = matchLocale([process.env.BOWERBIRD_LANG ?? '']) ?? SOURCE_LOCALE): string {
+export function lanWarning(address: string, locale: Locale = matchLocale([
+  process.env.BOWERBIRD_LANG?.trim() || process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale
+]) ?? SOURCE_LOCALE): string {
   return [
     msg`警告：任何能访问这个地址的人，都能读写整个资产库，也能在这台电脑上安装插件、运行程序。`,
     msg`Bowerbird 没有登录功能。只在可信的局域网里打开，不要直接暴露到公网。`,

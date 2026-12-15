@@ -1,6 +1,16 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '、': ', ',
+  '设置项「{0}」无效：{1}': 'Invalid setting “{0}”: {1}',
+  '可选值：{0}': 'Allowed values: {0}.',
+  '需要字符串': 'Expected a string.',
+  '需要布尔值（true 或 false）': 'Expected a boolean (true or false).',
+  '需要数组': 'Expected an array.',
+  '需要数字': 'Expected a number.',
+  '需要整数': 'Expected an integer.',
+  '最小值为 {0}': 'The minimum is {0}.',
+  '最大值为 {0}': 'The maximum is {0}.',
   '需要外部工具 npm，这台电脑上没找到': 'The external tool npm is required but was not found on this computer.',
   'npm {0} 失败（{1}）：{2}': 'npm {0} failed (exit code {1}): {2}',
   '插件不能放在资产库里（{0}）：打开资产库不会运行库里的代码，请把插件放到资产库以外的文件夹': 'Plugins cannot be stored inside a library ({0}). Opening a library does not run code from it. Move the plugin to a folder outside the library.',

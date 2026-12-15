@@ -3,6 +3,7 @@
  * logging, data and temp dirs, change notifications, external tools, registration.
  */
 import { spawn } from 'node:child_process'
+import { settingValue } from './settings.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { RESERVED_PLUGIN_PATHS, type MachineConfig, type PluginManifest } from '@bowerbird/schema'
@@ -90,7 +91,7 @@ export function settingsReader(pluginId: string, manifest: PluginManifest | null
   const get = (key: string): unknown => {
     const scope = props[key]?.scope ?? 'machine'
     const v = scope === 'library' ? libValues()[key] : machineValues()[key]
-    return v !== undefined ? v : props[key]?.default
+    return props[key] ? settingValue(props[key], v) : v
   }
   return {
     get: <T = unknown>(key: string) => get(key) as T | undefined,

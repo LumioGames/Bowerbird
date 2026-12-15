@@ -154,3 +154,7 @@ it('passes the locale to serve startup notices', async () => {
   expect(result.err).toBe(lanWarning(url, 'en'))
   expect(result.out).toContain('Bowerbird started at ' + url)
 })
+
+it.each(['', '  \t'])('ignores blank BOWERBIRD_LANG %j', async BOWERBIRD_LANG => {
+  expect(await bb(['--help'], io({ BOWERBIRD_LANG }))).toEqual(await bb(['--help']))
+})

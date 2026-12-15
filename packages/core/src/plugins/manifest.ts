@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import {
-  formatMessage, isNamespacedContributionKey, joinMessages, PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS,
+  LOCALE_IDS, SOURCE_LOCALE, localizeText, type LocalizedMessage, formatMessage, isNamespacedContributionKey, joinMessages, PLUGIN_API_VERSION, PluginPackageJson, SUPPORTED_API_VERSIONS,
   type MessageTemplate, type PluginManifest
 } from '@bowerbird/schema'
 import { msg } from '../messages.en.js'
@@ -126,12 +126,24 @@ export function pluginContributionKeys(m: PluginManifest): string[] {
   return Object.keys(m.contributes).filter(isNamespacedContributionKey).sort()
 }
 
-/** Settings schema properties with their scope (default machine). */
-export function settingsProps(m: PluginManifest | null): Record<string, { scope: 'library' | 'machine'; default?: unknown }> {
-  const props = (m?.contributes.settings as { properties?: Record<string, Record<string, unknown>> } | undefined)?.properties ?? {}
-  const out: Record<string, { scope: 'library' | 'machine'; default?: unknown }> = {}
-  for (const [k, v] of Object.entries(props)) {
-    out[k] = { scope: v?.scope === 'library' ? 'library' : 'machine', ...(v && 'default' in v ? { default: v.default } : {}) }
+export function manifestText(m: PluginManifest | null | undefined, source: string): LocalizedMessage {
+  const translations: LocalizedMessage['translations'] = {}
+  for (const locale of LOCALE_IDS) {
+    if (locale !== SOURCE_LOCALE) translations[locale] = localizeText(source, locale, m?.l10n, m?.sourceLocale)
   }
-  return out
+  return { source: localizeText(source, SOURCE_LOCALE, m?.l10n, m?.sourceLocale), translations }
+}
+
+export interface Setting {
+  scope?: string
+  default?: unknown
+  type?: string
+  enum?: unknown[]
+  minimum?: number
+  maximum?: number
+  writeOnly?: boolean
+}
+
+export function settingsProps(m: PluginManifest | null): Record<string, Setting> {
+  return (m?.contributes.settings?.properties ?? {}) as Record<string, Setting>
 }

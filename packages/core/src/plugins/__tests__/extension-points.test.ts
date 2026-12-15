@@ -97,6 +97,9 @@ describe('plugin-defined extension points and declared settings reads', () => {
     expect(Object.isFrozen(got)).toBe(true)
     expect(() => ctxOf('x.scene').settingsOf('x.a')).toThrow(/reads\.settings/)
     expect(() => ctxOf('x.a').settingsOf('x.look')).toThrow(/reads\.settings/)
+    lib.json.settings.plugins!['x.look'] = { env: 123 }
+    expect(ctxOf('x.scene').settingsOf('x.look')).toEqual({ env: 'studio' })
+    expect(ctxOf('x.look').settings.get('env')).toBe('studio')
     // Defaults when nothing is stored.
     await h.forLibrary(fakeLibrary(base, libraryJson(), 'lib2'))
     expect(ctxOf('x.scene').settingsOf('x.look')).toEqual({ env: 'studio' })

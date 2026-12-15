@@ -24,3 +24,7 @@ it('rejects unsupported explicit choices and missing values with all supported l
     expect(() => resolveLocale(argv, { BOWERBIRD_LANG: 'es' })).toThrow(/zh-CN, en, ja, ko/)
   }
 })
+
+it.each(['', '  \t'])('ignores blank BOWERBIRD_LANG %j', async BOWERBIRD_LANG => {
+  expect(resolveLocale([], { BOWERBIRD_LANG, LANG: 'ja_JP.UTF-8' })).toBe('ja')
+})

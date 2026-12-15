@@ -3,6 +3,7 @@
  * (ADR-135) and library.json declarations (ADR-012). Activation builds a PluginContext bound to the library; every
  * call into plugin code goes through `invoke` (exceptions caught, timed, failures counted).
  */
+import { settingValue } from './settings.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,7 +13,7 @@ import { CoreError, type CoreLogger, type CreatorEntry, type IdentifyResult, typ
 import { msg } from '../messages.en.js'
 import { encodeMessage, formatMessage, messageOf, type Locale, isNamespacedContributionKey } from '@bowerbird/schema'
 import { createPluginContext, emptyRegistrations, findOnPath, type Registrations } from './context.js'
-import { settingsProps } from './manifest.js'
+import { manifestText, settingsProps } from './manifest.js'
 
 export interface KnownPlugin {
   id: string
@@ -250,7 +251,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     const out: Record<string, unknown> = {}
     for (const [key, p] of Object.entries(props)) {
       if (p.scope !== 'library') continue
-      const v = stored[key] !== undefined ? stored[key] : p.default
+      const v = settingValue(p, stored[key])
       if (v !== undefined) out[key] = v
     }
     return out
@@ -286,6 +287,10 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
   }
 
   /* ───────────── LibraryPlugins ───────────── */
+
+  manifestText(pluginId: string, text: string) {
+    return manifestText(this.host.known().find(k => k.id === pluginId)?.manifest, text)
+  }
 
   enabled(): Array<{ id: string; version: string; displayName: string }> {
     return this.ordered().map(a => ({ id: a.k.id, version: a.k.version ?? '0.0.0', displayName: a.k.displayName }))
@@ -385,7 +390,7 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     if (typeof a.plugin?.diagnose !== 'function') {
       return {
         state: 'ready',
-        summary: formatMessage(msg`${a.k.displayName} 已启用，无需额外环境诊断`, locale),
+        summary: formatMessage(msg`${manifestText(a.k.manifest, a.k.displayName)} 已启用，无需额外环境诊断`, locale),
         steps: [{ id: 'active', label: formatMessage(msg`插件状态`, locale), status: 'pass', detail: formatMessage(msg`v${a.k.version ?? '0.0.0'} 已激活`, locale) }]
       }
     }

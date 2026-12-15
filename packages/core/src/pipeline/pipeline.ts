@@ -255,15 +255,19 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   const assetRow = (id: string): AssetRow | null =>
     (prep('SELECT id, name, hash, format, plugin, ext, missing, auxiliary, thumb_state, thumb_manual, aspect, badge FROM assets WHERE id = ?').get(id) as AssetRow | undefined) ?? null
 
-  function creatorName(r: JobRow): string | null {
+  function creatorName(r: JobRow) {
     if (!r.creator) return null
-    if (r.kind === 'action') return resolveAction(r.creator)?.action.title ?? null
-    return resolveCreator(r.creator)?.creator.displayName ?? null
+    const entry = r.kind === 'action' ? resolveAction(r.creator) : resolveCreator(r.creator)
+    if (!entry) return null
+    const name = 'action' in entry ? entry.action.title : entry.creator.displayName
+    return plugins.manifestText?.(entry.pluginId, name) ?? name
   }
 
   function info(r: JobRow): JobInfo {
     const assetName = r.asset_id ? (prep('SELECT name FROM assets WHERE id = ?').pluck().get(r.asset_id) as string | undefined) ?? null : null
-    return toJobInfo(r, { assetName, creatorName: creatorName(r) })
+    const name = creatorName(r)
+    const job = toJobInfo(r, { assetName, creatorName: name && typeof name === 'object' ? name.source : name })
+    return name && typeof name === 'object' ? Object.assign(job, { creatorNameI18n: name }) : job
   }
 
   function emitJob(id: string): void {
@@ -1405,14 +1409,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
   interface ActionParams { ids: Guid[]; params?: unknown }
 
-  function actionSelection(entry: { action: Action }, ids: Guid[]): AssetSummary[] {
+  function actionSelection(entry: { pluginId: string; action: Action }, ids: Guid[]): AssetSummary[] {
     const found = new Map(query.summaries(ids).map(s => [s.id, s]))
     const missing = ids.find(id => !found.has(id))
     if (missing) throw new CoreError('not_found', msg`资产不存在：${missing}`, { id: missing })
     const selection = ids.map(id => found.get(id)!)
     let ok = false
     try { ok = !!entry.action.appliesTo(selection) } catch (e) { log.warn('action appliesTo threw', { action: entry.action.id, error: errMessage(e) }) }
-    if (!ok) throw new CoreError('validation_failed', msg`「${entry.action.title}」不适用于所选资产`)
+    if (!ok) throw new CoreError('validation_failed', msg`「${plugins.manifestText?.(entry.pluginId, entry.action.title) ?? entry.action.title}」不适用于所选资产`)
     return selection
   }
 
@@ -1430,7 +1434,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { actor, log: actionLog, signal: ctl.signal })))
       .then(async result => {
         for (const output of result?.assets ?? []) await register(output)
-        const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], selection, actor, ctl.signal)
+        const replaced = await commitReplacements(jobId, plugins.manifestText?.(entry.pluginId, entry.action.title) ?? entry.action.title, result?.replace ?? [], selection, actor, ctl.signal)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
         const output = result?.message == null ? null : pluginMessage(result.message)
@@ -1455,7 +1459,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
    * service, by the action's actor, one after the other; an entry that fails (or names an asset outside the
    * selection) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
    */
-  async function commitReplacements(jobId: string, title: string, entries: readonly ActionReplacement[], selection: AssetSummary[],
+  async function commitReplacements(jobId: string, title: string | LocalizedMessage, entries: readonly ActionReplacement[], selection: AssetSummary[],
     actor: string, signal: AbortSignal): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
     const lines: TaskMessage[] = []
     const failed: TaskMessage[] = []

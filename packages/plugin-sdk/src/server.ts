@@ -5,7 +5,7 @@
  */
 import type {
   AssetDetail, AssetSummary, CreateDelivery, DiagnosticReport, DynamicParamSchema, Guid, Hash, IoRouteRule,
-  JobAction, MediaKind, PipelineStage, RegisterFields, Stage, ViewGrid, Query, SearchResponse, Issue, Relation, Bmeta
+  JobAction, LocalizedMessage, MediaKind, PipelineStage, RegisterFields, Stage, ViewGrid, Query, SearchResponse, Issue, Relation, Bmeta
 } from '@bowerbird/schema'
 
 export type JsonSchema = Record<string, unknown>
@@ -328,6 +328,21 @@ export interface Template {
 
 /* ───────────── actions, sources, creators ───────────── */
 
+export type { LocalizedMessage }
+
+/** Completed sentences for job progress, action results and failures. Pass machine JSON as a plain string. */
+export function jobMessage(source: string, translations: LocalizedMessage['translations']): LocalizedMessage {
+  return { source, translations }
+}
+
+/** The host reads errorI18n structurally, including errors thrown by a separately bundled plugin. */
+export class LocalizedError extends Error {
+  constructor(readonly errorI18n: LocalizedMessage, options?: ErrorOptions) {
+    super(errorI18n.source, options)
+    this.name = 'LocalizedError'
+  }
+}
+
 export interface ActionContext { actor: string; log: Logger; signal: AbortSignal }
 export interface ActionResult {
   /** New assets, registered by the kernel one by one. */
@@ -341,7 +356,7 @@ export interface ActionResult {
    * message. Actions never write into the library folder themselves.
    */
   replace?: ActionReplacement[]
-  message?: string
+  message?: string | LocalizedMessage
 }
 export interface ActionReplacement {
   id: Guid
@@ -438,7 +453,7 @@ export interface CreateRequest {
 export interface JobContext {
   readonly id: string
   /** 0..1 plus a sentence; `action` asks the user for a follow-up in a plugin page (e.g. pick candidates). */
-  progress(value: number, message?: string, action?: JobAction): void
+  progress(value: number, message?: string | LocalizedMessage, action?: JobAction): void
   readonly signal: AbortSignal
   /** Delivery mode requested for this run (`pick` | `auto`). */
   readonly delivery?: CreateDelivery

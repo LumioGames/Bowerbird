@@ -103,12 +103,32 @@ Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统�
 
 **多种语言**（ADR-061、ADR-062）：
 - 插件网页部分自己的文字用插件开发包的 `defineMessages` / `useMessages` 写，中文必有，其他语言可选，缺的按当前语言 → 英文 → 中文回退。
-- 插件交给外壳显示的文字，翻译写在清单的 `l10n` 里，按原文查：清单里的名字、说明、设置项标题与下拉选项名（JSON Schema 的 `enumNames`），以及 `activate` 里登记的创建方式与动作的名字、参数表单、输入角色、界面插槽标题、任务消息。
+- 插件交给外壳显示的文字，翻译写在清单的 `l10n` 里，按原文查：清单里的名字、说明、设置项标题与下拉选项名（JSON Schema 的 `enumNames`），以及 `activate` 里登记的创建方式与动作的名字、参数表单、输入角色、界面插槽标题、纯字符串任务消息。
   - 原文里可以带 `{name}` 占位符，匹配会变的消息。
   - 内核只把 `l10n` 与 `sourceLocale` 原样带到 `PluginInfo` 上，由外壳按当前语言显示。
 - 服务端写下、外壳显示的文字（网格角标、校验说明）由插件的网页部分按语言说出来，见下文「网页接口」的 `formatBadge` 与 `validators`。
 
 **只写设置**：设置项加 `"writeOnly": true`（例如密钥）时，接口读出只给占位 `{ "set": true }`，写入时收到这个占位或省略就保留原值，给 `null` 清空（ADR-049）。设置页据此只显示「已设置」，不回显内容。
+
+### 交回带各语言的任务消息（ADR-136）
+
+创建进度、动作结果和失败原因可以用 `LocalizedMessage`。其中 `source` 是原文，`sourceLocale` 缺省为 `zh-CN`，`translations` 按语言存放已经填好参数的句子。显示时用 `@bowerbird/schema` 的 `localizeMessage(message, locale)`，按当前语言、英文、中文依次查找，遇到原文语言就用原文。任务的 `message` 和 `error` 仍是字符串，对应的多语言字段是可选的 `messageI18n` 和 `errorI18n`。
+
+服务端从 `@bowerbird/plugin-sdk` 引入 `jobMessage` 和 `LocalizedError`。创建方式把消息传给 `job.progress`，动作把消息放在 `ActionResult.message`。失败时抛出的 `LocalizedError` 在 `message` 里保留原文，在 `errorI18n` 里保留整条消息。
+
+```ts
+job.progress(0.5, jobMessage(`已处理 ${n} 项`, { en: `Processed ${n} items` }))
+if (failed) throw new LocalizedError(jobMessage('读取失败', { en: 'Read failed' }))
+```
+
+网页端从 `@bowerbird/plugin-sdk/web` 引入 `localizedMessage`。它使用插件的 `defineMessages` 词典，一次生成所有界面语言的句子，无须读取或切换渲染页面的语言。渲染失败时，插件把整条消息挂在错误的 `errorI18n` 上，另用 `retryable` 说明重试是否有用。
+
+```ts
+const errorI18n = localizedMessage(messages, 'cannotPlayCodec', { codec })
+throw Object.assign(new Error(errorI18n.source), { errorI18n, retryable: false })
+```
+
+插件也可以继续传字符串或抛普通的 `Error`。试运行预览等机器数据直接传原来的 JSON 字符串，插件无须处理存储编码。
 
 ### 扩展点一览
 
@@ -374,7 +394,7 @@ export interface ActionResult {
     note?: string                    // 版本记录的说明，不给用动作名
     ifHash?: string                  // 动作读到的文件内容的哈希（sha256:<hex>），文件已经变了就不写
   }>
-  message?: string                   // 完成时给使用者的一句话
+  message?: string | LocalizedMessage // 完成时给使用者的一句话
 }
 ```
 
@@ -432,7 +452,7 @@ export interface CreateRequest {
 export interface JobContext {
   readonly id: string
   /** 报告进度，取 0 到 1，可附一句说明；action 请使用者到插件页面做后续操作（ADR-042） */
-  progress(value: number, message?: string, action?: { label: string; page: string; params?: Record<string, string> }): void
+  progress(value: number, message?: string | LocalizedMessage, action?: { label: string; page: string; params?: Record<string, string> }): void
   /** 使用者取消时触发，插件应尽快停下 */
   readonly signal: AbortSignal
   /** 交出一个产出，由内核登记为资产 */

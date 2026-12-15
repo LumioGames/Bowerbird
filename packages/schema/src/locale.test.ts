@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LOCALES, fillPlaceholders, localeChain, localizeText, matchLocale, placeholdersOf } from './locale.js'
+import { LOCALES, fillPlaceholders, localeChain, localizeText, matchLocale, parseAcceptLanguage, placeholdersOf } from './locale.js'
 
 describe('locales', () => {
   it('lists Chinese, English, Japanese and Korean, each named in its own language', () => {
@@ -17,6 +17,20 @@ describe('locales', () => {
     expect(localeChain('en')).toEqual(['en', 'zh-CN'])
     expect(localeChain('zh-CN')).toEqual(['zh-CN', 'en'])
     expect(localeChain('de')).toEqual(['en', 'zh-CN'])
+  })
+  it('negotiates weighted language ranges in header order and ignores invalid weights', () => {
+    expect(parseAcceptLanguage()).toBe('zh-CN')
+    expect(parseAcceptLanguage('')).toBe('zh-CN')
+    expect(parseAcceptLanguage('fr, zh-TW;q=0.7, en-US; Q=0.95, ja;q=0')).toBe('en')
+    expect(parseAcceptLanguage('en;q=0.1, ko-KR, ja-JP')).toBe('ko')
+    expect(parseAcceptLanguage('zh-Hant;q=0.8, en;q=0.8')).toBe('zh-CN')
+    expect(parseAcceptLanguage('en;q=2, zh;q=bad, ja-JP;q=0.3')).toBe('ja')
+    expect(parseAcceptLanguage('en;q=0, zh;q=0.5')).toBe('zh-CN')
+    expect(parseAcceptLanguage('zh;q=0, *;q=0.4')).toBe('en')
+    expect(parseAcceptLanguage('zh;q=0')).toBe('en')
+    expect(parseAcceptLanguage('*;q=0, en-GB;q=0.1')).toBe('en')
+    expect(parseAcceptLanguage('zh-CN;q=0, *;q=0')).toBeUndefined()
+    expect(parseAcceptLanguage('zh;q=0, en;q=0, ja;q=0, ko;q=0')).toBeUndefined()
   })
   it('fills and lists placeholders', () => {
     expect(fillPlaceholders('{n} 个 · {name}', { n: 3 })).toBe('3 个 · {name}')

@@ -12,11 +12,12 @@
  * Code outside components (a function the shell calls) uses `translate(messages, pageLocale(), key)`.
  */
 import * as React from 'react'
+import type { LocalizedMessage } from '@bowerbird/schema'
 // the subpath keeps the schema's zod models out of this module (only the language list and lookup order)
 import { LOCALES, fillPlaceholders, localeChain, localizeText, matchLocale, SOURCE_LOCALE, type Locale, type TextTable } from '@bowerbird/schema/locale'
 import { ShellContext } from './shell'
 
-export { LOCALES, localeChain, localizeText, matchLocale, type Locale, type TextTable }
+export { LOCALES, localeChain, localizeText, matchLocale, type Locale, type LocalizedMessage, type TextTable }
 
 export type Messages<K extends string> = { readonly 'zh-CN': Readonly<Record<K, string>> } &
   { readonly [L in Exclude<Locale, 'zh-CN'>]?: Readonly<Partial<Record<K, string>>> }
@@ -30,6 +31,15 @@ export function translate<K extends string>(m: Messages<K>, locale: string, key:
     if (s !== undefined) return fillPlaceholders(s, params)
   }
   return fillPlaceholders(m['zh-CN'][key] ?? key, params)
+}
+
+/** Render every language for a failure's errorI18n, independent of the worker page's current language. */
+export function localizedMessage<K extends string>(m: Messages<K>, key: K, params?: Record<string, string | number>): LocalizedMessage {
+  const translations: LocalizedMessage['translations'] = {}
+  for (const { id } of LOCALES) {
+    if (id !== SOURCE_LOCALE) translations[id] = translate(m, id, key, params)
+  }
+  return { source: translate(m, SOURCE_LOCALE, key, params), translations }
 }
 
 /** The page language the shell set on `<html lang>` (for code that runs outside components). */

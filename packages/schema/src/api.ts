@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { CreateDelivery, Guid, Hash, IsoTime, MediaKind, ReviewStatus, Stage, ViewGrid, PipelineStage, ThumbVariant } from './primitives.js'
 import { FolderDefaults, LibrarySettings, TagDef } from './disk.js'
 import { Query, IssueType } from './query.js'
+import { LocalizedMessage } from './messages.js'
 import {
   ActionInfo, AssetDetail, AssetSummary, CandidateFileView, CanvasWorkspace, CreatorInfo, DiagnosticReport, DynamicParamSchema,
   EffectiveFolderDefaults, FolderNode, Issue, IssueLevel, JobInfo, LibraryInfo, LibraryRef, Lineage,
@@ -615,6 +616,8 @@ export const RenderResultFields = z.object({
   aspect: z.number().optional(),
   /** The browser could not render it (e.g.「这台电脑的浏览器放不了这种视频（ProRes 4444）」); no parts are sent. */
   error: z.string().optional(),
+  errorI18n: LocalizedMessage.optional(),
+  failureReason: z.string().optional(),
   /** Whether retrying can help (an undecodable codec cannot). */
   retryable: z.boolean().optional()
 })

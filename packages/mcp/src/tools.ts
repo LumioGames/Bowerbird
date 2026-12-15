@@ -5,7 +5,8 @@
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import { createApiClient, type ApiClient, type Locale } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
+import { formatMessage, createApiClient, type ApiClient, type Locale } from '@bowerbird/schema'
 import { CAPABILITIES, inputSchema, localizeCapability, type CapContext, type Renderer } from './capabilities.js'
 import { instructions } from './capability-text.en.js'
 import { explicitLocale } from './locale.js'
@@ -100,7 +101,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
         for (const img of r.images ?? []) content.push({ type: 'image', data: img.data, mimeType: img.mimeType })
         return { content, ...(r.failed ? { isError: true } : {}) }
       } catch (e) {
-        return { isError: true, content: [{ type: 'text', text: locale === 'zh-CN' ? `错误：${errorText(e)}` : `Error: ${errorText(e)}` }] }
+        return { isError: true, content: [{ type: 'text', text: formatMessage(msg`错误：${errorText(e, locale)}`, locale) }] }
       } finally {
         await conn?.close().catch(() => {})
       }

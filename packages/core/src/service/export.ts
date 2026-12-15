@@ -1,6 +1,7 @@
 /** Export plan (api-and-agent.md「导出」, ADR-018): asset files, plus `uses` dependencies written under their slot names. */
 import fsp from 'node:fs/promises'
 import { baseOf, dirOf, joinPath, nextFreeName, type ExportPlan, type ExportRequest, type Guid } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
 import { CoreError } from '../contracts.js'
 import { isSafeRelPath } from '../library/paths.js'
 import type { IndexStore } from '../index/store.js'
@@ -75,7 +76,7 @@ export async function planExport(store: IndexStore, fs: LocalLibraryFs, req: Exp
 
   for (const id of req.ids) {
     const row = store.row(id)
-    if (!row) throw new CoreError('not_found', `资产不存在：${id}`, { id })
+    if (!row) throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
     const base = (req.layout ?? 'keep') === 'flat' ? row.name : row.path
     await addAsset(id, base, false)
     if (req.withDeps) await deps(id, dirOf(base))

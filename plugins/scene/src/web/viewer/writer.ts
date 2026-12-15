@@ -6,9 +6,20 @@
  */
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
 import type { Origin } from '../../shared/v3/convert'
-import type { SceneDocV3 } from '../../shared/v3/types'
-import { serializeJson, serializeV3, type SceneEdit } from '../../shared/v3/write'
-import { editFile, type EditedFile } from './scene-view'
+import type { SceneIndex } from '../../shared/v3/paths'
+import type { SceneObject, SceneDocV3 } from '../../shared/v3/types'
+import { edits, serializeJson, serializeV3, type SceneEdit } from '../../shared/v3/write'
+import { editFile, relativePath, type EditedFile } from './scene-view'
+
+export function modelObject(index: SceneIndex, scene: string, path: string): SceneObject {
+  // Keep short references to nested objects unambiguous, too.
+  const used = new Set(index.order.map(p => index.get(p)!.name))
+  const file = path.split('/').pop()!
+  const stem = (file.lastIndexOf('.') > 0 ? file.slice(0, file.lastIndexOf('.')) : file).trim() || 'Model'
+  let name = stem
+  for (let i = 2; used.has(name); i++) name = `${stem} ${i}`
+  return { name, position: [0, 0, 0], components: { model: { file: relativePath(scene, path) } } }
+}
 
 export interface SceneFileDeps {
   shell: Pick<ShellApi, 'api' | 'library'>
@@ -29,6 +40,23 @@ export class SceneFile {
   /** Apply `edits` (in order) and write the file. */
   edit(edits: readonly SceneEdit[], note: string): Promise<EditedFile> {
     return this.serial(() => this.put(editFile({ json: this.json, version: this.version, ...(this.origins ? { origins: this.origins } : {}) }, edits), note))
+  }
+
+  /** Capture the pre-edit file inside the queue. The viewer reloads into a new SceneFile after adding a model. */
+  addModel(object: SceneObject, note: string) {
+    return this.serial(async () => {
+      const { json, version, origins } = this
+      const before = editFile({ json, version, ...(origins ? { origins } : {}) }, [])
+      const after = await this.put(editFile({ json, version, ...(origins ? { origins } : {}) },
+        [edits.addObject(null, object)]), note)
+      return (current: SceneFile, readText: () => Promise<string>) => current.serial(async () => {
+        if (current.deps.asset.id !== this.deps.asset.id || await readText() !== after.text) return false
+        if (serializeV3(current.json as SceneDocV3) !== after.text) return false
+        await current.put(before, note)
+        current.origins = origins
+        return true
+      })
+    })
   }
 
   /** Write `next` as it is, in the file's version (a change the edits do not cover: a version 1 / 2 camera, a clip file). */

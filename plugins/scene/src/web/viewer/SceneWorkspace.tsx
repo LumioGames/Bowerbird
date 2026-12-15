@@ -64,6 +64,7 @@ export interface TimelineDock {
 }
 
 export interface SceneWorkspaceProps {
+  add?: React.ComponentProps<typeof Outliner>['add']
   /** null: the picture alone (loading, failed, quick look). */
   rt: SceneRuntime | null
   /** Changes whenever the runtime read the file again. */
@@ -120,7 +121,7 @@ function SidePart(props: Part) {
   return (
     <aside data-scene-side className="flex w-[300px] shrink-0 flex-col border-l border-line-hairline bg-surface-panel">
       <div className="flex h-[42%] min-h-[120px] flex-col overflow-hidden">
-        <Outliner doc={doc} index={index} selected={selected} onSelect={onSelect} {...(onHover ? { onHover } : {})} decls={rt.components as ComponentDecl[]} animated={animated} {...(lookLights ? { lookLights } : {})} />
+        <Outliner {...(props.add ? { add: props.add } : {})} doc={doc} index={index} selected={selected} onSelect={onSelect} {...(onHover ? { onHover } : {})} decls={rt.components as ComponentDecl[]} animated={animated} {...(lookLights ? { lookLights } : {})} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col border-t border-line-hairline">
         <DetailsPart {...props} />

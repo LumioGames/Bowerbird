@@ -53,6 +53,11 @@
           "thumbnail": "browser"
         }
       ],
+      "creators": [
+        {
+          "id": "scene"
+        }
+      ],
       "actions": [
         {
           "id": "upgrade"
@@ -170,6 +175,10 @@
       "en": {
         "3D 场景": "3D scene",
         "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json scenes: members, cameras, LookDev, timeline and shots; viewer, browser thumbnails, renders, compare",
+        "新建场景": "New scene",
+        "名字": "Name",
+        "新场景": "New scene",
+        "场景名字不能包含斜杠或反斜杠": "Scene names cannot contain slashes or backslashes",
         "升级到 version 3": "Upgrade to version 3",
         "场景物体上的组件类型": "Component types on scene objects",
         "时间显示": "Time display",
@@ -194,6 +203,10 @@
       "ja": {
         "3D 场景": "3D シーン",
         "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json シーン：メンバー、カメラ、LookDev、タイムラインとショット。ビューア、ブラウザ側のサムネイル、レンダリング、比較",
+        "新建场景": "シーンを新規作成",
+        "名字": "名前",
+        "新场景": "新規シーン",
+        "场景名字不能包含斜杠或反斜杠": "シーン名にスラッシュやバックスラッシュは使えません",
         "升级到 version 3": "version 3 にアップグレード",
         "场景物体上的组件类型": "シーンのオブジェクトに付けるコンポーネントの種類",
         "时间显示": "時間の表示",
@@ -218,6 +231,10 @@
       "ko": {
         "3D 场景": "3D 씬",
         "*.scene.json 场景：成员、镜头、LookDev、时间轴与分镜；查看器、浏览器缩略图、出图、对比": "*.scene.json 씬: 멤버, 카메라, LookDev, 타임라인과 샷; 뷰어, 브라우저 썸네일, 렌더링, 비교",
+        "新建场景": "새 씬 만들기",
+        "名字": "이름",
+        "新场景": "새 씬",
+        "场景名字不能包含斜杠或反斜杠": "씬 이름에 슬래시나 역슬래시를 사용할 수 없습니다",
         "升级到 version 3": "version 3으로 업그레이드",
         "场景物体上的组件类型": "씬 오브젝트에 붙는 컴포넌트 종류",
         "时间显示": "시간 표시",

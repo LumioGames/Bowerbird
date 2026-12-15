@@ -64,7 +64,7 @@ import { SceneViewerEngine, type HeldTransform } from './engine'
 import { MomentStore, type SceneMoment } from './clock'
 import { SceneHandles, SceneWorkspace, type HandlesApi, type TimelineDock } from './SceneWorkspace'
 import { gizmoTop, notesNeed, pillNeed, topNotesBox } from './overlay-layout'
-import { SceneFile } from './writer'
+import { modelObject, SceneFile } from './writer'
 import { LookDefaults } from './LookDefaults'
 import { componentViewsOf } from '../components'
 import {
@@ -227,6 +227,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
   const [shotOpen, setShotOpen] = React.useState(false)
   const [camSaving, setCamSaving] = React.useState(false)
   const [clock, setClock] = React.useState({ active: false, playing: true })
+  const selectOnLoad = React.useRef<{ id: string; path: string } | null>(null)
   const [selected, setSelected] = React.useState<string | null>(null)
   const [transformMode, setTransformModeState] = React.useState<TransformControlsMode>('translate')
   /** Transforms changed here and not written yet (shown at once, written a moment later). */
@@ -439,6 +440,9 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
       setViewRead(true)
       setRevision(r => r + 1)
       setLoaded({ rt: runtime, analysis, stage, file })
+      const added = selectOnLoad.current
+      selectOnLoad.current = null
+      if (added?.id === asset.id && runtime.index.get(added.path)) setSelected(added.path)
       setLoad({ phase: 'ready' })
       failedOnce.current = null
     })().catch((e: unknown) => {
@@ -692,6 +696,35 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
     // the gizmo writes what it moves
     const patch: TransformPatch = transformMode === 'translate' ? { position: t.position } : transformMode === 'rotate' ? { rotation: t.rotation } : { scale: t.scale }
     editTransform(path, patch, true)
+  }
+
+  const addModel = async () => {
+    const l = loadedRef.current
+    if (!l) return
+    try {
+      const model = await shell.pickAsset({ title: tr('ws.addModel'), formats: ['model'] })
+      if (!model || loadedRef.current !== l) return
+      await flush()
+      if (loadedRef.current !== l) return
+      const object = modelObject(l.rt.index, asset.path, model.path)
+      const undo = await l.file.addModel(object, tr('scene.saveNote'))
+      if (loadedRef.current !== l) return
+      selectOnLoad.current = { id: asset.id, path: object.name }
+      setReload(n => n + 1)
+      shell.toast({
+        title: tr('ws.addedModel'), kind: 'success',
+        undo: async () => {
+          const file = loadedRef.current?.file ?? l.file
+          if (pendingRef.current.size || !await undo(file, async () => (await readLibraryText(shell, asset.path)).text)) {
+            throw new Error(tr('ws.undoChanged'))
+          }
+          selectOnLoad.current = null
+          setReload(n => n + 1)
+        }
+      })
+    } catch (e) {
+      shell.toast({ title: tr('scene.saveFailed'), description: problemText(e, tr), kind: 'error' })
+    }
   }
 
   /* cameras: picked, updated from the view, added, taken out */
@@ -1314,7 +1347,7 @@ export function SceneViewer({ asset, source, mode = 'detail' }: ViewerProps) {
           }}
         </FoldRow>
       )}
-      <SceneWorkspace rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select} onHover={setHovered}
+      <SceneWorkspace add={{ models: () => void addModel(), camera: openSaveCamera }} rt={compact ? null : rt} revision={revision} moments={moments} selected={selected} onSelect={select} onHover={setHovered}
         onEditTransform={rt && !compact ? (p, patch) => editTransform(p, patch) : null} pending={pending} looksReady={looksReady}
         timeline={dock} settings={settings} views={views}>
         {picture}

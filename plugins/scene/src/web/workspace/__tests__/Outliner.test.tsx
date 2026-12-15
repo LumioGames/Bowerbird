@@ -28,6 +28,18 @@ function setup(over: Partial<OutlinerProps> = {}) {
 }
 
 describe('Outliner', () => {
+  it.each([['模型…', 'models'], ['镜头', 'camera']] as const)('dispatches 添加 → %s', (label, key) => {
+    const add = { models: vi.fn(), camera: vi.fn() }
+    const { container } = setup({ add })
+    const trigger = container.querySelector('header button')!
+    expect(trigger.textContent).toBe('添加')
+    fire.keyDown(trigger, 'Enter')
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === label)!
+    fire.click(item)
+    expect(add[key]).toHaveBeenCalledOnce()
+  })
+
+
   it('lists the tree in order, a base light the file lacks under the global look object', () => {
     const { paths, row } = setup()
     expect(paths()).toEqual(['画面', '画面/sun', '画面/fill', 'boy', '镜头', '镜头/wide', '镜头/follow'])

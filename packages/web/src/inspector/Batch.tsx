@@ -1,3 +1,4 @@
+import { discardActions, setDiscarded } from '../flows/discard'
 import { useQuery } from '@tanstack/react-query'
 import type { AssetSummary, ReviewStatus, Stage } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
@@ -66,9 +67,10 @@ export function BatchInspector({ assets, ids }: { assets: AssetSummary[]; ids: s
         <div><ReviewSelect value={rv.same} onPick={r => void A.setReview(ids, r)} /></div>
       </Section>
       <section className="px-4 pt-2 pb-3 shadow-[inset_0_1px_0_var(--line-hairline)]">
-        <div className="flex gap-1">
+        <div className="flex flex-wrap gap-1">
+          {discardActions(assets).map(x => <Button key={x.id} onClick={() => void setDiscarded(x.ids, x.mark)}>{t('act.' + x.id)}</Button>)}
           <Button onClick={() => void A.moveDialog(ids)}><Icon name="folder-input" />{t('act.move')}</Button>
-          <Button onClick={() => void A.trashAssets(ids)}><Icon name="trash-2" />{t('act.trash')}</Button>
+          <Button onClick={() => void A.trashAssets(ids, assets)}><Icon name="trash-2" />{t('act.trash')}</Button>
         </div>
       </section>
     </>

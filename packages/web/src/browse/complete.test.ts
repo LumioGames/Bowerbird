@@ -60,7 +60,7 @@ describe('completion for leaving things out (ADR-082)', () => {
     expect(complete('-format:', 8, { vocabulary }).items.map(i => i.insert)).toEqual(['-format:model', '-format:image'])
     expect(complete('-stage:ru', 9, { vocabulary }).items.map(i => i.insert)).toEqual(['-stage:runtime'])
     expect(complete('-folder:pr', 10, { folders: ['props', 'props/chest'] }).items[0]).toMatchObject({ insert: '-folder:props/', done: false })
-    expect(complete('-is:', 4, { vocabulary }).items.map(i => i.label)).toEqual(['issue', 'stale', 'missing'])
+    expect(complete('-is:', 4, { vocabulary }).items.map(i => i.label)).toEqual(['issue', 'stale', 'missing', 'discarded'])
     // where a minus means nothing there is nothing to offer
     expect(complete('-when:', 6, { vocabulary }).items).toEqual([])
   })

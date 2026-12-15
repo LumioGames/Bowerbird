@@ -337,3 +337,43 @@ describe('fitting the graph into the view (ADR-083)', () => {
     expect(ZOOM_THUMBS).toBeLessThan(ZOOM_OPEN_MIN)
   })
 })
+
+describe('discarded lineage', () => {
+  const asset = (id: string, discarded = true) => summary({ id, name: id, discarded })
+  const A = asset('A', false), B = asset('B'), C = asset('C', false), D = asset('D'), E = asset('E')
+  const graph = (edges: LineageEdge[], open: Record<string, boolean> = {}, discarded = false) =>
+    buildGraph({ center: A, down: lineage(A.id, [B, C, D, E], edges), relations: { outgoing: [], incoming: [] } },
+      { down: 2, open, types: { ...DEFAULT_GRAPH_TYPES, discarded } }, tr)
+  const abc = [src('B', 'A'), src('C', 'B')]
+  it('connects A to C without creating an editable A–C relation', () => {
+    const g = graph(abc)
+    expect(g.order).toEqual(['A', 'C'])
+    expect(g.edges).toMatchObject([{ from: 'A', to: 'C', via: ['B'], rel: undefined }])
+    expect(g.nodes.get('C')!.col).toBe(1)
+    expect(graph(abc, { B: true }).order).toEqual(['A', 'B', 'C'])
+  })
+  it('stacks D and E beside A independently of the folded segment', () => {
+    const edges = [...abc, src('D', 'A'), src('E', 'A')]
+    const g = graph(edges)
+    expect(g.nodes.get('discard:A')?.items).toEqual([D, E])
+    expect(graph(edges, { D: true, E: true }).order).toEqual(['A', 'C', 'D', 'E'])
+    expect(graph(edges, {}, true).order).toEqual(['A', 'B', 'C', 'D', 'E'])
+  })
+  it('looks through two consecutive drafts in either direction', () => {
+    const edges = [src('B', 'A'), src('D', 'B'), src('C', 'D')]
+    const up = buildGraph({ center: C, up: lineage(C.id, [A, B, D], edges), relations: { outgoing: [], incoming: [] } }, { down: 2, open: {} }, tr)
+    for (const g of [graph(edges), up]) expect(g.edges).toMatchObject([{ from: 'A', to: 'C', via: ['B', 'D'] }])
+  })
+  it('keeps a discarded centre', () => {
+    const g = buildGraph({ center: B, up: lineage(B.id, [A], [abc[0]]), down: lineage(B.id, [C], [abc[1]]), relations: { outgoing: [], incoming: [] } }, { down: 2, open: {} }, tr)
+    expect(g.nodes.get('B')).toMatchObject({ center: true, asset: B })
+    expect(g.edges).toHaveLength(2)
+  })
+  it('keeps the terminal branch of a hidden intermediate node reachable', () => {
+    const edges = [...abc, src('D', 'B'), src('E', 'D')]
+    const g = graph(edges)
+    expect(g.nodes.get('discard:B')?.items).toEqual([D, E])
+    expect(g.edges.map(e => e.to)).toEqual(['C', 'discard:B'])
+    expect(graph(edges, { B: true }).edges.find(e => e.to === 'discard:B')?.from).toBe('B')
+  })
+})

@@ -612,3 +612,18 @@ button.w2-vtr:hover { background: var(--fill-hover); }
 
 /* the issue a link points at (/issues?issue=<id>) */
 .w2-it__row--focus { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent-fill) !important; }
+.w2-ge__via {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  max-width: 82px;
+  padding: 3px 5px;
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink-1);
+  font-size: 11px;
+  line-height: 14px;
+  cursor: pointer;
+}
+.w2-ge__via:hover { color: var(--accent-ink); }
+.w2-rg__legend button[data-type="discarded"] { text-decoration: none; }

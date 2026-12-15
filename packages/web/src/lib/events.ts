@@ -57,7 +57,13 @@ export function invalidateFor(qc: Invalidator, lib: string, type: EventType, dat
   switch (type) {
     case 'asset.created': p(['search']); p(['folders']); p(['info']); p(['views']); p(['vocabulary']); p(['jobs']); staleBrowse(); facets(); break
     case 'asset.removed': p(['search']); p(['folders']); p(['info']); p(['views']); p(['vocabulary']); p(['asset', data?.id]); staleBrowse(); facets(); break
-    case 'asset.updated': p(['asset', data?.id]); p(['search']); p(['info']); p(['jobs']); staleBrowse(); facets(); if (data?.fields?.includes('tags')) { p(['tags']); p(['vocabulary']) } if (data?.fields?.includes('path')) p(['folders']); break
+    case 'asset.updated':
+      if (data?.fields?.includes('discarded')) {
+        for (const key of ['browse', 'folders', 'views', 'tags', 'vocabulary', 'issues', 'asset', 'menu-assets', 'insp-batch']) p([key])
+        p(['search']); p(['info']); facets()
+        break
+      }
+      p(['asset', data?.id]); p(['search']); p(['info']); p(['jobs']); staleBrowse(); facets(); if (data?.fields?.includes('tags')) { p(['tags']); p(['vocabulary']) } if (data?.fields?.includes('path')) p(['folders']); break
     // the pipeline does not announce finished stages as job.updated: thumbnails and updates move the 后台处理 count
     case 'asset.thumbnail': p(['search']); p(['asset', data?.id]); p(['jobs']); staleBrowse(); break
     case 'relation.updated': p(['asset', data?.from]); if (data?.to) p(['asset', data.to]); p(['search']); staleBrowse(); break

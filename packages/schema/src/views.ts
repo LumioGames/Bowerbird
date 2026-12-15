@@ -112,9 +112,7 @@ export const AssetSummary = z.object({
   stage: Stage,
   /** Effective review status. */
   review: ReviewStatus,
-  // Detail objects and legacy clients can also populate a shared summary cache.
-  // Search and lineage always send a boolean. Detail responses carry the stamp below.
-  discarded: z.union([z.boolean(), Discarded]).nullish(),
+  discarded: z.boolean(),
   tags: z.array(z.string()),
   autoTags: z.array(z.string()),
   /** First sentence of the description, human first. */

@@ -1,3 +1,4 @@
+import { cleanDiscarded } from '../flows/clean-discarded'
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useNavigationType } from 'react-router'
@@ -50,6 +51,7 @@ function useHistoryButtons() {
 export function BrowseToolbar(p: {
   lib: string
   info: LibraryInfo | undefined
+  selected: string[]
   state: BrowseState
   crumbs: Array<{ label: string; to?: string }>
   sort: { sort: SortKey; order: 'asc' | 'desc' }
@@ -140,6 +142,8 @@ export function BrowseToolbar(p: {
         }}><Icon name="badge-check" /><Words folded={fold(FOLD.words)}>{t('bar.review')}</Words></Button>
       )}
       {reg.ui.toolbarItems.map(it => <PluginToolbarItem key={it.pluginId + it.id} item={it} />)}
+      {p.state.loc.type === 'view' && p.state.loc.id === 'discarded' &&
+        <Button onClick={() => void cleanDiscarded(p.selected)}>{t('discard.clean')}</Button>}
       <NewButton lib={p.lib} {...menu} folder={p.currentFolder} folded={fold(FOLD.words)} />
       <ToolbarButton icon="refresh-cw" label={t('bar.rescan')} onClick={async () => { try { noteOwnScan(); await api.libraries.rescan(p.lib); toast({ title: t('bar.rescanStarted') }) } catch (e) { toastError(e) } }} />
       <JobsButton lib={p.lib} />

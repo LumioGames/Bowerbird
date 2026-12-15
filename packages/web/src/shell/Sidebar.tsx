@@ -28,7 +28,7 @@ import { TasksRing, tasksLabel, useTasksState } from './TasksRing'
 import { HelpMenu } from '../onboarding/HelpMenu'
 
 /**
- * Side bar (web-shell.md 左栏, pages.md 外壳): the library menu, the five views with counts (「完整性」counts the
+ * Side bar (web-shell.md 左栏, pages.md 外壳): the library menu, the built-in views with counts (「完整性」counts the
  * same way as the integrity page and flashes when it changes), smart folders, the real folder tree (display name,
  * icon, note; drag assets onto a folder to move them), plugin sections, and the footer「设置」「帮助」「标签」「任务」.
  */
@@ -37,6 +37,7 @@ const BUILTIN = [
   { id: 'untagged', icon: 'tag' },
   { id: 'pending', icon: 'clock' },
   { id: 'issues', icon: 'triangle-alert' },
+  { id: 'discarded', icon: 'eye-off' },
   { id: 'trash', icon: 'trash-2' }
 ] as const
 
@@ -189,7 +190,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
         <div role="tree" aria-label={t('side.views')} {...viewKeys}>
           {BUILTIN.map(v => (
             <Row key={v.id + (v.id === 'issues' ? pulse : '')} icon={v.icon} label={t('view.' + v.id)} pulse={v.id === 'issues' && pulse > 0}
-              count={counts ? fmtInt(v.id === 'issues' ? info!.stats.issueAssets : counts[v.id]) : undefined} selected={curView === v.id} onClick={() => openView(v.id)} data-view={v.id} />
+              count={counts ? fmtInt(v.id === 'issues' ? info!.stats.issueAssets : counts[v.id] ?? views.data?.views.find(x => x.name === v.id)?.count ?? 0) : undefined} selected={curView === v.id} onClick={() => openView(v.id)} data-view={v.id} />
           ))}
         </div>
         {(canCreateCanvas || canvases.isError || !!canvases.data?.canvases.length) && <>

@@ -17,7 +17,10 @@ export const useLineage = (lib: string, id: string, q: Partial<LineageQuery>, en
 export const useSearch = (lib: string, q: Query & { facets?: boolean }, enabled = true) =>
   useQuery({ queryKey: qk.search(lib, q), queryFn: () => api.search(lib, q), enabled })
 
-export const useIssues = (lib: string) => useQuery({ queryKey: qk.issues(lib), queryFn: () => api.issues.list(lib) })
+export const useIssues = (lib: string, includeDiscarded = false) => {
+  const query = includeDiscarded ? { includeDiscarded } : undefined
+  return useQuery({ queryKey: qk.issues(lib, query), queryFn: () => query ? api.issues.list(lib, query) : api.issues.list(lib) })
+}
 export const useTrash = (lib: string) => useQuery({ queryKey: qk.trash(lib), queryFn: () => api.trash.list(lib) })
 export const useTags = (lib: string) => useQuery({ queryKey: qk.tags(lib), queryFn: () => api.tags.list(lib) })
 export const useJobs = (lib: string) => useQuery({ queryKey: qk.jobs(lib), queryFn: () => api.jobs.overview(lib) })

@@ -69,7 +69,9 @@ export function BrowsePage() {
   const views = useQuery({ queryKey: qk.views(lib), queryFn: () => api.views.list(lib) })
   const vocab = useQuery({ queryKey: qk.vocabulary(lib), queryFn: () => api.libraries.vocabulary(lib), staleTime: 60_000 })
   const folders = useQuery({ queryKey: qk.folders(lib), queryFn: () => api.folders.tree(lib) })
-  const smart = state.loc.type === 'smart' ? views.data?.views.find(v => v.name === (state.loc as { name: string }).name) ?? null : null
+  const smart = state.loc.type === 'view' && state.loc.id === 'discarded'
+    ? views.data?.views.find(v => v.builtin && v.name === 'discarded')
+    : state.loc.type === 'smart' ? views.data?.views.find(v => v.name === (state.loc as { name: string }).name) ?? null : null
   const resolveBelongs = React.useCallback((name: string) => {
     const o = vocab.data?.designObjects.find(d => d.id === name || d.name === name || d.name.replace(/\.[^.]+$/, '') === name || d.title === name)
     return o?.id ?? null
@@ -134,6 +136,18 @@ export function BrowsePage() {
   }, [selectParam]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadedIds = React.useMemo(() => new Set(order), [order])
+  // Remove only selections that left this result, preserving explicit out-of-view selections.
+  const queryKey = JSON.stringify(query)
+  const previous = React.useRef({ loadedIds, queryKey })
+  React.useEffect(() => {
+    const prev = previous.current
+    previous.current = { loadedIds, queryKey }
+    if (prev.queryKey !== queryKey || !sel.ids.some(id => prev.loadedIds.has(id) && !loadedIds.has(id))) return
+    setSel(s => {
+      const ids = s.ids.filter(id => !prev.loadedIds.has(id) || loadedIds.has(id))
+      return ids.length ? { ids, anchor: ids[0], focus: ids[ids.length - 1] } : NO_SELECTION
+    })
+  }, [loadedIds, queryKey, sel.ids])
   const outOfView = sel.ids.length > 0 && !pages.hasNextPage && !pages.isFetching && sel.ids.some(id => !loadedIds.has(id))
   useInspectorTarget(
     sel.ids.length
@@ -205,7 +219,10 @@ export function BrowsePage() {
         }
         case 'asset.removed': removeAssets(qc, lib, [d.id]); break
         case 'asset.thumbnail': setArrive(s => new Set(s).add(d.id)); touch(d.id); break
-        case 'asset.updated': touch(d.id); break
+        case 'asset.updated':
+          // Mark changes already refetch the result, including membership and ordering.
+          if (!d.fields?.includes('discarded')) touch(d.id)
+          break
         case 'relation.updated': touch(d.from); touch(d.to); break
         case 'issue.created': case 'issue.resolved': touch(d.assetId); break
       }
@@ -383,7 +400,7 @@ export function BrowsePage() {
 
   return (
     <>
-      <BrowseToolbar lib={lib} info={info.data} state={state} crumbs={crumbs} sort={sort} filterOpen={filterOpen} onFilterOpen={setFilterOpen}
+      <BrowseToolbar selected={sel.ids} lib={lib} info={info.data} state={state} crumbs={crumbs} sort={sort} filterOpen={filterOpen} onFilterOpen={setFilterOpen}
         onSort={(s, o) => update({ ...state, sort: s, order: o })}
         onSearch={patch => update({ ...stateRef.current, ...patch })}
         source={source} searchRef={searchRef} currentFolder={state.loc.type === 'folder' ? state.loc.path : ''} startId={focusId}

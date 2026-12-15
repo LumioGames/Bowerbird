@@ -21,7 +21,7 @@ export interface GraphInput {
   methodNames?: ReadonlyMap<string, string>
   /** Lineage up, types [source, reference], deep enough to reach the top. */
   up?: Pick<Lineage, 'nodes' | 'edges' | 'missing' | 'provenance'> | null
-  /** Lineage down, types [source, reference], depth = opts.down + 1 (one level more, to know what can still be opened). */
+  /** Lineage down, types [source, reference], deep enough to see past discarded runs. */
   down?: Pick<Lineage, 'nodes' | 'edges' | 'missing' | 'provenance'> | null
   /** The centre's own relations (all types, both directions). */
   relations: { outgoing: RelationView[]; incoming: RelationView[] }
@@ -32,7 +32,7 @@ export interface GraphInput {
  * The legend's switches (ADR-083). `reference` has three positions: `near` — only the centre asset's own references,
  * one level; `all` — followed up and down like sources; `off` — not drawn. `uses` also covers plugin relation types.
  */
-export interface GraphTypes { source: boolean; reference: 'off' | 'near' | 'all'; uses: boolean; belongs: boolean }
+export interface GraphTypes { source: boolean; reference: 'off' | 'near' | 'all'; uses: boolean; belongs: boolean; discarded?: boolean }
 export const DEFAULT_GRAPH_TYPES: GraphTypes = { source: true, reference: 'near', uses: true, belongs: true }
 /** The reference switch goes round: one level → everything → off. */
 export function nextReference(r: GraphTypes['reference']): GraphTypes['reference'] { return r === 'near' ? 'all' : r === 'all' ? 'off' : 'near' }
@@ -68,6 +68,7 @@ export interface GNode {
   rec?: Provenance
   recOf?: string
   items?: AssetSummary[]
+  discardStack?: boolean
   members?: boolean
   gkey?: string
   col: number
@@ -93,6 +94,7 @@ export interface GEdge {
   rec?: Provenance
   /** The asset whose provenance `recNode` / `rec` is (a group: its first member). */
   recOf?: string
+  via?: string[]
   group?: boolean
   items?: AssetSummary[]
   vertical?: boolean
@@ -190,12 +192,12 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
 
   /* downstream: opens on demand; siblings made in one run (same batch) fold into a group */
   const downEdges = (input.down?.edges ?? []).filter(e => isUpstreamType(e.type) && !e.broken)
-  const descend = (a: string, d: number) => {
+  const descend = (a: string, d: number, shown: number) => {
     const kids = downEdges.filter(e => e.to === a && follows(e.type, a)).map(e => ({ e, a: downNodes.get(e.from) })).filter((k): k is { e: LineageEdge; a: AssetSummary } => !!k.a && !nodes.has(k.a.id))
     if (!kids.length) return
-    if (d >= opts.down) { const n = nodes.get(a); if (n) n.more = kids.length; return }
+    if (shown >= opts.down) { const n = nodes.get(a); if (n) n.more = kids.length; return }
     const byBatch = new Map<string, typeof kids>()
-    for (const k of kids) { const b = provs[k.a.id]?.batch ?? `_${k.e.from}`; byBatch.set(b, [...(byBatch.get(b) ?? []), k]) }
+    for (const k of kids) { const b = k.a.discarded ? k.a.id : provs[k.a.id]?.batch ?? `_${k.e.from}`; byBatch.set(b, [...(byBatch.get(b) ?? []), k]) }
     for (const [b, ks] of byBatch) {
       if (ks.length > GROUP_SIBLINGS) {
         const gk = `g:${a}:${b}`
@@ -209,11 +211,11 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
       for (const k of ks) {
         add({ key: k.a.id, kind: 'asset', asset: k.a, col: d + 1, lane: 'main', sub: sourceSub(provs[k.a.id], tr, k.e.type, input.methodNames) })
         link({ type: k.e.type, from: a, to: k.a.id, rel: relOf(k.e), broken: false, stale: k.e.type === 'source' && k.e.stale })
-        descend(k.a.id, d + 1)
+        descend(k.a.id, d + 1, shown + (k.a.discarded ? 0 : 1))
       }
     }
   }
-  descend(centerId, 0)
+  descend(centerId, 0, 0)
 
   /* around the centre: what it uses (left), what uses it (right), its design object (above) */
   const rv = (r: RelationView): RelRef => ({ type: r.type, from: r.from, to: r.to, slot: r.slot, note: r.note, role: r.role })
@@ -239,7 +241,13 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   for (const r of input.relations.incoming) {
     if (isUpstreamType(r.type) || !r.target) continue
     if (r.type === 'belongs' ? !types.belongs : !types.uses) continue
-    if (r.type === 'belongs') { if (!nodes.has(r.target.id)) members.push(r); continue }
+    if (r.type === 'belongs') {
+      if (r.target.discarded) {
+        add({ key: r.target.id, kind: 'asset', asset: r.target, col: 1, lane: 'uses', sub: tr('rel.belongsIn') })
+        link({ type: 'belongs', from: centerId, to: r.target.id, rel: rv(r), broken: false, stale: false })
+      } else if (!nodes.has(r.target.id)) members.push(r)
+      continue
+    }
     const m = nodes.get(r.target.id) ?? add({ key: r.target.id, kind: 'asset', asset: r.target, col: 1, lane: 'uses', sub: usesSub(r.note, r.slot, tr) })
     link({ type: r.type, from: centerId, to: m.key, rel: rv(r), broken: false, stale: false })
   }
@@ -256,8 +264,81 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
     }
   }
   const g: Graph = { nodes, order, edges, bounds: { x0: 0, y0: 0, x1: 0, y1: 0 } }
+  if (!types.discarded) foldDiscarded(g, opts.open)
   layoutGraph(g, centerId)
   return g
+}
+
+/** Collapse production paths before layout. A synthetic edge never identifies an editable relation. */
+function foldDiscarded(g: Graph, open: GraphOpts['open']) {
+  const hidden = new Set(g.order.filter(id => {
+    const n = g.nodes.get(id)!
+    return n.asset?.discarded && !n.center && !open[id]
+  }))
+  if (!hidden.size) return
+  const incoming = new Map<string, GEdge[]>()
+  const outgoing = new Map<string, GEdge[]>()
+  for (const e of g.edges) {
+    if (!incoming.has(e.to)) incoming.set(e.to, [])
+    if (!outgoing.has(e.from)) outgoing.set(e.from, [])
+    incoming.get(e.to)!.push(e)
+    outgoing.get(e.from)!.push(e)
+  }
+  // Walk backwards from every kept node. Remaining discarded subtrees end in discarded drafts.
+  const live = new Set(g.order.filter(id => !hidden.has(id)))
+  for (const id of live) for (const e of incoming.get(id) ?? []) live.add(e.from)
+  const edges: GEdge[] = []
+  const foldedKeys = new Set<string>()
+  const stacks = new Map<string, GNode>()
+  function stack(parent: string, id: string) {
+    const key = 'discard:' + parent
+    let group = stacks.get(key)
+    if (!group) {
+      group = { ...g.nodes.get(id)!, key, gkey: key, kind: 'group', asset: undefined, items: [], discardStack: true }
+      stacks.set(key, group)
+      g.nodes.set(key, group)
+      g.order.push(key)
+    }
+    const pending = new Set([id])
+    for (const child of pending) {
+      const a = g.nodes.get(child)?.asset
+      if (a && !group.items!.some(x => x.id === child)) group.items!.push(a)
+      for (const e of outgoing.get(child) ?? []) if (!live.has(e.to)) pending.add(e.to)
+    }
+    return group
+  }
+  function follow(start: string, e: GEdge, via: string[]) {
+    if (via.includes(e.to)) return
+    if (hidden.has(e.to) && live.has(e.to)) {
+      for (const next of outgoing.get(e.to) ?? []) follow(start, next, [...via, e.to])
+      return
+    }
+    const group = hidden.has(e.to) ? stack(e.from, e.to) : null
+    if (!via.length && !group && start === e.from) { edges.push(e); return }
+    const to = group?.key ?? e.to
+    const key = ['fold', start, ...via, to].join('|')
+    if (foldedKeys.has(key)) return
+    foldedKeys.add(key)
+    edges.push({ ...e, key, from: start, to, via: via.length ? via : undefined,
+      group: !!group, items: group?.items, rel: undefined, stale: false, rec: undefined, recOf: undefined })
+  }
+  for (const id of [...g.order]) {
+    if (hidden.has(id)) {
+      // A discarded root without provenance has no earlier endpoint for a shortcut.
+      if (!incoming.has(id)) {
+        const root = stack(id, id)
+        for (const e of outgoing.get(id) ?? []) follow(root.key, e, [])
+      }
+      continue
+    }
+    for (const e of outgoing.get(id) ?? []) follow(id, e, [])
+  }
+  for (const id of hidden) g.nodes.delete(id)
+  g.order = g.order.filter(id => g.nodes.has(id))
+  g.edges = edges
+  // Close gaps left by a run of drafts on either side of the centre.
+  const columns = [...new Set(g.order.map(id => g.nodes.get(id)!.col))].sort((a, b) => a - b)
+  for (const n of g.nodes.values()) n.col = columns.indexOf(n.col) - columns.indexOf(0)
 }
 
 /* ───────────── layout ───────────── */

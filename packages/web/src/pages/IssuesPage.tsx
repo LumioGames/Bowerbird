@@ -1,3 +1,4 @@
+import { discardCount } from '../lib/discard-count'
 import * as React from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -47,7 +48,9 @@ export function IssuesPage() {
   const location = useLocation()
   const qc = useQueryClient()
   const libInfo = useLibrary()
-  const q = useIssues(lib)
+  const [includeDiscarded, setIncludeDiscarded] = React.useState(false)
+  const q = useIssues(lib, includeDiscarded)
+  const hidden = q.data?.hiddenDiscarded ?? 0
   const trash = useTrash(lib)
   const [level, setLevel] = React.useState<IssueLevel | 'all'>('all')
   /* `?issue=<id>` (the inspector's 重新定位文件… / 其实这个才是原件… / 选择保留哪一份…): scroll to that row, mark it
@@ -212,7 +215,7 @@ export function IssuesPage() {
     const ok = await confirm({ title: t('iss.batch.title', { n: list.length, type: t(`iss.type.${type}`), action: label }), body: list.map(i => issueName(i, assets)).join('、'), confirmLabel: label })
     if (!ok) return
     try {
-      const r = await api.issues.resolveMany(lib, { action: a, type, ids: list.map(i => i.id) })
+      const r = await api.issues.resolveMany(lib, { action: a, type, ...(includeDiscarded && { includeDiscarded }), ids: list.map(i => i.id) })
       refresh()
       toast({ kind: r.failed.length ? 'warning' : 'success', title: t('iss.batch.done', { n: r.resolved.length }), description: r.failed.length ? r.failed.map(f => f.message).join('；') : undefined })
     } catch (e) { toast({ kind: 'error', title: errText(e) }) }
@@ -234,8 +237,12 @@ export function IssuesPage() {
       state={q.isPending ? 'loading' : q.isError ? 'error' : issues.length ? 'ready' : 'empty'}
       onRetry={() => void q.refetch()}
       empty={{ icon: 'shield-check', title: t('iss.emptyTitle'), body: t('iss.emptyText') }}
-      actions={issues.length ? <Seg<IssueLevel | 'all'> label={t('iss.level')} value={level} onChange={setLevel}
-        items={[{ value: 'all', label: `${t('iss.level.all')} ${issues.length}` }, ...(['error', 'warning', 'info'] as const).map(l => ({ value: l, label: `${t(`iss.level.${l}`)} ${counts[l]}` }))]} /> : undefined}
+      actions={<>
+        {(hidden > 0 || includeDiscarded) && <Btn size="sm" aria-expanded={includeDiscarded} onClick={() => setIncludeDiscarded(v => !v)}>
+          {includeDiscarded ? t('discard.hide') : discardCount('hidden', hidden)}
+        </Btn>}
+        {issues.length ? <Seg<IssueLevel | 'all'> label={t('iss.level')} value={level} onChange={setLevel}
+        items={[{ value: 'all', label: `${t('iss.level.all')} ${issues.length}` }, ...(['error', 'warning', 'info'] as const).map(l => ({ value: l, label: `${t(`iss.level.${l}`)} ${counts[l]}` }))]} /> : undefined}</>}
     >
       <div className="w2-it">
         {groups.map(g => (

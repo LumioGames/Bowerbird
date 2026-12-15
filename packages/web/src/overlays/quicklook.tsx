@@ -1,3 +1,4 @@
+import { setDiscarded } from '../flows/discard'
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@bowerbird/plugin-sdk/web'
@@ -121,12 +122,21 @@ export function QuickLookHost() {
   // the options currently shown: a close that finishes after quick look was opened again must not close the new one
   const current = React.useRef<QuickLookOptions | null>(null)
   current.current = o
+  const closingTimers = React.useRef(new Set<ReturnType<typeof setTimeout>>())
+  React.useEffect(() => {
+    const timers = closingTimers.current
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+    }
+  }, [])
   const close = React.useCallback(() => {
     if (!o) return
     setPhase('closing')
     const done = o.onClose
     const closing = o
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      closingTimers.current.delete(timer)
       done?.()
       if (current.current !== closing) return
       setO(null)
@@ -134,6 +144,7 @@ export function QuickLookHost() {
         (prevFocus.current as HTMLElement | null)?.focus?.()
       }
     }, 420)
+    closingTimers.current.add(timer)
   }, [o])
   React.useEffect(() => { closeImpl = close; return () => { closeImpl = null } }, [close])
 
@@ -719,6 +730,7 @@ function QuickLookBody({
         {a.issueLevel && <IssueMark level={a.issueLevel} flags={a.flags} label corner={false} />}
         <span className="flex-1" />
         <small className="text-[12px] tabular-nums text-ink-2">{[badgeText(reg, a), fmtSize(a.size)].filter(Boolean).join(' · ')}</small>
+        <Button size="sm" onClick={() => { onClose(); void setDiscarded([id], !a.discarded) }}>{t(a.discarded ? 'act.undiscard' : 'act.discard')}</Button>
         <Button size="sm" onClick={onOpen} title={`${t('ql.open')} ↵`}>{t('ql.open')}</Button>
         <Button variant="ghost" size="icon" aria-label={t('ql.close')} title={`${t('ql.close')} ${t('common.space')}`} onClick={onClose}><Icon name="x" /></Button>
       </div>

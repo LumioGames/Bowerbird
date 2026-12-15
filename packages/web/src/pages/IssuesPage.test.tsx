@@ -205,3 +205,15 @@ describe('integrity page', () => {
     await screen.findByText('资产库没有问题')
   })
 })
+
+it('can reveal and hide discarded issues even when the default list is empty', async () => {
+  fakeApi.issues.list.mockImplementation(async (_lib, query) => query?.includeDiscarded
+    ? { issues, assets, hiddenDiscarded: 0 } : { issues: [], assets: {}, hiddenDiscarded: 5 })
+  renderRoutes(page, ['/libraries/lib1/issues'])
+  fireEvent.click(await screen.findByRole('button', { name: '隐藏了 5 条废弃资产的问题' }))
+  await screen.findByText('手动缩略图过时')
+  expect(fakeApi.issues.list).toHaveBeenLastCalledWith('lib1', { includeDiscarded: true })
+  fireEvent.click(screen.getByRole('button', { name: '收起废弃资产的问题' }))
+  await screen.findByText('隐藏了 5 条废弃资产的问题')
+  expect(screen.queryByText('手动缩略图过时')).toBeNull()
+})

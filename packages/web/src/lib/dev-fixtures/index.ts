@@ -64,7 +64,7 @@ function detailOf(s: Seed, n: number): AssetDetail {
 
 function summary(a: AssetDetail): AssetSummary {
   const { hash: _h, descriptionFull: _d, auto: _a, fields: _f, reviewVerdict: _r, versions: _v, views: _vw, thumbnailManual: _t, provenance: _pv, modifiedBy: _m, tech: _te, analysis: _an, unresolvedRefs: _u, checks: _c, relations: _re, issues: _i, bundleFiles: _b, targetSize: _ts, stages: _s, ...rest } = a
-  return rest
+  return { ...rest, discarded: Boolean(a.discarded) }
 }
 
 function byName(n: string): AssetDetail | undefined { for (const a of assets.values()) if (a.name === n) return a; return undefined }

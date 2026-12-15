@@ -11,12 +11,9 @@
 | `tools/` | 构建与检查脚本（Node 18+，只读写本目录） |
 | `docs/pages.md` | 页面清单：每个页面和它的全部状态 |
 | `docs/components.md` | 组件清单：用到的全部组件及其变体 |
-| `docs/deviations.md` | 偏离清单：相对原型提示词的改动、合并、取舍及原因 |
+| `docs/deviations.md` | 偏离清单，记录原型相对初始设计的改动、合并、取舍及原因 |
 | `docs/copy.md` | 提示与确认框文案清单 |
-| `review-prompt.md` | 用这份原型 review 程序实现的提示词 |
-| `review/` | 审查报告与讨论后的结论；`review/2026-11-25-prototype-revision.md` 是按决策修订原型的说明 |
-| `prototype-revision-prompt.md` | 按 ADR-016 至 ADR-026 修订并补齐原型的提示词 |
-| `dev-prompt.md` | 照原型把 Bowerbird 做成正式版本的开发提示词（全自动、可并行） |
+| `review/` | [原型审查报告](review/2026-11-25-review.md)与依据 ADR-016 至 ADR-026 编写的[修订说明](review/2026-11-25-prototype-revision.md) |
 
 ## 怎么打开
 

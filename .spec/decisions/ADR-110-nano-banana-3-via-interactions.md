@@ -1,6 +1,6 @@
 # ADR-110：出图插件的 `google-gemini` 网关用 Interactions 接口支持 Nano Banana 3
 
-- 状态：生效（提议，待评审）
+- 状态：生效
 - 日期：2026-12-08
 
 ## 背景

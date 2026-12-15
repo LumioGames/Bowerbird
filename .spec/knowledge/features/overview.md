@@ -8,7 +8,7 @@ metadata:
 
 # Bowerbird 总览
 
-Bowerbird 是一个网页版的游戏资产管理器，源码公开（ADR-058）。它把图片、视频、音频、3D 模型（含其中的动画）、文档等资产放进一个磁盘文件夹统一管理，让人可以浏览、预览、校验和追溯，也让 Agent 可以按标签和语义检索并取用。
+Bowerbird 是一个网页版的游戏资产管理器，源码公开（ADR-058）。它把图片、视频、音频、3D 模型与动画、3D 场景、文档等资产放进一个磁盘文件夹统一管理，供人浏览、预览、校验和追溯，也供 Agent 按关键词、标签等条件检索和取用。
 
 ## 背景 / 目标
 
@@ -89,36 +89,42 @@ Bowerbird 是一个网页版的游戏资产管理器，源码公开（ADR-058）
 | 数据模型 | [`data-model.md`](data-model.md) | 资产、身份、物料阶段、标签、校验、关系、出处、版本记录 |
 | 资产库格式 | [`library-format.md`](library-format.md) | 目录布局、元数据文件结构、库级数据、本机数据 |
 | 扫描对账与完整性 | [`sync-and-integrity.md`](sync-and-integrity.md) | 扫描器、对账规则、复制移动删除的语义、完整性问题 |
+| 废弃 | [`discard.md`](discard.md) | 标记与撤销、默认隐藏、清理时改接来源关系 |
 | 任务管线与缓存 | [`pipeline-and-cache.md`](pipeline-and-cache.md) | 入库处理阶段、任务队列、缩略图、渲染工作者、缓存 |
 | 插件系统 | [`plugin-system.md`](plugin-system.md) | 插件包结构、清单、生命周期、全部扩展点的接口 |
 | 搜索 | [`search.md`](search.md) | 查询模型、筛选语法、关键词与语义检索、结果融合 |
 | 接口与 Agent | [`api-and-agent.md`](api-and-agent.md) | HTTP API、事件流、命令行与 MCP 的能力表、安全 |
 | 网页外壳 | [`web-shell.md`](web-shell.md) | 页面、布局、交互流程、插槽、性能目标 |
-| 内置插件 | [`builtin-plugins.md`](builtin-plugins.md) | 图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索 |
+| 新手引导 | [`onboarding.md`](onboarding.md) | 浏览页导览、首次使用提示、帮助入口 |
+| 内置插件 | [`builtin-plugins.md`](builtin-plugins.md) | 图片、视频、音频、3D 模型与动画、文档、关键词搜索 |
+| 3D 场景 | [`scenes.md`](scenes.md) | 打开与播放、出图、上游提醒、默认预览设定 |
+| 场景插件 | [`scene-plugin.md`](scene-plugin.md) | version 3 物体树与组件、旧版升级、查看器与时间轴 |
+| 建模插件 | [`modeling-plugin.md`](modeling-plugin.md) | 模型源、浏览器沙箱、编辑器、GLB 成品与设计稿 |
 | 版本管理 | [`versioning.md`](versioning.md) | 内核的版本记录、版本存储扩展点、Lore 与 Git LFS 插件 |
+| 多模态资产生成管线 | [`generation-pipelines.md`](generation-pipelines.md) | 生图与贴图、Tripo3D 生成模型、候选池与血缘画布 |
 | 工程结构 | [`engineering.md`](engineering.md) | 技术选型、代码库结构、分发、配置、测试 |
 
 ### 分期
 
-**第一期**交付一个可用的通用资产管理内核，已经实现：
+**已实现**的功能包括第一期交付的通用资产管理内核和后续扩展。
 
 - 内核全部模块。
 - 网页外壳全部页面。
-- 内置插件：图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索。3D 模型支持 GLB、glTF、FBX；3D 场景是 `*.scene.json`（[`scenes.md`](scenes.md)、[`scene-plugin.md`](scene-plugin.md)）。
+- `plugins/` 中的十个内置插件随主包分发。图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开。生图与贴图、Tripo3D 生成模型、建模三个可选，按资产库启用。
+- 3D 模型支持 GLB、glTF、FBX，3D 场景使用 `*.scene.json`。
 - 模型对照四视图：在对比页里并排、卷帘、叠加。
 - Agent 接口：MCP 与命令行。
-- 给以后的插件留的位置：创建与动作插件要用的登记通道与出处格式已经做好；访问控制已在每个接口请求上接好；改动通知只定了接口，内核还不调用。第一期不带创建插件、访问控制插件、历史插件与版本插件。
+- 创建与动作插件可通过内核登记产出和出处。访问控制已在每个接口请求上接好。改动通知只定了接口，内核还不调用。
+- Git LFS（ADR-096）与 Lore（ADR-119）是两个独立的版本插件，放在 `plugins-optional/`，不随主包分发。
 
-**第一期之后**按顺序：
+**后续计划**包括以下功能。
 
 1. 语义搜索与 AI 打标插件。
-2. 版本插件：Git LFS 插件（ADR-096）与 Lore 插件（ADR-119）都已经有了，都是可选插件，不随主包分发。
-3. 模板插件与规则校验插件，承载团队自己的制作规范。
-4. PSD、Spine、序列帧、特效预览、引擎对接、桌面与手机应用。
+2. 模板插件与规则校验插件，承载团队自己的制作规范。
+3. PSD、Spine、序列帧、特效预览、引擎对接、桌面与手机应用。
+4. 访问控制插件（登录）与历史插件（改动历史），先后顺序未定。
 
-创建插件（例如 AI 生图、由四视图生成模型）、访问控制插件（登录）、历史插件（改动历史）也在第一期之后，先后顺序未定。
-
-第一期先做了完整的交互原型（`design/prototype/`），再按本目录的文档实现。代码在 `packages/` 与 `plugins/`，样例资产库在 `fixtures/`；实现中补的决定见 ADR-027 至 ADR-057，之后的改动见 ADR-058 起；仓库在 `github.com/LumioGames/Bowerbird`（ADR-057）。
+第一期先做了完整的交互原型（`design/prototype/`），再按本目录的文档实现。代码在 `packages/`、`plugins/` 与 `plugins-optional/`，样例资产库由 `fixtures/scripts/` 在本地生成。实现中补的决定见 ADR-027 至 ADR-057，之后的改动见 ADR-058 起。仓库在 `github.com/LumioGames/Bowerbird`（ADR-057）。
 
 ### 术语表
 
@@ -147,11 +153,6 @@ Bowerbird 是一个网页版的游戏资产管理器，源码公开（ADR-058）
 | 格子信息 | 四视图分成几行几列、每一格是哪个视图，记在元数据文件的 `views` 里；程序按它取出对应的视图，不根据长相识别 |
 | 附属文件 | 单独没有意义、只被其他资产引用的文件，例如 glTF 的 `.bin` |
 | 提示条 | 界面右下角弹出的通知类小浮层，报错、提示、操作结果都用它 |
-
-## 待解决
-
-- `@bowerbird` 作用域在 npm 上要由发布者先建组织；`bowerbird` 与 `@bowerbird/core` 两个名字核实时未被占用（ADR-057）。
-- 本地目录仍是 `LGArtStudio`，由使用者改为 `Bowerbird`（ADR-057）。
 
 ## 相关
 

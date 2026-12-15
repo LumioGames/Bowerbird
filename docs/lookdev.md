@@ -52,7 +52,7 @@
 }
 ```
 
-读的时候逐项检查。不对就报错，说出是哪个字段、为什么，例如「art/day.lookdev.json 的 shading.rules[0].params.cwDiffuse：要写 number[3]」。看不懂的字段也报错，不回退到别的预设。
+读的时候逐项检查。不对就报错，说出是哪个字段、为什么，例如「art/day.lookdev.json 的 shading.rules[0].params.dayDiffuse：要写 number[3]」。看不懂的字段也报错，不回退到别的预设。
 
 ### 颜色空间与坐标
 
@@ -297,29 +297,29 @@ bb render art/scenes/lakeside.scene.json --param lookdev=art/lookdev/day.lookdev
 
 `view` 是 `front`、`three-quarter`、`side`、`back`、`top`；`projection` 是 `ortho` 或 `persp`（默认正视方向正交、3/4 透视）；`camera` 使用已保存的命名镜头（不可与 `view`/`projection` 同时指定）；`clip` 和 `time` 控制动作片段与着色器时间；`frames` / `fps` 连续导出多帧；`channel` 选通道；`background=transparent` 出透明底。需要这台电脑上装着 Chrome、Edge 或 Chromium（ADR-077），详见 [使用说明](usage.md#出图bb-render)。
 
-## 从 `clearwater-look` 迁移
+## 把已有的光照和着色参数迁到 LookDev
 
-澄湖日记的 `*.look.json`（`"format": "clearwater-look"`）按下表改写成 LookDev，插件不读旧格式（ADR-075 §12）。着色文件 `cw-look.glsl` 不用改；里面的 `cwPost` Bowerbird 不调用（后期由 `babylon` 预设做），但它声明的 uniform 要在 `params` 里给值，给它原来的数就行。
+下面以一套使用 glTF 坐标、在 gamma 空间着色的白天预设为例。将原有参数映射到 `*.lookdev.json` 后，Bowerbird 读取这份新文件。示例沿用材质着色文件 `day.glsl`，并把后期交给 `babylon` 预设。即使旧的后期函数不再调用，着色文件里声明的每个 uniform 也要在 `params` 中给值。
 
 | 旧字段 | 新写法 |
 |--------|--------|
-| `"format": "clearwater-look"` | `"bowerbird": "lookdev"`、`"version": 1` |
+| 原格式标识 | `"bowerbird": "lookdev"`、`"version": 1` |
 | `space: "gltf"` | `coordinates: "gltf"`，另加 `space: "gamma"` |
-| `shader` | `shading.default.shader.file`，加 `entry: "cwShade"`、`inputs: ["baseColor","normal","viewDir"]`、`space: "gamma"` |
+| `shader` | `shading.default.shader.file`，加 `entry: "dayShade"`、`inputs: ["baseColor","normal","viewDir"]`、`space: "gamma"` |
 | `lights.hemi` | 一盏 `hemisphere`，`intensity` 改名 `strength` |
 | `lights.sun` | 一盏 `sun`，`intensity` 改名 `strength` |
-| `materials.default` | `shading.default.params` 里的 `cwDiffuse`、`cwEmissive`、`cwSpecular`、`cwSpecPower` |
+| `materials.default` | `shading.default.params` 里的 `dayDiffuse`、`dayEmissive`、`daySpecular`、`daySpecPower` |
 | `materials.<名>`（带 `match`） | `shading.rules` 的一条，`match` 写成 `{ "file": … }` |
 | `post.exposure`、`contrast`、`saturation`、`vignette`、`bloom`、`sharpen` | `post.preset: "babylon"` 的 `values`：`exposure`、`contrast`、`colorCurvesEnabled` + `globalSaturation`、`vignette*`、`bloom*`（`kernel` → `bloomKernel`，`scale` → `bloomScale`）、`sharpenEnabled` + `edgeAmount`；另加 `samples: 4` |
-| `sky` | 背景着色文件（下例 `cw-sky.glsl`），四个颜色作参数 |
+| `sky` | 背景着色文件（下例 `sky.glsl`），四个颜色作参数 |
 
-迁好的白天预设：
+迁移后的白天预设如下。
 
 ```json
 {
   "bowerbird": "lookdev",
   "version": 1,
-  "name": "澄湖 · 白天晴天",
+  "name": "晴天 · 日间",
   "space": "gamma",
   "coordinates": "gltf",
   "lights": [
@@ -328,17 +328,17 @@ bb render art/scenes/lakeside.scene.json --param lookdev=art/lookdev/day.lookdev
   ],
   "shading": {
     "default": {
-      "shader": { "file": "cw-look.glsl", "entry": "cwShade", "inputs": ["baseColor", "normal", "viewDir"], "space": "gamma" },
+      "shader": { "file": "day.glsl", "entry": "dayShade", "inputs": ["baseColor", "normal", "viewDir"], "space": "gamma" },
       "params": {
-        "cwHemiSky": { "from": "sky.sky" }, "cwHemiGround": { "from": "sky.ground" }, "cwHemiI": { "from": "sky.strength" },
-        "cwSunColor": { "from": "sun.color" }, "cwSunI": { "from": "sun.strength" }, "cwSunDir": { "from": "sun.direction" },
-        "cwDiffuse": [0.92, 0.92, 0.948], "cwEmissive": 0.23, "cwSpecular": 0.08, "cwSpecPower": 24,
-        "cwExposure": 1.1, "cwContrast": 1.0, "cwSaturation": 0,
-        "cwVigWeight": 0.7, "cwVigStretch": 0.5, "cwVigFov": 0.6, "cwVigColor": "#0D383D"
+        "dayHemiSky": { "from": "sky.sky" }, "dayHemiGround": { "from": "sky.ground" }, "dayHemiI": { "from": "sky.strength" },
+        "daySunColor": { "from": "sun.color" }, "daySunI": { "from": "sun.strength" }, "daySunDir": { "from": "sun.direction" },
+        "dayDiffuse": [0.92, 0.92, 0.948], "dayEmissive": 0.23, "daySpecular": 0.08, "daySpecPower": 24,
+        "dayExposure": 1.1, "dayContrast": 1.0, "daySaturation": 0,
+        "dayVigWeight": 0.7, "dayVigStretch": 0.5, "dayVigFov": 0.6, "dayVigColor": "#0D383D"
       }
     },
     "rules": [
-      { "match": { "file": "boat*" }, "params": { "cwDiffuse": [1.0, 1.0, 1.03], "cwEmissive": 0.22, "cwSpecular": 0.08, "cwSpecPower": 24 } }
+      { "match": { "file": "boat*" }, "params": { "dayDiffuse": [1.0, 1.0, 1.03], "dayEmissive": 0.22, "daySpecular": 0.08, "daySpecPower": 24 } }
     ]
   },
   "post": {
@@ -353,26 +353,26 @@ bb render art/scenes/lakeside.scene.json --param lookdev=art/lookdev/day.lookdev
   },
   "background": {
     "type": "shader",
-    "shader": { "file": "cw-sky.glsl", "entry": "cwSky", "inputs": ["viewDir"], "space": "gamma" },
-    "params": { "cwTop": "#7CCBEE", "cwMid": "#BFF0E8", "cwHorizon": "#E4F6F0", "cwFog": "#D2EBD2" }
+    "shader": { "file": "sky.glsl", "entry": "daySky", "inputs": ["viewDir"], "space": "gamma" },
+    "params": { "dayTop": "#7CCBEE", "dayMid": "#BFF0E8", "dayHorizon": "#E4F6F0", "dayFog": "#D2EBD2" }
   }
 }
 ```
 
-天空的着色文件 `cw-sky.glsl`：
+将下面的天空着色代码保存为 `sky.glsl`。
 
 ```glsl
-// 澄湖天空（背景，不参与打光）：按视线的高低在天顶、中段、地平线之间渐变，地平线以下是雾色。gamma 空间。
-uniform vec3 cwTop;
-uniform vec3 cwMid;
-uniform vec3 cwHorizon;
-uniform vec3 cwFog;
+// 天空背景在 gamma 空间按视线高度渐变，地平线以下使用雾色。背景不参与打光。
+uniform vec3 dayTop;
+uniform vec3 dayMid;
+uniform vec3 dayHorizon;
+uniform vec3 dayFog;
 
-vec3 cwSky(vec3 dir) {
+vec3 daySky(vec3 dir) {
   float e = dir.y;
-  if (e < 0.0) return cwFog;
-  vec3 c = mix(cwHorizon, cwMid, smoothstep(0.0, 0.25, e));
-  return mix(c, cwTop, smoothstep(0.25, 0.8, e));
+  if (e < 0.0) return dayFog;
+  vec3 c = mix(dayHorizon, dayMid, smoothstep(0.0, 0.25, e));
+  return mix(c, dayTop, smoothstep(0.25, 0.8, e));
 }
 ```
 

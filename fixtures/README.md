@@ -1,8 +1,8 @@
 # fixtures
 
-Sample data for tests and demos. The sample libraries are **not kept in the repository** (a download stays clean): `pnpm test`, `pnpm e2e` and `pnpm serve:xingluo` generate them first through `scripts/ensure-fixtures.mjs` when they are missing or their generators changed; `pnpm fixtures` regenerates them (needs ffmpeg). Every file is produced by a script in `scripts/` (images drawn with sharp from
-the prototype's SVG drawings, models built with three.js and written as GLB / ASCII FBX, audio synthesised, video
-encoded with ffmpeg, documents written as text), and the output is deterministic. Do not edit generated files: change the generator and run `pnpm fixtures`.
+The sample library and upload batch are **generated locally and ignored by Git**. Run `pnpm build` first so the generators can import `@bowerbird/schema`. Generation requires a local `ffmpeg` with the `vorbis`, `libopus`, `libvpx-vp9` and `prores_ks` encoders.
+
+`pnpm test`, `pnpm e2e` and `pnpm serve:xingluo` run [the fixture check](../scripts/ensure-fixtures.mjs) first. It reuses both outputs when `xingluo/.bowerbird/library.json` and `upload-batch/` exist and the source hash in `.generated.json` matches the generators and prototype inputs. Otherwise it regenerates both directories. To change the samples, edit the generators in [`scripts/`](scripts/) or their prototype inputs and run `pnpm fixtures`. Regeneration replaces local edits.
 
 | Path | What |
 |------|------|
@@ -14,25 +14,26 @@ encoded with ffmpeg, documents written as text), and the output is deterministic
 
 ## Scripts
 
-Run from the repo root after `pnpm build` (the scripts import the built `@bowerbird/schema`).
+Run these commands from the repository root. Generate the samples before running the verifier, copy helpers or byte comparison directly.
 
 | Command | What |
 |---------|------|
-| `pnpm fixtures` | regenerate `xingluo/` and `upload-batch/` (needs a local `ffmpeg` with libvpx-vp9, libopus and prores_ks; users of the repo do not need it, the output is committed), then run the verifier |
-| `node fixtures/scripts/verify-xingluo.mjs [dir] [--json]` | schema-check every `.bmeta` / record / view / trash entry, compare hashes with the files, list the integrity problems; the expected ones are in `EXPECTED` |
-| `node fixtures/scripts/copy-library.mjs <dir> [--rebase-trash]` | working copy for a server (never serve the committed folder in place). `--rebase-trash` keeps trash entries as old as they were on 2026-11-25 so the 7-day retention does not purge them |
-| `node fixtures/scripts/make-first-open.mjs <dir>` | the asset files only — no `.bmeta`, no `.bowerbird/` — for the「首次打开」test |
+| `pnpm fixtures` | Force regeneration. Generate and verify `xingluo/`, generate `upload-batch/`, then write the source hash to `fixtures/.generated.json`. |
+| `pnpm serve:xingluo` | Refresh a working copy in `.tmp/xingluo` with rebased trash dates and serve that copy. The server can change metadata and write caches. |
+| `node fixtures/scripts/verify-xingluo.mjs [dir] [--json]` | Check library data, sidecars (including provenance), views, trash, file hashes and relations against the schemas and the expected issues in `EXPECTED`. |
+| `node fixtures/scripts/copy-library.mjs <dir> [--rebase-trash]` | Copy the generated library without its cache. `--rebase-trash` preserves each entry's age relative to the prototype clock so the 7-day retention policy keeps the sample trash. |
+| `node fixtures/scripts/make-first-open.mjs <dir>` | Copy just the 71 asset files for the first-open test, skipping `.bmeta` files and all hidden files and directories. |
 | `node fixtures/scripts/generate-text-formats.mjs <dir> [--force] [--json]` | the plain-text format samples of the document plugin (`lib/text-formats.mjs`): shaders, YAML, TOML, INI, CSV, XML, and a LookDev preset with its shader file — files only, like a first-open folder. Needs no build and no ffmpeg; tests generate it into a temp dir |
 | `pnpm perf [<dir>] [--count N]` | `generate-100k.mjs --with-sidecars`: N (default 100 000) small, all-different files in 3 folder levels with tags, stages, reviews and relations, plus `.bowerbird/library.json`. Without `--with-sidecars` (call the script directly) it is a first-open folder |
-| `BB_FIXTURES_REGEN=1 npx vitest run fixtures/scripts` | also regenerate into a temp dir and compare byte for byte |
+| `BB_FIXTURES_REGEN=1 pnpm exec vitest run fixtures/scripts` | Regenerate both samples in temporary directories and compare them byte for byte with the local outputs. |
 
-Output is deterministic: fixed seeds, fixed timestamps (the prototype's clock, 2026-11-25 04:00 UTC), ffmpeg with
-`-fflags +bitexact` and single-threaded VP9. Byte equality holds for the same sharp / librsvg / ffmpeg versions.
+The standalone `generate-rig.mjs`, `generate-stage.mjs` and `generate-modeling.mjs` scripts each take a target directory. They write animation, scene and modeling samples respectively, without a workspace build or ffmpeg.
+
+The library and upload generators use fixed seeds and the prototype clock (2026-11-25 04:00 UTC). They run ffmpeg with `-fflags +bitexact` and single-threaded VP9. Use the same sharp, librsvg and ffmpeg versions for byte comparisons.
 
 ## 「星落镇」at a glance
 
-72 assets with `.bmeta` (71 files: `characters/hero/hero_idle.fbx` is missing on purpose), 10 production records,
-4 trash entries, 3 smart folders, 6.0 MB. The problems it contains on purpose:
+The generated library has 72 asset sidecars, 71 asset files, 4 trash entries and 3 smart folders. Each asset's `.bmeta` holds its provenance when available. The verifier rejects a separate `.bowerbird/records/` directory. It expects the following issues before the first scan.
 
 | Problem | Where |
 |---------|-------|
@@ -43,8 +44,7 @@ Output is deterministic: fixed seeds, fixed timestamps (the prototype's clock, 2
 | `metadata-conflict` | `ui/shop/shop_prototype.html (lin's conflicted copy 2026-11-24).bmeta` (Dropbox naming), tags differ |
 | `duplicate-content` | `ui/hud/panel_bg.png` = `ui/shop/panel_bg.png`; also `btn_buy (1).png` = `btn_buy.png` |
 | `plugin-missing` | `characters/hero/hero_run.skel` — `library.json` declares `community.spine ^1.4.0` and `pluginFormats[".skel"]` |
-| `pipeline-failed` (in a browser) | `environments/intro_cutscene.mov` is ProRes 4444; `environments/world_map_16k.png` is 16384×9216 |
-| unknown formats | `chest_high.blend`, `rock_01.obj`, `sky_noon.hdr`, `forest_dusk.hdr`, `ui/shop_v2/shop.css`, `shop.js` |
 
-Waiting for a browser render: every model (no `.bowerbird/cache/` is shipped; `npc_guard.glb` and `npc_merchant.glb` are
-the ones just added). `ui/shop_v2/` holds the loose files of a web prototype for「把这个文件夹作为一个资产…」.
+The verifier lists unknown formats as notes, including `chest_high.blend`, `rock_01.obj`, `sky_noon.hdr`, `forest_dusk.hdr`, `ui/shop_v2/shop.css` and `shop.js`. Browser processing can also fail on the ProRes 4444 video `environments/intro_cutscene.mov` or the 16384×9216 image `environments/world_map_16k.png`.
+
+The generator leaves out `.bowerbird/cache/`, so every model starts without a rendered thumbnail. `npc_guard.glb` and `npc_merchant.glb` are the newly added models. `ui/shop_v2/` holds the loose files of a web prototype for「把这个文件夹作为一个资产…」.

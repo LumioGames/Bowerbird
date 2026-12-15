@@ -1,6 +1,9 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '{0} 的记录刚被别处改过，请再试一次': 'The record for {0} just changed elsewhere. Try again.',
+  '经由已清理的 {0}': 'Via discarded asset {0} (moved to trash)',
+  '已废弃 · {0}': 'Discarded · {0}',
   '参考素材': 'Reference',
   '生产物料': 'Production',
   '运行时物料': 'Runtime',
@@ -97,6 +100,7 @@ export const en = {
   '恢复旧版本需要版本插件': 'Restoring an earlier version requires a version plugin.',
   '没有这一版': 'Version not found.',
   '来源关系不能指向自己': 'A source relation cannot point to itself.',
+  '文件夹里的资产刚被别处改过，请再试一次': 'Assets in the folder just changed elsewhere. Try again.',
   '来源关系会成环': 'This source relation would create a loop.',
   '这条关系已经有了': 'This relation already exists.',
   '没有这条关系': 'Relation not found.',

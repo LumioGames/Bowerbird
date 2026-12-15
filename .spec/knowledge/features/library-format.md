@@ -100,6 +100,7 @@ MyLibrary/
     "at": "2026-11-25T08:30:00Z",
     "note": ""
   },
+  "discarded": { "by": "user:cui", "at": "2026-11-26T09:00:00Z", "note": "改用另一稿" },
   "versions": [
     { "hash": "sha256:41ab…", "size": 1834201, "at": "2026-11-20T03:12:00Z", "by": "agent:modeler", "note": "初版" },
     { "hash": "sha256:9c1e…", "size": 1902877, "at": "2026-11-24T10:05:00Z", "by": "user:cui", "note": "修正包边比例" }
@@ -126,7 +127,8 @@ MyLibrary/
 **字段约定**
 
 - 必填：`bb`、`id`、`hash`、`stage`、`created`。其余缺省时按空值处理。
-- 顶层字段按这个顺序写出：`bb`、`id`、`hash`、`stage`、`tags`、`description`、`fields`、`auto`、`relations`、`review`、`versions`、`auxiliary`、`bundle`、`thumbnail`、`views`、`provenance`、`created`、`modified`，不认识的字段跟在后面。
+- 顶层字段按这个顺序写出：`bb`、`id`、`hash`、`stage`、`tags`、`description`、`fields`、`auto`、`relations`、`review`、`discarded`、`versions`、`auxiliary`、`bundle`、`thumbnail`、`views`、`provenance`、`created`、`modified`，不认识的字段跟在后面。
+- [废弃](discard.md)标记含 `by` 和 `at`，可省略 `note`。未废弃时整个键省略。给只被看见的文件标废弃会写下 `.bmeta`，取消时只删掉这个键。磁盘格式仍为 1，旧版按未知键保留它。索引结构由 2 升至 3，第一次打开时重建索引。
 - `provenance` 里的键按 `method`、`tool`、`plugin`、`prompt`、`params`、`batch`、`by`、`at`、`note` 写出。
 - `provenance` 的输入不写在出处里：用了哪些资产，由来源关系与参考关系表达，关系上带 `role` 和对方当时的指纹（ADR-070）。
 - `created` 记第一次写元数据文件的时间与执行者。只被看见的文件不记创建者，创建时间用文件自己的时间。

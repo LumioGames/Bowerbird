@@ -6,6 +6,7 @@ export default {
   'canvas.discardBadge': 'Discarded',
   'canvas.newInstead': 'Register as a new asset',
   'canvas.trashed': 'This node’s asset is in the trash.',
+  'canvas.multipleFinals': '{name} was finalized as {count} different assets elsewhere. Finalize one candidate on this node first.',
   'canvas.chooseFirst': 'Choose a candidate to finalize on {name} first.',
   'canvas.autoPick': 'Automatically finalized candidate #{n} on {name}.',
   'canvas.generateFirst': 'Generate on {name} first, then choose a candidate to finalize.',

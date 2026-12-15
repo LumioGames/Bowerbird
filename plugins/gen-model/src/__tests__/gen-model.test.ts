@@ -17,6 +17,18 @@ afterEach(async () => {
 })
 
 describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
+  it.each(['rig', 'retopology'])('uses the configured model version for %s', async modelOperation => {
+    const modelVersion = 'v3.0-20250812'
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { modelVersion, transport: 'http-api' } })
+    await plugin.activate(ctx)
+    let preview = ''
+    await ctx.registered.creators[0]!.run({
+      actor: 'test', inputs: [], params: { modelOperation }, dryRun: true,
+      sourceInputs: [{ role: 'model', candidate: { path: 'mesh.glb', name: 'mesh.glb', kind: 'model', mime: 'model/gltf-binary' } }]
+    }, { id: 'preview', signal: new AbortController().signal, register: vi.fn(), progress(_, text) { preview = String(text) } })
+    expect(JSON.parse(preview)).toMatchObject({ modelVersion, tool: modelOperation === 'rig' ? 'rig_model' : 'retopo_model' })
+  })
+
   it('sends the declared defaults for every Tripo model version', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
     await plugin.activate(ctx)
@@ -320,6 +332,9 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const model = staged[0]!
     await creator.run({ actor: 'user:lin', params: { modelOperation: 'retopology' }, inputs: [],
       sourceInputs: [{ role: 'model', candidate: { path: model.tempPath, name: 'rigged.glb', kind: 'model', mime: model.mime } }] }, { ...job, id: 'v3_mesh' })
+    expect(staged[0]!.registerDefaults!.provenance).toMatchObject({
+      tool: 'tripo-rest · v3.1-20260211', params: { modelVersion: 'v3.1-20260211' }
+    })
     expect(submissions.at(-1)).toEqual({ path: '/v3/mesh/decimate', body: { input: 'file_2', model: 'v2.0', quad: true, face_limit: 5000 } })
     expect(uploads).toHaveLength(2)
     await creator.run({ ...request, params: { prompt: 'chest', autoRig: false }, sourceInputs: [{ ...request.sourceInputs[0]!,

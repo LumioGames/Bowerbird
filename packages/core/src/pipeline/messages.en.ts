@@ -6,6 +6,7 @@ export const en = {
   '「{0}」需要一个目标资产': '“{0}” requires a target asset.',
   '目标资产在回收站里：{0}': 'Target asset {0} is in the trash.',
   '目标资产的格式是 {0}，需要 {1}': 'Target asset format is {0}. Expected {1}.',
+  '目标资产的扩展名是 {0}，需要 {1}': 'Target asset extension is {0}. Expected {1}.',
   '插件临时目录无效': 'The plugin’s temporary folder is invalid.',
   '候选文件不存在：{0}': 'Candidate file {0} was not found.',
   '候选文件必须位于插件临时目录内': 'Candidate files must be inside the plugin’s temporary folder.',

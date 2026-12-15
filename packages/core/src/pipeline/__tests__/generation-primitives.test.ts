@@ -46,8 +46,37 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       const target = (await t.svc.register({ fields: { folder: '' }, file: { name: 'target.glb', data: Buffer.from('model') } }, user)).asset!
       await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak' }, replaceAssetId: target.id }, user))
         .rejects.toMatchObject({ code: 'validation_failed', details: { reason: 'candidate-format' } })
+      for (const name of ['art.blend', 'art.jpg']) {
+        const asset = (await t.svc.register({ fields: { folder: '' }, file: { name, data: Buffer.from('old') } }, user)).asset!
+        await t.real!.idle()
+        await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak', outputFormat: 'png' }, replaceAssetId: asset.id }, user))
+          .rejects.toMatchObject({ code: 'validation_failed', details: { reason: 'candidate-format' } })
+      }
+      const jpeg = t.idOf('art.jpg')
+      await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak', outputFormat: 'jpeg' }, replaceAssetId: jpeg, dryRun: true }, user))
+        .resolves.toMatchObject({ status: 'done' })
+      creator.run = async () => { throw new TypeError('unexpected failure') }
+      await expect(t.svc.startCreate(key, { inputs: [], params: {}, dryRun: true }, user)).rejects.toThrow('unexpected failure')
       expect((await t.svc.jobs()).creates).toEqual([])
     } finally { await imagePlugin.deactivate?.(); await t.close(); cleanupTmp() }
+  })
+
+  it('allows matching unknown extensions but rejects a different extension or format', async () => {
+    const t = await makeLib({ realEngines: true })
+    try {
+      const target = (await t.svc.register({ fields: { folder: '' }, file: { name: 'art.blend', data: Buffer.from('original') } }, user)).asset!
+      await t.real!.idle()
+      const replace = (name: string) => t.svc.replaceAssetFromPlugin(target.id,
+        { file: { kind: 'bytes', name, data: Buffer.from('next') } },
+        { actor: user.actor, pluginId: 'test', pluginVersion: '1' })
+      await expect(replace('new.xyz')).rejects.toThrow('不会覆盖')
+      await expect(replace('new.png')).rejects.toThrow('不会覆盖')
+      const identify = t.plugins.identify.bind(t.plugins)
+      t.plugins.identify = async file => file.name === 'known.blend' ? { format: 'model', pluginId: 'test.model', pluginVersion: '1', thumbnail: 'none' as const } : identify(file)
+      await expect(replace('known.blend')).rejects.toThrow('不会覆盖')
+      await replace('new.blend')
+      expect(t.read(target.path)).toBe('next')
+    } finally { await t.close(); cleanupTmp() }
   })
 
   it('stages candidates into waiting-pick, rejects path traversal, picks new or replaceAsset, and cleans up', async () => {
@@ -140,10 +169,16 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       t.plugins.manifestText = (_, source) => ({ source, translations: { en: 'Painting' } })
       const asset = (await t.svc.register({ fields: { folder: '', provenance: { method: 'old' } },
         file: { name: 'art.png', data: Buffer.from('old') } }, user)).asset!
-      expect(asset.format).toBe('image')
+      await t.real!.idle()
       const before = t.sidecar('art.png').versions!.length
       const job = await t.svc.startCreate('test.image:make', { inputs: [], params: { prompt: 'new scene' }, delivery: 'pick' }, user)
       await t.real!.idle()
+      const candidateRef = { jobId: job.id, cid: 'one' }
+      const edit = await t.svc.startCreate('test.image:make', { inputs: [{ role: 'base', candidateRef: { ...candidateRef, fileOnly: true } }], params: {}, delivery: 'pick' }, user)
+      await t.real!.idle()
+      await t.svc.pickJobCandidates(edit.id, { name: 'edit.png', cids: ['one'], discardOthers: false }, user)
+      expect(t.sidecar('edit.png').provenance?.params?.inputVersions).toEqual([{ role: 'base', candidateRef }])
+      expect(seen.splice(0)).toEqual(['new'])
       for (const name of ['model.glb', 'photo.jpg']) {
         const target = (await t.svc.register({ fields: { folder: '', provenance: { method: 'original' } }, file: { name, data: Buffer.from('original') } }, user)).asset!
         await t.real!.idle()
@@ -154,7 +189,7 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
         expect(t.sidecar(name)).toEqual(before)
       }
       const result = await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
-      expect(result.assets[0]).toMatchObject({ id: asset.id, stage: asset.stage, format: asset.format })
+      expect(result.assets[0]).toMatchObject({ id: asset.id, stage: asset.stage, format: 'image' })
       const meta = t.sidecar('art.png')
       expect(meta.versions).toHaveLength(before + 1)
       expect(meta.versions!.at(-1)?.note).toBe('Paint · new scene')
@@ -181,7 +216,7 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       expect(seen).toEqual(['new'])
       expect(t.read('art.png')).toBe('next')
       const derived = await t.svc.pickJobCandidates(child.id, { name: 'derived.png', cids: ['one'], discardOthers: false }, user)
-      expect(derived.assets[0]!.format).toBe(asset.format)
+      expect(derived.assets[0]!.format).toBe('image')
       expect(t.sidecar(derived.assets[0]!.path).provenance?.params?.inputVersions).toEqual([{ role: 'base', id: asset.id, version: before + 1 }])
       await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
       expect(t.read('art.png')).toBe('new')

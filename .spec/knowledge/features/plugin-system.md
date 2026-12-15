@@ -460,6 +460,8 @@ export type IngestFn = (request: RegisterRequest) => Promise<AssetInfo>
 
 **创建**
 
+参数声明里，枚举字段可用 `x-defaults` 按选项为其他字段提供默认值，例如 `kind` 上的 `"x-defaults": { "icon": { "size": "1024x1024", "background": "transparent" } }`。画布表单和插件共用 `@bowerbird/schema` 的 `creatorParams(schema, supplied, locale)`。它先读字段的 `default` 或按语言读取 `x-defaultI18n`，再应用选项预设，最后以显式传入的值为准。预设只影响已声明字段，超出枚举时优先选 `auto`，没有该选项就保留字段默认值。
+
 ```ts
 export interface Creator {
   id: string
@@ -475,6 +477,8 @@ export interface Creator {
   }>
   /** 不用生成的表单，改为打开插件自己的页面（ui.pages 里的标识） */
   page?: string
+  /** 能提前确定时返回带点的产出扩展名，供替换预检使用 */
+  outputExtension?(params: unknown): string | undefined
   /** 执行一次创建 */
   run(request: CreateRequest, job: JobContext): Promise<void>
 }

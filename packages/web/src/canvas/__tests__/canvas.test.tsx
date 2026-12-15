@@ -315,6 +315,14 @@ describe('CreationCanvas & DynamicInspector', () => {
     }
   })
 
+  it('shows the English diffusion default from the creator schema', async () => {
+    setLocale('en')
+    setPluginTexts([translatedPlugin(GEN_IMAGE_CREATOR.pluginId, imageManifest.bowerbird.l10n.en)])
+    fakeApi.creators.schema.mockResolvedValue(serverForm(FLUX))
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-en" />)
+    expect((await screen.findByLabelText('Negative prompt') as HTMLInputElement).value).toBe('blur, watermark, perspective distortion')
+  })
+
   it('gets numbered candidates and job messages from the manifests, regardless of plugin id', () => {
     setLocale('en')
     setPluginTexts([translatedPlugin('test.art', imageManifest.bowerbird.l10n.en), translatedPlugin('test.mesh', modelManifest.bowerbird.l10n.en)])
@@ -582,7 +590,15 @@ describe('CreationCanvas & DynamicInspector', () => {
   it('registers a different extension separately and keeps both bindings after reopening', async ({ onTestFinished }) => {
     const { lib } = await kernel(true)
     onTestFinished(async () => { await lib.close(); cleanupTmp() })
-    const asset = (await lib.svc.register({ fields: { folder: '' }, file: { name: 'center.png', data: Buffer.from('old') } }, ctx)).asset!
+    const registered = (await lib.svc.register({ fields: { folder: '' }, file: { name: 'center.png', data: Buffer.from('old') } }, ctx)).asset!
+    await lib.real!.idle()
+    const asset = await lib.svc.get(registered.id, ctx)
+    const board = buildBlankBoard()
+    const center = board.nodes[0]!
+    Object.assign(center, { assetId: asset.id, isCenter: true })
+    board.nodes.push({ ...center, id: 'prompt', isCenter: false, assetId: undefined, kind: 'prompt', prompt: 'sky' })
+    board.edges.push({ id: 'input', from: 'prompt', to: center.id, relType: 'source' })
+    fakeApi.canvases.get.mockResolvedValue({ workspace: board })
     const mount = () => wrap(<CreationCanvas lib="lib1" workspaceId="ws-mixed" asset={asset} />)
     const view = mount()
     fireEvent.change(await screen.findByLabelText('生成提示词'), { target: { value: 'oak' } })
@@ -592,6 +608,8 @@ describe('CreationCanvas & DynamicInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: '定稿候选 #2' }))
     fireEvent.click(await screen.findByRole('button', { name: '改为登记新资产' }))
     await screen.findAllByText('当前 v1')
+    expect(screen.queryByText('当前 v2')).toBeNull()
+    expect(screen.getByRole('button', { name: '定稿候选 #1' })).toBeTruthy()
     const { job, assets } = await fakeApi.jobs.pick.mock.results.at(-1)!.value
     const copy = assets[0]
     expect(job.pickedAssets).toEqual({ one: asset.id, two: copy.id })
@@ -600,8 +618,10 @@ describe('CreationCanvas & DynamicInspector', () => {
     view.unmount()
     await waitFor(() => expect(fakeApi.canvases.put).toHaveBeenCalled())
     const workspace = fakeApi.canvases.put.mock.calls.at(-1)![2]
-    expect(workspace.nodes[1]).toMatchObject({ assetId: copy.id, format: copy.format, kind: copy.format })
-    expect(workspace.edges).toEqual([])
+    const fork = workspace.nodes[2]
+    expect(fork).toMatchObject({ assetId: copy.id, format: copy.format, kind: copy.format })
+    expect(workspace.edges).toEqual([board.edges[0], expect.objectContaining({ from: 'prompt', to: fork.id, relType: 'source' })])
+    expect(workspace.edges[1].id).not.toBe('input')
     fakeApi.canvases.get.mockResolvedValue({ workspace })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: '定稿候选 #3' }))
@@ -889,6 +909,56 @@ describe('CreationCanvas & DynamicInspector', () => {
     expect(fakeApi.jobs.pick).not.toHaveBeenCalled()
   })
 
+  it('explains ambiguous upstream picks before generating downstream', async ({ onTestFinished }) => {
+    const { lib } = await kernel()
+    onTestFinished(async () => { await lib.close(); cleanupTmp() })
+    const { svc } = lib
+    const job = await svc.startCreate(GEN_IMAGE_CREATOR.id, { delivery: 'pick', inputs: [], params: {} }, ctx)
+    await lib.real!.idle()
+    await svc.pickJobCandidates(job.id, { cids: ['one', 'two'], discardOthers: false }, ctx)
+    const { candidates } = await svc.jobCandidates(job.id)
+    const board = buildBlankBoard()
+    const target = board.nodes[0]!
+    board.nodes.push({ ...target, id: 'up', title: 'A',
+      rounds: [{ id: 'r', jobId: job.id, label: 'R1', createdAt: '', activeCandidateId: 'one',
+        candidates: candidates.map(c => ({ id: c.cid, name: c.label, jobId: job.id, mime: c.mime,
+          url: fakeApi.jobs.candidateUrl('lib1', job.id, c.cid) })) }] })
+    board.edges.push({ id: 'e', from: 'up', to: target.id, relType: 'source' })
+    fakeApi.canvases.get.mockResolvedValue({ workspace: board })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-ambiguous" />)
+    fireEvent.click(await screen.findByRole('button', { name: '生成' }))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: '「A」在别处定稿成了 2 个资产，请先在这个节点上定稿一张'
+    })))
+    expect(fakeApi.creators.run).not.toHaveBeenCalled()
+    expect(fakeApi.jobs.pick).not.toHaveBeenCalled()
+  })
+
+  it('restores ownership of a legacy non-center node for replacement and generation', async ({ onTestFinished }) => {
+    const { lib, seen } = await kernel()
+    onTestFinished(async () => { await lib.close(); cleanupTmp() })
+    const { svc } = lib
+    const job = await svc.startCreate(GEN_IMAGE_CREATOR.id, { delivery: 'pick', inputs: [], params: {} }, ctx)
+    await lib.real!.idle()
+    const { assets: [asset] } = await svc.pickJobCandidates(job.id, { cids: ['one'], discardOthers: false }, ctx)
+    const { candidates } = await svc.jobCandidates(job.id)
+    const board = buildBlankBoard()
+    const node = board.nodes[0]!
+    Object.assign(node, { isCenter: false, prompt: 'oak', assetId: asset.id,
+      rounds: [{ id: 'r', jobId: job.id, label: 'R1', activeCandidateId: 'one',
+        candidates: candidates.map(c => ({ id: c.cid, name: c.label, jobId: job.id, mime: c.mime,
+          pickedAssetId: c.pickedAssetId, url: fakeApi.jobs.candidateUrl('lib1', job.id, c.cid) })) }] })
+    fakeApi.canvases.get.mockResolvedValue({ workspace: board })
+    wrap(<CreationCanvas lib="lib1" workspaceId="ws-legacy" />)
+    fireEvent.click(await screen.findByRole('button', { name: '定稿候选 #2' }))
+    await screen.findAllByText('当前 v2')
+    expect(lib.read(asset.path)).toBe(job.id + 'two')
+    fireEvent.click(screen.getByRole('button', { name: '再出一轮' }))
+    await waitFor(() => expect(seen[1]).toEqual([]))
+    expect(fakeApi.creators.run.mock.calls[0]![2].nodeId).toBe(node.id)
+    await screen.findByText('R2 (4)')
+  })
+
   it('uses the current asset after a historical choice, without overwriting the source', async ({ onTestFinished }) => {
     const { lib, seen } = await kernel()
     onTestFinished(async () => { await lib.close(); cleanupTmp() })
@@ -967,7 +1037,9 @@ describe('CreationCanvas & DynamicInspector', () => {
   it('refreshes the discarded marker on a saved neighbor even when lineage omits it', async ({ onTestFinished }) => {
     const { lib } = await kernel()
     onTestFinished(async () => { await lib.close(); cleanupTmp() })
-    const asset = (await lib.svc.register({ fields: { folder: '' }, file: { name: 'neighbor.png', data: Buffer.from('old') } }, ctx)).asset!
+    const registered = (await lib.svc.register({ fields: { folder: '' }, file: { name: 'neighbor.png', data: Buffer.from('old') } }, ctx)).asset!
+    await lib.real!.idle()
+    const asset = await lib.svc.get(registered.id, ctx)
     const board = buildBlankBoard()
     board.nodes.push({ ...board.nodes[0]!, id: 'neighbor', isCenter: false, assetId: asset.id, format: asset.format })
     await lib.svc.apply({ items: [{ id: asset.id, discarded: true }] }, ctx)
@@ -990,7 +1062,9 @@ describe('CreationCanvas & DynamicInspector', () => {
   it('edits the displayed candidate on an existing asset without picking it', async ({ onTestFinished }) => {
     const { lib, seen } = await kernel()
     onTestFinished(async () => { await lib.close(); cleanupTmp() })
-    const asset = (await lib.svc.register({ fields: { folder: '' }, file: { name: 'old.png', data: Buffer.from('old') } }, ctx)).asset!
+    const registered = (await lib.svc.register({ fields: { folder: '' }, file: { name: 'old.png', data: Buffer.from('old') } }, ctx)).asset!
+    await lib.real!.idle()
+    const asset = await lib.svc.get(registered.id, ctx)
     wrap(<><CreationCanvas lib="lib1" workspaceId="ws-edit" asset={asset} /><QuickLookHost /></>)
     fireEvent.change(await screen.findByLabelText('生成提示词'), { target: { value: 'oak' } })
     fireEvent.click(screen.getByRole('button', { name: '生成' }))

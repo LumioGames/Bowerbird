@@ -6,6 +6,7 @@ export default {
   'canvas.discardBadge': '已废弃',
   'canvas.newInstead': '改为登记新资产',
   'canvas.trashed': '这个节点的资产在回收站里',
+  'canvas.multipleFinals': '「{name}」在别处定稿成了 {count} 个资产，请先在这个节点上定稿一张',
   'canvas.chooseFirst': '先在「{name}」上选一张定稿',
   'canvas.autoPick': '已自动定稿「{name}」的第 {n} 张候选',
   'canvas.generateFirst': '先在「{name}」上生成，再选一张定稿',

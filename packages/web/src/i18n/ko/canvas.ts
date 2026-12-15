@@ -6,6 +6,7 @@ export default {
   'canvas.discardBadge': '폐기됨',
   'canvas.newInstead': '새 에셋으로 등록',
   'canvas.trashed': '이 노드의 에셋이 휴지통에 있습니다',
+  'canvas.multipleFinals': '다른 곳에서 {name}을(를) 에셋 {count}개로 확정했습니다. 먼저 이 노드에서 후보 하나를 확정하세요.',
   'canvas.chooseFirst': '먼저 {name}에서 후보를 골라 확정하세요',
   'canvas.autoPick': '{name}의 후보 #{n}을 자동으로 확정했습니다',
   'canvas.generateFirst': '먼저 {name}에서 생성한 다음 후보를 골라 확정하세요',

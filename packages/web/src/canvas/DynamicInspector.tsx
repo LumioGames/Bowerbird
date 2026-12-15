@@ -19,7 +19,7 @@ import { t, useLocale } from '../lib/i18n'
 import { libPath } from '../shell/runtime'
 import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugins/text'
 import { Icon, kindIcon } from '../components/Icon'
-import { versionLabel, connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
+import { pickedHere, versionLabel, connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
 
 interface SchemaPropDef {
   type?: string
@@ -172,7 +172,7 @@ export function DynamicInspector({
   const schemaProps = ((dynSchema.schema as { properties?: Record<string, SchemaPropDef> })?.properties ?? {})
   // What another model's form left on the node is not this form's: it shows nothing and blocks nothing (ADR-112).
   // The follow-up controls below go by the same rule: a size of `custom` means nothing to a form without `customSize`.
-  const shownParams = creatorParams(dynSchema.schema, formParams(currentParams, schemaQuery.data))
+  const shownParams = creatorParams(dynSchema.schema, formParams(currentParams, schemaQuery.data), locale)
   const declares = (key: string) => formDeclares(schemaQuery.data, key)
   const sizeVal = String(shownParams.size ?? schemaProps.size?.default ?? '1024x1024')
   const outputFormatVal = String(shownParams.outputFormat ?? schemaProps.outputFormat?.default ?? 'png')
@@ -266,14 +266,14 @@ export function DynamicInspector({
             {activeRound && activeRound.candidates.length > 0 && (
               <div className="mt-2 flex flex-col gap-1.5">
                 {activeRound.candidates.map((cand, idx) => {
-                  const picked = cand.picked
+                  const picked = pickedHere(node, cand)
                   return (
                     <div key={cand.id} className="flex items-center gap-2 rounded-md border border-line-hairline bg-surface-well/50 p-1.5 text-[11px]">
                       {node.kind === 'image'
                         ? <img src={cand.url} alt={pluginText(activeRound.pluginId ?? pluginId, cand.name)} className="size-9 rounded object-cover" />
                         : <span className="grid size-9 place-items-center rounded bg-surface-panel font-mono text-[10px]">#{idx + 1}</span>}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-ink-1">{t('canvas.candidate', { n: idx + 1 })} {!picked && versionLabel(cand)}</div>
+                        <div className="truncate font-medium text-ink-1">{t('canvas.candidate', { n: idx + 1 })} {!picked && versionLabel(node, cand)}</div>
                         <div className="truncate text-[10px] text-ink-3">
                           {cand.meta?.width && cand.meta?.height ? `${cand.meta.width}×${cand.meta.height}` : pluginText(activeRound.pluginId ?? pluginId, cand.name)}
                         </div>
@@ -284,7 +284,7 @@ export function DynamicInspector({
                         disabled={Boolean(picked)}
                         onClick={() => onPickCandidate(node, cand.id)}
                       >
-                        {picked ? (versionLabel(cand) ?? t('canvas.picked')) : t('ql.pick')}
+                        {picked ? (versionLabel(node, cand) ?? t('canvas.picked')) : t('ql.pick')}
                       </Button>
                     </div>
                   )

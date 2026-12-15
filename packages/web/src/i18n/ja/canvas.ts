@@ -6,6 +6,7 @@ export default {
   'canvas.discardBadge': '破棄済み',
   'canvas.newInstead': '新しいアセットとして登録',
   'canvas.trashed': 'このノードのアセットはゴミ箱にあります',
+  'canvas.multipleFinals': '「{name}」は別の場所で {count} 件のアセットとして確定されています。先にこのノードで候補を1つ確定してください。',
   'canvas.chooseFirst': '先に「{name}」で候補を選んで確定してください',
   'canvas.autoPick': '「{name}」の候補 #{n} を自動確定しました',
   'canvas.generateFirst': '先に「{name}」で生成し、候補を選んで確定してください',

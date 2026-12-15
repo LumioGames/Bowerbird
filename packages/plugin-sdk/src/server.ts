@@ -439,6 +439,8 @@ export interface Creator {
   ioRoutes?: IoRouteRule[]
   /** Dynamic parameter schema tailored to model & input composition (ADR-105). */
   getParams?(query: DynamicParamQuery): Awaitable<DynamicParamSchema>
+  /** Expected file extension including the dot, when known before generation. */
+  outputExtension?(params: unknown): string | undefined
   run(request: CreateRequest, job: JobContext): Promise<void>
 }
 

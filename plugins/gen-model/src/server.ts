@@ -86,8 +86,10 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
 
 const DEFAULT_COUNT = 1
 
+const versions = ['v3.1-20260211', 'v3.0-20250812']
+const defaultVersion = (ctx: PluginContext) => ctx.settings.get<string>('modelVersion') ?? versions[0]!
+
 function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSchema {
-  const versions = ['v3.1-20260211', 'v3.0-20250812']
   return {
     endpointLabel: readTransport(ctx) === 'http-api' ? 'REST' : 'MCP',
     refControlMode: 'none',
@@ -102,7 +104,7 @@ function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSc
           title: '模型版本',
           enum: versions,
           enumNames: versions.map(v => 'Tripo3D ' + v.split('-')[0]),
-          default: ctx.settings.get<string>('modelVersion') ?? versions[0]
+          default: defaultVersion(ctx)
         } }),
         prompt: {
           type: 'string',
@@ -226,7 +228,8 @@ export default defineServerPlugin({
           ('candidate' in input ? input.candidate.kind : input.asset.format) === 'model')
         const p = creatorParams(buildModelSchema(ctx, fromModel).schema, (request.params ?? {}) as Record<string, unknown>) as Required<ModelParams>
         const transport = readTransport(ctx)
-        const { model: modelVersion, topology, retopo, pbrBake, autoRig } = p
+        const modelVersion = fromModel ? defaultVersion(ctx) : p.model
+        const { topology, retopo, pbrBake, autoRig } = p
         const maxTriangles = Number(p.maxTriangles)
         const count = Number(p.n)
         if (!Number.isInteger(count) || count < 1 || count > 2) throw new LocalizedError(materializeMessage(msg`模型候选数量必须为 1 或 2`))

@@ -31,15 +31,22 @@ it('sends the form defaults for every model, input mode and output format', asyn
     for (const sourceInputs of [[], [reference]]) {
       const { schema } = await creator.getParams!({ modelId: model, inputCount: sourceInputs.length, inputKinds: sourceInputs.map(() => 'image') })
       const fields = schema.properties as Record<string, { enum?: string[] }>
+      if (fields.size) {
+        if (model === 'gpt-image-1.5') {
+          expect(fields.size.enum).toEqual(['auto', '1024x1024', '1536x1024', '1024x1536'])
+          expect(creatorParams(schema, { kind: 'panorama' }).size).toBe('auto')
+        }
+        for (const kind of fields.kind!.enum!) expect(fields.size.enum).toContain(creatorParams(schema, { kind }).size)
+      }
       for (const outputFormat of fields.outputFormat?.enum ?? [undefined]) {
         for (const kind of [undefined, 'icon']) {
           if (kind && ['jpeg', 'gif'].includes(outputFormat ?? '')) continue
           const params = { model, prompt: 'oak', ...(kind && { kind }), ...(outputFormat && { outputFormat }) }
-          const form = creatorParams(schema, params)
+          const form = creatorParams(schema, params, 'en')
           const send = async (values: Record<string, unknown>) => {
             gateway.mockClear()
             let staged: CandidateFile[] = []
-            await creator.run({ inputs: [], sourceInputs, params: values, actor: 'test', delivery: 'pick' }, {
+            await creator.run({ locale: 'en', inputs: [], sourceInputs, params: values, actor: 'test', delivery: 'pick' }, {
               id: 'defaults', signal: new AbortController().signal, delivery: 'pick', register: vi.fn(),
               progress() {}, async stageCandidates(items) { staged = items }
             })
@@ -51,6 +58,7 @@ it('sends the form defaults for every model, input mode and output format', asyn
           const sent = await send(params)
           expect(sent).toEqual(await send(form))
           const body = sent[0]!
+          if (fields.negativePrompt) expect(body.negative_prompt).toBe('blur, watermark, perspective distortion')
           if (body.response_format) {
             expect(body.response_format).toMatchObject({ image_size: String(form.res).toUpperCase(), background: form.background })
             expect(body.generation_config.thinking_level).toBe(form.complexity)

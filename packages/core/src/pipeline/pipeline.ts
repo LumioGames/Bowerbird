@@ -1251,7 +1251,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
    * same batch id in its provenance, and the run's inputs as source relations (ADR-070).
    */
   function registrar(jobId: string, owner: { pluginId: string; pluginVersion: string }, actor: string, signal: AbortSignal,
-    run: { versions?: ReturnType<typeof inputVersions>; provenance?: ProvenanceInput; inputs?: () => Promise<Array<{ id: Guid; role: string }>> } = {}): {
+    run: { candidatePick?: boolean; versions?: ReturnType<typeof inputVersions>; provenance?: ProvenanceInput; inputs?: () => Promise<Array<{ id: Guid; role: string }>> } = {}): {
       register: (output: RegisterRequest) => Promise<AssetInfo>
       replaceAsset: (assetId: Guid, output: RegisterRequest) => Promise<AssetInfo>
     } {
@@ -1273,6 +1273,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const next = chain.then(async () => {
         if (signal.aborted) throw new CoreError('conflict', msg`任务已取消`)
         const res = await deps.register(withVersions(output), {
+          ...(run.candidatePick && { candidatePick: true }),
           actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
           ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
         })
@@ -1828,9 +1829,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (req.replaceAssetId && entry.creator.ioRoutes?.length) {
         const target = assetRow(req.replaceAssetId)
         if (!target) throw new CoreError('not_found', msg`已选用的资产已被移除`)
-        const outputs = entry.creator.ioRoutes.map(route => route.produces)
-        if (target.format !== 'unknown' && !outputs.some(format => format === target.format)) {
+        const outputs = [...new Set(entry.creator.ioRoutes.map(route => route.produces))]
+        if (target.format === 'unknown' || !outputs.some(format => format === target.format)) {
           throw new CoreError('validation_failed', msg`目标资产的格式是 ${target.format}，需要 ${outputs.join(', ')}`, { reason: 'candidate-format' })
+        }
+        const expected = entry.creator.outputExtension?.(req.params)
+        const ext = path.extname(target.name).toLowerCase()
+        if (expected && expected.toLowerCase() !== ext) {
+          throw new CoreError('validation_failed', msg`目标资产的扩展名是 ${ext}，需要 ${expected}`, { reason: 'candidate-format' })
         }
       }
       const given = req.inputs ?? []
@@ -1845,13 +1851,20 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         let detail: TaskMessage = ''
         const refuse = async (): Promise<never> => { throw new CoreError('conflict', msg`预演不能写入产出`) }
         await plugins.invoke(entry.pluginId, `create:${entry.creator.id}`, () => entry.creator.run({
-          ...req, ...inputs, actor: ctx.actor
+          ...req, ...inputs, locale: ctx.locale, actor: ctx.actor
         }, {
           id, signal: new AbortController().signal, delivery: req.delivery ?? 'auto', replaceAssetId: req.replaceAssetId, checkpoint: null,
           progress(_, message) { if (message != null) detail = pluginMessage(message) },
           register: refuse, replaceAsset: refuse, stageCandidates: refuse, saveCheckpoint: refuse
         })).catch(error => {
-          throw new CoreError('validation_failed', localizeMessage(materializeMessage(messageOf(error)), ctx.locale))
+          const message = messageOf(error)
+          if (error instanceof CoreError) {
+            if (error.code !== 'validation_failed') throw error
+          } else if (typeof message === 'string') {
+            log.error('creator preview failed', { creatorId, error: errMessage(error) })
+            throw error
+          }
+          throw new CoreError('validation_failed', localizeMessage(materializeMessage(message), ctx.locale), error instanceof CoreError ? error.details : undefined)
         })
         const messageI18n = joinMessages([...notices, detail].filter(Boolean))
         // The create endpoint also returns synchronous previews. Only persisted jobs have an id.
@@ -2130,7 +2143,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   }
 
   function inputVersions(inputs: CreateParams['inputs']) {
-    return inputs.flatMap(i => 'sourceVersion' in i && 'sourceId' in i ? [{ role: i.role, id: i.sourceId, version: i.sourceVersion }] : [])
+    const versions = []
+    for (const i of inputs) {
+      if ('sourceVersion' in i && 'sourceId' in i) versions.push({ role: i.role, id: i.sourceId, version: i.sourceVersion })
+      else if ('candidateRef' in i) {
+        const { jobId, cid } = i.candidateRef
+        versions.push({ role: i.role, candidateRef: { jobId, cid } })
+      }
+    }
+    return versions
   }
 
   async function finalizeInputs(entry: CreatorEntry | null, inputs: CreateParams['inputs'], ctx: CallContext,
@@ -2202,6 +2223,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       await upgradeInputs(r, entry, p, ctx)
       const discarded = req.discardOthers ? stored.filter(c => !chosen.includes(c)) : []
       const reg = registrar(jobId, { pluginId, pluginVersion }, ctx.actor, new AbortController().signal, {
+        candidatePick: true,
         provenance: entry ? defaultProvenance(entry, { params: p.params, inputs: [], actor: ctx.actor }) : { method: r.creator ?? `${pluginId}/pick` },
         versions: inputVersions(p.inputs ?? []), inputs: async () => assetSources(p.inputs ?? [])
       })

@@ -90,6 +90,12 @@ const pool = new ConcurrencyPool(3)
 const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const isPngBytes = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(8, bytes.byteLength)).equals(PNG_MAGIC)
 
+function imageOutput(p: GenParams, gemini: boolean) {
+  const locking = Boolean(p.maskPngBase64 || p.markupPngBase64) && p.compositeOutsideMask !== false
+  const format = locking || gemini ? 'png' : p.outputFormat ?? 'png'
+  return { format, locking }
+}
+
 function readProfiles(ctx: PluginContext): ImageGatewayProfile[] {
   const raw = ctx.settings.get<ImageGatewayProfile[]>('profiles')
   return Array.isArray(raw) && raw.length ? raw : DEFAULT_PROFILES
@@ -225,6 +231,13 @@ export default defineServerPlugin({
       getParams(query) {
         return buildDynamicImageSchema(query, readProfiles(ctx), ctx.settings.get<string>('defaultModel') ?? 'gpt-image-2.6-sunburst')
       },
+      outputExtension(params) {
+        const p = (params ?? {}) as GenParams
+        const model = String(p.model ?? ctx.settings.get<string>('defaultModel') ?? 'gpt-image-2.6-sunburst').trim()
+        const profile = findProfileForModel(readProfiles(ctx), model, ctx.settings.get<string>('defaultProfileId') ?? 'openai-images')
+        const { format } = imageOutput(p, !isDiffusionModel(model, profile) && isGeminiModel(model, profile))
+        return format === 'jpeg' ? '.jpg' : '.' + format
+      },
       async run(request, job) {
         const supplied = (request.params ?? {}) as Record<string, unknown>
         const profiles = readProfiles(ctx)
@@ -236,7 +249,7 @@ export default defineServerPlugin({
         const { schema } = buildDynamicImageSchema({
           modelId: model, inputKinds: sources.map(() => 'image'), inputCount: sources.length
         }, profiles, defaultModel)
-        const p = creatorParams(schema, supplied) as GenParams
+        const p = creatorParams(schema, supplied, request.locale) as GenParams
         if (supplied.n == null && (job.delivery !== 'pick' || job.replaceAssetId)) p.n = 1
         const profile = findProfileForModel(profiles, model, defaultProfileId)
         if (!profile) throw new LocalizedError(materializeMessage(msg`没有可用的生图网关配置`))
@@ -268,8 +281,7 @@ export default defineServerPlugin({
         const isGem = !isDiff && isGeminiModel(model, profile)
         // Only this model goes through the Interactions API; the other Gemini models keep generateContent / predict.
         const isNb3 = isGem && isNanoBanana3(model)
-        const locking = Boolean(p.maskPngBase64 || p.markupPngBase64) && p.compositeOutsideMask !== false
-        const format = locking || isGem ? 'png' : p.outputFormat ?? 'png'
+        const { format, locking } = imageOutput(p, isGem)
         const background = p.background
         let size = isGem ? undefined : p.size === 'custom' ? p.customSize : p.size
         // `auto` is the Nano Banana 3 form's "not chosen"; left over on a node switched to another model it means the same.

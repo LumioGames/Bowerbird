@@ -11,6 +11,7 @@
  */
 import type { DynamicParamSchema } from '@bowerbird/schema'
 import type { DynamicParamQuery } from '@bowerbird/plugin-sdk'
+import manifest from '../package.json' with { type: 'json' }
 import { isGptImage15, isGptImage26 } from '@bowerbird/pipeline-kit'
 import { IMAGE_KIND_PRESETS } from './presets.js'
 import { isNanoBanana3, NANO_BANANA_ASPECTS, NANO_BANANA_RES } from './nano-banana.js'
@@ -64,7 +65,7 @@ export function buildDynamicImageSchema(
   const isGem = !isDiff && !is26 && !is15 && isGeminiModel(model, profile)
 
   const kindKeys = Object.keys(IMAGE_KIND_PRESETS)
-  const sizes = [...new Set(kindKeys.map(key => IMAGE_KIND_PRESETS[key]!.defaultSize))]
+  const sizes = is15 ? ['1024x1024', '1536x1024', '1024x1536'] : [...new Set(kindKeys.map(key => IMAGE_KIND_PRESETS[key]!.defaultSize))]
   const kindNames = kindKeys.map(k => IMAGE_KIND_PRESETS[k]!.label)
 
   const properties: Record<string, unknown> = {
@@ -108,10 +109,12 @@ export function buildDynamicImageSchema(
       enum: [...sizes, '2048x1536'],
       default: IMAGE_KIND_PRESETS.concept!.defaultSize
     }
+    const negative = '模糊, 水印, 透视畸变'
     properties.negativePrompt = {
       type: 'string',
       title: '负向提示词',
-      default: '模糊, 水印, 透视畸变'
+      default: negative,
+      'x-defaultI18n': { source: negative, translations: { en: manifest.bowerbird.l10n.en[negative] } }
     }
     properties.cfg = {
       type: 'number',

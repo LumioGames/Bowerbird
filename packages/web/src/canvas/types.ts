@@ -116,8 +116,12 @@ export function copyNode(src: CanvasNode, kind = src.kind): CanvasNode {
     creatorId: src.creatorId, prompt: src.prompt, params: src.params }
 }
 
-export function versionLabel(c: CanvasCandidate) {
-  return c.pickedVersion ? t(c.picked ? 'canvas.currentVersion' : 'canvas.oldVersion', { n: c.pickedVersion }) : undefined
+export function pickedHere(node: CanvasNode, c?: CanvasCandidate) {
+  return Boolean(node.assetId && c?.picked && c.pickedAssetId === node.assetId)
+}
+
+export function versionLabel(node: CanvasNode, c: CanvasCandidate) {
+  return node.assetId && c.pickedAssetId === node.assetId && c.pickedVersion ? t(c.picked ? 'canvas.currentVersion' : 'canvas.oldVersion', { n: c.pickedVersion }) : undefined
 }
 
 export function currentCandidate(node: CanvasNode) {

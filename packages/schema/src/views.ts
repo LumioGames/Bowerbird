@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { Actor, CompareMode, CreateDelivery, Guid, Hash, IsoTime, JobStatus, MediaKind, PipelineStage, ReviewStatus, Stage, ThumbVariant, ViewGrid } from './primitives.js'
 import { AutoInfo, Discarded, FolderDefaults, LibrarySettings, Provenance, Review, VersionEntry } from './disk.js'
 import { IssueType, Query } from './query.js'
+import { localizeMessage } from './message-runtime.js'
 import { LocalizedMessage } from './messages.js'
 
 /* ───────────── issues ───────────── */
@@ -463,18 +464,23 @@ export const DynamicParamSchema = z.object({
 export type DynamicParamSchema = z.infer<typeof DynamicParamSchema>
 
 /** Resolve the same defaults for a creator and its form, including defaults selected by an enum. */
-export function creatorParams(schema: DynamicParamSchema['schema'], supplied: Record<string, unknown>) {
-  type Field = { default?: unknown; 'x-defaults'?: Record<string, Record<string, unknown>> }
+export function creatorParams(schema: DynamicParamSchema['schema'], supplied: Record<string, unknown>, locale?: string) {
+  type Field = { default?: unknown; enum?: unknown[]; 'x-defaultI18n'?: LocalizedMessage; 'x-defaults'?: Record<string, Record<string, unknown>> }
   const fields = (schema.properties ?? {}) as Record<string, Field>
   const values: Record<string, unknown> = {}
   for (const [key, field] of Object.entries(fields)) {
-    if (field.default !== undefined) values[key] = field.default
+    if (field['x-defaultI18n']) values[key] = localizeMessage(field['x-defaultI18n'], locale)
+    else if (field.default !== undefined) values[key] = field.default
   }
   for (const [key, field] of Object.entries(fields)) {
     const choice = String(supplied[key] ?? values[key])
     if (!field['x-defaults'] || !Object.hasOwn(field['x-defaults'], choice)) continue
     for (const [name, value] of Object.entries(field['x-defaults'][choice]!)) {
-      if (Object.hasOwn(fields, name)) values[name] = value
+      if (!Object.hasOwn(fields, name)) continue
+      const options = fields[name]!.enum
+      if (options && !options.includes(value)) {
+        if (options.includes('auto')) values[name] = 'auto'
+      } else values[name] = value
     }
   }
   return { ...values, ...supplied }

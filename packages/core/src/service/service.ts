@@ -693,7 +693,7 @@ export class LibraryServiceImpl implements LibraryService {
     return this.write('asset.register', call, { plugin: ctx.pluginId, name: name ?? (file.kind === 'library' ? file.path : file.name) }, async () => {
       const src = fromFileInput(file, name)
       if (src.kind === 'library') fields.path = src.path
-      const response = await this.doRegister(fields, src.kind === 'library' ? null : src, call, { plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
+      const response = await this.doRegister(fields, src.kind === 'library' ? null : src, call, { candidatePick: ctx.candidatePick, plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
       if (!response.asset) throw new CoreError('conflict', msg`登记被跳过`)
       const info = summaryOf(this.vd, response.asset.id)!
       return { info }
@@ -728,7 +728,7 @@ export class LibraryServiceImpl implements LibraryService {
       } else head.set(file.data.subarray(0, head.length))
       const format = (await this._plugins?.identify({ absPath: file.kind === 'path' ? file.path : '', name: candidateName,
         path: candidateName, ext, head, size, bundle: false }))?.format ?? 'unknown'
-      if (format === 'unknown' || format !== row.format || ext !== targetExt) {
+      if (format !== row.format || ext !== targetExt) {
         throw new CoreError('validation_failed', msg`候选是 ${format} 格式（${ext}），这个资产是 ${row.format} 格式（${targetExt}），不会覆盖`, { reason: 'candidate-format' })
       }
       const provenance: (ProvenanceInput & { noteI18n?: LocalizedMessage }) | undefined = fields.provenance
@@ -754,7 +754,7 @@ export class LibraryServiceImpl implements LibraryService {
     }
   }
 
-  private async doRegister(fields: RegisterFields, file: UploadSource | null, ctx: CallContext, o: { plugin?: string }): Promise<RegisterResponse> {
+  private async doRegister(fields: RegisterFields, file: UploadSource | null, ctx: CallContext, o: { plugin?: string; candidatePick?: boolean }): Promise<RegisterResponse> {
     const by = this.actor(ctx)
     const knownTags = this.store.knownTags()
     const item = this.itemOf(fields)
@@ -809,8 +809,8 @@ export class LibraryServiceImpl implements LibraryService {
     if (changes.length) await this.core.writeMeta(p, meta)
     else await this.core.indexOnly(p, meta)
     this.store.setFile(p, st.size, st.mtimeMs, hash)
-    // Publish the format before returning the registration, under the existing write lock.
-    const fileRef = this._plugins && await this.assetFile(meta.id)
+    // A second pick can replace this asset before the background pipeline runs.
+    const fileRef = o.candidatePick && this._plugins && await this.assetFile(meta.id)
     const identified = fileRef && await this._plugins?.identify(fileRef)
     if (identified) this.store.prep('UPDATE assets SET format=?, plugin=? WHERE id=?')
       .run(identified.format, identified.pluginId, meta.id)

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, beforeAll } from 'vitest'
 import { assetFileFor, createTestContext, fileRefFor } from '@bowerbird/plugin-sdk/testing'
 import type { AssetFile, FormatHandler, Validator } from '@bowerbird/plugin-sdk'
+import { LocalizedMessage } from '@bowerbird/schema'
 import plugin, { checkSize } from '../server.js'
 import { GltfBuilder, asciiFbx, png, pngHeader, sampleBinaryFbx } from './builders.js'
 import { readGltfContainer, gltfInfo, boundsSize, imageUses } from '@bowerbird/three-kit/shared/gltf'
@@ -83,17 +84,45 @@ describe('GLB probe', () => {
     expect(imageUses(json, 'en')).toEqual(new Map([[0, 'Occlusion · Emissive'], [1, 'Roughness · metalness']]))
   })
 
-  it('keeps both generated and authored names identical to the probe', async () => {
+  it('translates only generated labels and gives the render index only for unnamed clips', async () => {
     const b = new GltfBuilder()
     b.json.materials = [{}, { name: '材质 2' }]
-    b.json.animations = [{}, { name: '动画 2' }]
+    b.json.animations = [{}, { name: '动画 2' }, { name: '' }]
     const a = asset(write('labels/model.glb', b.glb()))
     const p = await model.probe!(a)
     const s = await model.summarize!(a)
     expect(s.text).toContain('材质 1、材质 2')
-    for (const names of [p.analysis!.materialNames, p.analysis!.clipNames]) {
-      expect(s.textI18n?.translations.en).toContain((names as string[]).join(', '))
-    }
+    expect(p.analysis).toMatchObject({ materialNames: ['材质 1', '材质 2'], clipNames: ['动画 1', '动画 2', '动画 3'] })
+    expect(s.text).toContain('动画 1（没有名字，用序号 0）、动画 2、动画 3（没有名字，用序号 2）')
+    expect(s.textI18n?.translations.en).toContain('Material 1, 材质 2')
+    expect(s.textI18n?.translations.en).toContain('Animation 1 (unnamed, use index 0), 动画 2, Animation 3 (unnamed, use index 2)')
+  })
+
+  it('shares the bilingual character limit across all three lists and keeps the full analysis', async () => {
+    const b = new GltfBuilder()
+    const labels = (prefix: string) => Array.from({ length: 200 }, (_, i) => `${prefix}-${i}-${'x'.repeat(80)}`)
+    b.json.materials = labels('mat').map(name => ({ name }))
+    b.json.images = labels('tex').map(name => ({ uri: name + '.png' }))
+    b.json.animations = labels('anim').map(name => ({ name }))
+    const file = asset(write('long/model.glb', b.glb()))
+    const p = await model.probe!(file)
+    expect(p.analysis!.materialNames).toEqual(labels('mat'))
+    expect(p.references).toHaveLength(200)
+    expect(p.analysis!.clipNames).toEqual(labels('anim'))
+    const s = await model.summarize!(file)
+    const en = LocalizedMessage.parse(s.textI18n).translations.en!
+    expect(Math.max(s.text.length, en.length)).toBeLessThanOrEqual(12_000)
+    expect(en).toContain('200 animation clips')
+    const omitted = ['mat', 'tex', 'anim'].map(prefix => {
+      const shown = en.split(prefix + '-').length - 1
+      expect(shown).toBeGreaterThan(0)
+      expect(shown).toBeLessThan(200)
+      expect(s.text.split(prefix + '-')).toHaveLength(shown + 1)
+      expect(en).toContain(labels(prefix)[shown - 1])
+      return 200 - shown
+    })
+    expect(s.text.match(/还有 \d+ 项未列出。/g)).toEqual(omitted.map(n => `还有 ${n} 项未列出。`))
+    expect(en.match(/\d+ more entries are not listed\./g)).toEqual(omitted.map(n => `${n} more entries are not listed.`))
   })
 
   it('limits each model list to 200 entries without changing totals or probe results', async () => {
@@ -251,6 +280,16 @@ describe('glTF with an external .bin', () => {
 })
 
 describe('FBX (light parse)', () => {
+  it('keeps the positions of unnamed FBX materials and stacks in the summary', async () => {
+    const text = asciiFbx([{ name: 'Body', size: [1, 2, 3] }, { name: 'Hat', size: [1, 1, 1] }], { animation: 'move' })
+      .replace('Material::M_Body', 'Material::').replace('AnimStack::move', 'AnimStack::')
+    const file = asset(write('labels/body.fbx', text))
+    const s = await model.summarize!(file)
+    expect(s.textI18n?.translations.en).toContain('Material 1, M_Hat')
+    expect(s.textI18n?.translations.en).toContain('Animation 1 (unnamed, use index 0)')
+    expect((await model.probe!(file)).analysis).toMatchObject({ materialNames: ['M_Hat'], clipNames: [] })
+  })
+
   it('reads an ASCII FBX: counts, texture slots, packed images, stacks', async () => {
     const text = asciiFbx([
       { name: 'Body', size: [100, 180, 40], texture: 'hero_basecolor.png' },

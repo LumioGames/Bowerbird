@@ -188,7 +188,18 @@ describe('what an animation\'s probe writes', () => {
     expect((r.analysis!.clips as Array<{ name: string; duration: number }>).map(c => [c.name, c.duration])).toEqual([['lean', 2], ['wave', 2], ['walk_off', 1]])
   })
 
-  it('keeps the probe names and limits the animation summary to the first 200 clips', async () => {
+  it('localizes an unnamed FBX stack without changing an authored name that looks generated', async () => {
+    const bytes = animationFbx({ clips: ['bow', 'nod'] }) as Buffer
+    const data = bytes.toString().replace('AnimStack::bow', 'AnimStack::动画 1').replace('AnimStack::nod', 'AnimStack::')
+    const file = asset(write('labels/unnamed.fbx', data))
+    const s = await animation.summarize!(file)
+    expect(s.text).toContain('片段 动画 2（没有名字，用序号 1）：')
+    expect(s.textI18n?.translations.en).toContain('The 动画 1 clip lasts')
+    expect(s.textI18n?.translations.en).toContain('Animation 2 (unnamed, use index 1)')
+    expect((await animation.probe!(file)).analysis!.clipNames).toEqual(['动画 1', '动画 2'])
+  })
+
+  it('limits the animation summary to 200 clips and gives the index of an unnamed clip', async () => {
     const b = new GltfBuilder()
     b.json.animations = Array.from({ length: 600 }, (_, i) => i ? { name: `clip-${i}` } : {})
     const file = asset(write('many/moves.glb', b.glb()))
@@ -197,10 +208,24 @@ describe('what an animation\'s probe writes', () => {
     const s = await animation.summarize!(file)
     const en = s.textI18n!.translations.en!
     expect(en).toContain('600 animation clips')
-    expect(en).toContain(`The ${(p.analysis!.clipNames as string[])[0]} clip lasts`)
+    expect((p.analysis!.clipNames as string[])[0]).toBe('动画 1')
+    expect(s.text).toContain('片段 动画 1（没有名字，用序号 0）：')
+    expect(en).toContain('Animation 1 (unnamed, use index 0)')
     expect(en.match(/ clip lasts /g)).toHaveLength(200)
     expect(s.text).toContain('还有 400 项未列出。\n没有配模型')
     expect(en).toContain('400 more entries are not listed.\nNo model is paired.')
+  })
+
+  it('reserves the pairing line and omission count when long clip names reach the character limit', async () => {
+    const b = new GltfBuilder()
+    b.json.animations = Array.from({ length: 200 }, (_, i) => ({ name: `jump-${i}-${'x'.repeat(70)}` }))
+    const s = await animation.summarize!(asset(write('long/moves.glb', b.glb())))
+    const en = s.textI18n!.translations.en!
+    const shown = en.match(/ clip lasts /g)!.length
+    expect(shown).toBeLessThan(200)
+    expect(Math.max(s.text.length, en.length)).toBeLessThanOrEqual(12_000)
+    expect(s.text).toContain(`还有 ${200 - shown} 项未列出。\n没有配模型`)
+    expect(en).toContain(`${200 - shown} more entries are not listed.\nNo model is paired.`)
   })
 
   it('the summary names the clips and the model it is paired with', async () => {

@@ -254,9 +254,13 @@ const GRAPH_TYPE_SWITCHES: Matcher[] = ['仅中心']
 /** ADR-109: the 3D viewer toolbar adds the saved-camera menu「镜头」. */
 const MODEL_CAMERA_APP: Matcher[] = ['镜头']
 
+/** ADR-132: the prototype has not added the sidebar's discarded view yet. */
+const DISCARDED_VIEW: Matcher[] = ['废弃']
+const DISCARDED_ROLE: Matcher[] = ['treeitem "废弃 #"']
+
 const KNOWN: Record<string, Known> = {
-  browse: { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
-  inspector: { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...RENDERING, ...DATA, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...RENDERING, ...DATA, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
+  browse: { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
+  inspector: { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...RENDERING, ...DATA, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...RENDERING, ...DATA, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
   detail: {
     onlyApp: [...LOOKDEV_APP, ...LOOK_SOURCE_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...MODEL_CAMERA_APP], onlyProto: [...LOOKDEV_PROTO, ...MODEL_ANIMATION_PROTO],
     rolesOnlyApp: [...LOOKDEV_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP],
@@ -284,8 +288,8 @@ const KNOWN: Record<string, Known> = {
   settings: { onlyApp: ['关键词搜索', 'community.spine · 未安装', '#D 场景'], onlyProto: ['Lore 版本存储', 'Spine 动画 · 未安装'], rolesOnlyApp: [...NAMED_ROLES], rolesOnlyProto: [...NAMED_ROLES] },
   // the prototype's tag page has its own made-up set (with typos to merge: 宝相, 道具s)
   tags: { onlyApp: ['材质', '场景', '地图', '动画', '动图', '规范', '界面', '特效', '提灯', '武器', '效果图', '序列帧', '岩石', '音乐', '原型稿', 'HDRI', '商人', '暖光'], onlyProto: ['宝相', '道具s', '金属', '发光'] },
-  'context-menu': { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
-  'delete-confirm': { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [/^alertdialog "把 chest\.glb 移入回收站？"$/, /^treeitem "chest_icon\.png /], rolesOnlyProto: [...BEHIND_MODAL] }
+  'context-menu': { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
+  'delete-confirm': { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, /^alertdialog "把 chest\.glb 移入回收站？"$/, /^treeitem "chest_icon\.png /], rolesOnlyProto: [...BEHIND_MODAL] }
 }
 
 /* ───────────── report ───────────── */

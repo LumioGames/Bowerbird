@@ -4,7 +4,7 @@ import { discardCount } from '../lib/discard-count'
 import { invalidateFor } from '../lib/events'
 import { toast, toastError } from '../overlays/toast'
 import { rt } from '../shell/runtime'
-import { removeAssets } from './cache'
+import { assetsLeaving } from './cache'
 
 export function discardActions(assets: AssetSummary[]) {
   return [true, false].flatMap(mark => {
@@ -32,8 +32,8 @@ async function activeUsers(lib: string, ids: string[]) {
 
 export async function setDiscarded(ids: string[], mark: boolean) {
   const { lib, qc } = rt()
-  const refresh = (changed: string[]) => {
-    removeAssets(qc, lib, changed)
+  const refresh = (changed: string[], discarded: boolean) => {
+    assetsLeaving(qc, lib, changed, discarded)
     invalidateFor(qc, lib, 'asset.updated', { fields: ['discarded'] })
   }
   try {
@@ -43,7 +43,7 @@ export async function setDiscarded(ids: string[], mark: boolean) {
     const changed = results.filter(r => r.changed && !r.error && r.id)
     if (!changed.length) return
     const done = changed.map(r => r.id!)
-    refresh(done)
+    refresh(done, mark)
     const users = mark ? await activeUsers(lib, done).catch(() => 0) : 0
     toast({
       title: discardCount(mark ? 'marked' : 'restored', done.length),
@@ -54,7 +54,7 @@ export async function setDiscarded(ids: string[], mark: boolean) {
           return { id: r.id!, discarded: !mark && before?.note != null ? { note: before.note } : !mark }
         })
         const result = await api.assets.apply(lib, { items })
-        refresh(result.results.flatMap(r => r.changed && r.id ? [r.id] : []))
+        refresh(result.results.flatMap(r => r.changed && r.id ? [r.id] : []), !mark)
         const error = result.results.find(r => r.error)?.error
         if (error) throw new Error(error.message)
       }

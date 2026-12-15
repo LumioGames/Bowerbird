@@ -16,12 +16,12 @@ import { isMe } from '../lib/actor'
 import { useLibraryId } from '../lib/library'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
-import { useInspectorTarget } from '../shell/inspector-target'
+import { getInspectorTarget, setInspectorTarget, useInspectorTarget } from '../shell/inspector-target'
 import { libPath, setBrowseContext } from '../shell/runtime'
 import { DRAG_TYPE } from '../shell/drag'
 import { AssetContextMenu } from '../overlays/asset-actions'
 import { isQuickLookOpen } from '../overlays/quicklook'
-import { findSummary, putSummaries, removeAssets } from '../flows/cache'
+import { findSummary, putSummaries, assetsLeaving, onAssetsLeaving } from '../flows/cache'
 import * as A from '../flows/actions'
 import { filesFromDrop, pickAndUpload, uploadFiles, uploadsRunning } from '../flows/upload'
 import { isOwn } from '../flows/own'
@@ -37,6 +37,49 @@ import {
 import { setPlace, usePlace } from './place'
 import { HomeGate } from './Home'
 import { clickMode, marquee, moveFocus, NO_SELECTION, select, selectAll, type Selection } from './selection'
+
+export function useBrowseSelection(
+  lib: string, sel: Selection, setSel: React.Dispatch<React.SetStateAction<Selection>>,
+  order: string[], mode: 'only' | 'include' | 'exclude' = 'exclude',
+  pages: { hasNextPage: boolean; isFetching: boolean }
+) {
+  const loaded = React.useMemo(() => new Set(order), [order])
+  const drop = React.useCallback((gone: ReadonlySet<string>) => {
+    // The inspector is an external store. Update it before a cache notification can
+    // make ManyAssets fetch missing details while React is still committing selection.
+    const target = getInspectorTarget()
+    if (target.kind === 'assets' && target.ids.some(id => gone.has(id))) {
+      const ids = target.ids.filter(id => !gone.has(id))
+      setInspectorTarget(ids.length ? { ...target, ids } : { kind: 'none' })
+    }
+    setSel(s => {
+      const ids = s.ids.filter(id => !gone.has(id))
+      if (ids.length === s.ids.length) return s
+      return ids.length ? { ids, anchor: ids[0], focus: ids[ids.length - 1] } : NO_SELECTION
+    })
+  }, [setSel])
+  React.useEffect(() => onAssetsLeaving((library, ids, discarded) => {
+    if (lib !== library) return
+    if (discarded === undefined || (mode !== 'include' && discarded !== (mode === 'only'))) drop(ids)
+  }), [lib, mode, drop])
+
+  // SSE only names the changed field. Wait for the refreshed list to tell whether the mark
+  // actually hid the row (editing a discard note also emits this event).
+  const changed = React.useRef(new Set<string>())
+  React.useEffect(() => onLibraryEvent((type, raw) => {
+    const d = raw as { id: string; fields?: string[] } | null
+    if (mode !== 'include' && type === 'asset.updated' && d?.fields?.includes('discarded') && loaded.has(d.id) && sel.ids.includes(d.id)) {
+      changed.current.add(d.id)
+    }
+  }), [loaded, sel.ids, mode])
+  React.useEffect(() => {
+    if (!changed.current.size || pages.isFetching) return
+    const gone = new Set([...changed.current].filter(id => !loaded.has(id)))
+    changed.current.clear()
+    if (gone.size) drop(gone)
+  }, [loaded, pages.isFetching, drop])
+  return !pages.hasNextPage && !pages.isFetching && sel.ids.some(id => !loaded.has(id))
+}
 
 /**
  * Browse page: grid / masonry / list, toolbar, filter panel, search, selection (design/docs/pages.md「浏览页」).
@@ -135,20 +178,7 @@ export function BrowsePage() {
     const next = new URLSearchParams(spKey); next.delete('select'); setSp(next, { replace: true })
   }, [selectParam]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const loadedIds = React.useMemo(() => new Set(order), [order])
-  // Remove only selections that left this result, preserving explicit out-of-view selections.
-  const queryKey = JSON.stringify(query)
-  const previous = React.useRef({ loadedIds, queryKey })
-  React.useEffect(() => {
-    const prev = previous.current
-    previous.current = { loadedIds, queryKey }
-    if (prev.queryKey !== queryKey || !sel.ids.some(id => prev.loadedIds.has(id) && !loadedIds.has(id))) return
-    setSel(s => {
-      const ids = s.ids.filter(id => !prev.loadedIds.has(id) || loadedIds.has(id))
-      return ids.length ? { ids, anchor: ids[0], focus: ids[ids.length - 1] } : NO_SELECTION
-    })
-  }, [loadedIds, queryKey, sel.ids])
-  const outOfView = sel.ids.length > 0 && !pages.hasNextPage && !pages.isFetching && sel.ids.some(id => !loadedIds.has(id))
+  const outOfView = useBrowseSelection(lib, sel, setSel, order, query.filter?.discarded, pages)
   useInspectorTarget(
     sel.ids.length
       ? { kind: 'assets', ids: sel.ids, outOfView }
@@ -217,7 +247,7 @@ export function BrowsePage() {
           if (was && !d.running) flowIn()
           break
         }
-        case 'asset.removed': removeAssets(qc, lib, [d.id]); break
+        case 'asset.removed': batch.delete(d.id); assetsLeaving(qc, lib, [d.id]); break
         case 'asset.thumbnail': setArrive(s => new Set(s).add(d.id)); touch(d.id); break
         case 'asset.updated':
           // Mark changes already refetch the result, including membership and ordering.

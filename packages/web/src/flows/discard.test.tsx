@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { QueryClient } from '@tanstack/react-query'
+import { act, cleanup, renderHook, fireEvent, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { useBrowseSelection } from '../browse/BrowsePage'
+import type { Selection } from '../browse/selection'
+import { getInspectorTarget, useInspectorTarget } from '../shell/inspector-target'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { fakeApi, detail, relation, resetFakeApi, summary, libraryInfo } from '../pages/shared/test/fake'
 import { renderRoutes } from '../pages/shared/test/harness'
 import { setRuntime } from '../shell/runtime'
@@ -26,6 +30,54 @@ beforeEach(() => {
   }))
 })
 afterEach(() => { cleanup(); qc.clear(); resetFakeApi(); vi.clearAllMocks(); setRuntime(null) })
+
+function selection(ids: string[], mode: 'only' | 'exclude' = 'exclude') {
+  return renderHook(({ order, isFetching }) => {
+    const [sel, setSel] = useState<Selection>({ ids, anchor: ids[0], focus: ids[0] })
+    const outOfView = useBrowseSelection('lib1', sel, setSel, order, mode, { isFetching, hasNextPage: false })
+    useInspectorTarget(sel.ids.length ? { kind: 'assets', ids: sel.ids, outOfView } : { kind: 'none' }, [sel.ids, outOfView])
+    return sel.ids
+  }, { initialProps: { order: ids, isFetching: false } })
+}
+
+it('keeps the approved selection when pending search replaces placeholder rows', () => {
+  const pending = selection(['a'])
+  pending.rerender({ order: ['a'], isFetching: true })
+  pending.rerender({ order: [], isFetching: false })
+  expect(getInspectorTarget()).toEqual({ kind: 'assets', ids: ['a'], outOfView: true })
+})
+
+it('clears the discarded selection and leaves undo on the toast', async () => {
+  selection(['a'])
+  fakeApi.assets.get.mockResolvedValue({ relations: { incoming: [] } })
+  await act(async () => setDiscarded(['a'], true))
+  expect(getInspectorTarget().kind).toBe('none')
+  expect(vi.mocked(toast).mock.calls[0][0].undo).toBeTypeOf('function')
+})
+
+it('evicts cleaned rows before refetching active queries and keeps skipped selections', async () => {
+  const ids = ['a', 'b', 'c']
+  const selected = selection(ids, 'only')
+  const get = vi.fn(async () => b)
+  const key = ['lib', 'lib1', 'asset', 'b']
+  qc.setQueryData(key, b)
+  qc.setQueryData(['lib', 'lib1', 'browse', {}], { pages: [{ items: [a, b], total: 2 }], pageParams: [null] })
+  qc.setQueryData(['lib', 'lib1', 'insp-batch', ids], [a, b])
+  const unsubscribe = new QueryObserver(qc, { queryKey: key, queryFn: get, staleTime: Infinity }).subscribe(() => {})
+  fakeApi.discarded.clean.mockResolvedValue({ trashed: 2, rewired: 0, skipped: 1, reasons: [
+    { id: 'c', path: 'c.png', reason: 'cycle', usedBy: [] }
+  ] })
+  renderRoutes([{ path: '/', element: <div /> }], ['/'])
+  act(() => { void cleanDiscarded(ids) })
+  await screen.findByText(/移入回收站 2 个/)
+  fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+  await waitFor(() => expect(selected.result.current).toEqual(['c']))
+  expect(getInspectorTarget()).toMatchObject({ ids: ['c'] })
+  expect(findSummary(qc, 'lib1', 'b')).toBeNull()
+  expect(qc.getQueryData(['lib', 'lib1', 'insp-batch', ids])).toBeUndefined()
+  expect(get).not.toHaveBeenCalled()
+  unsubscribe()
+})
 
 it('keeps the stamp in detail and exposes only a boolean in the summary', () => {
   const d = detail({ id: 'a', name: 'a.png', discarded: stamp })
@@ -112,6 +164,18 @@ it('previews the selection again with force before executing and offers Trash', 
   expect(result.action?.label).toBe('打开回收站')
   result.action!.onClick()
   expect(go).toHaveBeenCalledWith('/libraries/lib1/trash')
+})
+
+it('evicts only the returned trash batch when cleaning the whole view', async () => {
+  fakeApi.discarded.clean.mockResolvedValue({ trashed: 1, rewired: 0, skipped: 0, reasons: [], batch: 'new' })
+  fakeApi.trash.list.mockResolvedValue({ items: [{ assetId: 'a', batch: 'old' }, { assetId: 'b', batch: 'new' }] })
+  const key = ['lib', 'lib1', 'search', {}]
+  qc.setQueryData(key, { items: [a, b], total: 2 })
+  renderRoutes([{ path: '/', element: <div /> }], ['/'])
+  act(() => { void cleanDiscarded([]) })
+  await screen.findByText(/移入回收站 1 个/)
+  fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+  await waitFor(() => expect(qc.getQueryData(key)).toEqual({ items: [a], total: 1 }))
 })
 
 it('omits ids when previewing the full view and never writes on cancel', async () => {

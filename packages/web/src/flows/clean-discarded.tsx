@@ -6,6 +6,7 @@ import { t } from '../lib/i18n'
 import { FormDialog, openDialog } from '../overlays/dialogs'
 import { toast, toastError } from '../overlays/toast'
 import { libPath, rt } from '../shell/runtime'
+import { assetsLeaving } from './cache'
 
 export function cleanDiscarded(selected: string[]) {
   const { lib, go, qc } = rt()
@@ -13,6 +14,14 @@ export function cleanDiscarded(selected: string[]) {
   return openDialog(close => <CleanDialog lib={lib} ids={scope.ids} close={close} execute={async force => {
     try {
       const result = await api.discarded.clean(lib, { ...scope, force, dryRun: false })
+      if (result.trashed) {
+        const skipped = new Set(result.reasons.map(r => r.id))
+        const candidates = selected.filter(id => !skipped.has(id))
+        // A whole-view cleanup (or a concurrent restore) needs the actual trash batch.
+        const moved = candidates.length === result.trashed ? candidates
+          : (await api.trash.list(lib)).items.filter(item => item.batch === result.batch).map(item => item.assetId)
+        assetsLeaving(qc, lib, moved)
+      }
       toast({ title: totals(result), action: { label: t('discard.trash'), onClick: () => go(libPath(lib, '/trash')) } })
     } catch (e) { toastError(e) }
     finally { void qc.invalidateQueries({ queryKey: ['lib', lib] }) }

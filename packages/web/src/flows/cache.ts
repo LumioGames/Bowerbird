@@ -93,6 +93,31 @@ export function removeAssets(qc: QueryClient, lib: string, ids: readonly string[
   return () => { for (const [key, d] of saved) qc.setQueryData(key, d) }
 }
 
+type Departure = (lib: string, ids: ReadonlySet<string>, discarded?: boolean) => void
+const departures = new Set<Departure>()
+export function onAssetsLeaving(fn: Departure) {
+  departures.add(fn)
+  return () => { departures.delete(fn) }
+}
+
+/** Notify selection before removing rows, so the batch inspector never resolves them as missing. */
+export function assetsLeaving(qc: QueryClient, lib: string, ids: string[], discarded?: boolean) {
+  if (!ids.length) return
+  const gone = new Set(ids)
+  departures.forEach(fn => fn(lib, gone, discarded))
+  removeAssets(qc, lib, ids)
+  if (discarded !== undefined) return
+  qc.removeQueries({ queryKey: ['lib', lib], predicate: ({ queryKey: [, , kind, key] }) =>
+    (kind === 'asset' && typeof key === 'string' && gone.has(key)) ||
+    ((kind === 'insp-batch' || kind === 'menu-assets') && Array.isArray(key) && key.some(id => gone.has(id)))
+  })
+  qc.setQueriesData<SearchResponse>({ queryKey: ['lib', lib, 'search'] }, data => {
+    if (!data?.items?.some(a => gone.has(a.id))) return data
+    const items = data.items.filter(a => !gone.has(a.id))
+    return { ...data, items, total: data.total - (data.items.length - items.length) }
+  })
+}
+
 /** Run a write optimistically: apply now, call the server, roll back on failure (the caller shows the toast). */
 export async function optimistic<T>(apply: () => () => void, request: () => Promise<T>): Promise<T> {
   const rollback = apply()

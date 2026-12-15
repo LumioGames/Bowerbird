@@ -1,6 +1,9 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '{0} 的记录刚被别处改过，请再试一次': 'The record for {0} just changed elsewhere. Try again.',
+  '经由已清理的 {0}': 'Via discarded asset {0} (moved to trash)',
+  '已废弃 · {0}': 'Discarded · {0}',
   '参考素材': 'Reference',
   '生产物料': 'Production',
   '运行时物料': 'Runtime',

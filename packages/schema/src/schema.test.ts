@@ -9,6 +9,12 @@ const ID = '0192f3a7-5c1e-7b3a-9d2f-4a6c8e0b1d23'
 const NOW = new Date('2026-11-25T04:00:00Z')
 
 describe('query text syntax (search.md「文本语法」)', () => {
+  it('round-trips the discarded filter', () => {
+    const p = parseQueryText('is:discarded 草稿')
+    expect(p).toEqual({ q: '草稿', filter: { discarded: 'only' } })
+    expect(formatQueryText(p)).toBe('is:discarded 草稿')
+    expect(Filter.safeParse({ discarded: 'all' }).success).toBe(false)
+  })
   it('parses every documented key', () => {
     const p = parseQueryText('stage:runtime format:model tag:宝箱 -tag:废弃 tris:<5000 folder:props/ review:pending is:issue is:stale is:missing when:week created:today by:agent:modeler method:ai-generate belongs:chest width:>=1024 dur:<5 宝箱', NOW)
     expect(p.q).toBe('宝箱')
@@ -109,6 +115,16 @@ describe('effective review (data-model.md「有效状态的计算」)', () => {
 
 describe('.bmeta (library-format.md)', () => {
   const base = { bb: 1, id: ID, hash: 'sha256:9c1e', stage: 'runtime', created: { at: '2026-11-20T03:12:00Z', by: 'agent:modeler' } }
+  it('round-trips the discard mark after review, including through a v1 reader unaware of it', () => {
+    const discarded = { by: 'agent:bot', at: NOW.toISOString(), note: '旧稿' }
+    const raw = { ...base, versions: [], discarded, review: { status: 'pending' }, futureKey: { x: 1 } }
+    const oldReader = Bmeta.omit({ discarded: true })
+    const again = Bmeta.parse(JSON.parse(serializeBmeta(oldReader.parse(raw))))
+    expect(again).toEqual(raw)
+    const keys = Object.keys(JSON.parse(serializeBmeta(again)))
+    expect(keys.slice(keys.indexOf('review'), keys.indexOf('versions') + 1)).toEqual(['review', 'discarded', 'versions'])
+    expect(Bmeta.safeParse({ ...raw, discarded: true }).success).toBe(false)
+  })
   it('requires bb, id, hash, stage, created', () => {
     expect(Bmeta.safeParse(base).success).toBe(true)
     for (const k of ['bb', 'id', 'hash', 'stage', 'created']) {

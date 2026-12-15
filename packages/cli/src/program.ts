@@ -8,11 +8,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Command, CommanderError, InvalidArgumentError, Option } from 'commander'
-import { BowerbirdApiError, DEFAULT_HOST, DEFAULT_PORT, type PluginInfo } from '@bowerbird/schema'
+import { BowerbirdApiError, DEFAULT_HOST, DEFAULT_PORT, formatMessage, messageOf, type Locale, type PluginInfo } from '@bowerbird/schema'
 import type { Hub, HubOptions } from '@bowerbird/core'
 import type { RunningServer, ServerOptions } from '@bowerbird/server'
 import {
-  CAPABILITIES, capContext, connect, errorText, libraryRootOf, writeServerFile, type ArgSpec, type Capability, type Connection, type McpOptions, type Renderer
+  CAPABILITIES, capContext, commandErrorText, connect, libraryRootOf, localizeCapability, resolveLocale, writeServerFile, type ArgSpec, type Capability, type Connection, type McpOptions, type Renderer
 } from '@bowerbird/mcp'
 import { bowerbirdHome, locateAssets, type Located } from './locate.js'
 import { createBrowserRenderer } from './render.js'
@@ -41,13 +41,15 @@ export interface CliIO {
 interface Globals { json?: boolean; server?: string; library?: string }
 
 
-export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode: 0 }, mode: { json?: boolean } = {}): Command {
+export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode: 0 }, mode: { json?: boolean; locale?: Locale } = {}): Command {
+  const locale = mode.locale ?? resolveLocale([], io.env)
   const program = new Command()
   program
     .name('bb')
     .description('Bowerbird 游戏资产管理器的命令行')
     .version('0.1.0', '-v, --version')
     .option('--json', '以 JSON 输出')
+    .option('--lang <lang>', 'zh-CN | en | ja | ko')
     .option('--server <url>', '服务地址（默认 BOWERBIRD_URL 或 http://127.0.0.1:7420）')
     .option('--library <id>', '资产库标识（默认是服务的默认资产库）')
     .showHelpAfterError()
@@ -121,7 +123,7 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
     const root = libraryRootOf(io.cwd)
     return connect({
       ...(g.server ?? io.env.BOWERBIRD_URL ? { server: g.server ?? io.env.BOWERBIRD_URL } : {}),
-      home: home(), ...(io.fetch ? { fetch: io.fetch } : {}),
+      home: home(), locale, ...(io.fetch ? { fetch: io.fetch } : {}),
       ...(defaultUrl() ? { defaultUrl: defaultUrl()! } : {}),
       // a server found on this machine counts only when it has this library open
       want: { ...(g.library ? { library: g.library } : {}), ...(root ? { root } : {}) },
@@ -205,13 +207,13 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
 
   /* ───────────── one command per capability (ADR-071) ───────────── */
 
-  for (const cap of CAPABILITIES) addCapability(program, cap, async (cmd: Command, args: Record<string, unknown>) => {
+  for (const cap of CAPABILITIES) addCapability(program, localizeCapability(cap, locale), async (cmd: Command, args: Record<string, unknown>) => {
     const g = globals(cmd)
     const conn = await connectFor(g)
     try {
       // the id the server knows (a --library given by name is resolved by connect / pickLibrary)
       const library = conn.library ?? g.library
-      const ctx = capContext({ baseUrl: conn.baseUrl, temporaryService: conn.local, actor: actor(), ...(library ? { library } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), cwd: io.cwd, surface: 'cli', renderer: renderer() })
+      const ctx = capContext({ locale, baseUrl: conn.baseUrl, temporaryService: conn.local, actor: actor(), ...(library ? { library } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), cwd: io.cwd, surface: 'cli', renderer: renderer() })
       const r = await cap.run(ctx, args)
       print(cmd, r.data, r.text)
       if (r.failed) state.exitCode = 1
@@ -270,6 +272,8 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
       const g = globals(cmd)
       const server = g.server ?? io.env.BOWERBIRD_URL
       await io.runMcpServer({
+        // The stdio server resolves its system locale itself. Forward an explicit CLI override.
+        ...(cmd.optsWithGlobals().lang || io.env.BOWERBIRD_LANG ? { locale } : {}),
         ...(server ? { baseUrl: server } : { home: home(), openLocal: openLocal(g), ...(defaultUrl() ? { defaultUrl: defaultUrl()! } : {}) }),
         ...(g.library ? { library: g.library } : {}),
         // The raw name: the MCP server prefixes and encodes it once (agentActor).
@@ -394,7 +398,14 @@ async function pickLibrary(hub: Hub, given: string | undefined, cwd: string): Pr
 export async function run(argv: string[], io: CliIO): Promise<number> {
   const state = { exitCode: 0 }
   const json = argv.includes('--json')
-  const program = buildProgram(io, state, { json })
+  let locale: Locale
+  try { locale = resolveLocale(argv, io.env) } catch (e) {
+    const message = (e as Error).message
+    if (json) io.out(JSON.stringify({ error: { code: 'validation_failed', message } }))
+    else io.err(message)
+    return 1
+  }
+  const program = buildProgram(io, state, { json, locale })
   try {
     await program.parseAsync(argv, { from: 'user' })
     return state.exitCode
@@ -406,11 +417,11 @@ export async function run(argv: string[], io: CliIO): Promise<number> {
     }
     if (json) {
       const err = e instanceof BowerbirdApiError
-        ? { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } }
+        ? { error: { code: e.code, message: formatMessage(messageOf(e), locale), ...(e.details ? { details: e.details } : {}) } }
         : { error: { code: 'internal', message: (e as Error)?.message ?? String(e) } }
       io.out(JSON.stringify(err, null, 2))
     } else {
-      io.err(`错误：${errorText(e)}`)
+      io.err(commandErrorText(e, locale))
     }
     return 1
   }

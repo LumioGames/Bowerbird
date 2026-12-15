@@ -935,7 +935,7 @@ export class Scanner {
       if (moved) fields.push('path')
       if (content) fields.push('content')
       if (row.missing) fields.push('missing')
-      for (const k of ['tags', 'description', 'stage', 'review', 'relations', 'auto', 'fields', 'views', 'auxiliary', 'thumbnail'] as const) {
+      for (const k of ['tags', 'description', 'stage', 'review', 'discarded', 'relations', 'auto', 'fields', 'views', 'auxiliary', 'thumbnail'] as const) {
         if (JSON.stringify(old[k] ?? null) !== JSON.stringify(m[k] ?? null)) fields.push(k)
       }
     }
@@ -1016,6 +1016,7 @@ export class Scanner {
     const meta = again.meta
     const at = nowIso()
     const base = core.copyMeta(meta, { hash: f.hash, size: f.size, by: SCANNER_ACTOR, at })
+    delete base.discarded
     // the pending decision lives in the copy's sidecar, so the issue survives an index rebuild (P2-6)
     const note: IdentityNote = { copiedFrom: meta.id, at, confirmed: false, reason, originalPath, copyPath: p }
     const copy: Bmeta = { ...base, fields: { ...(base.fields ?? {}), [IDENTITY_FIELD]: note as unknown as Record<string, unknown> } }

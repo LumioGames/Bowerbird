@@ -103,6 +103,8 @@ export function fakeQuery(o: QueryEngineOptions): QueryEngine & { removed: strin
     const f = q.filter ?? {}
     let rows = store.allRows()
     if (f.ids) rows = rows.filter(r => f.ids!.includes(r.id))
+    if (f.discarded === 'only') rows = rows.filter(r => !!r.discarded)
+    else if (!f.ids && f.discarded !== 'include') rows = rows.filter(r => !r.discarded)
     if (f.folder) rows = rows.filter(r => r.path === f.folder || r.path.startsWith(f.folder!.replace(/\/$/, '') + '/'))
     if (f.review) rows = rows.filter(r => f.review!.includes(r.review as never))
     if (f.batch) rows = rows.filter(r => r.batch === f.batch)
@@ -113,10 +115,11 @@ export function fakeQuery(o: QueryEngineOptions): QueryEngine & { removed: strin
     search: async req => { const list = ids(req); return { items: list.map(id => rowToSummary(store, store.row(id)!, o.thumbnailUrl)), total: list.length, cursor: null } },
     ids: async q => ids(q),
     counts: () => ({
-      all: store.count(),
-      untagged: (o.db.prepare('SELECT COUNT(*) n FROM assets WHERE id NOT IN (SELECT asset_id FROM tags)').get() as { n: number }).n,
-      pending: (o.db.prepare("SELECT COUNT(*) n FROM assets WHERE review = 'pending'").get() as { n: number }).n,
-      issues: (o.db.prepare('SELECT COUNT(*) n FROM assets WHERE issue_level >= 2').get() as { n: number }).n,
+      all: ids({}).length,
+      discarded: ids({ filter: { discarded: 'only' } }).length,
+      untagged: (o.db.prepare('SELECT COUNT(*) n FROM assets WHERE discarded = 0 AND id NOT IN (SELECT asset_id FROM tags)').get() as { n: number }).n,
+      pending: (o.db.prepare("SELECT COUNT(*) n FROM assets WHERE discarded = 0 AND review = 'pending'").get() as { n: number }).n,
+      issues: (o.db.prepare('SELECT COUNT(*) n FROM assets WHERE discarded = 0 AND issue_level >= 2').get() as { n: number }).n,
       trash: (o.db.prepare('SELECT COUNT(*) n FROM trash').get() as { n: number }).n
     }),
     countFor: async q => ids(q).length,

@@ -149,7 +149,7 @@ export function createApiClient(opts: ClientOptions = {}) {
     search: (lib: string, body: In<typeof SearchRequest>, signal?: AbortSignal) => json<Out<typeof A.SearchResponse>>('POST', `${L(lib)}/search`, { body, signal }),
 
     assets: {
-      get: (lib: string, id: string) => json<AssetDetail>('GET', `${L(lib)}/assets/${enc(id)}`),
+      get: (lib: string, id: string) => json<Out<typeof A.AssetResponse>>('GET', `${L(lib)}/assets/${enc(id)}`),
       precheck: (lib: string, body: In<typeof A.PrecheckRequest>) => json<Out<typeof A.PrecheckResponse>>('POST', `${L(lib)}/assets/precheck`, { body }),
       /** Upload a file (or register an in-library `fields.path` when `file` is omitted). */
       register: (lib: string, fields: In<typeof RegisterFields>, file?: FileLike, signal?: AbortSignal) => {
@@ -227,8 +227,11 @@ export function createApiClient(opts: ClientOptions = {}) {
       remove: (lib: string, name: string) => json<Out<typeof A.ViewsResponse>>('DELETE', `${L(lib)}/views/${enc(name)}`)
     },
 
+    discarded: {
+      clean: (lib: string, body: In<typeof A.CleanDiscardedRequest>) => json<Out<typeof A.CleanDiscardedResponse>>('POST', `${L(lib)}/discarded/clean`, { body })
+    },
     issues: {
-      list: (lib: string, q: In<typeof IssuesQuery> = {}) => json<Out<typeof A.IssuesResponse>>('GET', `${L(lib)}/issues`, { query: { type: q.type?.join(','), level: q.level?.join(','), assetId: q.assetId } }),
+      list: (lib: string, q: In<typeof IssuesQuery> = {}) => json<Out<typeof A.IssuesResponse>>('GET', `${L(lib)}/issues`, { query: { type: q.type?.join(','), level: q.level?.join(','), assetId: q.assetId, includeDiscarded: q.includeDiscarded } }),
       resolve: (lib: string, id: string, body: In<typeof A.IssueResolveRequest>) => json<Out<typeof A.IssueResolveResponse>>('POST', `${L(lib)}/issues/${enc(id)}/resolve`, { body }),
       resolveMany: (lib: string, body: In<typeof A.IssueBatchResolveRequest>) => json<Out<typeof A.IssueResolveResponse>>('POST', `${L(lib)}/issues/resolve`, { body }),
       candidates: (lib: string, id: string) => json<Out<typeof A.RelocateCandidates>>('GET', `${L(lib)}/issues/${enc(id)}/candidates`)

@@ -322,7 +322,7 @@ describe('QueryEngine facets, counts, agent scope', () => {
   })
 
   it('counts the built-in views (auxiliary files excluded) and any query', async () => {
-    expect(q.counts()).toEqual({ all: 4, untagged: 1, pending: 1, issues: 1, trash: 1 })
+    expect(q.counts()).toEqual({ all: 4, untagged: 1, pending: 1, issues: 1, discarded: 0, trash: 1 })
     expect(await q.countFor({ filter: { format: ['model'] } })).toBe(2)
     expect(await q.countFor({ filter: { untagged: true } })).toBe(q.counts().untagged)
     expect(await q.countFor({ filter: { review: ['pending'] } })).toBe(q.counts().pending)

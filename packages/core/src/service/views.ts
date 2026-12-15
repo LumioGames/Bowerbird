@@ -159,6 +159,7 @@ export async function buildDetail(d: ViewDeps, row: AssetRow): Promise<AssetDeta
     auto: meta.auto ?? null,
     fields: meta.fields ?? {},
     reviewVerdict: meta.review ?? null,
+    discarded: meta.discarded ?? null,
     versions: meta.versions ?? [],
     views: meta.views ?? null,
     thumbnailManual: !!meta.thumbnail,

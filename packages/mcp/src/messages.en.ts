@@ -1,6 +1,15 @@
 import { BowerbirdApiError, createMessageTag, formatMessage, type Locale, type MessageDictionary, type MessageTemplate } from '@bowerbird/schema'
 
 export const en = {
+  '废弃': 'Discarded',
+  '已废弃': 'Discarded',
+  '已废弃 · {0} · {1}{2}': 'Discarded · {0} · {1}{2}',
+  '已隐藏废弃资产上的 {0} 条问题': 'Hidden issues on discarded assets: {0}.',
+  '--dry-run 需要和 --discarded 一起用': 'Use --dry-run with --discarded.',
+  '给出要移入回收站的资产，或用 --discarded 清理废弃资产': 'Specify assets to move to trash or use --discarded to clean up discarded assets.',
+  '预演：会移入回收站 {0} 个，改接 {1} 条来源，跳过 {2} 个': 'Preview: Would move {0} to trash, rewire {1} source links and skip {2}.',
+  '已移入回收站 {0} 个，改接 {1} 条来源，跳过 {2} 个': 'Moved {0} to trash, rewired {1} source links and skipped {2}.',
+  '跳过 {0}，仍在使用它的资产：{1}': 'Skipped {0}. Still used by {1}.',
   '阶段={0}': 'Stage={0}',
   '校验={0}': 'Review={0}',
   '问题={0}×{1}': 'Issues={0}×{1}',

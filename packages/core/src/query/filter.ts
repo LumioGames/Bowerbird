@@ -7,7 +7,7 @@ import { Guid, normalizeTag, TECH_ALIASES, type Filter } from '@bowerbird/schema
 export interface Where {
   sql: string
   params: unknown[]
-  /** Something beyond the default scope (auxiliary exclusion) narrows the result. */
+  /** Something beyond the default scope (auxiliary and discarded exclusions) narrows the result. */
   restrictive: boolean
 }
 
@@ -152,6 +152,8 @@ export function buildWhere(f: Filter): Where {
   else if (f.untagged === false) add('a.id IN (SELECT asset_id FROM tags)')
 
   // Auxiliary files are hidden by default; an explicit id list (batch, review queue) is taken as given.
+  if (f.discarded === 'only') add('a.discarded = 1')
+  else if (!f.ids && f.discarded !== 'include') { add('a.discarded = 0'); defaults++ }
   if (!f.includeAuxiliary && !f.ids) { add('a.auxiliary = 0'); defaults++ }
 
   return { sql: conds.length ? conds.join(' AND ') : '1', params, restrictive: conds.length > defaults }

@@ -64,7 +64,7 @@ async function bb(args: string[], extra: Partial<CliIO> & { cwd?: string } = {})
   const out: string[] = []
   const err: string[] = []
   const cwd = extra.cwd ?? fs.mkdtempSync(path.join(os.tmpdir(), 'bb-render-'))
-  const code = await run(args, {
+  const code = await run(['--lang', 'zh-CN', ...args], {
     out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_URL: 'http://127.0.0.1:9' }, cwd, fetch: fakeFetch(),
     createHub: async () => { throw new Error('not used') }, startServer: async () => { throw new Error('not used') },
     runMcpServer: async () => { throw new Error('not used') }, installSignalHandlers: false, ...extra

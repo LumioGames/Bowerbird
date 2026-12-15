@@ -6,10 +6,14 @@ import {
 import type { QueryEngine } from '../contracts.js'
 import { rowToSummary, type AssetRow, type IndexStore, type IssueRow } from '../index/store.js'
 import type { LocalLibraryFs } from '../library/fs.js'
+import { jobFailure } from '../pipeline/jobs.js'
 
 export function issueView(r: IssueRow): Issue {
   let details: Record<string, unknown> = {}
   try { details = JSON.parse(r.details_json) as Record<string, unknown> } catch { /* keep empty */ }
+  if (r.type === 'pipeline-failed' && typeof details?.error === 'string' && !details.errorI18n) {
+    Object.assign(details, jobFailure(details.error))
+  }
   const withRelation = (r.type === 'broken-reference' || r.type === 'stale-upstream') && r.rel_to && r.rel_type
   return {
     id: r.id,
@@ -140,9 +144,12 @@ export async function buildDetail(d: ViewDeps, row: AssetRow): Promise<AssetDeta
   const checks: CheckView[] = (store.prep('SELECT * FROM checks WHERE asset_id = ? ORDER BY validator, rule').all(id) as Array<{ validator: string; rule: string; verdict: string; message: string; values_json: string | null }>)
     .map(c => ({ validator: c.validator, rule: c.rule, verdict: c.verdict as CheckView['verdict'], message: c.message, ...(c.values_json ? { values: JSON.parse(c.values_json) } : {}) }))
 
-  const stageMap = new Map<string, { stage: PipelineStage; status: JobStatus; error?: string }>()
-  for (const j of store.prep("SELECT stage, status, error FROM jobs WHERE asset_id = ? AND kind = 'process' AND stage IS NOT NULL ORDER BY updated_at").all(id) as Array<{ stage: PipelineStage; status: JobStatus; error: string | null }>) {
-    stageMap.set(j.stage, { stage: j.stage, status: j.status, ...(j.error ? { error: j.error } : {}) })
+  const stageMap = new Map<string, AssetDetail['stages'][number]>()
+  const stages = store.prep(`SELECT stage, status, error, params_json FROM jobs
+    WHERE asset_id = ? AND kind = 'process' AND stage IS NOT NULL ORDER BY updated_at`)
+    .all(id) as Array<{ stage: PipelineStage; status: JobStatus; error: string | null; params_json: string | null }>
+  for (const j of stages) {
+    stageMap.set(j.stage, { stage: j.stage, status: j.status, ...(j.error != null ? jobFailure(j.error, j.params_json) : {}) })
   }
 
   let bundleFiles: AssetDetail['bundleFiles'] = null

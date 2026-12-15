@@ -4,6 +4,7 @@
  */
 import type { AddressInfo } from 'node:net'
 import type { FastifyInstance } from 'fastify'
+import type { Locale } from '@bowerbird/schema'
 import type { Hub } from '@bowerbird/core'
 import { buildApp } from './app.js'
 import { isLoopbackHost, lanAddress, lanWarning } from './security.js'
@@ -19,6 +20,7 @@ export { SECRET_PLACEHOLDER, isSecretPlaceholder, maskSecrets, restoreSecrets, w
 export { sameBundleSubresource } from './security.js'
 
 export interface ServerOptions {
+  locale?: Locale
   hub: Hub
   host: string
   port: number
@@ -62,7 +64,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const localHost = lanOpen && (h === '0.0.0.0' || h === '::' || h === '') ? '127.0.0.1' : h.includes(':') ? `[${h}]` : h
   const url = `http://${localHost}:${port}`
   const lanUrl = lanOpen ? lanAddress(opts.host, port) : null
-  if (lanOpen) (opts.print ?? (t => process.stderr.write(t + '\n')))(lanWarning(lanUrl!))
+  if (lanOpen) (opts.print ?? (t => process.stderr.write(t + '\n')))(lanWarning(lanUrl!, opts.locale))
   let closed = false
   return {
     url, host: opts.host, port, lanOpen, lanUrl, app,

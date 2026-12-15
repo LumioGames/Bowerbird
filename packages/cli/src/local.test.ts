@@ -20,7 +20,7 @@ async function bb(args: string[], cwd: string, extra: Partial<CliIO> = {}) {
   const err: string[] = []
   const code = await run(args, {
     out: t => out.push(t), err: t => err.push(t),
-    env: { BOWERBIRD_HOME: path.join(tmp, 'home'), BOWERBIRD_ACTOR: 'agent:tester' }, cwd,
+    env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_HOME: path.join(tmp, 'home'), BOWERBIRD_ACTOR: 'agent:tester' }, cwd,
     createHub, startServer, runMcpServer: async () => { throw new Error('not used') },
     locate: () => ({ pluginsDir: null, webDir: null }), installSignalHandlers: false,
     // never look at the default address: another Bowerbird may run on this machine
@@ -95,7 +95,7 @@ describe('no server running (ADR-069)', () => {
     let served: { server: RunningServer; hub: import('@bowerbird/core').Hub; forget: () => void } | null = null
     // the server runs in its own home with library A only, and announces itself in the commands' home
     const srvHome = path.join(tmp, 'srv-home')
-    const r = await bb(['serve', a, '--port', '0', '--json'], a, { env: { BOWERBIRD_HOME: srvHome }, onServe: x => { served = x } })
+    const r = await bb(['serve', a, '--port', '0', '--json'], a, { env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_HOME: srvHome }, onServe: x => { served = x } })
     expect(r.code).toBe(0)
     fs.mkdirSync(path.join(tmp, 'home'), { recursive: true })
     fs.copyFileSync(path.join(srvHome, 'server.json'), path.join(tmp, 'home', 'server.json'))
@@ -130,7 +130,7 @@ describe('no server running (ADR-069)', () => {
     // start a running server on the main checkout in the SAME BOWERBIRD_HOME
     let served: { server: RunningServer; hub: import('@bowerbird/core').Hub; forget: () => void } | null = null
     const sharedHome = path.join(tmp, 'home')
-    const srv = await bb(['serve', main, '--port', '0', '--json'], main, { env: { BOWERBIRD_HOME: sharedHome }, onServe: x => { served = x } })
+    const srv = await bb(['serve', main, '--port', '0', '--json'], main, { env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_HOME: sharedHome }, onServe: x => { served = x } })
     expect(srv.code, srv.err).toBe(0)
     try {
       await (await served!.hub.library(served!.hub.defaultLibraryId()!)).ready?.()

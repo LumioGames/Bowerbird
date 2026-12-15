@@ -8,6 +8,7 @@ import { inflateSync } from 'node:zlib'
 import type { AssetFile, ProbeResult } from '@bowerbird/plugin-sdk'
 import { joinMessages, type MessageArg, type MessageTemplate } from '@bowerbird/schema'
 import { msg } from '../summary.en.js'
+import { msg as modelLabel } from '@bowerbird/three-kit/shared/summary.en'
 import { boundsSize, gltfInfo, openGltf, bytesSource, type ByteSource, type GltfInfo } from '@bowerbird/three-kit/shared/gltf'
 import { fbxAnimInfo, fbxInfo, parseFbx, type FbxInfo } from '@bowerbird/three-kit/shared/fbx'
 import { animationBadge, clipInfo, gltfAnimInfo, type ClipInfo } from '@bowerbird/three-kit/shared/anim'
@@ -92,7 +93,7 @@ export async function readModel(asset: AssetFile, opts: ReadOptions = {}): Promi
     }
     fbx.maxTextureSize = fbx.textureList.reduce((m, t) => Math.max(m, t.width ?? 0, t.height ?? 0), 0)
     const anim: AnimPart = { clips: a.clips.map(x => clipInfo(x.name, x.duration, a.frameRate)), targets: a.targets, nodeNames: a.nodeNames, frameRate: a.frameRate }
-    if (a.clips.some(c => c.generatedName)) anim.clipLabels = a.clips.map(c => c.generatedName ?? c.name)
+    if (a.clips.some(c => c.generatedName)) anim.clipLabels = a.clips.map((c, i) => c.generatedName ? modelLabel`动画 ${i + 1}` : c.name)
     return { kind, fbx, size: null, anim }
   }
   throw new Error(`not a model file: ${asset.name}`)

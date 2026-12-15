@@ -9,7 +9,8 @@ import { defineServerPlugin, type AssetFile, type FileRef, type FormatHandler, t
 import { detectImage, type ImageKind } from './detect.js'
 import { dominantColors, type Swatch } from './shared/palette.js'
 import { formatMessage, joinMessages, type MessageTemplate } from '@bowerbird/schema'
-import { gridMessage, type ViewGridLike } from './shared/grid.js'
+import { gridMessage } from './shared/grid-summary.js'
+import type { ViewGridLike } from './shared/grid.js'
 import { msg } from './shared/summary.en.js'
 
 export const FORMAT_ID = 'image'

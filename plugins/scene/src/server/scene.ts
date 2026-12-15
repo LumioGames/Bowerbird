@@ -239,7 +239,9 @@ function modelFiles(scenePath: string, index: SceneIndex): string[] {
 }
 
 /** The reminders about components of plugins that are not enabled (`read.notices` also carries the lines of a conversion). */
-export const componentNotices = (read: ReadScene): string[] => read.componentNotices.map(n => formatMessage(n))
+const componentMessages = (read: ReadScene) => read.disabledComponentTypes.map(type =>
+  msg`组件 ${type} 来自没启用的插件 ${type.slice(0, type.indexOf(':'))}`)
+export const componentNotices = (read: ReadScene): string[] => componentMessages(read).map(n => formatMessage(n))
 
 const componentTypes = (o: { components?: Record<string, unknown> }): string[] => Object.keys(o.components ?? {})
 
@@ -374,7 +376,7 @@ function sceneSummary(name: string, read: ReadScene) {
       lines.push(msg`分镜：${joinMessages(shots, msg`、`)}`)
     }
   }
-  for (const n of read.componentNotices) lines.push(msg`提醒：${n}`)
+  for (const n of componentMessages(read)) lines.push(msg`提醒：${n}`)
   return joinMessages(lines)
 }
 

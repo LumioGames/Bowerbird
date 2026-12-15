@@ -8,10 +8,16 @@
  *   is what it was — its source relation acknowledged, and its `belongs` relations made the source's;
  * - a file of that name this source did not make: not written (`refused`).
  *
- * Nothing is removed. Types only from the rest of the package: a web bundle that imports this gets this file alone.
+ * Nothing is removed. The web editor and command line share the same localized errors.
  */
+import { formatMessage, messageOf, type MessageTemplate } from './messages.js'
+import { msg } from './messages.en.js'
 import type { ApiClient, FileLike } from './client.js'
 import type { AssetDetail } from './views.js'
+
+function productError(messageTemplate: MessageTemplate): Error {
+  return Object.defineProperty(new Error(formatMessage(messageTemplate)), 'messageTemplate', { value: messageTemplate })
+}
 
 export interface ProductFile { name: string; role?: string; data: Uint8Array | Blob }
 export type ProductResult =
@@ -47,7 +53,7 @@ async function folderAssets(client: ApiClient, lib: string, folder: string): Pro
 /** Write `files` next to the source `sourceId` by the rule above; one result per file, in their order. */
 export async function writeProducts(client: ApiClient, lib: string, sourceId: string, files: ProductFile[], opts: { method: string; note?: string }): Promise<ProductResult[]> {
   const bad = files.find(f => !isBareName(f.name))
-  if (bad) throw new Error(`成品的文件名「${bad.name}」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..`)
+  if (bad) throw productError(msg`成品的文件名「${bad.name}」不对：只能是一个文件名，不能为空，不能有 /、\\ 或 ..`)
   const source = await client.assets.get(lib, sourceId)
   const folder = dirOf(source.path)
   const belongs = belongsOf(source)
@@ -63,7 +69,7 @@ export async function writeProducts(client: ApiClient, lib: string, sourceId: st
         relations: [{ type: 'source', to: sourceId, ...(f.role ? { role: f.role } : {}) }, ...belongs.map(to => ({ type: 'belongs', to }))],
         provenance: { method: opts.method }
       }, upload(f))
-      if (!r.asset) throw new Error(`${path}：没有登记上`)
+      if (!r.asset) throw productError(msg`${path}：没有登记上`)
       here.set(r.asset.path, r.asset.id)
       out.push({ name: f.name, path: r.asset.path, id: r.asset.id, outcome: 'registered' })
       continue
@@ -89,7 +95,7 @@ export async function writeProducts(client: ApiClient, lib: string, sourceId: st
         }]
       })
       const err = res.results[0]?.error
-      if (err) throw new Error(`${product.path}：${err.message}`)
+      if (err) throw productError(msg`${product.path}：${messageOf(err)}`)
     }
     out.push({ name: f.name, path: product.path, id: product.id, outcome: after.hash === product.hash ? 'unchanged' : 'replaced' })
   }

@@ -9,8 +9,6 @@
  */
 import { fbxSlot } from './slots.js'
 import { imageSize } from './image-size.js'
-import { formatMessage, type MessageTemplate } from '@bowerbird/schema'
-import { msg } from './summary.en.js'
 
 /**
  * Decompress zlib `data` into at most `maxOutput` bytes; throw (or return fewer bytes) when it would be more.
@@ -495,7 +493,7 @@ export function fbxDefinitions(doc: FbxDocument): Record<string, number> | null 
   return out
 }
 
-export interface FbxClip { name: string; duration: number; generatedName?: MessageTemplate }
+export interface FbxClip { name: string; duration: number; generatedName?: true }
 
 export interface FbxAnimInfo {
   /** `Geometry` objects of type Mesh. */
@@ -526,8 +524,7 @@ export function fbxAnimInfo(doc: FbxDocument): FbxAnimInfo {
     const ticks = Number.isFinite(local) && local > 0 ? local : Number.isFinite(ref) && ref > 0 ? ref : span > 0 ? span : 0
     const name = fbxObjectName(s.props[1])
     if (name) return { name, duration: ticks / FBX_KTIME }
-    const generatedName = msg`动画 ${i + 1}`
-    return { name: formatMessage(generatedName), generatedName, duration: ticks / FBX_KTIME }
+    return { name: `动画 ${i + 1}`, generatedName: true, duration: ticks / FBX_KTIME }
   })
   const models = childrenNamed(objects, 'Model')
   const nameOf = new Map<number, string>()

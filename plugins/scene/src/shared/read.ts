@@ -25,7 +25,7 @@ export interface ReadScene {
   trackOrigins?: TrackOrigin[]
   /** Not errors: components of plugins that are not enabled, conversion notes. */
   notices: string[]
-  componentNotices: ParseResult['componentNotices']
+  disabledComponentTypes: ParseResult['disabledComponentTypes']
 }
 
 export function sceneVersion(json: unknown): number | undefined {

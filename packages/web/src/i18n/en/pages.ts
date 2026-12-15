@@ -104,7 +104,8 @@ const en: Record<string, string> = {
   'rev.rejectedToast': '{name} rejected',
 
   'ver.noPluginTitle': 'Changes are recorded, old files are not kept',
-  'ver.noPluginText': 'Bowerbird itself does not keep old content. Install a version plugin to preview, compare and restore.',
+  'ver.noPluginText': 'No version plugin is active. Re-enable version snapshots in plugin settings or choose another version plugin.',
+  'ver.pluginSettings': 'Open plugin settings',
   'ver.pickPlugin': 'Choose a version plugin…',
   'ver.pickTitle': 'Choose a version plugin',
   'ver.pickNote': 'Existing records will not get their content back; saving starts from installation.',

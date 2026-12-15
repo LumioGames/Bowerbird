@@ -127,6 +127,7 @@ describe('.loreignore block', () => {
     expect(lines.indexOf('work/')).toBeLessThan(lines.indexOf('.*'))
     expect(lines).not.toContain('# 备份')
     expect(lines.slice(lines.indexOf('.*'))).toEqual(expect.arrayContaining(['Thumbs.db', 'desktop.ini', '~$*', '*.tmp', '*.part', '*.crdownload', '!.bowerbird/', '!.bbignore', '!.loreignore']))
+    expect(lines.indexOf('.bowerbird/versions/')).toBeGreaterThan(lines.lastIndexOf('!.bowerbird/'))
     expect(lines.lastIndexOf('!.bowerbird/')).toBeGreaterThan(lines.indexOf('.*'))
   })
 

@@ -99,7 +99,10 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="w2-vt__note">
-          <Banner tone="info" title={t('ver.noPluginTitle')} actions={<Btn size="sm" icon="puzzle" data-onboard="ver.pick" onClick={() => void openVersionPluginPicker(refresh)}>{t('ver.pickPlugin')}</Btn>}>
+          <Banner tone="info" title={t('ver.noPluginTitle')} actions={<>
+            <Btn size="sm" onClick={() => navigate(`/libraries/${encodeURIComponent(lib)}/settings/plugins`)}>{t('ver.pluginSettings')}</Btn>
+            <Btn size="sm" icon="puzzle" data-onboard="ver.pick" onClick={() => void openVersionPluginPicker(refresh)}>{t('ver.pickPlugin')}</Btn>
+          </>}>
             {t('ver.noPluginText')}
           </Banner>
         </div>

@@ -1,5 +1,5 @@
 /**
- * The published `bowerbird` package (packages/bowerbird): manifest, dependency coverage of the ten built-in
+ * The published `bowerbird` package (packages/bowerbird): manifest, dependency coverage of the eleven built-in
  * plugins, and the prepack staging that copies the plugins and the web shell into it.
  * (Kept under packages/cli/src so the workspace's vitest config picks it up.)
  */
@@ -44,10 +44,10 @@ describe('bowerbird package manifest', () => {
     }
     expect(read(path.join(REPO, 'packages/web/package.json')).private).toBe(true)
   })
-  it('lists the ten built-in plugins (7 always on + 3 optional: gen-image, gen-model, modeling) and nothing else', () => {
+  it('lists the eleven built-in plugins (7 always on, snapshots on by default, 3 opt-in) and nothing else', () => {
     const dirs = fs.readdirSync(path.join(REPO, 'plugins')).filter(d => fs.existsSync(path.join(REPO, 'plugins', d, 'package.json')))
     expect([...BUILTIN_PLUGINS].sort()).toEqual(dirs.sort())
-    expect(BUILTIN_PLUGINS).toHaveLength(10)
+    expect(BUILTIN_PLUGINS).toHaveLength(11)
   })
   it('covers every third-party runtime dependency of the internal packages and built-in plugins with the same version', () => {
     expect(checkDependencies({ repo: REPO, pkgDir: PKG })).toEqual([])
@@ -222,7 +222,7 @@ describe('prepack staging', () => {
     return { repo, pkgDir }
   }
 
-  it('bundles the internal runtime and stages the ten plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
+  it('bundles the internal runtime and stages all eleven plugins (with zero @bowerbird/* deps/imports) and web dist', async () => {
     const { repo, pkgDir } = fakeRepo()
     fs.mkdirSync(path.join(pkgDir, 'plugins/stale'), { recursive: true })
     const r = await stage({ repo, pkgDir })
@@ -249,6 +249,8 @@ describe('prepack staging', () => {
     expect(fs.readFileSync(path.join(pkgDir, 'plugins/modeling/dist/sandbox-worker.js'), 'utf8')).toBe(WORKER)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/modeling/dist/sandbox-worker.js.map'))).toBe(false)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/modeling/dist/web.js'))).toBe(true)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/version-snapshot/dist/server.js'))).toBe(true)
+    expect(fs.existsSync(path.join(pkgDir, 'plugins/version-snapshot/dist/web.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/index.html'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'web/assets/app-1.js'))).toBe(true)
     expect(fs.existsSync(path.join(pkgDir, 'plugins/forge'))).toBe(false)

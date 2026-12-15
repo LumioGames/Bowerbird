@@ -42,6 +42,7 @@ import { planExport } from './export.js'
 import { createHandle } from './handle.js'
 import { similarTags, similarity, tagFieldHint } from './similar.js'
 import { VersionCommitter } from './versions.js'
+import { setDefaultEnabled } from '../plugins/default-version-store.js'
 import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
 import { CanvasStore } from '../canvases/store.js'
 
@@ -1420,6 +1421,15 @@ export class LibraryServiceImpl implements LibraryService {
       try { now = await this.fs.hash(row.path) } catch { now = null }
       if (now !== extra.ifHash) throw new CoreError('conflict', `${row.path} 在动作读取以后改过了，没有写；重新运行这个动作`, { hash: now })
     }
+    const vs = this._plugins?.versionStore()
+    if (vs?.store.beforeOverwrite) {
+      try {
+        await this._plugins!.invoke(vs.pluginId, 'versionStore.beforeOverwrite', () =>
+          vs.store.beforeOverwrite!({ path: row.path, assetId: row.id, hash: freshMeta.hash }))
+      } catch (e) {
+        throw new CoreError('conflict', `没能保存上一版，所以没有替换。请重试，或在设置里关闭版本快照。原因：${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
     if (file.kind === 'bytes') await this.fs.writeFile(row.path, file.data)
     else if (file.kind === 'path') await this.fs.copyIn(file.abs, row.path)
     else throw new CoreError('validation_failed', '替换内容需要上传文件')
@@ -1813,6 +1823,7 @@ export class LibraryServiceImpl implements LibraryService {
     try {
       const st = await this._plugins!.invoke(vs.pluginId, 'versionStore.status', () => vs.store.status())
       status = { ready: !!st.ready, dirty: !!st.dirty, ...(st.remoteReachable !== undefined ? { remoteReachable: st.remoteReachable } : {}), ...(st.message ? { message: st.message } : {}) }
+      if (st.ready && st.protectsOverwrite && vs.store.beforeOverwrite && !this.readOnly) status.protectsOverwrite = true
     } catch (e) { statusError = e instanceof Error ? e.message : String(e) }
     return {
       store: { id: vs.pluginId, displayName: vs.displayName }, unused: [...(vs.conflicts ?? [])], status,
@@ -3710,7 +3721,8 @@ export class LibraryServiceImpl implements LibraryService {
 
   /**
    * Enable / disable a plugin for this library: declare it in library.json `plugins` as `^<version>` or remove it.
-   * Built-in plugins cannot be disabled. Enabling a non-builtin plugin records its extensions in `pluginFormats`
+   * The default version store records only an opt-out. Non-optional built-ins cannot be disabled.
+   * Enabling a non-builtin plugin records its extensions in `pluginFormats`
    * (ADR-044; kept on disable). Assets the change affects are identified again.
    */
   async setPluginEnabled(pluginId: string, enabled: boolean, ctx: CallContext): Promise<void> {
@@ -3719,8 +3731,11 @@ export class LibraryServiceImpl implements LibraryService {
     if (!info && enabled) throw new CoreError('not_found', `插件不存在：${pluginId}`, { id: pluginId })
     if (info?.builtin && !info.optionalBuiltin && !enabled) throw new CoreError('validation_failed', '内置插件不能禁用', { id: pluginId })
     const exts = info?.formats.flatMap(f => f.extensions) ?? []
+    // Finish the outgoing store's batch before a switch can give those paths to a different store.
+    if (info?.contributes.includes('versionStore') && this.versionStoreId) await this.committer.flush()
     await this.write('plugin.toggle', ctx, { plugin: pluginId, enabled }, async () => {
       await this.updateLibraryJson(lib => {
+        if (info?.defaultVersionStore) return setDefaultEnabled(lib, pluginId, enabled)
         const plugins = { ...lib.plugins }
         if (enabled) {
           if (!info?.version) throw new CoreError('validation_failed', `插件没有安装：${pluginId}`, { id: pluginId })
@@ -3813,12 +3828,14 @@ export function dedupeRelations(list: Relation[]): Relation[] {
 /** library.json for a fresh library: declares every built-in plugin as `^<version>` (ADR-033). */
 export async function initialLibraryJson(host: PluginHost, handle: LibraryHandle, plugins: LibraryPlugins | null, name: string, id?: string): Promise<LibraryJson> {
   const declared: Record<string, string> = {}
-  let list: Array<{ id: string; version: string | null; builtin: boolean; optionalBuiltin?: boolean }> = []
+  let list: Array<{ id: string; version: string | null; builtin: boolean; optionalBuiltin?: boolean; defaultVersionStore?: boolean }> = []
   try { list = host.list(handle) } catch { list = [] }
-  // the always-on built-ins only, as for a new empty library (hub.builtinDeclarations): an optional built-in — the
-  // generation plugins — is on only where a library turns it on (ADR-104)
+  // Only declare always-on built-ins, as for a new empty library (hub.builtinDeclarations).
+  // Default stores work without a declaration, including for hosts with no always-on built-ins.
   for (const p of list) if (p.builtin && !p.optionalBuiltin && p.version) declared[p.id] = `^${p.version}`
-  if (!Object.keys(declared).length) for (const p of plugins?.enabled() ?? []) declared[p.id] = `^${p.version}`
+  if (!Object.keys(declared).length) {
+    for (const p of plugins?.enabled() ?? []) if (!list.some(x => x.id === p.id && x.defaultVersionStore)) declared[p.id] = `^${p.version}`
+  }
   return {
     bb: FORMAT_VERSION, id: id ?? handle.id, name, created: nowIso(), plugins: declared,
     settings: { defaultStage: 'production', agentSearchScope: 'all', trashDays: 7 }

@@ -110,7 +110,8 @@ const zh: Record<string, string> = {
 
   /* versions */
   'ver.noPluginTitle': '只记录了变化，没有保存旧文件',
-  'ver.noPluginText': 'Bowerbird 本身不保存旧版本的内容。装一个版本插件，就能预览、对比和恢复。',
+  'ver.noPluginText': '当前没有启用版本插件。可在插件设置中重新开启版本快照，或选择其他版本插件。',
+  'ver.pluginSettings': '前往插件设置',
   'ver.pickPlugin': '选择版本插件…',
   'ver.pickTitle': '选择版本插件',
   'ver.pickNote': '已有的版本记录不会补上内容，从安装起开始保存。',

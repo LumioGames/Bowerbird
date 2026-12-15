@@ -123,7 +123,7 @@ test('设计对象：多出「总览」页签，「查看」改名「文档」�
   await expect(pane(page)).toContainText('新手村第一个可以打开的容器')
 })
 
-test('上游已更新横幅：说明上游版本变化；没有版本插件时「对比上游的变化」置灰并说明；确认已复核后横幅消失', async ({ page }) => {
+test('上游已更新横幅：说明上游版本变化；默认可以进入上游版本对比；确认已复核后横幅消失', async ({ page }) => {
   await openDetail(page, bb, 'props/chest/chest_icon.png')
   const banner = page.locator('.w2-dtop [role="status"]').filter({ hasText: '上游已更新，待复核' })
   await expect(banner).toBeVisible()
@@ -131,8 +131,8 @@ test('上游已更新横幅：说明上游版本变化；没有版本插件时�
   await expect(banner).toContainText(/v1 → v2/)
   await expect(banner.getByRole('button', { name: '确认已复核' })).toBeEnabled()
   await expect(banner.getByRole('button', { name: '替换内容…' })).toBeEnabled()
-  await expect(banner.getByRole('button', { name: '对比上游的变化' })).toBeDisabled()
-  await expect(banner).toContainText('需要版本插件')
+  await expect(banner.getByRole('button', { name: '对比上游的变化' })).toBeEnabled()
+  await expect(banner).not.toContainText('需要版本插件')
   // 替换内容… opens the same dialog as「替换为新版本…」
   await banner.getByRole('button', { name: '替换内容…' }).click()
   await expect(dialog(page)).toContainText('替换 chest_icon.png 为新版本')

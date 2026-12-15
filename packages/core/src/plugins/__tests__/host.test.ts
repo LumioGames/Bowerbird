@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { LibraryJson, PluginManifest } from '@bowerbird/schema'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createEventBus } from '../../events.js'
@@ -459,6 +460,49 @@ describe('PluginHost activation for a library', () => {
     await h.update('studio.mine')
     expect((globalThis as Record<string, unknown>).__bbMine).toBe('v2')
     expect((globalThis as Record<string, unknown>).__bbCounter).toBe(1)
+  })
+
+  it('round-trips disabled defaults through a loose reader unaware of the field', () => {
+    const legacy = LibraryJson.omit({ disabledDefaultPlugins: true })
+    const data = libraryJson({}, { disabledDefaultPlugins: ['test.one', 'test.two'] })
+    const saved = JSON.stringify({ ...legacy.parse(data), name: 'updated' })
+    expect(LibraryJson.parse(JSON.parse(saved)).disabledDefaultPlugins).toEqual(data.disabledDefaultPlugins)
+    expect(LibraryJson.safeParse({ ...data, disabledDefaultPlugins: [true] }).success).toBe(false)
+    expect(PluginManifest.safeParse({ id: 'test.fake', apiVersion: 1, displayName: 'Fake', defaultVersionStore: 'yes' }).success).toBe(false)
+  })
+
+  it('defaults old libraries to snapshots, yields to a registered store and remembers explicit opt-out per library', async () => {
+    const snapshot = 'test.fallback'
+    const server = 'export default { activate(ctx) { ctx.register.versionStore({ id: "versions" }) } }'
+    const versionStore = { id: 'versions', displayName: 'Versions' }
+    writePlugin(builtin, 'snapshot', { id: snapshot, manifest: { optionalBuiltin: true, defaultVersionStore: true, contributes: { versionStore } }, server })
+    writePlugin(installDir, 'git', { id: 'test.git', manifest: { contributes: { versionStore } }, server })
+    const h = host()
+    await h.discover()
+    const old = fakeLibrary(base, libraryJson())
+    const other = fakeLibrary(base, libraryJson({ 'test.git': '*' }), 'other')
+    const a = await h.forLibrary(old), b = await h.forLibrary(other)
+    expect(old.writes).toBe(0)
+    expect(a.versionStore()?.pluginId).toBe(snapshot)
+    expect(b.versionStore()?.pluginId).toBe('test.git')
+    expect(b.versionStore()?.conflicts).toBeUndefined()
+    expect(b.enabled().some(p => p.id === snapshot)).toBe(false)
+    expect(h.list(old).find(p => p.id === snapshot)?.status).toBe('enabled')
+    expect(h.list(other).find(p => p.id === snapshot)?.status).toBe('disabled')
+    await h.setEnabled('test.git', true, old)
+    expect(a.versionStore()?.pluginId).toBe('test.git')
+    expect(a.versionStore()?.conflicts).toBeUndefined()
+    await h.setEnabled('test.git', false, old)
+    expect(a.versionStore()?.pluginId).toBe(snapshot)
+    await h.setEnabled(snapshot, false, old)
+    expect(old.libraryJson()?.disabledDefaultPlugins).toEqual([snapshot])
+    await h.setEnabled('test.git', true, old)
+    await h.setEnabled('test.git', false, old)
+    expect(a.versionStore()).toBeNull()
+    await h.setEnabled(snapshot, true, old)
+    expect(a.versionStore()?.pluginId).toBe(snapshot)
+    expect(b.versionStore()?.pluginId).toBe('test.git')
+    await h.close()
   })
 
   it('reports the version store with its ignore folders and the other version plugins enabled at the same time', async () => {

@@ -29,6 +29,9 @@ MyLibrary/
 │   ├── views/                        智能文件夹（保存的查询）
 │   ├── thumbs/                       手动指定的缩略图
 │   ├── trash/                        回收站
+│   ├── versions/                     版本快照插件保存的历史内容
+│   │   ├── history/<前两位>/<键>.json  每个资产一份版本历史
+│   │   └── objects/<前两位>/<SHA-256>         每种内容一份文件，文件名为 64 位小写十六进制指纹
 │   └── cache/                        缩略图、预览文件与摘要文字，可重新生成，随资产库同步
 ├── .bbignore                         忽略规则，可选
 ├── props/
@@ -213,7 +216,12 @@ MyLibrary/
 | `views/<名称>.json` | 智能文件夹，即保存的查询条件 | 是 |
 | `thumbs/<GUID>.webp` | 手动指定的缩略图 | 是 |
 | `trash/<回收标识>/` | 被删除的资产文件、其元数据文件、说明 `info.json` | 是 |
+| `versions/` | 版本快照的历史索引与文件内容，随资产库同步 | 是 |
 | `cache/` | 缩略图、预览文件、Agent 摘要文字 | 否，可删除重建；随资产库同步 |
+
+**版本快照**（ADR-135）。每个资产有一份 UTF-8 JSON 历史文件 `versions/history/<键前两位>/<键>.json`。键用资产 GUID，缺少标识时用相对路径的 SHA-256 十六进制值。文件包含 `version: 1`、相对路径 `path`、可选的 `assetId` 和从新到旧的 `points`。每个版本点有提交标识 `id`、时间 `at`、执行者 `actor`、说明 `message` 和内容指纹 `hash`。同一批提交的文件共用提交标识。GUID 用来识别改名、移动和回收后重用原路径的资产。
+
+`hash` 与版本记录一样写作 `sha256:<十六进制指纹>`。去掉前缀后存入 `versions/objects/<前两位>/<完整指纹>`。不同路径和版本可以共用同一份内容。插件先写内容，再写历史，两者都对临时文件执行 `fsync` 后改名。损坏的历史加随机标识与 `.corrupt` 后缀留档。回收时遍历全部历史，只删除没有引用的内容。这里不保存元数据文件的历史。关掉插件或改用其他版本插件时，目录原样保留。详见 [版本管理](versioning.md)。
 
 **回收说明 `info.json`**：
 
@@ -265,6 +273,7 @@ MyLibrary/
     "agentSearchScope": "all",      // all：返回全部并标明状态；approved：默认只返回已通过
     "trashDays": 7,                 // 回收站保留天数，1 到 3650
     "plugins": {                    // 插件随资产库走的设置
+      "bowerbird.version-snapshot": { "keep": 10 },  // 每个文件保留的版本数，含当前版
       "bowerbird.model": { "lookdev": "art/lookdev/day.lookdev.json", "thumbnails": "preview" }  // 旧的 "thumbnailLookdev": true 按 preview 读
     },
     "ignoredIssues": []             // 被忽略的问题标识
@@ -272,7 +281,8 @@ MyLibrary/
 }
 ```
 
-- 新建资产库时，`plugins` 写入全部内置插件，版本范围为 `^<当前版本>`。
+- 新建资产库时，`plugins` 写入常开的内置插件，版本范围为 `^<当前版本>`。
+- 版本快照默认启用，无须在 `plugins` 中声明。`library.json` 顶层可选数组 `disabledDefaultPlugins` 存放使用者明确停用的默认插件标识，如 `["bowerbird.version-snapshot"]`。重新启用时移出名单，空名单可省略。其他版本插件生效时自动让位，不写入关闭标记。
 - 启用一个非内置插件时，内核把它清单里声明的后缀写进 `pluginFormats`；停用不删。
 
 **资产库不携带可执行代码**。`plugins` 只声明这个库需要哪些插件，插件本身安装在本机；插件放在资产库里时拒绝安装、不加载（ADR-012、ADR-052）。打开一个缺少插件的库时，对应格式按未知格式显示，按 `pluginFormats` 在资产上标出缺少哪个插件（ADR-044）。

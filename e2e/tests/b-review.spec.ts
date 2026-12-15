@@ -11,8 +11,11 @@ test.afterAll(async () => { await bb?.stop() })
 const pane = (page: Page) => page.locator('.w2-dpane')
 const tab = (page: Page, name: string | RegExp) => detailTabs(page).getByRole('tab', { name })
 
-test.describe('版本页签', () => {
-  test('未安装版本插件：只有记录（v1 起、时间、执行者、说明、大小）+ 一句话说明 +「选择版本插件…」；没有「标签与关系」筛选', async ({ page }) => {
+test.describe('版本页签 · 手动停用版本快照', () => {
+  test.beforeAll(async () => { await bb.api.plugins.disable('bowerbird.version-snapshot', bb.lib) })
+  test.afterAll(async () => { await bb.api.plugins.enable('bowerbird.version-snapshot', bb.lib) })
+
+  test('没有版本插件生效：只有记录（v1 起、时间、执行者、说明、大小）+ 一句话说明 +「选择版本插件…」；没有「标签与关系」筛选', async ({ page }) => {
     await openDetail(page, bb, 'props/chest/chest.glb', 'ver')
     await expect(tab(page, /^版本/)).toHaveAttribute('aria-selected', 'true')
     const p = pane(page)
@@ -59,14 +62,55 @@ test.describe('版本页签', () => {
     await expect(toast(page, /Lore 没有装上：/)).toBeVisible()
     await expect(dialog(page)).toContainText('选择版本插件')
   })
+})
 
-  test.fixme('已安装版本插件：列表 + 预览；与当前版本对比；恢复为当前版本…（确认 + 撤销）；安装前的版本「未保存内容」不能预览', async ({ page }) => {
-    // FIXME(phase 1): no version plugin exists yet (versioning.md: Lore and Git LFS are optional plugins, not built in
-    // phase one), so a server can never report `store`. The UI half is covered by unit tests with a fake store
-    // (packages/web/src/compare/ComparePage.test.tsx, versions/restore.test.ts, detail/DetailPage.test.tsx).
-    // No「全部 / 内容 / 标签与关系」filter: nothing records tag or relation history (P1-6).
+test.describe('版本页签 · 默认启用版本快照', () => {
+  test('启用前的版本标「未保存内容」，不显示缺少版本插件的横幅', async ({ page }) => {
     await openDetail(page, bb, 'props/chest/chest.glb', 'ver')
-    await expect(pane(page).getByRole('button', { name: /^v1/ })).toContainText('未保存内容')
+    const p = pane(page)
+    await expect(p.locator('.w2-vt__plug')).toHaveText('版本快照')
+    await expect(p).not.toContainText('只记录了变化，没有保存旧文件')
+    await expect(p.getByRole('button', { name: /^v1/ })).toContainText('未保存内容')
+    await p.getByRole('button', { name: /^v1/ }).click()
+    await expect(p.locator('.w2-vt__none')).toBeVisible()
+    await expect(p.getByRole('button', { name: '恢复为当前版本…' })).toHaveCount(0)
+  })
+
+  test('新保存的版本可以预览、对比、恢复和撤销', async ({ page }) => {
+    const name = 'snapshots.md'
+    const file = (text: string) => ({ name, data: Buffer.from(text) })
+    const { asset } = await bb.api.assets.register(bb.lib, { folder: 'docs' }, file('第一版木船'))
+    await bb.api.assets.replaceContent(bb.lib, asset!.id, file('第二版木船'))
+    await openDetail(page, bb, 'docs/' + name, 'ver')
+    const p = pane(page)
+    const preview = p.locator('.w2-vt__prev')
+    await p.getByRole('button', { name: /^v1/ }).click()
+    await expect(preview).toContainText('第一版木船')
+    await preview.getByRole('button', { name: '与当前版本对比' }).click()
+    await expect(page).toHaveURL(/\/compare\?.*av=1.*bv=2|\/compare\?.*bv=2.*av=1/)
+    await expect(page.getByText('第一版木船').filter({ visible: true }).first()).toBeVisible()
+    await expect(page.getByText('第二版木船').filter({ visible: true }).first()).toBeVisible()
+    await openDetail(page, bb, 'docs/' + name, 'ver')
+    await p.getByRole('button', { name: /^v1/ }).click()
+    await preview.getByRole('button', { name: '恢复为当前版本…' }).click()
+    await dialog(page).getByRole('button', { name: '恢复为当前版本' }).click()
+    await toast(page, 'snapshots.md 已恢复为 v1 的内容，记为 v3').getByRole('button', { name: '撤销' }).click()
+    await expect(p.locator('.w2-vtr').first()).toContainText('v4')
+    const v = await bb.api.assets.versions(bb.lib, asset!.id)
+    expect(v.versions.map(x => x.restoredFrom)).toEqual([undefined, undefined, 1, 2])
+  })
+
+  test('替换内容后可以从提示条撤销，旧内容成为新的一版', async ({ page }) => {
+    const name = 'undo-replace.md'
+    const { asset } = await bb.api.assets.register(bb.lib, { folder: 'docs' }, { name, data: Buffer.from('原稿') })
+    await openDetail(page, bb, 'docs/' + name, 'ver')
+    await page.locator('.w2-dbar').getByRole('button', { name: '更多操作' }).click()
+    await page.getByRole('menuitem', { name: '替换为新版本…' }).click()
+    await dialog(page).locator('input[type=file]').setInputFiles({ name, mimeType: 'text/markdown', buffer: Buffer.from('新稿') })
+    await dialog(page).getByRole('button', { name: '替换', exact: true }).click()
+    await toast(page, '已替换 undo-replace.md，回到待审').getByRole('button', { name: '撤销' }).click()
+    await expect.poll(async () => (await bb.api.assets.versions(bb.lib, asset!.id)).versions.map(v => v.restoredFrom))
+      .toEqual([undefined, undefined, 1])
   })
 
   test('加载中显示骨架，出错时说明 + 重试', async ({ page }) => {
@@ -89,7 +133,7 @@ test.describe('版本页签', () => {
     mode = 'ok'
     // an automatic refetch may recover first; then the button is gone already
     await retry.click({ timeout: 5_000 }).catch(() => {})
-    await expect(pane(page)).toContainText('只记录了变化，没有保存旧文件')
+    await expect(pane(page).locator('.w2-vt__plug')).toHaveText('版本快照')
   })
 })
 

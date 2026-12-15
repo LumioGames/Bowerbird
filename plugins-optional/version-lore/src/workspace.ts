@@ -83,7 +83,7 @@ export function ignoreBlock(bbignore: string): string {
     ...own,
     '!.bowerbird/', '!.bowerbird/**',
     '.*', 'Thumbs.db', 'desktop.ini', '~$*', '*.tmp', '*.part', '*.crdownload',
-    '!.bowerbird/', '!.bbignore', '!.loreignore',
+    '!.bowerbird/', '!.bbignore', '!.loreignore', '.bowerbird/versions/',
     IGNORE_END,
     ''
   ].join('\n')

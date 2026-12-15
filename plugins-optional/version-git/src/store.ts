@@ -61,6 +61,7 @@ export function attributesBlock(): string {
     '# 由 Bowerbird 的 Git LFS 版本插件写入（托管仓库）。这一段之外的内容插件不动。',
     '* filter=lfs diff=lfs merge=lfs -text',
     ...TEXT_PATTERNS.map(p => `${p} !filter !diff !merge -text`),
+    '.bowerbird/versions/** !filter !diff !merge -text',
     ATTRIBUTES_END,
     ''
   ].join('\n')
@@ -76,7 +77,7 @@ export function excludeBlock(): string {
     ATTRIBUTES_BEGIN,
     '# 由 Bowerbird 的 Git LFS 版本插件写入（托管仓库）：资产库不收的文件，仓库也不收。这一段之外的内容插件不动。',
     '.*', 'Thumbs.db', 'desktop.ini', '~$*', '*.tmp', '*.part', '*.crdownload',
-    '!.bowerbird/', '!.gitattributes', '!.gitignore', '!.bbignore',
+    '!.bowerbird/', '!.gitattributes', '!.gitignore', '!.bbignore', '.bowerbird/versions/',
     ATTRIBUTES_END,
     ''
   ].join('\n')
@@ -88,7 +89,7 @@ export function excludeBlock(): string {
  * kernel reports do not use it, so a bundle's files are all committed once the bundle changes.
  */
 export function snapshotExcludes(bbignore: string): string {
-  return [...bbignore.split(/\r?\n/), '!.bowerbird/', '!.bowerbird/**', ''].join('\n')
+  return [...bbignore.split(/\r?\n/), '!.bowerbird/', '!.bowerbird/**', '.bowerbird/versions/', ''].join('\n')
 }
 
 const POINT = /^([0-9a-f]{40,64}):([0-9a-f]{40,64})$/

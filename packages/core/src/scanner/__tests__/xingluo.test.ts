@@ -11,7 +11,7 @@ import { cleanupTmp, ctx, makeLib, type TestLib } from '../../service/__tests__/
 const here = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE = process.env.BB_XINGLUO ?? path.resolve(here, '../../../../../fixtures/xingluo')
 const FIXTURE_NOW = Date.UTC(2026, 10, 25, 4)
-const BUILTINS = ['bowerbird.image', 'bowerbird.video', 'bowerbird.audio', 'bowerbird.model', 'bowerbird.doc', 'bowerbird.search-keyword']
+const BUILTINS = ['bowerbird.image', 'bowerbird.video', 'bowerbird.audio', 'bowerbird.model', 'bowerbird.doc', 'bowerbird.search-keyword', 'bowerbird.version-snapshot']
 
 let libs: TestLib[] = []
 afterEach(async () => { for (const t of libs) await t.close(); libs = []; cleanupTmp() })

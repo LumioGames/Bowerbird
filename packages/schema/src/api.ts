@@ -300,7 +300,7 @@ export const VersionStoreInfo = z.object({
   store: z.object({ id: z.string(), displayName: z.string() }).nullable(),
   /** Other version plugins enabled for the library and not used (only the first one is). */
   unused: z.array(z.string()),
-  status: z.object({ ready: z.boolean(), dirty: z.boolean(), remoteReachable: z.boolean().optional(), message: z.string().optional() }).nullable(),
+  status: z.object({ ready: z.boolean(), dirty: z.boolean(), protectsOverwrite: z.boolean().optional(), remoteReachable: z.boolean().optional(), message: z.string().optional() }).nullable(),
   statusError: z.string().optional(),
   /** The last commit that failed and has not been made since: when, why, how many paths wait for it. */
   failed: z.object({ at: IsoTime, error: z.string(), paths: z.number().int() }).nullable(),

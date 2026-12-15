@@ -281,7 +281,7 @@ const KNOWN: Record<string, Known> = {
   trash: { rolesOnlyApp: [/^(table "回收站"|columnheader( ".*")?|checkbox "选择 .*")$/], rolesOnlyProto: ['table'] },
   // '#D 场景': the built-in plugin「3D 场景」(bowerbird.scene) in the plugin list. Scenes became a built-in plugin of
   // their own after the prototype was drawn (ADR-116); the prototype is not redrawn for it.
-  settings: { onlyApp: ['关键词搜索', 'community.spine · 未安装', '#D 场景'], onlyProto: ['Lore 版本存储', 'Spine 动画 · 未安装'], rolesOnlyApp: [...NAMED_ROLES], rolesOnlyProto: [...NAMED_ROLES] },
+  settings: { onlyApp: ['关键词搜索', '版本快照', 'community.spine · 未安装', '#D 场景'], onlyProto: ['Lore 版本存储', 'Spine 动画 · 未安装'], rolesOnlyApp: [...NAMED_ROLES], rolesOnlyProto: [...NAMED_ROLES] },
   // the prototype's tag page has its own made-up set (with typos to merge: 宝相, 道具s)
   tags: { onlyApp: ['材质', '场景', '地图', '动画', '动图', '规范', '界面', '特效', '提灯', '武器', '效果图', '序列帧', '岩石', '音乐', '原型稿', 'HDRI', '商人', '暖光'], onlyProto: ['宝相', '道具s', '金属', '发光'] },
   'context-menu': { onlyApp: [...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },

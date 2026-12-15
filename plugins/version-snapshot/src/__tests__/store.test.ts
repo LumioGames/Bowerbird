@@ -1,0 +1,265 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadPluginForTest } from '@bowerbird/plugin-sdk/testing'
+import { SnapshotStore } from '../store.js'
+import type { LibraryReader, SettingsReader, VersionStore } from '@bowerbird/plugin-sdk'
+
+const plugin = path.resolve(import.meta.dirname, '../..')
+const sha = (text: string) => 'sha256:' + createHash('sha256').update(text).digest('hex')
+const meta = { actor: 'user:tester', at: '2026-12-14T00:00:00.000Z', message: '保存' }
+let root: string, dir: string, store: VersionStore
+let logs: Array<{ msg: string; data?: unknown }>
+let routes: Awaited<ReturnType<typeof loadPluginForTest>>['ctx']['registered']['routes']
+const file = (p: string) => path.join(root, p)
+const blob = (s: string) => path.join(dir, 'objects', sha(s).slice(7, 9), sha(s).slice(7))
+const commit = (...paths: string[]) => store.commit({ paths }, meta)
+const write = async (p: string, s: string) => { await fs.writeFile(file(p), s); return commit(p) }
+const read = async (p: string, id: string) => new Response(await store.read(p, id)).text()
+const route = async (name: string) => {
+  const r = routes.find(x => x.path === name)!
+  return (await r.handler({ method: r.method, path: name, query: {}, params: {}, headers: {}, actor: meta.actor, library: null, isLocal: true, body: {} })).body
+}
+async function open(keep?: number) {
+  await (store as SnapshotStore | undefined)?.stop()
+  const { ctx, manifest } = await loadPluginForTest(plugin, {
+    dataDir: file('.data'), library: { root, search: async () => ({ items: [], total: 0, cursor: null }) }, settings: { keep, preSave: 'off' }
+  })
+  expect(manifest.contributes.versionStore).toEqual({ id: 'snapshot', displayName: '版本快照' })
+  expect(ctx.registered.versionStores.map(s => s.id)).toEqual(['snapshot'])
+  store = ctx.registered.versionStores[0]!
+  routes = ctx.registered.routes
+  logs = ctx.logs
+  await store.init(ctx.library)
+}
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'bb-snap-'))
+  dir = file('.bowerbird/versions')
+  await open()
+})
+afterEach(async () => { vi.restoreAllMocks(); await (store as SnapshotStore).stop(); await fs.rm(root, { recursive: true, force: true }) })
+
+describe('version snapshots', () => {
+  it('stores only asset bytes, shares objects, keeps version points newest first and survives a reopen', async () => {
+    expect(store.sync).toBeUndefined()
+    expect(await store.status()).toMatchObject({ ready: true, dirty: false })
+    for (const p of ['a', 'b', 'a.bmeta', '_folder.bmeta', '.bowerbird/library.json']) await fs.writeFile(file(p), p.length === 1 ? 'one' : 'metadata')
+    const first = await commit('a', 'b', 'a.bmeta', '_folder.bmeta', '.bowerbird/library.json', 'missing', '.data')
+    expect(first).toMatchObject(meta)
+    expect(await commit('a', 'b')).toBeNull()
+    expect(await fs.readdir(path.join(dir, 'objects'))).toEqual([sha('one').slice(7, 9)])
+    expect(await store.history('a.bmeta')).toEqual([])
+    await fs.writeFile(file('a'), 'two') // in-place edits must never mutate a snapshot
+    expect(await read('a', first!.id)).toBe('one')
+    const second = await commit('a')
+    await open()
+    const history = await store.history('a')
+    expect(history).toEqual([{ ...meta, id: second!.id, hash: sha('two') }, { ...meta, id: first!.id, hash: sha('one') }])
+    expect(await store.history('a', { limit: 1 })).toEqual(history.slice(0, 1))
+    expect(await store.history('a', { limit: 0 })).toEqual([])
+    expect(await store.has('a', sha('one'))).toBe(true)
+    expect(await store.has('a', sha('absent'))).toBe(false)
+    expect(await read('b', first!.id)).toBe('one')
+    expect(await fs.readFile(file('a'), 'utf8')).toBe('two')
+    await fs.unlink(blob('one'))
+    expect(await store.has('a', sha('one'))).toBe(false)
+    await expect(store.read('a', first!.id)).rejects.toThrow()
+  })
+
+  it('keeps ten points by default, counts repeated versions and never drops a shared or current object', async () => {
+    for (let n = 1; n <= 11; n++) await write('a', String(n))
+    expect(await store.history('a')).toHaveLength(10)
+    expect(await store.has('a', sha('1'))).toBe(false)
+    expect(await fs.stat(blob('1'))).toBeDefined() // physical sweep is deferred
+    await write('b', '11')
+    await open(2)
+    await write('a', '12')
+    await write('a', '13')
+    expect((await store.history('a')).map(p => p.hash)).toEqual([sha('13'), sha('12')])
+    expect(await store.has('b', sha('11'))).toBe(true)
+    await write('a', '12')
+    expect((await store.history('a')).map(p => p.hash)).toEqual([sha('12'), sha('13')])
+    await write('b', 'other')
+    expect(await route('usage')).toMatchObject({ objects: 14, old: 12 })
+    expect(await route('cleanup')).toMatchObject({ objects: 2, old: 0 })
+    expect(await store.has('a', sha('12'))).toBe(true)
+    expect(await store.has('a', sha('13'))).toBe(false)
+    expect(await store.has('b', sha('other'))).toBe(true)
+    expect(logs).toContainEqual(expect.objectContaining({ msg: 'snapshot cleanup', data: { actor: meta.actor } }))
+  })
+
+  it('keeps path histories separate, preserves shared bytes and removes deleted heads', async () => {
+    await write('a', 'first')
+    await write('a', 'shared')
+    await fs.unlink(file('a'))
+    await write('b', 'shared')
+    expect(await store.has('b', sha('first'))).toBe(false)
+    await fs.mkdir(file('.bowerbird/trash/t'), { recursive: true })
+    await fs.writeFile(file('.bowerbird/trash/t/info.json'), JSON.stringify({ originalPath: 'a' }))
+    await route('cleanup')
+    expect(await store.has('a', sha('shared'))).toBe(true)
+    await fs.rm(file('.bowerbird/trash/t'), { recursive: true })
+    await route('cleanup')
+    expect(await store.history('a')).toEqual([])
+    expect(await store.has('b', sha('shared'))).toBe(true)
+    await fs.unlink(file('b'))
+    expect(await route('cleanup')).toMatchObject({ objects: 0 })
+  })
+
+  it('isolates per-file errors and corruption, repairs truncated objects and handles colons', async () => {
+    await fs.writeFile(file('bad'), 'fail')
+    await fs.writeFile(file('a:b'), 'ok')
+    vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(new Error('full'))
+    await expect(commit('bad', 'a:b')).rejects.toMatchObject({ failedPaths: ['bad'] })
+    const first = (await store.history('a:b'))[0]!
+    await fs.writeFile(blob('ok'), 'x')
+    await expect(read('a:b', first.id)).rejects.toThrow(/指纹/)
+    await commit('a:b')
+    expect(await read('a:b', first.id)).toBe('ok')
+    const id = sha('a:b').slice(7)
+    const dest = path.join(dir, 'history', id.slice(0, 2), id + '.json')
+    const stamp = (await fs.stat(dest)).mtimeMs
+    const rename = vi.spyOn(fs, 'rename')
+    await commit('a:b')
+    expect(rename).not.toHaveBeenCalled()
+    await commit('bad')
+    expect((await fs.stat(dest)).mtimeMs).toBe(stamp)
+    await fs.writeFile(dest, '{')
+    await commit('a:b', 'bad')
+    expect(await fs.readdir(path.dirname(dest))).toContainEqual(expect.stringMatching(/corrupt$/))
+    expect(logs.some(l => l.msg.includes('corrupt'))).toBe(true)
+    expect(await store.has('bad', sha('fail'))).toBe(true)
+  })
+
+  it('publishes neither a partial copy nor a partial index, and retries safely', async () => {
+    expect(await route('cleanup')).toEqual({ bytes: 0, objects: 0, old: 0 })
+    await open(1)
+    const first = await write('a', 'old')
+    vi.spyOn(fs, 'copyFile').mockImplementationOnce(async (_, to) => {
+      await fs.writeFile(to, 'partial')
+      throw new Error('interrupted copy')
+    })
+    await expect(write('a', 'new')).rejects.toThrow('interrupted copy')
+    expect(await store.has('a', sha('new'))).toBe(false)
+    const rename = fs.rename
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to).endsWith('.json')) throw new Error('interrupted index')
+      await rename(from, to)
+    })
+    await expect(commit('a')).rejects.toThrow('interrupted index')
+    vi.restoreAllMocks()
+    // Simulate process death before the writer could run its finally block.
+    await fs.writeFile(path.join(dir, '.fa745cc6-97eb-41d2-b23d-45130f4471a4.tmp'), 'partial')
+    await open(1)
+    expect(await read('a', first!.id)).toBe('old')
+    expect(await store.has('a', sha('new'))).toBe(false)
+    expect((await fs.readdir(dir)).sort()).toEqual(['history', 'objects'])
+    await commit('a')
+    expect(await store.has('a', sha('new'))).toBe(true)
+    expect(await store.has('a', sha('old'))).toBe(false)
+  })
+
+  it('does not follow symlinks, trust paths from the index, or delete unrecognised files', async () => {
+    await fs.writeFile(file('secret.bmeta'), 'private')
+    await fs.symlink(file('secret.bmeta'), file('link'))
+    expect(await commit('link', '../not-an-asset', file('secret.bmeta'))).toBeNull()
+    expect(await store.has('link', '../secret.bmeta')).toBe(false)
+    await write('a', 'data')
+    const extra = path.join(dir, 'objects', 'notes')
+    await fs.writeFile(extra, 'keep')
+    await route('cleanup')
+    expect(await fs.readFile(extra, 'utf8')).toBe('keep')
+    await fs.writeFile(path.join(dir, 'index.json'), '{"version":99}')
+    await open()
+    expect(await fs.readFile(blob('data'), 'utf8')).toBe('data')
+  })
+})
+
+it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interruption and resume', async mode => {
+  const paths = ['first', 'second']
+  for (const p of paths) await fs.writeFile(file(p), p)
+  const wait = Promise.withResolvers<void>()
+  const reached = Promise.withResolvers<void>()
+  const search = vi.fn(async ({ cursor }) => {
+    if (cursor) { reached.resolve(); await wait.promise }
+    return { items: [{ path: paths[cursor ? 1 : 0], flags: [] }], cursor: cursor ? null : 'next' }
+  })
+  const reader = { root, search, getByPath: async (p: string) => ({ path: p, hash: sha('stale') }) } as unknown as LibraryReader
+  const settings = { get: (k: string) => k === 'preSave' ? mode : undefined } as SettingsReader
+  const s = new SnapshotStore(reader, settings)
+  if (mode === 'auto') vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(new Error('unsupported'))
+  await s.init()
+  if (mode !== 'on') {
+    expect(search).not.toHaveBeenCalled()
+    await s.stop()
+    return
+  }
+  await reached.promise
+  const point = (await s.history('first'))[0]!
+  expect(await s.has('first', sha('first'))).toBe(true)
+  expect(await new Response(await s.read('first', point.id)).text()).toBe('first')
+  await fs.writeFile(file('other'), 'actual')
+  await s.beforeOverwrite({ path: 'other', hash: sha('stale'), assetId: 'other' })
+  await fs.writeFile(blob('actual'), 'broken')
+  await s.beforeOverwrite({ path: 'other', hash: sha('stale'), assetId: 'other' })
+  expect(await fs.readFile(blob('actual'), 'utf8')).toBe('actual')
+  const stop = s.stop()
+  wait.resolve()
+  await stop
+  expect(await s.history('second')).toEqual([])
+  await s.init()
+  await vi.waitFor(async () => expect(await s.has('second', sha('second'))).toBe(true))
+  expect(await s.history('first')).toEqual([point])
+  await s.stop()
+})
+
+it('syncs both temporary files before publishing, then makes no metadata-only writes', async () => {
+  const operations: string[] = []
+  const openFile = fs.open, rename = fs.rename
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await openFile(...args)
+    const sync = handle.sync.bind(handle)
+    vi.spyOn(handle, 'sync').mockImplementation(async () => {
+      await sync()
+      operations.push('sync ' + args[0])
+    })
+    return handle
+  })
+  vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    operations.push('rename ' + from)
+    await rename(from, to)
+  })
+  const asset = { id: 'ab123', modified: 'first', hash: sha('data') }
+  const reader = { root, getByPath: async () => asset } as unknown as LibraryReader
+  const s = new SnapshotStore(reader, { get: () => 'off' } as unknown as SettingsReader)
+  await s.init()
+  await fs.writeFile(file('asset'), 'data')
+  await s.commit({ paths: ['asset'] }, meta)
+  expect(operations).toHaveLength(4)
+  for (const i of [0, 2]) {
+    expect(operations[i]).toMatch(/^sync /)
+    expect(operations[i + 1]).toBe(operations[i]!.replace('sync ', 'rename '))
+  }
+  asset.modified = 'changed'
+  const write = vi.spyOn(fs, 'writeFile'), copy = vi.spyOn(fs, 'copyFile')
+  expect(await s.commit({ paths: ['asset', 'asset.bmeta'] }, meta)).toBeNull()
+  expect(write).not.toHaveBeenCalled()
+  expect(copy).not.toHaveBeenCalled()
+  expect(operations).toHaveLength(4)
+  await s.stop()
+})
+
+it('auto starts on a successful clone probe and skips an unreadable asset', async () => {
+  const warn = vi.fn()
+  await fs.writeFile(file('good'), 'disk')
+  const reader = { root, getByPath: async () => ({ id: 'ab123', hash: sha('stale'), flags: [] }),
+    search: async () => ({ items: ['bad', 'good'].map(path => ({ path, flags: [] })), cursor: null }) } as unknown as LibraryReader
+  const s = new SnapshotStore(reader, { get: () => undefined } as SettingsReader, warn)
+  vi.spyOn(fs, 'copyFile').mockResolvedValueOnce(undefined)
+  await s.init()
+  await vi.waitFor(async () => expect(await s.has('good', sha('disk'))).toBe(true))
+  expect(warn).toHaveBeenCalledWith('snapshot skipped', expect.objectContaining({ path: 'bad' }))
+  await s.stop()
+})

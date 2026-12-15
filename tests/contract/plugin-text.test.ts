@@ -11,7 +11,7 @@ import { loadPluginForTest, manifestStrings, manifestTextProblems, registeredStr
 import type { WebPlugin } from '@bowerbird/plugin-sdk/web'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
-const BUILTIN = ['image', 'video', 'audio', 'model', 'doc', 'search-keyword'].map(p => path.join(ROOT, 'plugins', p))
+const BUILTIN = ['image', 'video', 'audio', 'model', 'doc', 'search-keyword', 'version-snapshot'].map(p => path.join(ROOT, 'plugins', p))
 const FORGE = path.join(ROOT, 'fixtures/plugins/forge')
 
 /** The UI slot titles of a web module (the shell shows them through the manifest translations). */

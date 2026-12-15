@@ -687,6 +687,24 @@ importers:
         specifier: 9.6.0
         version: 9.6.0
 
+  plugins/version-snapshot:
+    devDependencies:
+      '@bowerbird/plugin-build':
+        specifier: workspace:*
+        version: link:../../packages/plugin-build
+      '@bowerbird/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@types/react':
+        specifier: 19.3.2
+        version: 19.3.2
+      react:
+        specifier: 19.2.9
+        version: 19.2.9
+      react-dom:
+        specifier: 19.2.9
+        version: 19.2.9(react@19.2.9)
+
   plugins/video:
     dependencies:
       '@bowerbird/plugin-sdk':

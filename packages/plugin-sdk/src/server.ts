@@ -506,13 +506,22 @@ export interface Route {
 /* ───────────── version store (versioning.md) ───────────── */
 
 export interface LibraryInfoLite { id: string; name: string; root: string }
-export interface VersionStoreStatus { ready: boolean; dirty: boolean; remoteReachable?: boolean; message?: string }
+export interface VersionStoreStatus {
+  /** True only if an overwrite is blocked until the previous bytes have been saved. */
+  protectsOverwrite?: boolean
+  ready: boolean; dirty: boolean; remoteReachable?: boolean; message?: string
+}
 export interface ChangeSet { paths: string[] }
 export interface CommitMeta { actor: string; message: string; at: string }
 export type VersionPointId = string
 export interface VersionPoint { id: VersionPointId; at: string; actor: string; message: string; hash?: Hash }
 export interface SyncResult { pushed: number; pulled: number; conflicts: string[] }
 export interface VersionStore {
+  /**
+   * Called under the library write lock immediately before replacing a file. Persist its actual disk bytes
+   * and history before resolving. The indexed hash may be stale. Reject to prevent the overwrite.
+   */
+  beforeOverwrite?(file: { path: string; assetId: Guid; hash: Hash }): Promise<void>
   id: string
   /**
    * Called every time the store becomes the library's version store or its plugin's settings change: when the
@@ -522,6 +531,7 @@ export interface VersionStore {
   init(library: LibraryInfoLite): Promise<void>
   status(): Promise<VersionStoreStatus>
   /**
+   * On partial failure throw an Error with failedPaths: string[] to retry just those paths.
    * Save a batch of changes as one version point. `null`: no version point was recorded: a store that only reads
    * a history kept by someone else (ADR-095), or nothing in the batch differed from what is already saved.
    */

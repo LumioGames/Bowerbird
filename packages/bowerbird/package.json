@@ -2,7 +2,7 @@
   "name": "bowerbird",
   "version": "0.1.1",
   "mcpName": "io.github.LumioGames/bowerbird",
-  "description": "Bowerbird — a web-based game asset manager: server, web shell, command line (bb), MCP and the ten built-in plugins",
+  "description": "Bowerbird — a web-based game asset manager: server, web shell, command line (bb), MCP and the eleven built-in plugins",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",

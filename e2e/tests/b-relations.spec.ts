@@ -24,7 +24,7 @@ async function clickEdge(page: Page, key: string) {
   await page.locator(`g[data-edge="${key}"] .w2-ge__hit`).dispatchEvent('click')
 }
 
-test('正常：从左到右的生产链、上游追到顶、设计对象在上方、引用在左侧；图例；没有版本插件时没有版本时间轴', async ({ page }) => {
+test('正常：从左到右的生产链、上游追到顶、设计对象在上方、引用在左侧；图例；关系图不显示版本时间轴', async ({ page }) => {
   await openDetail(page, bb, 'props/chest/chest.glb', 'rel')
   for (const n of ['chest_concept.png', 'chest_turnaround.png', 'chest_high.blend', 'chest_icon.png', 'chest_basecolor.png', 'chest_normal.png', 'chest_orm.png', 'chest.md']) await expect(node(page, n)).toBeVisible()
   await expect(page.locator('.w2-gn--center')).toContainText('chest.glb')

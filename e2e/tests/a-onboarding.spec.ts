@@ -194,7 +194,7 @@ test('各页第一次打开时指着最主要的按钮：详情的四个页签�
   await expectHint(page, '关系', '上游在左、下游在右；点节点走过去，拖线建立关系。', page.locator('[data-onboard="graph.center"]'))
   await button(page, '知道了').click()
   await tab('版本').click()
-  await expectHint(page, '版本', '装上版本插件，才能预览和恢复旧版本。', page.getByRole('button', { name: '选择版本插件…' }))
+  await expectHint(page, '版本', '选一个旧版本，和现在的对比或恢复。', page.locator('[data-onboard="ver.first"]').first())
   await button(page, '知道了').click()
   await tab('校验').click()
   await expectHint(page, '校验', '通过还是打回由人决定，自动检查只供参考。', page.locator('[data-onboard="rev.pass"]'))

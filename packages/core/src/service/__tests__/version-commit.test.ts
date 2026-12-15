@@ -86,6 +86,10 @@ describe('a commit that fails (versioning.md「提交失败」)', () => {
     await t.reopen()
     await tick()
     expect(JSON.parse(t.issues('version-commit-failed')[0]!.details_json)).toMatchObject({ error: 'lore status 失败（80）：Address not found', paths: 0 })
+    await up(t, 'unrelated.png', 'ok')
+    await flush(t)
+    expect((await t.svc.versionStoreInfo()).failed?.error).toBe(store.failInit)
+    expect(t.issues('version-commit-failed')).toHaveLength(1)
     store.failInit = null
     const before = store.inits
     await t.svc.resolveIssue('version-commit-failed', { action: 'retry' }, ctx)
@@ -221,4 +225,18 @@ describe('a record a merge left both sides in (sync-and-integrity.md「合并留
     expect(['props/boot.png~base', 'props/boot.png~theirs', 'props/boot.png.bmeta~mine'].map(p => t.rowByPath(p))).toEqual([undefined, undefined, undefined])
     expect(t.issues('orphan-sidecar')).toEqual([])
   })
+})
+
+it('retries only the paths the store reported', async () => {
+  const { t, store } = await withStore()
+  const commit = store.commit
+  store.commit = async () => { throw Object.assign(new Error('full'), { failedPaths: ['b.md'] }) }
+  await up(t, 'a.md', 'A')
+  await up(t, 'b.md', 'B')
+  await flush(t)
+  expect((await t.svc.versionStoreInfo()).failed?.paths).toBe(1)
+  store.commit = commit
+  await flush(t)
+  expect(store.commits.at(-1)).toEqual(['b.md'])
+  expect((await t.svc.versionStoreInfo()).failed).toBeNull()
 })

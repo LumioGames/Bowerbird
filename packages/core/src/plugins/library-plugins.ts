@@ -1,6 +1,6 @@
 /**
- * The plugins enabled for one library (plugin-system.md「生命周期」): built-ins always, third-party ones when the
- * library's library.json declares them (ADR-012). Activation builds a PluginContext bound to the library; every
+ * The plugins enabled for one library (plugin-system.md「生命周期」): always-on built-ins, the default version store
+ * (ADR-135) and library.json declarations (ADR-012). Activation builds a PluginContext bound to the library; every
  * call into plugin code goes through `invoke` (exceptions caught, timed, failures counted).
  */
 import fs from 'node:fs'
@@ -93,6 +93,10 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
 
   shouldBeActive(k: KnownPlugin): boolean {
     if (k.error || !k.manifest) return false
+    if (k.source === 'builtin' && k.manifest.defaultVersionStore) {
+      const lib = this.handle.libraryJson()
+      return !!lib && !lib.disabledDefaultPlugins?.includes(k.id)
+    }
     const alwaysOn = k.source === 'builtin' && !k.manifest.optionalBuiltin
     return alwaysOn || this.declared(k.id)
   }
@@ -108,10 +112,23 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
     }
     for (const id of [...this.activationErrors.keys()]) if (!want.has(id)) this.activationErrors.delete(id)
     const started: string[] = []
+    // Give every other store a chance to register first. A failed activation doesn't suppress the fallback.
+    const defaults = [...want.values()].filter(k => k.source === 'builtin' && k.manifest?.defaultVersionStore)
     for (const k of want.values()) {
+      if (defaults.includes(k)) continue
       if (this.active.has(k.id)) continue
       await this.activate(k)
       if (this.active.has(k.id)) started.push(k.id)
+    }
+    for (const fallback of defaults) {
+      const other = [...this.active.values()].some(a => a.k.id !== fallback.id && a.regs.versionStores.length)
+      if (other && this.active.has(fallback.id)) {
+        await this.deactivate(fallback.id)
+        stopped.push(fallback.id)
+      } else if (!other && !this.active.has(fallback.id)) {
+        await this.activate(fallback)
+        if (this.active.has(fallback.id)) started.push(fallback.id)
+      }
     }
     this.formatsCache = null
     this.logIgnoredContributions()

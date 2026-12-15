@@ -90,6 +90,7 @@ export const PluginManifest = z.object({
   apiVersion: z.number().int(),
   /** Shipped inside built-in plugins/ but disabled until enabled per library (ADR-104). */
   optionalBuiltin: z.boolean().optional(),
+  defaultVersionStore: z.boolean().optional(),
   /** Server entry (ES module exporting a ServerPlugin as default). */
   server: z.string().optional(),
   /** Web entry (ES module exporting a WebPlugin as default). */

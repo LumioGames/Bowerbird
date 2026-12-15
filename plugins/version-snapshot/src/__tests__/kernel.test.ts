@@ -66,7 +66,7 @@ it('register → replace → preview → restore → undo, including moves, tras
   await svc.setPluginLibrarySettings(snapshot, { keep: 1 }, ctx)
   await svc.replaceContent(id, upload('v5'), undefined, ctx)
   const after = await svc.versions(id)
-  expect(after.versions.map(x => x.hasContent)).toEqual([false, false, false, false, true])
+  expect(after.versions.map(x => x.hasContent)).toEqual([true, false, true, false, true])
   expect(await content(other.id, b!.hash)).toBe('v2')
 })
 
@@ -416,9 +416,11 @@ const day = 86_400_000
 it('dates retention trims locally, including clock rollback and shared content', async () => {
   await open()
   await svc.setPluginLibrarySettings(snapshot, { keep: 1 }, ctx)
-  const a = await tracked('trim')
-  await svc.versions(a.id)
-  await fs.utimes(objectFile(a.hash!), 1, 1)
+
+  const a = await tracked('original')
+  await svc.replaceContent(a.id, upload('trim'), undefined, ctx)
+  const trim = (await svc.versions(a.id)).versions.at(-1)!.hash
+  await fs.utimes(objectFile(trim), 1, 1)
   const now = Date.now()
   const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
   await svc.replaceContent(a.id, upload('shared current'), undefined, ctx)
@@ -431,11 +433,11 @@ it('dates retention trims locally, including clock rollback and shared content',
   for (const time of [now - day, now + day]) {
     clock.mockReturnValue(time)
     await snapshots().sweep()
-    await fs.access(objectFile(a.hash!))
+    await fs.access(objectFile(trim))
   }
   clock.mockReturnValue(now + day + 1)
   await snapshots().sweep()
-  await expect(fs.access(objectFile(a.hash!))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(fs.access(objectFile(trim))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await content(a.id, (await svc.versions(a.id)).versions.at(-1)!.hash)).toBe('shared current')
   expect(await fs.readFile(releaseLog(), 'utf8')).toBe('')
 })

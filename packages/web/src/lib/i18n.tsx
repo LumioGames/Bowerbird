@@ -15,6 +15,8 @@ export { LOCALES }
 
 const modules = import.meta.glob<Record<string, string>>('../i18n/*/*.ts', { eager: true, import: 'default' })
 export const DICTS: Record<Locale, Record<string, string>> = Object.fromEntries(LOCALES.map(l => [l.id, {}])) as Record<Locale, Record<string, string>>
+// Register English canvas defaults first so any Japanese or Korean translations below take precedence.
+for (const locale of ['ja', 'ko'] as const) Object.assign(DICTS[locale], modules['../i18n/en/canvas.ts'])
 for (const [file, dict] of Object.entries(modules)) {
   const folder = /\/i18n\/([^/]+)\//.exec(file)?.[1]
   const locale = folder ? matchLocale([folder]) : null

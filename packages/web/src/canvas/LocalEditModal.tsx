@@ -183,16 +183,16 @@ export function LocalEditModal({
   const isInpaint = editMaskMode === 'mask-denoise'
 
   return (
-    <div className="fixed inset-0 z-[40] flex items-center justify-center bg-material-scrim p-4" role="dialog" aria-modal aria-label="局部编辑" data-testid="local-edit-modal">
+    <div className="fixed inset-0 z-[40] flex items-center justify-center bg-material-scrim p-4" role="dialog" aria-modal aria-label={t('canvas.localEdit')} data-testid="local-edit-modal">
       <div className="flex max-h-[90vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-line-control bg-surface-raised shadow-dialog">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line-hairline px-4">
           <Icon name="edit" size={16} />
-          <b className="font-semibold text-ink-1">局部编辑 · {title}</b>
+          <b className="font-semibold text-ink-1">{t('canvas.localEditTitle', { title })}</b>
           <span className="rounded bg-accent-soft px-2 py-0.5 text-[11px] text-accent-ink">
-            {isMarkup ? 'gpt-image-2.6 · 透明 PNG 标记层 (markup)' : isInpaint ? 'Diffusion · 局部重绘遮罩 (inpaint)' : '透明镂空遮罩 (mask)'}
+            {isMarkup ? t('canvas.markupMode') : isInpaint ? t('canvas.inpaintMode') : t('canvas.maskMode')}
           </span>
           <span className="ml-auto font-mono text-[11px] text-ink-3">{dims.w}×{dims.h}</span>
-          <Button variant="ghost" size="icon" aria-label="关闭局部编辑" onClick={onClose}><Icon name="x" /></Button>
+          <Button variant="ghost" size="icon" aria-label={t('canvas.closeEditor')} onClick={onClose}><Icon name="x" /></Button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4 md:flex-row">
@@ -222,7 +222,7 @@ export function LocalEditModal({
           <div className="flex w-full shrink-0 flex-col gap-3 md:w-[260px]">
             <div>
               <div className="bb-cv-field-label">
-                <span>绘制工具</span>
+                <span>{t('canvas.drawingTools')}</span>
               </div>
               <div className="bb-cv-seg">
                 <button
@@ -230,24 +230,24 @@ export function LocalEditModal({
                   className={`bb-cv-seg-btn ${drawMode === 'draw' ? 'bb-cv-seg-btn--active' : ''}`}
                   onClick={() => setDrawMode('draw')}
                 >
-                  涂抹标记
+                  {t('canvas.brush')}
                 </button>
                 <button
                   type="button"
                   className={`bb-cv-seg-btn ${drawMode === 'clear' ? 'bb-cv-seg-btn--active' : ''}`}
                   onClick={() => setDrawMode('clear')}
                 >
-                  橡皮擦
+                  {t('canvas.eraser')}
                 </button>
                 <button type="button" className="bb-cv-seg-btn" onClick={clearCanvas}>
-                  清空
+                  {t('common.clear')}
                 </button>
               </div>
             </div>
 
             <div>
               <div className="bb-cv-field-label">
-                <span>画笔粗细</span>
+                <span>{t('canvas.brushSize')}</span>
                 <span className="font-mono text-[11px] text-ink-3">{strokePx}px</span>
               </div>
               <input
@@ -263,11 +263,11 @@ export function LocalEditModal({
             {(
               <div className="rounded-lg border border-line-hairline bg-surface-well/60 p-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-medium text-ink-1">锁定遮罩外原图</span>
-                  <Switch checked={compositeLock} onCheckedChange={setCompositeLock} aria-label="锁定遮罩外原图" />
+                  <span className="text-[12px] font-medium text-ink-1">{t('canvas.lockOutside')}</span>
+                  <Switch checked={compositeLock} onCheckedChange={setCompositeLock} aria-label={t('canvas.lockOutside')} />
                 </div>
                 <p className="m-0 mt-1 text-[11px] leading-relaxed text-ink-3">
-                  默认开启：自动羽化合成原图未标记区域，消除 gpt-image-2.6 局部编辑时非遮罩区域的轻微漂移。
+                  {t('canvas.lockHint')}
                 </p>
               </div>
             )}
@@ -275,7 +275,7 @@ export function LocalEditModal({
             {isInpaint && (
               <div>
                 <div className="bb-cv-field-label">
-                  <span>重绘幅度 (Denoise)</span>
+                  <span>{t('canvas.creator.denoiseLabel')}</span>
                   <span className="font-mono text-[11px] text-ink-3">{denoise.toFixed(2)}</span>
                 </div>
                 <input
@@ -284,7 +284,7 @@ export function LocalEditModal({
                   max={1}
                   step={0.05}
                   value={denoise}
-                  aria-label="重绘幅度"
+                  aria-label={t('canvas.denoise')}
                   onChange={e => setDenoise(Number(e.target.value))}
                   className="w-full accent-[var(--accent-fill)]"
                 />
@@ -293,11 +293,11 @@ export function LocalEditModal({
 
             <div className="flex flex-1 flex-col">
               <div className="bb-cv-field-label">
-                <span>修改说明提示词</span>
+                <span>{t('canvas.editPrompt')}</span>
               </div>
               <textarea
                 className="bb-cv-textarea flex-1"
-                placeholder="描述标记区域要修改的内容，例如：把红圈处锁扣改成发光蓝宝石浮雕，保持其余结构与光照不变"
+                placeholder={t('canvas.editPlaceholder')}
                 value={prompt}
                 onChange={e => setPrompt(e.target.value)}
               />
@@ -307,13 +307,13 @@ export function LocalEditModal({
 
         <div className="flex items-center justify-between gap-2 border-t border-line-hairline px-4 py-3">
           <span className="text-[11px] text-ink-3">
-            {hasStroke ? '已标记修改区域' : '在左侧图片上涂抹需要修改的区域（也可仅写提示词直接编辑）'}
+            {hasStroke ? t('canvas.marked') : t('canvas.markHint')}
           </span>
           <div className="flex items-center gap-2">
-            <Button variant="ghost" onClick={onClose}>取消</Button>
+            <Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
             {failed && <span role="alert">{t('canvas.editImageMissing')}</span>}
             <Button variant="primary" disabled={!loaded} onClick={exportAndApply}>
-              <Icon name="sparkles" size={12} />应用标记并生成
+              <Icon name="sparkles" size={12} />{t('canvas.applyEdit')}
             </Button>
           </div>
         </div>

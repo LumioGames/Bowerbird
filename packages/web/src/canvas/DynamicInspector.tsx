@@ -13,8 +13,11 @@ import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { CreatorInfo, DynamicParamSchema } from '@bowerbird/schema'
 import { Button, Switch } from '@bowerbird/plugin-sdk/web'
-import { Icon } from '../components/Icon'
-import { creatorSchemaQuery, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
+import { t, useLocale } from '../lib/i18n'
+import { enumLabel, pluginSchema, pluginText } from '../plugins/text'
+import { creatorLabel, creatorText } from './creatorText'
+import { Icon, kindIcon } from '../components/Icon'
+import { connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
 
 interface SchemaPropDef {
   type?: string
@@ -41,12 +44,12 @@ export function fallbackSchemaFor(creatorId: string, model: string, inputCount: 
       schema: {
         type: 'object',
         properties: {
-          model: { type: 'string', title: '模型版本', enum: ['v3.1-20260211', 'v3.0-20250812'], enumNames: ['Tripo3D v3.1', 'Tripo3D v3.0'], default: 'v3.1-20260211' },
-          n: { type: 'integer', title: '数量 (n)', enum: [1, 2], enumNames: ['×1', '×2'], 'x-widget': 'segmented', default: 1 },
-          topology: { type: 'string', title: '拓扑', enum: ['quad', 'tri'], enumNames: ['Quad', 'Tri'], 'x-widget': 'segmented', default: 'quad' },
-          maxTriangles: { type: 'integer', title: '面数上限', minimum: 500, maximum: 50000, default: 5000 },
-          retopo: { type: 'boolean', title: '自动重拓扑', default: true },
-          autoRig: { type: 'boolean', title: '生成后绑定人形骨骼', default: false },
+          model: { type: 'string', title: t('canvas.creator.modelVersion'), enum: ['v3.1-20260211', 'v3.0-20250812'], enumNames: ['Tripo3D v3.1', 'Tripo3D v3.0'], default: 'v3.1-20260211' },
+          n: { type: 'integer', title: t('canvas.creator.quantity'), enum: [1, 2], enumNames: ['×1', '×2'], 'x-widget': 'segmented', default: 1 },
+          topology: { type: 'string', title: t('canvas.creator.topology'), enum: ['quad', 'tri'], enumNames: ['Quad', 'Tri'], 'x-widget': 'segmented', default: 'quad' },
+          maxTriangles: { type: 'integer', title: t('canvas.creator.triangleLimit'), minimum: 500, maximum: 50000, default: 5000 },
+          retopo: { type: 'boolean', title: t('canvas.creator.retopo'), default: true },
+          autoRig: { type: 'boolean', title: t('canvas.creator.autoRig'), default: false },
           pbrBake: { type: 'boolean', title: 'PBR', default: true }
         }
       }
@@ -63,46 +66,46 @@ export function fallbackSchemaFor(creatorId: string, model: string, inputCount: 
   const properties: Record<string, SchemaPropDef> = {
     model: {
       type: 'string',
-      title: '生成模型',
+      title: t('canvas.generationModel'),
       enum: allModels,
       enumNames: [
-        'gpt-image-2.6-sunburst（高精度）',
-        'gpt-image-2.6-flare（快速）',
+        t('canvas.sunburst'),
+        t('canvas.flare'),
         'gpt-image-1.5',
-        'flux-1.1-pro（Diffusion）',
+        t('canvas.flux'),
         'gemini-2.5-flash-image'
       ],
       default: 'gpt-image-2.6-sunburst'
     },
     kind: {
       type: 'string',
-      title: '出图类型',
+      title: t('canvas.imageType'),
       enum: ['concept', 'sprite', 'turnaround', 'texture', 'icon', 'illustration', 'tile'],
-      enumNames: ['概念原画', '透明部件', '2×2 四视图', '无缝贴图', '图标 / UI', '场景插画', '等距地块'],
+      enumNames: [t('canvas.creator.concept'), t('canvas.sprite'), t('canvas.creator.views'), t('canvas.creator.texture'), t('canvas.icon'), t('canvas.illustration'), t('canvas.tile')],
       default: 'concept'
     },
-    n: { type: 'integer', title: '数量 (n)', enum: [1, 2, 3, 4], enumNames: ['×1', '×2', '×3', '×4'], 'x-widget': 'segmented', default: 2 }
+    n: { type: 'integer', title: t('canvas.creator.quantity'), enum: [1, 2, 3, 4], enumNames: ['×1', '×2', '×3', '×4'], 'x-widget': 'segmented', default: 2 }
   }
 
   if (is26) {
-    properties.quality = { type: 'string', title: '画质 (quality)', enum: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'], enumNames: ['自动', '低', '中', '高', '超高 (xhigh)', '极限 (max)'], default: 'high' }
-    properties.complexity = { type: 'string', title: '规划复杂度 (complexity)', enum: ['low', 'medium', 'high'], enumNames: ['低', '中', '高'], 'x-widget': 'segmented', default: 'high' }
+    properties.quality = { type: 'string', title: t('canvas.quality'), enum: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'], enumNames: [t('canvas.auto'), t('canvas.low'), t('canvas.medium'), t('canvas.high'), t('canvas.xhigh'), t('canvas.max')], default: 'high' }
+    properties.complexity = { type: 'string', title: t('canvas.complexity'), enum: ['low', 'medium', 'high'], enumNames: [t('canvas.low'), t('canvas.medium'), t('canvas.high')], 'x-widget': 'segmented', default: 'high' }
   } else if (is15) {
-    properties.quality = { type: 'string', title: '画质 (quality)', enum: ['auto', 'low', 'medium', 'high'], enumNames: ['自动', '低', '中', '高'], default: 'high' }
+    properties.quality = { type: 'string', title: t('canvas.quality'), enum: ['auto', 'low', 'medium', 'high'], enumNames: [t('canvas.auto'), t('canvas.low'), t('canvas.medium'), t('canvas.high')], default: 'high' }
     if (isEdit) {
-      properties.inputFidelity = { type: 'string', title: '参考保真度 (input_fidelity)', enum: ['high', 'low'], enumNames: ['高保真 (high)', '自由发挥 (low)'], 'x-widget': 'segmented', default: 'high' }
+      properties.inputFidelity = { type: 'string', title: t('canvas.fidelity'), enum: ['high', 'low'], enumNames: [t('canvas.highFidelity'), t('canvas.lowFidelity')], 'x-widget': 'segmented', default: 'high' }
     }
   }
 
   properties.size = {
     type: 'string',
-    title: '尺寸 (size)',
+    title: t('canvas.creator.size'),
     enum: ['auto', '1024x1024', '1536x1024', '1024x1536', 'custom'],
-    enumNames: ['自动', '1024×1024 (1:1)', '1536×1024 (3:2)', '1024×1536 (2:3)', '自定义 (宽x高)'],
+    enumNames: [t('canvas.auto'), '1024×1024 (1:1)', '1536×1024 (3:2)', '1024×1536 (2:3)', t('canvas.custom')],
     default: '1024x1024'
   }
-  properties.background = { type: 'string', title: '背景 (background)', enum: ['auto', 'opaque', 'transparent'], enumNames: ['自动', '不透明', '透明'], 'x-widget': 'segmented', default: 'auto' }
-  properties.outputFormat = { type: 'string', title: '输出格式', enum: ['png', 'webp', 'jpeg', 'gif'], enumNames: ['PNG', 'WebP', 'JPEG', 'GIF'], 'x-widget': 'segmented', default: 'png' }
+  properties.background = { type: 'string', title: t('canvas.creator.background'), enum: ['auto', 'opaque', 'transparent'], enumNames: [t('canvas.auto'), t('canvas.creator.opaque'), t('canvas.creator.transparent')], 'x-widget': 'segmented', default: 'auto' }
+  properties.outputFormat = { type: 'string', title: t('canvas.outputFormat'), enum: ['png', 'webp', 'jpeg', 'gif'], enumNames: ['PNG', 'WebP', 'JPEG', 'GIF'], 'x-widget': 'segmented', default: 'png' }
 
   if (is15) {
     properties.size.enum = properties.size.enum!.slice(0, -1)
@@ -112,9 +115,9 @@ export function fallbackSchemaFor(creatorId: string, model: string, inputCount: 
   }
 
   if (isDiff) {
-    properties.negativePrompt = { type: 'string', title: '负向提示词 (Negative)', 'x-widget': 'textarea', 'x-placeholder': '不想出现的元素，例如 blurry, watermark, lowres' }
-    properties.cfg = { type: 'number', title: 'CFG Scale', minimum: 1, maximum: 20, default: 7 }
-    properties.seed = { type: 'integer', title: '随机种子 (Seed)', 'x-placeholder': '留空随机' }
+    properties.negativePrompt = { type: 'string', title: t('canvas.negative'), 'x-widget': 'textarea', 'x-placeholder': t('canvas.negativePlaceholder') }
+    properties.cfg = { type: 'number', title: t('canvas.cfgScale'), minimum: 1, maximum: 20, default: 7 }
+    properties.seed = { type: 'integer', title: t('canvas.seed'), 'x-placeholder': t('canvas.randomSeed') }
   }
 
   return {
@@ -164,52 +167,41 @@ export function DynamicInspector({
   onPickCandidate: (node: CanvasNode, candidateId: string, replaceAssetId?: string) => void
   onOpenSettings: (pluginId?: string) => void
 }) {
+  const locale = useLocale()
   const promptRef = React.useRef<HTMLTextAreaElement | null>(null)
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const activeRound = node && currentRound(node)
+  React.useLayoutEffect(() => {
+    if (activeRound?.candidates.length && scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [node?.id, activeRound?.id, activeRound?.candidates.length])
 
-  const incomingEdges = React.useMemo(() => {
-    if (!node) return []
-    return edges.filter(e => e.to === node.id)
-  }, [edges, node])
-
-  const upstreamItems = React.useMemo(() => {
-    return incomingEdges
-      .map(edge => ({ edge, source: nodes.find(n => n.id === edge.from) }))
-      .filter((x): x is { edge: CanvasEdge; source: CanvasNode } => Boolean(x.source))
-  }, [incomingEdges, nodes])
-
-  const imageInputs = upstreamItems.filter(u => u.source.kind === 'image')
-  const promptInputs = upstreamItems.filter(u => u.source.kind === 'prompt')
-
-  const defaultCreatorId = React.useMemo(() => {
-    if (!node) return ''
-    if (node.creatorId && creators.some(c => c.id === node.creatorId)) return node.creatorId
-    if (node.kind === 'model') return creators.find(c => c.id.includes('gen-model'))?.id ?? 'bowerbird.gen-model:generate'
-    return creators.find(c => c.id.includes('gen-image'))?.id ?? 'bowerbird.gen-image:generate'
-  }, [node, creators])
-
-  const activeCreatorId = node?.creatorId || defaultCreatorId
+  const { creatorId: activeCreatorId, creator, inputs } = React.useMemo(
+    () => connectedInputs(node, nodes, edges, creators), [node, nodes, edges, creators])
+  const imageInputs = inputs.filter(u => u.kind === 'image')
+  const promptInputs = inputs.filter(u => u.source.kind === 'prompt')
+  const pluginId = creator?.pluginId
   const currentParams = node?.params ?? {}
   const formQuery = React.useMemo<FormQuery>(
-    () => node ? formQueryFor(node, nodes, edges) : { model: '', inputKinds: [], inputCount: 0 },
-    [node, nodes, edges])
+    () => node ? formQueryFor(node, inputs) : { model: '', inputKinds: [], inputCount: 0 },
+    [node, inputs])
   const { model: activeModel, inputCount } = formQuery
 
   const schemaQuery = useQuery({
     ...creatorSchemaQuery(lib, activeCreatorId, formQuery),
-    enabled: Boolean(lib && node && node.kind !== 'prompt' && creators.some(c => c.id === activeCreatorId))
+    enabled: Boolean(lib && node && node.kind !== 'prompt' && creator)
   })
 
   const dynSchema = React.useMemo<DynamicParamSchema>(() => {
-    if (schemaQuery.data) return schemaQuery.data
+    if (schemaQuery.data) return { ...schemaQuery.data, schema: pluginSchema(pluginId, schemaQuery.data.schema, locale) }
     return fallbackSchemaFor(activeCreatorId, activeModel, inputCount)
-  }, [schemaQuery.data, activeCreatorId, activeModel, inputCount])
+  }, [schemaQuery.data, activeCreatorId, activeModel, inputCount, pluginId, locale])
 
   if (!node) {
     return (
       <aside className="bb-cv-inspector" data-testid="canvas-inspector">
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-ink-3">
           <Icon name="sliders-horizontal" size={20} />
-          <p className="m-0 text-[12px]">点击画布中的任意节点调整参数，或从左侧拖入空图片从零开始生成。</p>
+          <p className="m-0 text-[12px]">{t('canvas.selectNodeHint')}</p>
         </div>
       </aside>
     )
@@ -262,10 +254,6 @@ export function DynamicInspector({
   const backgroundVal = String(shownParams.background ?? schemaProps.background?.default ?? 'auto')
   const bgFormatConflict = backgroundVal === 'transparent' && outputFormatVal !== 'png' && outputFormatVal !== 'webp'
 
-  const activeRound = node.rounds?.length
-    ? node.rounds[Math.min(node.activeRoundIndex ?? node.rounds.length - 1, node.rounds.length - 1)]
-    : undefined
-
   // Prompt node simplified inspector
   if (node.kind === 'prompt') {
     return (
@@ -273,27 +261,27 @@ export function DynamicInspector({
         <div className="flex items-center gap-1.5 border-b border-line-hairline px-3 py-2.5">
           <Icon name="type" size={16} className="text-ink-2" />
           <input
-            aria-label="节点名称"
+            aria-label={t('canvas.nodeName')}
             className="min-w-0 flex-1 bg-transparent text-[13px] font-semibold text-ink-1 outline-none"
             value={node.title}
             onChange={e => onUpdateNode(node.id, { title: e.target.value })}
           />
-          <Button variant="ghost" size="icon-sm" title="复制节点 (⌘D)" aria-label="复制节点" onClick={() => onDuplicateNode(node.id)}><Icon name="copy" size={12} /></Button>
-          <Button variant="ghost" size="icon-sm" title="删除节点 (⌫)" aria-label="删除节点" onClick={() => onDeleteNode(node.id)}><Icon name="trash-2" size={12} /></Button>
+          <Button variant="ghost" size="icon-sm" title={t('canvas.duplicateHint')} aria-label={t('canvas.duplicate')} onClick={() => onDuplicateNode(node.id)}><Icon name="copy" size={12} /></Button>
+          <Button variant="ghost" size="icon-sm" title={t('canvas.deleteHint')} aria-label={t('canvas.delete')} onClick={() => onDeleteNode(node.id)}><Icon name="trash-2" size={12} /></Button>
         </div>
         <div className="bb-cv-inspector-scroll">
           <div>
-            <div className="bb-cv-field-label"><span>提示词正文</span></div>
+            <div className="bb-cv-field-label"><span>{t('canvas.promptText')}</span></div>
             <textarea
               ref={promptRef}
               className="bb-cv-textarea min-h-[160px]"
-              placeholder="输入风格描述、主体造型或约束说明，连线到下游图片/3D 节点即可复用…"
+              placeholder={t('canvas.promptPlaceholder')}
               value={node.prompt ?? ''}
               onChange={e => onUpdateNode(node.id, { prompt: e.target.value })}
             />
           </div>
           <p className="m-0 text-[11px] leading-relaxed text-ink-3">
-            拖出右侧 <b className="text-ink-2">+</b> 端口连接到图片或 3D 节点，该提示词将自动汇入下游生成请求。
+            {t('canvas.promptConnection')}
           </p>
         </div>
       </aside>
@@ -307,39 +295,91 @@ export function DynamicInspector({
     <aside className="bb-cv-inspector" data-testid="canvas-inspector">
       {/* Node Header */}
       <div className="flex items-center gap-1.5 border-b border-line-hairline px-3 py-2.5">
-        <Icon name={node.kind === 'model' ? 'box' : node.kind === 'video' ? 'film' : node.kind === 'audio' ? 'audio-lines' : 'image'} size={16} className="text-ink-2" />
+        <Icon name={kindIcon(node.format ?? node.kind)} size={16} className="text-ink-2" />
         <input
-          aria-label="节点名称"
+          aria-label={t('canvas.nodeName')}
           className="min-w-0 flex-1 bg-transparent text-[13px] font-semibold text-ink-1 outline-none"
           value={node.title}
           onChange={e => onUpdateNode(node.id, { title: e.target.value })}
         />
         {dynSchema.endpointLabel && (
           <span className="rounded bg-fill-rest px-1.5 py-0.5 font-mono text-[10px] text-ink-2" data-testid="inspector-endpoint">
-            {dynSchema.endpointLabel}
+            {pluginText(pluginId, dynSchema.endpointLabel)}
           </span>
         )}
-        <Button variant="ghost" size="icon-sm" title="复制节点 (⌘D)" aria-label="复制节点" onClick={() => onDuplicateNode(node.id)}><Icon name="copy" size={12} /></Button>
-        <Button variant="ghost" size="icon-sm" title="删除节点 (⌫)" aria-label="删除节点" onClick={() => onDeleteNode(node.id)}><Icon name="trash-2" size={12} /></Button>
+        <Button variant="ghost" size="icon-sm" title={t('canvas.duplicateHint')} aria-label={t('canvas.duplicate')} onClick={() => onDuplicateNode(node.id)}><Icon name="copy" size={12} /></Button>
+        <Button variant="ghost" size="icon-sm" title={t('canvas.deleteHint')} aria-label={t('canvas.delete')} onClick={() => onDeleteNode(node.id)}><Icon name="trash-2" size={12} /></Button>
       </div>
 
-      <div className="bb-cv-inspector-scroll">
+      <div ref={scrollRef} className="bb-cv-inspector-scroll">
+        {/* Generation Round History Switcher (R1 | R2 | ...) */}
+        {node.rounds && node.rounds.length > 0 && (
+          <div className="border-b border-line-hairline pb-2.5">
+            <div className="bb-cv-field-label">
+              <span>{t('canvas.rounds')}</span>
+              <span className="font-normal text-ink-3">{t('canvas.roundCount', { count: node.rounds.length })}</span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {node.rounds.map((r, idx) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`bb-cv-seg-btn ${idx === (node.activeRoundIndex ?? node.rounds!.length - 1) ? 'bb-cv-seg-btn--active' : ''}`}
+                  onClick={() => onUpdateNode(node.id, { activeRoundIndex: idx })}
+                >
+                  {t('canvas.roundLabel', { label: r.label, count: r.candidates.length })}
+                </button>
+              ))}
+            </div>
+            {activeRound && activeRound.candidates.length > 0 && (
+              <div className="mt-2 flex flex-col gap-1.5">
+                {activeRound.candidates.map((cand, idx) => {
+                  const picked = activeRound.pickedCandidateId === cand.id || cand.picked
+                  return (
+                    <div key={cand.id} className="flex items-center gap-2 rounded-md border border-line-hairline bg-surface-well/50 p-1.5 text-[11px]">
+                      {node.kind === 'image'
+                        ? <img src={cand.url} alt={creatorText(pluginId, cand.name)} className="size-9 rounded object-cover" />
+                        : <span className="grid size-9 place-items-center rounded bg-surface-panel font-mono text-[10px]">#{idx + 1}</span>}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-ink-1">{t('canvas.candidate', { n: idx + 1 })}</div>
+                        <div className="truncate text-[10px] text-ink-3">
+                          {cand.meta?.width && cand.meta?.height ? `${cand.meta.width}×${cand.meta.height}` : creatorText(pluginId, cand.name)}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant={picked ? 'primary' : 'ghost'}
+                        disabled={Boolean(picked)}
+                        onClick={() => onPickCandidate(node, cand.id, node.isCenter ? node.assetId : undefined)}
+                      >
+                        {picked ? t('canvas.picked') : node.isCenter && node.assetId ? t('canvas.replaceVersion') : t('canvas.addToLibrary')}
+                      </Button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Creator selector if multiple creators exist for this media kind */}
         {creators.length > 1 && (
           <div>
             <div className="bb-cv-field-label">
-              <span>生成引擎</span>
+              <span>{t('canvas.engine')}</span>
               <button type="button" className="text-[11px] font-normal text-accent-ink hover:underline" onClick={() => onOpenSettings(activeCreatorId.split(':')[0])}>
-                配置网关
+                {t('canvas.configureGateway')}
               </button>
             </div>
             <select
               className="bb-cv-select"
-              aria-label="生成引擎"
+              aria-label={t('canvas.engine')}
               value={activeCreatorId}
               onChange={e => onUpdateNode(node.id, { creatorId: e.target.value })}
             >
-              {creators.map(c => <option key={c.id} value={c.id}>{c.pluginName} · {c.displayName}</option>)}
+              {creators.map(c => <option key={c.id} value={c.id}>
+                {t('canvas.engineName', { plugin: creatorText(c.pluginId, c.pluginName), creator: creatorText(c.pluginId, c.displayName) })}
+              </option>)}
             </select>
           </div>
         )}
@@ -348,9 +388,9 @@ export function DynamicInspector({
         {imageInputs.length > 0 && (
           <div data-testid="inspector-refs">
             <div className="bb-cv-field-label">
-              <span>已连接参考图（{imageInputs.length}）</span>
+              <span>{t('canvas.references', { count: imageInputs.length })}</span>
               <span className="font-normal text-ink-3">
-                {dynSchema.refControlMode === 'adapter-weight' ? '权重控制' : '点击插入 @图N'}
+                {dynSchema.refControlMode === 'adapter-weight' ? t('canvas.weights') : t('canvas.insertReference')}
               </span>
             </div>
             {dynSchema.refControlMode === 'adapter-weight' ? (
@@ -363,18 +403,18 @@ export function DynamicInspector({
                     onMouseLeave={() => onHoverEdge(null)}
                   >
                     <div className="mb-1 flex items-center gap-1.5 text-[11px]">
-                      <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-accent-ink">@图{idx + 1}</span>
+                      <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-accent-ink">{t('canvas.imageToken', { n: idx + 1 })}</span>
                       <span className="min-w-0 flex-1 truncate text-ink-1">{source.title}</span>
                       <select
                         className="rounded bg-fill-rest px-1 py-0.5 text-[10px] text-ink-2 outline-none"
                         value={edge.adapter ?? 'ip-adapter'}
-                        aria-label={`适配器 @图${idx + 1}`}
+                        aria-label={t('canvas.adapter', { n: idx + 1 })}
                         onChange={e => onUpdateEdge(edge.id, { adapter: e.target.value as 'ip-adapter' | 'controlnet' })}
                       >
                         <option value="ip-adapter">IP-Adapter</option>
                         <option value="controlnet">ControlNet</option>
                       </select>
-                      <button type="button" className="text-ink-3 hover:text-ink-1" title="断开连线" onClick={() => onRemoveEdge(edge.id)}>
+                      <button type="button" className="text-ink-3 hover:text-ink-1" title={t('canvas.disconnect')} onClick={() => onRemoveEdge(edge.id)}>
                         <Icon name="x" size={12} />
                       </button>
                     </div>
@@ -385,7 +425,7 @@ export function DynamicInspector({
                         max={1}
                         step={0.05}
                         value={edge.weight ?? 0.75}
-                        aria-label={`参考权重 @图${idx + 1}`}
+                        aria-label={t('canvas.weight', { n: idx + 1 })}
                         onChange={e => onUpdateEdge(edge.id, { weight: Number(e.target.value) })}
                         className="flex-1 accent-[var(--accent-fill)]"
                       />
@@ -403,11 +443,11 @@ export function DynamicInspector({
                     onMouseEnter={() => onHoverEdge(edge.id)}
                     onMouseLeave={() => onHoverEdge(null)}
                   >
-                    <button type="button" className="inline-flex items-center gap-1 bg-transparent p-0 text-inherit" onClick={() => insertToken(`@图${idx + 1}`)}>
-                      <span className="font-mono font-semibold text-accent-ink">@图{idx + 1}</span>
+                    <button type="button" className="inline-flex items-center gap-1 bg-transparent p-0 text-inherit" onClick={() => insertToken(t('canvas.imageToken', { n: idx + 1 }))}>
+                      <span className="font-mono font-semibold text-accent-ink">{t('canvas.imageToken', { n: idx + 1 })}</span>
                       <span className="max-w-[110px] truncate">{source.title}</span>
                     </button>
-                    <button type="button" className="text-ink-3 hover:text-ink-1" aria-label={`断开 ${source.title}`} onClick={() => onRemoveEdge(edge.id)}>
+                    <button type="button" className="text-ink-3 hover:text-ink-1" aria-label={t('canvas.disconnectNamed', { name: source.title })} onClick={() => onRemoveEdge(edge.id)}>
                       <Icon name="x" size={12} />
                     </button>
                   </span>
@@ -420,24 +460,24 @@ export function DynamicInspector({
         {/* Prompt editor */}
         <div>
           <div className="bb-cv-field-label">
-            <span>提示词</span>
-            {promptInputs.length > 0 && <span className="font-normal text-ink-3">已合并 {promptInputs.length} 个上游提示词</span>}
+            <span>{t('rel.prompt')}</span>
+            {promptInputs.length > 0 && <span className="font-normal text-ink-3">{t('canvas.mergedPrompts', { count: promptInputs.length })}</span>}
           </div>
           <textarea
             ref={promptRef}
-            aria-label="生成提示词"
+            aria-label={t('canvas.generationPrompt')}
             className="bb-cv-textarea"
             placeholder={imageInputs.length > 0
-              ? '用自然语言描述每张参考图的作用，例如：保持 @图1 的结构轮廓，套用 @图2 的赛博霓虹配色…'
-              : '输入画面描述，直接点下方「生成」从零出图…'}
+              ? t('canvas.referencePlaceholder')
+              : t('canvas.generationPlaceholder')}
             value={node.prompt ?? ''}
             onChange={e => onUpdateNode(node.id, { prompt: e.target.value })}
           />
           {node.localEdit && (
             <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-1 text-[11px] text-accent-ink">
               <Icon name="edit" size={12} />
-              <span className="flex-1 truncate">已附加局部编辑{node.localEdit.mode === 'markup' ? '标记层 (markup)' : '遮罩 (mask)'}</span>
-              <button type="button" className="hover:underline" onClick={() => onUpdateNode(node.id, { localEdit: undefined })}>清除</button>
+              <span className="flex-1 truncate">{node.localEdit.mode === 'markup' ? t('canvas.attachedMarkup') : t('canvas.attachedMask')}</span>
+              <button type="button" className="hover:underline" onClick={() => onUpdateNode(node.id, { localEdit: undefined })}>{t('canvas.removeEdit')}</button>
             </div>
           )}
         </div>
@@ -445,14 +485,15 @@ export function DynamicInspector({
         {/* Dynamic Model Schema Controls */}
         {Object.entries(schemaProps).map(([key, prop]) => {
           if (skipKeys.has(key)) return null
-          const val = currentParams[key] ?? prop.default
-          const labels = prop.enumNames ?? prop['x-enumNames']
+          const title = creatorLabel(pluginId, prop.title ?? key)
+          const val = currentParams[key] ?? (key === 'negativePrompt' && typeof prop.default === 'string'
+            ? creatorText(pluginId, prop.default) : prop.default)
 
           if (prop.type === 'boolean') {
             return (
               <div key={key} className="flex items-center justify-between gap-2">
-                <span className="text-[12px] text-ink-1">{prop.title ?? key}</span>
-                <Switch checked={Boolean(val)} onCheckedChange={v => setParam(key, v)} aria-label={prop.title ?? key} />
+                <span className="text-[12px] text-ink-1">{title}</span>
+                <Switch checked={Boolean(val)} onCheckedChange={v => setParam(key, v)} aria-label={title} />
               </div>
             )
           }
@@ -460,8 +501,8 @@ export function DynamicInspector({
           if (prop.enum && prop['x-widget'] === 'segmented') {
             return (
               <div key={key}>
-                <div className="bb-cv-field-label"><span>{prop.title ?? key}</span></div>
-                <div className="bb-cv-seg" role="radiogroup" aria-label={prop.title ?? key}>
+                <div className="bb-cv-field-label"><span>{title}</span></div>
+                <div className="bb-cv-seg" role="radiogroup" aria-label={title}>
                   {prop.enum.map((opt, idx) => (
                     <button
                       key={String(opt)}
@@ -471,7 +512,7 @@ export function DynamicInspector({
                       className={`bb-cv-seg-btn ${String(val) === String(opt) ? 'bb-cv-seg-btn--active' : ''}`}
                       onClick={() => setParam(key, opt)}
                     >
-                      {labels?.[idx] ?? String(opt)}
+                      {creatorLabel(pluginId, enumLabel(prop, opt, idx))}
                     </button>
                   ))}
                 </div>
@@ -482,10 +523,10 @@ export function DynamicInspector({
           if (prop.enum) {
             return (
               <div key={key}>
-                <div className="bb-cv-field-label"><span>{prop.title ?? key}</span></div>
+                <div className="bb-cv-field-label"><span>{title}</span></div>
                 <select
                   className="bb-cv-select"
-                  aria-label={prop.title ?? key}
+                  aria-label={title}
                   value={val == null ? '' : String(val)}
                   onChange={e => {
                     const matched = prop.enum!.find(o => String(o) === e.target.value)
@@ -493,7 +534,7 @@ export function DynamicInspector({
                   }}
                 >
                   {prop.enum.map((opt, idx) => (
-                    <option key={String(opt)} value={String(opt)}>{labels?.[idx] ?? String(opt)}</option>
+                    <option key={String(opt)} value={String(opt)}>{creatorLabel(pluginId, enumLabel(prop, opt, idx))}</option>
                   ))}
                 </select>
               </div>
@@ -503,10 +544,10 @@ export function DynamicInspector({
           if (prop['x-widget'] === 'textarea') {
             return (
               <div key={key}>
-                <div className="bb-cv-field-label"><span>{prop.title ?? key}</span></div>
+                <div className="bb-cv-field-label"><span>{title}</span></div>
                 <textarea
                   className="bb-cv-textarea min-h-[60px]"
-                  aria-label={prop.title ?? key}
+                  aria-label={title}
                   placeholder={prop['x-placeholder'] ?? ''}
                   value={val == null ? '' : String(val)}
                   onChange={e => setParam(key, e.target.value)}
@@ -519,13 +560,13 @@ export function DynamicInspector({
             return (
               <div key={key}>
                 <div className="bb-cv-field-label">
-                  <span>{prop.title ?? key}</span>
+                  <span>{title}</span>
                   {val != null && val !== '' && <span className="font-mono text-[11px] text-ink-3">{String(val)}</span>}
                 </div>
                 <input
                   type="number"
                   className="bb-cv-input font-mono"
-                  aria-label={prop.title ?? key}
+                  aria-label={title}
                   min={prop.minimum}
                   max={prop.maximum}
                   step={prop.step ?? (prop.type === 'integer' ? 1 : 0.1)}
@@ -542,11 +583,11 @@ export function DynamicInspector({
 
           return (
             <div key={key}>
-              <div className="bb-cv-field-label"><span>{prop.title ?? key}</span></div>
+              <div className="bb-cv-field-label"><span>{title}</span></div>
               <input
                 type="text"
                 className="bb-cv-input"
-                aria-label={prop.title ?? key}
+                aria-label={title}
                 placeholder={prop['x-placeholder'] ?? ''}
                 value={val == null ? '' : String(val)}
                 onChange={e => setParam(key, e.target.value)}
@@ -558,12 +599,12 @@ export function DynamicInspector({
         {/* Conditional Custom Size (gpt-image-2.6 WxH rules) */}
         {showCustomSize && (
           <div>
-            <div className="bb-cv-field-label"><span>自定义尺寸 (宽x高)</span></div>
+            <div className="bb-cv-field-label"><span>{t('canvas.customDimensions')}</span></div>
             <input
               type="text"
               className="bb-cv-input font-mono"
-              aria-label="自定义尺寸"
-              placeholder="例如 1920x1088（16 的倍数，最高 4K）"
+              aria-label={t('canvas.customSize')}
+              placeholder={t('canvas.customSizePlaceholder')}
               value={customSizeVal}
               onChange={e => setParam('customSize', e.target.value)}
             />
@@ -574,7 +615,7 @@ export function DynamicInspector({
         {/* Transparent background format warning */}
         {bgFormatConflict && (
           <p className="m-0 rounded-md bg-warning-soft px-2 py-1.5 text-[11px] text-warning-ink">
-            透明背景需要输出格式为 PNG 或 WebP。
+            {t('canvas.transparentFormat')}
           </p>
         )}
 
@@ -582,7 +623,7 @@ export function DynamicInspector({
         {showCompression && (
           <div>
             <div className="bb-cv-field-label">
-              <span>压缩质量 (output_compression)</span>
+              <span>{t('canvas.compressionLabel')}</span>
               <span className="font-mono text-[11px] text-ink-3">{Number(currentParams.outputCompression ?? 90)}</span>
             </div>
             <input
@@ -590,7 +631,7 @@ export function DynamicInspector({
               min={0}
               max={100}
               value={Number(currentParams.outputCompression ?? 90)}
-              aria-label="压缩质量"
+              aria-label={t('canvas.compression')}
               onChange={e => setParam('outputCompression', Number(e.target.value))}
               className="w-full accent-[var(--accent-fill)]"
             />
@@ -601,7 +642,7 @@ export function DynamicInspector({
         {showGifFrames && (
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <div className="bb-cv-field-label"><span>帧数</span></div>
+              <div className="bb-cv-field-label"><span>{t('canvas.frames')}</span></div>
               <input
                 type="number"
                 className="bb-cv-input font-mono"
@@ -612,7 +653,7 @@ export function DynamicInspector({
               />
             </div>
             <div>
-              <div className="bb-cv-field-label"><span>帧间隔 ms</span></div>
+              <div className="bb-cv-field-label"><span>{t('canvas.frameInterval')}</span></div>
               <input
                 type="number"
                 className="bb-cv-input font-mono"
@@ -625,56 +666,6 @@ export function DynamicInspector({
             </div>
           </div>
         )}
-
-        {/* Generation Round History Switcher (R1 | R2 | ...) */}
-        {node.rounds && node.rounds.length > 0 && (
-          <div className="border-t border-line-hairline pt-2.5">
-            <div className="bb-cv-field-label">
-              <span>生成轮次</span>
-              <span className="font-normal text-ink-3">共 {node.rounds.length} 轮</span>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {node.rounds.map((r, idx) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className={`bb-cv-seg-btn ${idx === (node.activeRoundIndex ?? node.rounds!.length - 1) ? 'bb-cv-seg-btn--active' : ''}`}
-                  onClick={() => onUpdateNode(node.id, { activeRoundIndex: idx })}
-                >
-                  {r.label} ({r.candidates.length})
-                </button>
-              ))}
-            </div>
-            {activeRound && activeRound.candidates.length > 0 && (
-              <div className="mt-2 flex flex-col gap-1.5">
-                {activeRound.candidates.map((cand, idx) => {
-                  const picked = activeRound.pickedCandidateId === cand.id || cand.picked
-                  return (
-                    <div key={cand.id} className="flex items-center gap-2 rounded-md border border-line-hairline bg-surface-well/50 p-1.5 text-[11px]">
-                      {node.kind === 'image'
-                        ? <img src={cand.url} alt={cand.name} className="size-9 rounded object-cover" />
-                        : <span className="grid size-9 place-items-center rounded bg-surface-panel font-mono text-[10px]">#{idx + 1}</span>}
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-ink-1">候选 #{idx + 1}</div>
-                        <div className="truncate text-[10px] text-ink-3">
-                          {cand.meta?.width && cand.meta?.height ? `${cand.meta.width}×${cand.meta.height}` : cand.name}
-                        </div>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant={picked ? 'primary' : 'ghost'}
-                        disabled={Boolean(picked)}
-                        onClick={() => onPickCandidate(node, cand.id, node.isCenter ? node.assetId : undefined)}
-                      >
-                        {picked ? '已选用' : node.isCenter && node.assetId ? '覆盖版本' : '选用入库'}
-                      </Button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Bottom Action Footer */}
@@ -683,13 +674,13 @@ export function DynamicInspector({
           <p className="m-0 rounded-md bg-danger-soft px-2 py-1 text-[11px] text-danger-ink">{node.jobMessage}</p>
         )}
         <div className="flex items-center gap-2">
-          {node.kind === 'image' && (node.imageUrl || activeRound?.candidates[0]?.url) && dynSchema.editMaskMode !== 'none' && (
+          {(node.format ?? node.kind) === 'image' && (node.assetId || node.imageUrl || activeRound?.candidates[0]?.url) && dynSchema.editMaskMode !== 'none' && (
             <Button
               size="sm"
               variant="ghost"
               onClick={() => onOpenLocalEdit(node, dynSchema.editMaskMode)}
             >
-              <Icon name="edit" size={12} />局部编辑
+              <Icon name="edit" size={12} />{t('canvas.localEdit')}
             </Button>
           )}
           <Button
@@ -697,12 +688,12 @@ export function DynamicInspector({
             variant="primary"
             className="flex-1"
             ref={generateButton}
-            title="⌘↵ / Ctrl+Enter"
-            disabled={readOnly || running || !creators.some(c => c.id === activeCreatorId) || Boolean(customSizeErr) || bgFormatConflict}
+            title={t('canvas.generateShortcut')}
+            disabled={readOnly || running || !creator || Boolean(customSizeErr) || bgFormatConflict}
             onClick={() => onGenerate(node, dynSchema)}
           >
             <Icon name={running ? 'loader' : 'sparkles'} size={12} className={running ? 'bb-spin' : undefined} />
-            {running ? '生成中…' : node.rounds?.length ? '再出一轮' : '生成'}
+            {running ? t('canvas.generating') : node.rounds?.length ? t('canvas.generateAgain') : t('canvas.generate')}
           </Button>
         </div>
       </div>

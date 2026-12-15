@@ -8,14 +8,19 @@ import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AssetDetail, CreateRunRequest, CreatorInfo, DynamicParamSchema, JobInfo, Lineage } from '@bowerbird/schema'
+import { BUILTIN_RELATION_TYPES } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { onLibraryEvent } from '../lib/events'
 import { isTypingTarget, overlayOpen } from '../lib/shortcuts'
 import { t } from '../lib/i18n'
+import { slotLabel } from '../graph/actions'
+import { badgeText, pluginText } from '../plugins/text'
+import { usePluginRegistry } from '../plugins/registry'
+import { creatorText } from './creatorText'
 import { CanvasMinimap } from './CanvasMinimap'
-import { Icon } from '../components/Icon'
+import { Icon, kindIcon } from '../components/Icon'
 import { openQuickLook, type CandidateQuickLookItem } from '../overlays/quicklook'
 import { toast, toastError } from '../overlays/toast'
 import { pickAsset } from '../shell/picker'
@@ -24,6 +29,8 @@ import { DynamicInspector, fallbackSchemaFor } from './DynamicInspector'
 import { LocalEditModal, type LocalEditResult } from './LocalEditModal'
 import {
   arrangeNodes,
+  assetMedia,
+  connectedInputs,
   currentCandidate,
   currentRound,
   inputKey,
@@ -69,6 +76,20 @@ interface SpawnMenuState {
   worldY: number
 }
 
+function AssetTile({ lib, node }: { lib: string; node: CanvasNode }) {
+  // A restored draft may have stored the original file URL. Only request thumbnails for library assets.
+  const src = node.assetId && node.imageUrl ? api.assets.thumbnailUrl(lib, node.assetId) : node.imageUrl
+  const [failed, setFailed] = React.useState<string>()
+  const name = node.assetName ?? node.title
+  if (!src || failed === src) return (
+    <div className="flex max-w-full flex-col items-center gap-1.5 px-3 text-ink-2">
+      <Icon name={kindIcon(node.format ?? node.kind)} size={24} />
+      <span className="max-w-full truncate text-[11px]" title={name}>{name}</span>
+    </div>
+  )
+  return <img src={src} alt={name} onError={() => setFailed(src)} className="size-full select-none object-cover" draggable={false} />
+}
+
 export function CreationCanvas({
   lib,
   workspaceId,
@@ -90,6 +111,7 @@ export function CreationCanvas({
 }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
+  const registry = usePluginRegistry()
 
   const creatorsQ = useQuery({
     queryKey: qk.creators(lib),
@@ -104,6 +126,7 @@ export function CreationCanvas({
   }, [lib, asset?.id, lineage?.center])
 
   const [board, setBoard] = React.useState<CanvasBoardState>(initialBoard)
+  const draft = React.useRef<{ saved: CanvasBoardState } | null>(null)
   const pendingSave = React.useRef<(() => void) | null>(null)
   const [hydrated, setHydrated] = React.useState(false)
   const [loadError, setLoadError] = React.useState('')
@@ -113,7 +136,7 @@ export function CreationCanvas({
   const [inspectorOpen, setInspectorOpen] = React.useState(true)
   const [railTab, setRailTab] = React.useState<'nodes' | 'templates' | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = React.useState<string | null>(null)
-  const selectNode = (id: string | null) => { setSelectedEdgeId(null); setSelectedId(id) }
+  const selectNode = React.useCallback((id: string | null) => { setSelectedEdgeId(null); setSelectedId(id) }, [])
   const generateButton = React.useRef<HTMLButtonElement>(null)
   const submitting = React.useRef(new Set<string>())
   const [dropActive, setDropActive] = React.useState(false)
@@ -129,9 +152,31 @@ export function CreationCanvas({
   const dragNode = React.useRef<{ id: string; sx: number; sy: number; nx: number; ny: number; moved: boolean } | null>(null)
   const [wireDrag, setWireDrag] = React.useState<{ fromId: string; x1: number; y1: number; x2: number; y2: number } | null>(null)
 
+  const revealNode = React.useCallback((node: CanvasNode) => {
+    // The flex stage occupies exactly the space between the rail and the (optional) inspector.
+    const bounds = stageRef.current?.getBoundingClientRect()
+    if (!bounds?.width || !bounds.height) return
+    setVp(v => {
+      const shift = (start: number, size: number, available: number) => {
+        // If zoom made the card larger than the stage, keep as much in view as possible.
+        const min = Math.min(0, available - size)
+        const max = Math.max(0, available - size)
+        return Math.min(max, Math.max(min, start)) - start
+      }
+      const dx = shift(v.x + node.x * v.scale, node.w * v.scale, bounds.width)
+      const dy = shift(v.y + node.y * v.scale, node.h * v.scale, bounds.height)
+      return dx || dy ? { ...v, x: v.x + dx, y: v.y + dy } : v
+    })
+  }, [])
+  const selectNewNode = React.useCallback((node: CanvasNode) => {
+    selectNode(node.id)
+    revealNode(node)
+  }, [selectNode, revealNode])
+
   // Load saved workspace draft on mount / workspace change
   React.useEffect(() => {
     let cancelled = false
+    draft.current = null
     setHydrated(false)
     setLoadError('')
     setUndoStack([])
@@ -142,46 +187,69 @@ export function CreationCanvas({
         const saved = await api.canvases.get(lib, workspaceId)
         if (cancelled) return
         const ws = saved?.workspace
+        let loaded = initialBoard
         if (ws && Array.isArray(ws.versions) && ws.versions.length > 0) {
           if (!ws.versions.every(v => typeof v.id === 'string' && Array.isArray(v.nodes) && Array.isArray(v.edges))) {
             throw new Error(t('canvas.invalidDraft'))
           }
-          const restored: CanvasBoardState = {
+          loaded = {
             title: typeof ws.title === 'string' && ws.title ? ws.title : initialBoard.title,
             activeVersionId: ws.activeVersionId ?? String((ws.versions[0] as { id?: string })?.id ?? 'v1'),
             versions: ws.versions as unknown as CanvasVersionBranch[]
           }
-          setBoard(restored)
-          const activeVer = restored.versions.find(v => v.id === restored.activeVersionId) ?? restored.versions[0]!
-          setSelectedId(activeVer.nodes.find(n => n.isCenter)?.id ?? activeVer.nodes[0]?.id ?? null)
-          setHydrated(true)
-          return
+          // Older drafts stored the display kind only, which was "image" even for unknown formats.
+          const known = new Map(initialBoard.versions[0]!.nodes.map(n => [n.assetId, n]))
+          const relations = new Map(initialBoard.versions[0]!.edges.map(e => [e.id, e.relType]))
+          loaded.versions = await Promise.all(loaded.versions.map(async branch => ({
+            ...branch,
+            // Older drafts collapsed plugin types to "source" but kept the original relation in the edge id.
+            edges: branch.edges.map(e => ({ ...e, relType: relations.get(e.id) ?? e.relType })),
+            nodes: await Promise.all(branch.nodes.map(async n => {
+              const id = n.assetId
+              if (!id || n.format || currentCandidate(n)) return n
+              const assetNode = known.get(id)
+              if (assetNode) {
+                const { format, assetName, hasViews, imageUrl } = assetNode
+                return { ...n, format, assetName, hasViews, imageUrl }
+              }
+              const summary = await qc.query({ queryKey: qk.asset(lib, id), queryFn: () => api.assets.get(lib, id) }).catch(() => null)
+              return summary ? { ...n, ...assetMedia(lib, summary) } : { ...n, format: 'unknown' }
+            }))
+          })))
         }
+        if (cancelled) return
+        draft.current = { saved: loaded }
+        setBoard(loaded)
+        const active = loaded.versions.find(v => v.id === loaded.activeVersionId) ?? loaded.versions[0]!
+        setSelectedId(active.nodes.find(n => n.isCenter)?.id ?? active.nodes[0]?.id ?? null)
+        setHydrated(true)
       } catch (e) {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e))
-        return
-      }
-      if (!cancelled) {
-        setBoard(initialBoard)
-        setSelectedId(initialBoard.versions[0]?.nodes.find(n => n.isCenter)?.id ?? initialBoard.versions[0]?.nodes[0]?.id ?? null)
-        setHydrated(true)
       }
     })()
     return () => { cancelled = true }
-  }, [lib, workspaceId, initialBoard, loadAttempt])
+  }, [lib, workspaceId, initialBoard, loadAttempt, qc])
 
   // Debounced auto-save draft to ~/.bowerbird/libraries/<lib>/canvases/<workspaceId>.json
   React.useEffect(() => {
-    if (!hydrated || !lib || !workspaceId) return
+    const session = draft.current
+    if (!hydrated || !session || !lib || !workspaceId) return
     const key = JSON.stringify([lib, workspaceId])
+    if (board === session.saved && !savingDrafts.has(key)) {
+      pendingSave.current = null
+      return
+    }
     const save = () => {
       if (pendingSave.current !== save) return
       pendingSave.current = null
       const next = (savingDrafts.get(key) ?? Promise.resolve()).then(async () => {
+        // Compare after earlier writes finish, and only at flush time (never on every keystroke or drag).
+        if (JSON.stringify(board) === JSON.stringify(session.saved)) return
         await api.canvases.put(lib, workspaceId, {
           id: workspaceId, title: board.title, focalAssetId: asset?.id ?? null, activeVersionId: board.activeVersionId,
           versions: board.versions as unknown as Record<string, unknown>[]
         })
+        session.saved = board
       }).catch(toastError)
       savingDrafts.set(key, next)
       void next.then(() => { if (savingDrafts.get(key) === next) savingDrafts.delete(key) })
@@ -205,10 +273,14 @@ export function CreationCanvas({
   const [finalizing, setFinalizing] = React.useState(false)
   const nodes = activeBranch.nodes
   const edges = activeBranch.edges
+  const vocab = useQuery({
+    queryKey: qk.vocabulary(lib), queryFn: () => api.libraries.vocabulary(lib), staleTime: 60_000,
+    enabled: !!lib && edges.some(e => !BUILTIN_RELATION_TYPES.some(type => type === e.relType))
+  })
   const outdatedNodes = React.useMemo(() => new Set(nodes.filter(n => {
     const used = currentRound(n)?.inputKey
-    return used !== undefined && used !== inputKey(n.id, nodes, edges)
-  }).map(n => n.id)), [nodes, edges])
+    return used !== undefined && used !== inputKey(connectedInputs(n, nodes, edges, creators).inputs)
+  }).map(n => n.id)), [nodes, edges, creators])
   const selectedNode = React.useMemo(() => nodes.find(n => n.id === selectedId) ?? null, [nodes, selectedId])
 
   const commitBoard = React.useCallback((updater: (prev: CanvasBoardState) => CanvasBoardState, recordUndo = true) => {
@@ -244,7 +316,7 @@ export function CreationCanvas({
       edges: b.edges.filter(e => e.from !== id && e.to !== id)
     }), true)
     setSelectedId(cur => (cur === id ? null : cur))
-    toast({ title: '已删除节点（⌘Z 可撤销）' })
+    toast({ title: t('canvas.nodeDeleted') })
   }, [mutateBranch, finalized])
 
   const duplicateNode = React.useCallback((id: string) => {
@@ -254,7 +326,7 @@ export function CreationCanvas({
     const copy: CanvasNode = {
       ...src,
       id: uid(src.kind),
-      title: `${src.title} 副本`,
+      title: t('canvas.copyName', { name: src.title }),
       x: src.x + 36,
       y: src.y + 36,
       isCenter: false,
@@ -263,8 +335,8 @@ export function CreationCanvas({
       jobStatus: undefined
     }
     mutateBranch(b => ({ ...b, nodes: [...b.nodes, copy] }), true)
-    selectNode(copy.id)
-  }, [nodes, mutateBranch, finalized])
+    selectNewNode(copy)
+  }, [nodes, mutateBranch, finalized, selectNewNode])
 
   const removeEdge = React.useCallback((edgeId: string) => {
     setSelectedEdgeId(null)
@@ -317,12 +389,12 @@ export function CreationCanvas({
       }
     }
     const titleMap: Record<CanvasNodeKind, string> = {
-      prompt: '提示词',
-      image: '空图片（从零生成）',
-      model: '空 3D 模型',
-      video: '空视频',
-      audio: '空音频',
-      doc: '设定文档'
+      prompt: t('rel.prompt'),
+      image: t('canvas.blankImage'),
+      model: t('canvas.blankModel'),
+      video: t('canvas.blankVideo'),
+      audio: t('canvas.blankAudio'),
+      doc: t('canvas.designDoc')
     }
     const creatorId = kind === 'model'
       ? (creators.find(c => c.id.includes('gen-model'))?.id ?? 'bowerbird.gen-model:generate')
@@ -351,16 +423,16 @@ export function CreationCanvas({
       nodes: [...b.nodes, newNode],
       edges: opts?.fromId ? [...b.edges, { id: uid('e'), from: opts.fromId, to: newNode.id, relType: 'source', weight: 0.75, adapter: 'ip-adapter' }] : b.edges
     }), true)
-    selectNode(newNode.id)
+    selectNewNode(newNode)
     setRailTab(null)
     setSpawnMenu(null)
     return newNode
-  }, [vp, nodes, creators, mutateBranch, selectNode])
+  }, [vp, nodes, creators, mutateBranch, selectNewNode])
 
   const addExistingAsset = React.useCallback(async () => {
     if (finalized) return
     setRailTab(null)
-    const picked = await pickAsset({ title: '选择资产放到画布' })
+    const picked = await pickAsset({ title: t('canvas.chooseAsset') })
     if (!picked) return
     const kind = kindFromFormat(picked.format)
     const size = defaultNodeSize(kind)
@@ -372,13 +444,11 @@ export function CreationCanvas({
       y: Math.round((130 - vp.y) / vp.scale),
       w: size.w,
       h: size.h,
-      assetId: picked.id,
-      imageUrl: api.assets.thumbnailUrl(lib, picked.id),
-      badge: picked.badge ?? undefined
+      ...assetMedia(lib, picked)
     }
     mutateBranch(b => ({ ...b, nodes: [...b.nodes, newNode] }), true)
-    selectNode(newNode.id)
-  }, [lib, vp, mutateBranch])
+    selectNewNode(newNode)
+  }, [lib, vp, mutateBranch, finalized, selectNewNode])
 
   const fitNodes = React.useCallback((nodes: CanvasNode[]) => {
     const el = stageRef.current
@@ -424,13 +494,13 @@ export function CreationCanvas({
         const { asset } = await api.assets.register(lib, { folder, name: file.name, onConflict: 'keep-both' }, file)
         if (!asset) continue
         const kind = model ? 'model' : 'image'
-        added.push({ id: uid(kind), assetId: asset.id, kind, title: asset.name, imageUrl: api.assets.thumbnailUrl(lib, asset.id),
+        added.push({ id: uid(kind), kind, title: asset.name, ...assetMedia(lib, asset),
           x: x + added.length * 36, y: y + added.length * 36, ...defaultNodeSize(kind) })
       } catch (err) { toastError(err) }
     }
     if (added.length) {
       mutateBranch(b => ({ ...b, nodes: [...b.nodes, ...added] }))
-      selectNode(added[added.length - 1]!.id)
+      selectNewNode(added[added.length - 1]!)
       void qc.invalidateQueries({ queryKey: ['lib', lib, 'browse'] })
     }
   }
@@ -455,7 +525,7 @@ export function CreationCanvas({
       edges: activeBranch.edges.map(e => ({ ...e }))
     }
     commitBoard(prev => ({ ...prev, activeVersionId: id, versions: [...prev.versions, clone] }), true)
-    toast({ title: `已从 ${activeBranch.label} 创建分支 ${id}` })
+    toast({ title: t('canvas.branched', { from: activeBranch.label, to: id }) })
   }
 
   // Hydrate waiting-pick candidates whenever a node's active job transitions
@@ -465,7 +535,7 @@ export function CreationCanvas({
       const list: CanvasCandidate[] = (res.candidates ?? []).map(c => ({
         id: c.cid,
         jobId,
-        name: c.label, fileName: c.fileName,
+        name: c.label, fileName: c.fileName, kind: c.kind,
         mime: c.mime,
         url: c.pickedAssetId ? api.assets.fileUrl(lib, c.pickedAssetId) : api.jobs.candidateUrl(lib, jobId, c.cid),
         meta: c.meta,
@@ -492,7 +562,7 @@ export function CreationCanvas({
             ...n,
             jobStatus: list.length ? 'waiting-pick' : 'done',
             jobProgress: 1,
-            jobMessage: list.length ? `已出 ${list.length} 张待挑选` : '已完成',
+            jobMessage: list.length ? t('canvas.readyToPick', { count: list.length }) : t('canvas.done'),
             imageUrl: list[0]?.url ?? n.imageUrl,
             rounds: nextRounds,
             activeRoundIndex: nextRounds.length - 1
@@ -519,7 +589,8 @@ export function CreationCanvas({
           if (n.id !== nodeId || n.jobId !== j.id || (n.jobStatus !== 'queued' && n.jobStatus !== 'running')) return n
           const status = j.status === 'cancelled' ? 'failed' : j.status
           if (!['queued', 'running', 'failed', 'done'].includes(status)) return n
-          return { ...n, jobStatus: status as CanvasNode['jobStatus'], jobProgress: j.progress, jobMessage: j.error ?? j.message ?? undefined }
+          const message = j.error ?? j.message
+          return { ...n, jobStatus: status as CanvasNode['jobStatus'], jobProgress: j.progress, jobMessage: message ? creatorText(j.pluginId, message) : undefined }
         }) }), false)
       }
     }
@@ -543,12 +614,10 @@ export function CreationCanvas({
   // Run generation for a canvas node
   const runGenerate = React.useCallback(async (node: CanvasNode, dynSchema: DynamicParamSchema, overrideEdit?: LocalEditResult, editCandidate?: CanvasCandidate) => {
     if (finalized || submitting.current.has(node.id) || node.jobStatus === 'running' || node.jobStatus === 'queued') return
-    const incoming = edges.filter(e => e.to === node.id)
-    const upNodes = incoming.map(e => ({ edge: e, src: nodes.find(x => x.id === e.from) })).filter((x): x is { edge: CanvasEdge; src: CanvasNode } => Boolean(x.src))
-
+    const { creatorId, inputs: upNodes } = connectedInputs(node, nodes, edges, creators)
     const promptParts: string[] = []
     for (const u of upNodes) {
-      if (u.src.kind === 'prompt' && u.src.prompt?.trim()) promptParts.push(u.src.prompt.trim())
+      if (u.source.kind === 'prompt' && u.source.prompt?.trim()) promptParts.push(u.source.prompt.trim())
     }
     if (overrideEdit?.prompt) {
       promptParts.length = 0
@@ -566,40 +635,37 @@ export function CreationCanvas({
       return true
     }
     if (overrideEdit && !addInput(node, 'base', editCandidate)) return
-    for (const { src } of overrideEdit ? [] : upNodes) {
-      if (src.kind !== 'prompt' && !addInput(src, 'reference')) {
+    for (const { source: src, role } of overrideEdit ? [] : upNodes) {
+      if (src.kind !== 'prompt' && !addInput(src, role)) {
         toast({ kind: 'error', title: t('canvas.missingInput', { name: src.title }) })
         return
       }
     }
 
     if (!finalPrompt && !inputs.length) {
-      toast({ kind: 'error', title: '请先输入提示词，或连接一张参考资产' })
+      toast({ kind: 'error', title: t('canvas.needInput') })
       return
     }
-
-    const creatorId = node.creatorId || (node.kind === 'model'
-      ? (creators.find(c => c.id.includes('gen-model'))?.id ?? 'bowerbird.gen-model:generate')
-      : (creators.find(c => c.id.includes('gen-image'))?.id ?? 'bowerbird.gen-image:generate'))
 
     const editData = overrideEdit
       ? { mode: overrideEdit.mode, dataUrl: overrideEdit.dataUrl, compositeOutsideMask: overrideEdit.compositeOutsideMask, denoise: overrideEdit.denoise }
       : undefined
 
     submitting.current.add(node.id)
+    revealNode(node)
     updateNode(node.id, {
-      submittedInputKey: overrideEdit ? undefined : inputKey(node.id, nodes, edges),
+      submittedInputKey: overrideEdit ? undefined : inputKey(upNodes),
       jobId: undefined,
       jobStatus: 'running',
       jobProgress: 0.1,
-      jobMessage: '正在提交生成任务…',
+      jobMessage: t('canvas.submitting'),
       ...(overrideEdit ? { localEdit: undefined, prompt: overrideEdit.prompt || node.prompt } : {})
     })
 
     try {
       // The node also holds what other models' forms set on it. Only what this model's form declares goes out
       // (ADR-112); a local edit is asked as the edit it sends: one picture in, whatever is wired to the node.
-      const formQuery = formQueryFor(node, nodes, edges)
+      const formQuery = formQueryFor(node, upNodes)
       const formRequest = creatorSchemaQuery(lib, creatorId, overrideEdit ? { model: formQuery.model, inputKinds: ['image'], inputCount: 1 } : formQuery)
       // Asking again failed: the form already in the cache still says what the model takes. With none at all, the
       // node goes out as it is, as it did before.
@@ -617,7 +683,7 @@ export function CreationCanvas({
       }
       if (dynSchema.refControlMode === 'adapter-weight') {
         params.refWeights = upNodes
-          .filter(u => u.src.kind === 'image')
+          .filter(u => u.kind === 'image')
           .map(u => ({ adapter: u.edge.adapter ?? 'ip-adapter', weight: u.edge.weight ?? 0.75 }))
       }
 
@@ -631,7 +697,7 @@ export function CreationCanvas({
         jobId: job.id,
         jobStatus: job.status === 'waiting-pick' ? 'waiting-pick' : job.status === 'done' ? 'done' : job.status === 'failed' ? 'failed' : 'running',
         jobProgress: job.progress ?? 0.15,
-        jobMessage: job.message ?? '生成中…'
+        jobMessage: job.message ? creatorText(job.pluginId, job.message) : t('canvas.generating')
       })
       void qc.invalidateQueries({ queryKey: qk.jobs(lib) })
       if (job.status === 'waiting-pick') {
@@ -641,11 +707,11 @@ export function CreationCanvas({
       updateNode(node.id, { jobStatus: 'failed', jobMessage: e instanceof Error ? e.message : String(e) })
       toastError(e)
     } finally { submitting.current.delete(node.id) }
-  }, [edges, nodes, creators, lib, folder, qc, updateNode, hydrateJobCandidates, workspaceId, finalized])
+  }, [edges, nodes, creators, lib, folder, qc, updateNode, hydrateJobCandidates, workspaceId, finalized, revealNode])
 
   // Pick a waiting-pick candidate into the library (new asset OR overwrite current asset version!)
   const pickCandidate = React.useCallback(async (node: CanvasNode, candidateId: string, replaceAssetId?: string) => {
-    const activeRound = node.rounds?.[node.activeRoundIndex ?? (node.rounds.length - 1)]
+    const activeRound = currentRound(node)
     const cand = activeRound?.candidates.find(c => c.id === candidateId)
     if (!cand || finalized) return
     try {
@@ -662,9 +728,12 @@ export function CreationCanvas({
           return {
             ...n,
             assetId: createdId ?? n.assetId,
+            format: res.assets[0]?.format ?? n.format,
+            assetName: res.assets[0]?.name ?? n.assetName,
+            hasViews: res.assets[0]?.hasViews ?? n.hasViews,
             imageUrl: createdId ? `${api.assets.thumbnailUrl(lib, createdId)}?t=${Date.now()}` : cand.url,
             jobStatus: 'done',
-            jobMessage: replaceAssetId ? '已覆盖为新版本' : '已选用入库',
+            jobMessage: replaceAssetId ? t('canvas.replaced') : t('canvas.added'),
             badge: cand.meta?.width && cand.meta?.height ? `${cand.meta.width}×${cand.meta.height}` : n.badge,
             rounds: (n.rounds ?? []).map(r => r.jobId === cand.jobId
               ? { ...r, activeCandidateId: cand.id, pickedCandidateId: cand.id, candidates: r.candidates.map(x => x.id === cand.id ? { ...x, picked: true, pickedAssetId: createdId, url: createdId && !n.isCenter ? api.assets.fileUrl(lib, createdId) : x.url } : x) }
@@ -675,8 +744,8 @@ export function CreationCanvas({
       void qc.invalidateQueries({ queryKey: ['lib', lib] })
       toast({
         kind: 'success',
-        title: replaceAssetId ? '已覆盖为新版本并保留旧版本历史' : '已选用入库，并写入血缘与出处 (.bmeta)',
-        ...(createdId && !replaceAssetId ? { action: { label: '打开详情', onClick: () => navigate(libPath(lib, `/asset/${encodeURIComponent(createdId)}?tab=rel`)) } } : {})
+        title: replaceAssetId ? t('canvas.replacedHistory') : t('canvas.addedLineage'),
+        ...(createdId && !replaceAssetId ? { action: { label: t('canvas.openDetails'), onClick: () => navigate(libPath(lib, `/asset/${encodeURIComponent(createdId)}?tab=rel`)) } } : {})
       })
       return createdId
     } catch (e) {
@@ -696,15 +765,13 @@ export function CreationCanvas({
 
   // Open upgraded Global Quick Look for a canvas node (formal asset or waiting-pick candidates)
   const openNodeQuickLook = React.useCallback((node: CanvasNode, startIdx?: number) => {
-    const activeRound = node.rounds?.length
-      ? node.rounds[Math.min(node.activeRoundIndex ?? node.rounds.length - 1, node.rounds.length - 1)]
-      : undefined
+    const activeRound = currentRound(node)
 
     if (activeRound && activeRound.candidates.length > 0) {
       const editMode = fallbackSchemaFor(node.creatorId ?? 'bowerbird.gen-image:generate', String(node.params?.model ?? 'gpt-image-2.6-sunburst'), 1).editMaskMode
       const items: CandidateQuickLookItem[] = activeRound.candidates.map((c, idx) => ({
         id: c.id,
-        title: `${node.title} · ${activeRound.label} #${idx + 1}`,
+        title: t('canvas.candidateTitle', { name: node.title, round: activeRound.label, n: idx + 1 }),
         url: c.url,
         kind: node.kind === 'prompt' ? 'doc' : node.kind,
         mime: c.mime, fileName: c.fileName,
@@ -757,7 +824,7 @@ export function CreationCanvas({
     const chosen = target && currentCandidate(target)
     const assetId = chosen && !chosen.picked ? await pickCandidate(target!, chosen.id, target!.isCenter ? target!.assetId : undefined) : chosen?.pickedAssetId ?? target?.assetId
     if (!target || !assetId) {
-      if (!chosen) toast({ title: '请先在画布中挑选一张候选入库，再执行定稿' })
+      if (!chosen) toast({ title: t('canvas.pickBeforeFinalize') })
       setFinalizing(false)
       return
     }
@@ -766,7 +833,7 @@ export function CreationCanvas({
       mutateBranch(b => ({ ...b, finalized: true }), false)
       setUndoStack([])
       void qc.invalidateQueries({ queryKey: ['lib', lib] })
-      toast({ kind: 'success', title: `已定稿 ${activeBranch.label} · ${target.title} 标记为运行时资产` })
+      toast({ kind: 'success', title: t('canvas.finalized', { version: activeBranch.label, name: target.title }) })
     } catch (e) {
       toastError(e)
     } finally { setFinalizing(false) }
@@ -894,22 +961,25 @@ export function CreationCanvas({
     })
   }
 
-  // Compute reference index map (@图1, @图2...) for edges into each target node
+  // Library relations use the graph's names. Wires into a new generation node carry prompt or adapter controls.
   const edgeLabelFor = (edge: CanvasEdge): string => {
     const target = nodes.find(n => n.id === edge.to)
     const src = nodes.find(n => n.id === edge.from)
     if (!target || !src) return ''
-    if (src.kind === 'prompt') return '提示词'
-    const imageEdges = edges.filter(e => e.to === edge.to && nodes.find(n => n.id === e.from)?.kind === 'image')
-    const idx = imageEdges.findIndex(e => e.id === edge.id)
+    const relation = vocab.data?.relationTypes.find(r => r.id === edge.relType && r.plugin)
+    if (relation) return pluginText(relation.plugin, relation.name)
+    if (edge.relType !== 'source' || (src.assetId && target.assetId)) return slotLabel({ type: edge.relType })
+    if (src.kind === 'prompt') return t('rel.prompt')
+    const imageInputs = connectedInputs(target, nodes, edges, creators).inputs.filter(i => i.kind === 'image')
+    const idx = imageInputs.findIndex(i => i.edge.id === edge.id)
     if (idx >= 0) {
       const m = String(target.params?.model ?? '')
       if (/flux|sdxl|sd3|diffusion/i.test(m)) {
         return `${edge.adapter === 'controlnet' ? 'CN' : 'IP'} ${(edge.weight ?? 0.75).toFixed(2)}`
       }
-      return `@图${idx + 1}`
+      return t('canvas.imageToken', { n: idx + 1 })
     }
-    return edge.relType === 'uses' ? '引用' : '来源'
+    return slotLabel({ type: edge.relType })
   }
 
   if (!hydrated) return (
@@ -923,20 +993,20 @@ export function CreationCanvas({
       {/* Top Studio Bar */}
       <div className="bb-cv-topbar">
         {standalone && (
-          <Button variant="ghost" size="icon-sm" aria-label="返回资产库" onClick={() => navigate(libPath(lib))}>
+          <Button variant="ghost" size="icon-sm" aria-label={t('canvas.back')} onClick={() => navigate(libPath(lib))}>
             <Icon name="chevron-left" />
           </Button>
         )}
         <Icon name="waypoints" size={16} className="text-accent-ink" />
         <input
-          aria-label="画布名称"
+          aria-label={t('canvas.name')}
           className="min-w-[120px] max-w-[260px] truncate bg-transparent text-[13px] font-semibold text-ink-1 outline-none"
           value={board.title}
           onChange={e => setBoard(prev => ({ ...prev, title: e.target.value }))}
         />
 
         {/* Version branch switcher pills (v1 | v2 | +) */}
-        <div className="bb-cv-versions" role="group" aria-label="创作分支">
+        <div className="bb-cv-versions" role="group" aria-label={t('canvas.branches')}>
           {board.versions.map(v => (
             <button
               key={v.id}
@@ -948,39 +1018,39 @@ export function CreationCanvas({
               {v.finalized && <Icon name="check" size={12} className="text-emerald-400" />}
             </button>
           ))}
-          <button type="button" className="bb-cv-ver-btn" title="拉出新分支" aria-label="新增分支" onClick={createBranch}>
+          <button type="button" className="bb-cv-ver-btn" title={t('canvas.fork')} aria-label={t('canvas.newBranch')} onClick={createBranch}>
             <Icon name="plus" size={12} />
           </button>
         </div>
 
         <Button size="sm" variant="primary" disabled={finalized || finalizing || nodes.some(n => n.jobStatus === 'running' || n.jobStatus === 'queued')} onClick={() => void finalizeBranch()}>
-          <Icon name="check" size={12} />定稿 {activeBranch.label}
+          <Icon name="check" size={12} />{t('canvas.finalize', { version: activeBranch.label })}
         </Button>
 
         <span className="flex-1" />
 
         {onSwitchToGraph && (
           <Button size="sm" variant="ghost" onClick={onSwitchToGraph}>
-            <Icon name="network" size={12} />传统关系图
+            <Icon name="network" size={12} />{t('canvas.classicGraph')}
           </Button>
         )}
-        <Button size="sm" variant="ghost" title="撤销 (⌘Z)" disabled={!undoStack.length} onClick={undo}>
+        <Button size="sm" variant="ghost" title={t('canvas.undo')} disabled={!undoStack.length} onClick={undo}>
           <Icon name="undo-2" size={12} />
         </Button>
-        <Button size="sm" variant={inspectorOpen ? 'default' : 'ghost'} title="切换右侧参数栏 (I)" onClick={() => setInspectorOpen(v => !v)}>
-          <Icon name="panel-right" size={12} />参数
+        <Button size="sm" variant={inspectorOpen ? 'default' : 'ghost'} title={t('canvas.toggleInspector')} onClick={() => setInspectorOpen(v => !v)}>
+          <Icon name="panel-right" size={12} />{t('canvas.parameters')}
         </Button>
       </div>
 
       {/* 3-Zone Studio Body */}
       <div className="bb-cv-main">
         {/* Left 46px Studio Rail */}
-        <div className="bb-cv-rail" aria-label="画布工具栏">
+        <div className="bb-cv-rail" aria-label={t('canvas.toolbar')}>
           <button
             type="button"
             className={`bb-cv-rail-btn ${railTab === 'nodes' ? 'bb-cv-rail-btn--active' : ''}`}
-            title="新建节点（提示词 / 空图片 / 空 3D）"
-            aria-label="新建节点"
+            title={t('canvas.newNodeHint')}
+            aria-label={t('canvas.newNode')}
             onClick={() => setRailTab(t => t === 'nodes' ? null : 'nodes')}
           >
             <Icon name="plus" />
@@ -988,8 +1058,8 @@ export function CreationCanvas({
           <button
             type="button"
             className="bb-cv-rail-btn"
-            title="从资产库添加素材"
-            aria-label="从资产库添加"
+            title={t('canvas.addAssetHint')}
+            aria-label={t('canvas.addAsset')}
             onClick={() => void addExistingAsset()}
           >
             <Icon name="images" />
@@ -997,31 +1067,31 @@ export function CreationCanvas({
           <button
             type="button"
             className={`bb-cv-rail-btn ${railTab === 'templates' ? 'bb-cv-rail-btn--active' : ''}`}
-            title="工作流预设模板"
-            aria-label="预设模板"
+            title={t('canvas.templatesHint')}
+            aria-label={t('canvas.templates')}
             onClick={() => setRailTab(t => t === 'templates' ? null : 'templates')}
           >
             <Icon name="layout-grid" />
           </button>
           <span className="flex-1" />
-          <button type="button" className="bb-cv-rail-btn" title="适应画布 (F)" aria-label="适应画布" onClick={fitView}>
+          <button type="button" className="bb-cv-rail-btn" title={t('canvas.fitHint')} aria-label={t('canvas.fit')} onClick={fitView}>
             <Icon name="focus" />
           </button>
-          <button type="button" className="bb-cv-rail-btn" title="插件网关设置" aria-label="插件网关设置" onClick={() => navigate(libPath(lib, '/settings/plugins'))}>
+          <button type="button" className="bb-cv-rail-btn" title={t('canvas.gatewaySettings')} aria-label={t('canvas.gatewaySettings')} onClick={() => navigate(libPath(lib, '/settings/plugins'))}>
             <Icon name="settings" />
           </button>
 
           {/* Nodes Flyout */}
           {railTab === 'nodes' && (
             <div className="bb-cv-flyout" data-testid="rail-nodes-flyout">
-              <div className="mb-1.5 px-1 text-[11px] font-semibold text-ink-3">新建空白节点</div>
+              <div className="mb-1.5 px-1 text-[11px] font-semibold text-ink-3">{t('canvas.newBlank')}</div>
               <div className="flex flex-col gap-1">
                 {([
-                  { kind: 'image', icon: 'image-plus', label: '空图片（从零生成）', sub: '填提示词即可直接出第一张图' },
-                  { kind: 'prompt', icon: 'type', label: '提示词节点', sub: '可复用并连线到多个下游' },
-                  { kind: 'model', icon: 'box', label: '空 3D 模型', sub: '支持文生 / 单图 / 2×2 四视图' },
-                  { kind: 'video', icon: 'film', label: '空视频节点', sub: '占位或接入视频生成插件' },
-                  { kind: 'audio', icon: 'audio-lines', label: '空音频节点', sub: '占位或接入音频生成插件' }
+                  { kind: 'image', icon: 'image-plus', label: t('canvas.blankImage'), sub: t('canvas.imageHint') },
+                  { kind: 'prompt', icon: 'type', label: t('canvas.promptNode'), sub: t('canvas.promptHint') },
+                  { kind: 'model', icon: 'box', label: t('canvas.blankModel'), sub: t('canvas.modelHint') },
+                  { kind: 'video', icon: 'film', label: t('canvas.videoNode'), sub: t('canvas.videoHint') },
+                  { kind: 'audio', icon: 'audio-lines', label: t('canvas.audioNode'), sub: t('canvas.audioHint') }
                 ] as Array<{ kind: CanvasNodeKind; icon: string; label: string; sub: string }>).map(it => (
                   <button
                     key={it.kind}
@@ -1045,12 +1115,12 @@ export function CreationCanvas({
           {/* Templates Flyout */}
           {railTab === 'templates' && (
             <div className="bb-cv-flyout" data-testid="rail-templates-flyout">
-              <div className="mb-1.5 px-1 text-[11px] font-semibold text-ink-3">一键加载工作流模板</div>
+              <div className="mb-1.5 px-1 text-[11px] font-semibold text-ink-3">{t('canvas.loadTemplate')}</div>
               <div className="flex flex-col gap-1">
                 {([
-                  { id: 'single', label: '单图概念（从零出图）', sub: '1 个空图片节点，填提示词即生成' },
-                  { id: 'concept-to-3d', label: '原画 → 2×2 四视图 → 3D', sub: '完整游戏 3D 资产管线串联' },
-                  { id: 'seamless-pbr', label: '无缝 PBR 贴图', sub: '生成后按 Space 开 3×3 平铺质检' }
+                  { id: 'single', label: t('canvas.single'), sub: t('canvas.singleHint') },
+                  { id: 'concept-to-3d', label: t('canvas.conceptTo3d'), sub: t('canvas.conceptHint') },
+                  { id: 'seamless-pbr', label: t('canvas.seamless'), sub: t('canvas.seamlessHint') }
                 ] as Array<{ id: 'single' | 'concept-to-3d' | 'seamless-pbr'; label: string; sub: string }>).map(tpl => (
                   <button
                     key={tpl.id}
@@ -1059,7 +1129,7 @@ export function CreationCanvas({
                     onClick={() => {
                       const next = buildBlankBoard(tpl.id)
                       commitBoard(() => next, true)
-                      setSelectedId(next.versions[0]?.nodes[0]?.id ?? null)
+                      selectNewNode(next.versions[0]!.nodes[0]!)
                       setRailTab(null)
                     }}
                   >
@@ -1144,12 +1214,13 @@ export function CreationCanvas({
             {/* Nodes */}
             {nodes.map(node => {
               const selected = selectedId === node.id
-              const activeRound = node.rounds?.length
-                ? node.rounds[Math.min(node.activeRoundIndex ?? node.rounds.length - 1, node.rounds.length - 1)]
-                : undefined
+              const activeRound = currentRound(node)
+              const candidate = currentCandidate(node)
+              const pluginId = node.creatorId?.split(':')[0] ?? (node.kind === 'model' ? 'bowerbird.gen-model' : 'bowerbird.gen-image')
               const candidates = activeRound?.candidates ?? []
-              const hasMedia = Boolean(node.imageUrl || candidates.length)
-              const editMode = node.kind === 'image' && hasMedia && !finalized
+              const badge = badgeText(registry, { format: node.format ?? node.kind, badge: node.badge ?? null })
+              const hasMedia = Boolean(node.assetId || node.imageUrl || candidates.length)
+              const editMode = (node.format ?? node.kind) === 'image' && hasMedia && !finalized
                 ? fallbackSchemaFor(node.creatorId ?? 'bowerbird.gen-image:generate', String(node.params?.model ?? 'gpt-image-2.6-sunburst'), 1).editMaskMode
                 : 'none'
               const isEmpty = node.kind !== 'prompt' && !hasMedia
@@ -1170,24 +1241,24 @@ export function CreationCanvas({
                   {/* Floating Hover Action Pills */}
                   <div className="bb-cv-node-actions">
                     {hasMedia && (
-                      <button type="button" className="bb-cv-pill" title="放大预览 (Space)" onClick={() => openNodeQuickLook(node)}>
-                        <Icon name="eye" size={12} />放大
+                      <button type="button" className="bb-cv-pill" title={t('canvas.previewHint')} onClick={() => openNodeQuickLook(node)}>
+                        <Icon name="eye" size={12} />{t('canvas.preview')}
                       </button>
                     )}
                     {editMode && editMode !== 'none' && (
                       <button
                         type="button"
                         className="bb-cv-pill"
-                        title="局部编辑"
+                        title={t('canvas.localEdit')}
                         onClick={() => openLocalEditor(node, editMode)}
                       >
-                        <Icon name="edit" size={12} />编辑
+                        <Icon name="edit" size={12} />{t('canvas.edit')}
                       </button>
                     )}
                     <button
                       type="button"
                       className="bb-cv-pill"
-                      title="向下游衍生"
+                      title={t('canvas.deriveHint')}
                       onClick={e => {
                         e.stopPropagation()
                         const r = stageRef.current?.getBoundingClientRect()
@@ -1200,14 +1271,14 @@ export function CreationCanvas({
                         })
                       }}
                     >
-                      <Icon name="sparkles" size={12} />衍生
+                      <Icon name="sparkles" size={12} />{t('canvas.derive')}
                     </button>
                     {node.assetId && onOpenAsset && !node.isCenter && (
-                      <button type="button" className="bb-cv-pill" title="进入该资产详情" onClick={() => onOpenAsset(node.assetId!)}>
+                      <button type="button" className="bb-cv-pill" title={t('canvas.openAsset')} onClick={() => onOpenAsset(node.assetId!)}>
                         <Icon name="arrow-right" size={12} />
                       </button>
                     )}
-                    <button type="button" className="bb-cv-pill text-danger-ink" title="删除节点 (⌫)" aria-label={`删除 ${node.title}`} onClick={() => deleteNode(node.id)}>
+                    <button type="button" className="bb-cv-pill text-danger-ink" title={t('canvas.deleteHint')} aria-label={t('canvas.deleteNamed', { name: node.title })} onClick={() => deleteNode(node.id)}>
                       <Icon name="trash-2" size={12} />
                     </button>
                   </div>
@@ -1223,17 +1294,25 @@ export function CreationCanvas({
                       dragNode.current = { id: node.id, sx: e.clientX, sy: e.clientY, nx: node.x, ny: node.y, moved: false }
                     }}
                   >
-                    <Icon name={node.kind === 'prompt' ? 'type' : node.kind === 'model' ? 'box' : node.kind === 'video' ? 'film' : node.kind === 'audio' ? 'audio-lines' : 'image'} size={12} />
+                    <Icon name={node.kind === 'prompt' ? 'type' : kindIcon(node.format ?? node.kind)} size={12} />
                     <span className="min-w-0 flex-1 truncate font-medium text-ink-1">{node.title}</span>
-                    {node.isCenter && <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[9px] text-accent-ink">当前</span>}
+                    {node.isCenter && <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[9px] text-accent-ink">{t('canvas.current')}</span>}
+                    {candidate && !candidate.picked && activeRound?.pickedCandidateId !== candidate.id && !finalized && !isRunning && (
+                      <button type="button"
+                        className="inline-flex shrink-0 items-center gap-1 rounded bg-accent-fill px-1.5 py-0.5 text-[11px] font-medium text-accent-on"
+                        onPointerDown={e => e.stopPropagation()}
+                        onClick={() => { selectNode(node.id); void pickCandidate(node, candidate.id, node.isCenter ? node.assetId : undefined) }}>
+                        <Icon name="check" size={12} />{t('ql.pick')}
+                      </button>
+                    )}
                     {outdatedNodes.has(node.id) && !finalized ? (
                       selected ? <button type="button" className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] text-warning-ink"
                         title={t('canvas.changedInput')} disabled={isRunning}
                         onPointerDown={e => e.stopPropagation()} onClick={() => generateButton.current?.click()}>{t('canvas.regenerate')}</button>
                       : <span title={t('canvas.changedInput')} className="size-2 rounded-full bg-warning-ink" />
-                    ) : node.jobStatus === 'waiting-pick' && <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[9px] text-warning-ink">待选</span>}
-                    {node.badge && !node.isCenter && node.jobStatus !== 'waiting-pick' && (
-                      <span className="font-mono text-[10px] text-ink-3">{node.badge}</span>
+                    ) : node.jobStatus === 'waiting-pick' && <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[9px] text-warning-ink">{t('canvas.waitingPick')}</span>}
+                    {badge && !node.isCenter && node.jobStatus !== 'waiting-pick' && (
+                      <span className="font-mono text-[10px] text-ink-3">{badge}</span>
                     )}
                   </div>
 
@@ -1245,7 +1324,7 @@ export function CreationCanvas({
                     {node.kind === 'prompt' ? (
                       <textarea
                         className="size-full resize-none bg-transparent p-2.5 text-[12px] leading-relaxed text-ink-1 outline-none"
-                        placeholder="写下基础提示词，再拖出右侧 + 端口连到空图片节点…"
+                        placeholder={t('canvas.promptNodePlaceholder')}
                         value={node.prompt ?? ''}
                         onPointerDown={e => e.stopPropagation()}
                         onChange={e => updateNode(node.id, { prompt: e.target.value })}
@@ -1253,7 +1332,7 @@ export function CreationCanvas({
                     ) : isRunning ? (
                       <div className="flex size-full flex-col items-center justify-center gap-2 bg-surface-well/80 p-4 text-center">
                         <Icon name="loader" size={20} className="bb-spin text-accent-ink" />
-                        <span className="text-[11px] text-ink-2">{node.jobMessage ?? '生成中…'}</span>
+                        <span className="text-[11px] text-ink-2">{node.jobMessage ?? t('canvas.generating')}</span>
                         <div className="h-1.5 w-32 overflow-hidden rounded-full bg-fill-rest">
                           <div className="h-full bg-accent-fill transition-all" style={{ width: `${Math.max(12, Math.round((node.jobProgress ?? 0.25) * 100))}%` }} />
                         </div>
@@ -1263,7 +1342,7 @@ export function CreationCanvas({
                         {candidates.slice(0, 4).map((cand, idx) => {
                           const picked = activeRound?.pickedCandidateId === cand.id || cand.picked
                           return (
-                            <div key={cand.id} className="bb-cv-candidate" data-active={cand.id === currentCandidate(node)?.id || undefined}>
+                            <div key={cand.id} className="bb-cv-candidate" data-active={cand.id === candidate?.id || undefined}>
                             <button
                               type="button"
                               aria-label={t('canvas.previewCandidate', { n: idx + 1 })}
@@ -1271,7 +1350,7 @@ export function CreationCanvas({
                               onClick={e => { e.stopPropagation(); setSelectedId(node.id); openNodeQuickLook(node, idx) }}
                             >
                               {node.kind === 'image'
-                                ? <img src={cand.url} alt={cand.name} className="size-full object-cover" draggable={false} />
+                                ? <img src={cand.url} alt={creatorText(pluginId, cand.name)} className="size-full object-cover" draggable={false} />
                                 : <span className="grid size-full place-items-center bg-surface-panel font-mono text-[11px] text-ink-2">#{idx + 1}</span>}
                               <span className="bb-cv-candidate-index">#{idx + 1}</span>
                             </button>
@@ -1286,19 +1365,21 @@ export function CreationCanvas({
                       </div>
                     ) : hasMedia ? (
                       <div className="relative flex size-full items-center justify-center bg-surface-well">
-                        {node.kind === 'image' || (!candidates.length && node.imageUrl) ? (
-                          <img src={candidates[0]?.url ?? node.imageUrl} alt={node.title} className="size-full object-cover select-none" draggable={false} />
+                        {!candidates.length ? (
+                          <AssetTile lib={lib} node={node} />
+                        ) : node.kind === 'image' ? (
+                          <img src={candidates[0]!.url} alt={node.title} className="size-full object-cover select-none" draggable={false} />
                         ) : (
                           <div className="flex flex-col items-center gap-1.5 text-ink-2">
                             <Icon name={node.kind === 'model' ? 'box' : node.kind === 'video' ? 'film' : 'audio-lines'} size={24} />
-                            <span className="text-[11px]">{node.badge ?? '3D / 媒体资产'}</span>
+                            <span className="text-[11px]">{badge ?? t('canvas.media')}</span>
                           </div>
                         )}
                       </div>
                     ) : (
                       <div className="flex size-full flex-col items-center justify-center gap-1.5 p-4 text-center text-ink-3">
                         <Icon name={node.kind === 'model' ? 'box' : 'image-plus'} size={24} />
-                        <span className="text-[12px] font-medium text-ink-2">{node.kind === 'model' ? '空 3D 节点' : '空图片节点'}</span>
+                        <span className="text-[12px] font-medium text-ink-2">{node.kind === 'model' ? t('canvas.empty3dNode') : t('canvas.emptyImageNode')}</span>
 
                       </div>
                     )}
@@ -1309,8 +1390,8 @@ export function CreationCanvas({
                     <button
                       type="button"
                       className="bb-cv-port bb-cv-port--in"
-                      title="接收上游参考"
-                      aria-label={`${node.title} 输入端口`}
+                      title={t('canvas.inputHint')}
+                      aria-label={t('canvas.inputPort', { name: node.title })}
                       onPointerUp={e => {
                         if (wireDrag && wireDrag.fromId !== node.id) {
                           e.stopPropagation()
@@ -1327,8 +1408,8 @@ export function CreationCanvas({
                   <button
                     type="button"
                     className="bb-cv-port bb-cv-port--out"
-                    title="拖拽连线或点击衍生下游"
-                    aria-label={`${node.title} 输出端口`}
+                    title={t('canvas.outputHint')}
+                    aria-label={t('canvas.outputPort', { name: node.title })}
                     onPointerDown={e => {
                       e.stopPropagation()
                       const x1 = node.x + node.w
@@ -1361,34 +1442,34 @@ export function CreationCanvas({
               style={{ left: Math.max(12, spawnMenu.screenX), top: Math.max(12, spawnMenu.screenY) }}
               onPointerDown={e => e.stopPropagation()}
             >
-              <div className="px-2 py-1 text-[10px] font-semibold text-ink-3">向下游衍生</div>
+              <div className="px-2 py-1 text-[10px] font-semibold text-ink-3">{t('canvas.deriveHint')}</div>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-1 hover:bg-fill-hover"
-                onClick={() => addBlankNode('image', { title: '衍生概念图', x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: '基于 @图1 进行风格细化与变体探索' })}
+                onClick={() => addBlankNode('image', { title: t('canvas.derivedConcept'), x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: t('canvas.variationPrompt') })}
               >
-                <Icon name="image-plus" size={12} />衍生图片（参考编辑）
+                <Icon name="image-plus" size={12} />{t('canvas.deriveImage')}
               </button>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-1 hover:bg-fill-hover"
-                onClick={() => addBlankNode('image', { title: '2×2 四视图', x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: '基于 @图1 生成正/侧/背/顶 2×2 正交四视图设定，纯白底，比例严格一致', params: { kind: 'turnaround', grid: '2x2', size: '1536x1024', n: 1 } })}
+                onClick={() => addBlankNode('image', { title: t('canvas.creator.views'), x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: t('canvas.viewsPrompt'), params: { kind: 'turnaround', grid: '2x2', size: '1536x1024', n: 1 } })}
               >
-                <Icon name="grid" size={12} />生成 2×2 四视图
+                <Icon name="grid" size={12} />{t('canvas.generateViews')}
               </button>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-1 hover:bg-fill-hover"
-                onClick={() => addBlankNode('image', { title: '透明部件（抠图）', x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: '保持 @图1 主体完整，去除背景输出干净透明底 PNG', params: { kind: 'sprite', background: 'transparent', outputFormat: 'png', n: 1 } })}
+                onClick={() => addBlankNode('image', { title: t('canvas.cutout'), x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId, prompt: t('canvas.cutoutPrompt'), params: { kind: 'sprite', background: 'transparent', outputFormat: 'png', n: 1 } })}
               >
-                <Icon name="layers" size={12} />生成透明部件
+                <Icon name="layers" size={12} />{t('canvas.generateCutout')}
               </button>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-1 hover:bg-fill-hover"
-                onClick={() => addBlankNode('model', { title: 'PBR 3D 低模', x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId })}
+                onClick={() => addBlankNode('model', { title: t('canvas.pbrModel'), x: spawnMenu.worldX, y: spawnMenu.worldY, fromId: spawnMenu.fromNodeId })}
               >
-                <Icon name="box" size={12} />衍生 3D 模型 (Tripo)
+                <Icon name="box" size={12} />{t('canvas.deriveModel')}
               </button>
             </div>
           )}
@@ -1397,10 +1478,10 @@ export function CreationCanvas({
             onPan={(x, y) => setVp(v => ({ ...v, x, y }))} />}
           {/* Bottom-left Viewport HUD */}
           <div className="bb-cv-hud">
-            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label="缩小" onClick={() => setVp(v => ({ ...v, scale: Math.max(0.3, v.scale * 0.85) }))}>−</button>
+            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label={t('canvas.zoomOut')} onClick={() => setVp(v => ({ ...v, scale: Math.max(0.3, v.scale * 0.85) }))}>−</button>
             <span className="w-10 text-center font-mono tabular-nums">{Math.round(vp.scale * 100)}%</span>
-            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label="放大" onClick={() => setVp(v => ({ ...v, scale: Math.min(2, v.scale * 1.15) }))}>+</button>
-            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" onClick={fitView}>适应 F</button>
+            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label={t('canvas.zoomIn')} onClick={() => setVp(v => ({ ...v, scale: Math.min(2, v.scale * 1.15) }))}>+</button>
+            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" onClick={fitView}>{t('canvas.fitShort')}</button>
             <span className="mx-1 h-3 w-px bg-line-hairline" />
             <button type="button" disabled={finalized || nodes.length < 2} onClick={autoLayout}>{t('canvas.arrange')}</button>
             {selectedEdgeId && <button type="button" onClick={() => removeEdge(selectedEdgeId)}>{t('canvas.disconnect')}</button>}

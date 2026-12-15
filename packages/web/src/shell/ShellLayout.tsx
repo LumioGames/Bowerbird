@@ -23,6 +23,7 @@ import { PluginRegistryProvider, usePluginRegistry } from '../plugins/registry'
 import { useShellApiValue } from '../plugins/shell-api'
 import { pluginText, setPluginTexts } from '../plugins/text'
 import { useRenderWorker } from '../plugins/render-worker'
+import { useDialogCreatorResults } from '../flows/creators'
 import { UploadPanel } from '../flows/upload'
 import { ClaimPanel, firstOpenFlow } from '../flows/library'
 import { Sidebar } from './Sidebar'
@@ -46,8 +47,8 @@ const LIMITS = { side: [180, 360], insp: [280, 480] } as const
 
 function rubber(over: number, dim: number, c = 0.55): number { return (over * dim * c) / (dim + c * Math.abs(over)) }
 
-export function usesFullWorkspace(rest: string, canvasInspector: boolean): boolean {
-  return canvasInspector || /^\/(canvas|compare|review|issues|trash|tags|settings|plugins)(\/|$)/.test(rest)
+export function usesFullWorkspace(rest: string): boolean {
+  return /^\/(canvas|compare|review|issues|trash|tags|settings|plugins)(\/|$)/.test(rest)
 }
 
 export function ShellLayout() {
@@ -66,8 +67,9 @@ export function ShellLayout() {
   const search = React.useRef(loc.search)
   search.current = loc.search
   const onBrowse = loc.pathname.replace(/\/+$/, '') === libPath(lib)
+  const trackCreator = useDialogCreatorResults(lib)
   setRuntime({
-    lib, info: info.data, qc, go, navigate,
+    lib, info: info.data, qc, go, navigate, trackCreator,
     currentFolder: () => (onBrowse ? new URLSearchParams(search.current).get('folder') ?? '' : null)
   })
 
@@ -101,14 +103,13 @@ function Frame({ lib }: { lib: string }) {
   const prefs = usePrefs()
   const [toolbarEl, setToolbarEl] = React.useState<HTMLElement | null>(null)
   const [pageEl, setPageEl] = React.useState<HTMLElement | null>(null)
-  const [canvasInspector, setCanvasInspector] = React.useState(false)
-  const hosts = React.useMemo(() => ({ toolbar: toolbarEl, page: pageEl, setCanvasInspector }), [toolbarEl, pageEl])
+  const hosts = React.useMemo(() => ({ toolbar: toolbarEl, page: pageEl }), [toolbarEl, pageEl])
   const [uploadH, setUploadH] = React.useState(0)
   const inViewer = /\/(asset\/[^/]+|compare)\/?$/.test(loc.pathname)
-  // Whole pages (compare, review queue, integrity, trash, tags, settings, plugin pages) cover the browse area and
+  // Whole pages (canvas, compare, review queue, integrity, trash, tags, settings, plugin pages) cover the browse area and
   // hide the inspector; the detail page keeps it.
   const rest = loc.pathname.slice(libPath(lib).length)
-  const fullPage = usesFullWorkspace(rest, canvasInspector)
+  const fullPage = usesFullWorkspace(rest)
 
   /* panel widths: 1:1 with the pointer, rubber-band past the limits, snap back on release */
   const [live, setLive] = React.useState<{ side: number; insp: number } | null>(null)

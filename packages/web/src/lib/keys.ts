@@ -21,6 +21,7 @@ export const qk = {
   jobCandidates: (lib: string, jobId: string) => ['lib', lib, 'jobs', jobId, 'candidates'] as const,
   creators: (lib: string) => ['lib', lib, 'creators'] as const,
   creatorSchema: (lib: string, id: string, q?: unknown) => ['lib', lib, 'creators', id, 'schema', q ?? {}] as const,
+  canvases: (lib: string) => ['lib', lib, 'canvases'] as const,
   canvas: (lib: string, workspaceId: string) => ['lib', lib, 'canvas', workspaceId] as const,
   cache: (lib: string) => ['lib', lib, 'cache'] as const,
   plugins: () => ['plugins'] as const,

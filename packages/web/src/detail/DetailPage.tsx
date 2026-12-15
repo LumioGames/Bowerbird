@@ -22,10 +22,10 @@ import { Btn, Num, Skeleton } from '../pages/shared/ui'
 import { Menu } from '../pages/shared/menu'
 import { overlayOpen, toggleInspector, typing, useInspectorOpen } from '../pages/shared/bridge'
 import { baseName, errText, folderOf } from '../pages/shared/text'
-import { useAsset, useLineage } from '../pages/shared/queries'
+import { useAsset } from '../pages/shared/queries'
 import { RelationGraph, type FocusRel } from '../graph/RelationGraph'
-import { useShellHosts } from '../components/hosts'
-import { CreationCanvas } from '../canvas/CreationCanvas'
+import { openCanvas } from '../canvas/navigation'
+import { creatorFits, isRouted } from '../flows/creators'
 import { VersionsTab } from '../versions/VersionsTab'
 import { ReviewTab } from '../review/ReviewTab'
 import { ViewerHost } from './ViewerHost'
@@ -42,14 +42,14 @@ const PANEL_ID = 'w2-detail-panel'
 const DFOLD = { marks: 1, pos: 2, tight: 3, wrap: 4, wrapFold: 5 } as const
 const tabDomId = (tab: string) => `w2-detail-tab-${tab.replace(/[^\w-]/g, '_')}`
 
-/** Tabs (pages.md 详情页 / ADR-108, ADR-131): 查看 / 关系(or 画布 when a creator with I/O routes is enabled) / 版本 / 校验; a design object adds 总览 first and 查看 becomes 文档; plugin tabs follow. */
-export function tabsFor(asset: Pick<AssetDetail, 'memberCount' | 'relations' | 'versions'>, pluginTabs: Array<{ id: string; title: string; pluginId: string }> = [], hasCanvasCreators = false): DetailTab[] {
+/** ADR-133: the viewer (or a design object’s overview) comes first, followed by the graph, versions and review. */
+export function tabsFor(asset: Pick<AssetDetail, 'memberCount' | 'relations' | 'versions'>, pluginTabs: Array<{ id: string; title: string; pluginId: string }> = []): DetailTab[] {
   const obj = asset.memberCount > 0
   const rel = asset.relations.outgoing.length + asset.relations.incoming.length
   const base: DetailTab[] = [
     ...(obj ? [{ id: 'obj', title: t('detail.tab.obj'), count: asset.memberCount }] : []),
     { id: 'view', title: t(obj ? 'detail.tab.doc' : 'detail.tab.view') },
-    { id: 'rel', title: hasCanvasCreators ? t('detail.tab.canvas') : t('detail.tab.rel'), count: rel },
+    { id: 'rel', title: t('detail.tab.rel'), count: rel },
     { id: 'ver', title: t('detail.tab.ver'), count: asset.versions.length },
     { id: 'rev', title: t('detail.tab.rev') }
   ]
@@ -74,9 +74,6 @@ export function DetailPage() {
   const libQ = useQuery({ queryKey: qk.library(lib), queryFn: () => api.libraries.get(lib), enabled: !!lib })
   const hasCreators = Boolean(libQ.data?.hasCreators)
   const creators = useQuery({ queryKey: qk.creators(lib), queryFn: () => api.creators.list(lib), enabled: hasCreators })
-  // ADR-131: the creation canvas only when a creator declares I/O routes; others (blockout…) leave「关系」as it is
-  const hasCanvasCreators = Boolean(creators.data?.creators.some(c => c.ioRoutes?.length))
-  const [preferClassicGraph, setPreferClassicGraph] = React.useState(false)
   const reg = usePluginRegistry()
   const inspectorOpen = useInspectorOpen()
   useInspectorTarget({ kind: 'assets', ids: id ? [id] : [] }, [id])
@@ -85,7 +82,7 @@ export function DetailPage() {
   const assetRef = React.useRef<AssetDetail | undefined>(undefined)
   assetRef.current = q.data
   const [replaced, setReplaced] = React.useState<{ by: string; version: number | null; snapshot: AssetDetail } | null>(null)
-  React.useEffect(() => { setReplaced(null); setPreferClassicGraph(false) }, [id])
+  React.useEffect(() => { setReplaced(null) }, [id])
   React.useEffect(() => onLibraryEvent((type, data) => {
     const d = data as { id?: string; fields?: string[]; by?: string; version?: number } | null
     if (type !== 'asset.updated' || !d || d.id !== id || !d.fields?.includes('content')) return
@@ -99,16 +96,12 @@ export function DetailPage() {
   const pluginTabs = asset ? reg.ui.detailTabs.filter(d => safeApplies(d.pluginId, d.appliesTo, asset)) : []
   const to = params.get('relTo')
   const focusRel: FocusRel | null = to ? { type: params.get('relType') ?? 'uses', to, slot: params.get('relSlot') ?? undefined } : null
-  const tabs = asset ? tabsFor(asset, pluginTabs, hasCanvasCreators && !focusRel) : []
-  const wanted = focusRel ? 'rel' : params.get('tab')
-  const tab = tabs.find(x => x.id === wanted)?.id ?? (hasCanvasCreators && !wanted ? 'rel' : tabs[0]?.id ?? 'view')
-  const canvasMode = tab === 'rel' && hasCanvasCreators && !preferClassicGraph && !focusRel
-  const { setCanvasInspector } = useShellHosts()
-  React.useLayoutEffect(() => {
-    setCanvasInspector?.(canvasMode)
-    return () => setCanvasInspector?.(false)
-  }, [canvasMode, setCanvasInspector])
-  const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, canvasMode)
+  const tabs = asset ? tabsFor(asset, pluginTabs) : []
+  const wanted = params.get('tab') ?? (focusRel ? 'rel' : null)
+  const tab = tabs.find(x => x.id === wanted)?.id ?? tabs[0]?.id ?? 'view'
+  const launch = asset && hasCreators && creators.data?.creators.some(c => isRouted(c) && creatorFits(c, [asset]))
+    ? () => openCanvas(navigate, lib, { workspaceId: `asset-${asset.id}` })
+    : undefined
 
   /* the viewer's temporary state lives in the query string: read from the live location, written with replace so there is no history entry and nothing remounts */
   const live = React.useRef({ search: location.search, state, navigate })
@@ -133,7 +126,7 @@ export function DetailPage() {
   }
   const go = (to: string, nextTab?: string) => stepTo(navigate, lib, { id, tab, name: q.data?.name, state }, to, nextTab ?? tab)
   const back = (k?: number) => { if (!trail.length) return close(); navigate(backDelta(trail, k)) }
-  const close = () => navigate(closeTarget(lib, state).to)
+  const close = () => state.canvasDelta ? navigate(state.canvasDelta) : navigate(closeTarget(lib, state).to)
   const list = getDetailList()
   const pos = list.indexOf(id)
   const step = (d: number) => {
@@ -145,7 +138,7 @@ export function DetailPage() {
   /* out of room (a narrow window, a longer language): the name keeps as much as it can — the crumbs before it give way
      first (CSS), then the marks lose their words, the position goes, the tabs close up, and last the tabs take a row of
      their own under the name (components/fit.ts) */
-  const fit = useFit<HTMLDivElement>(DFOLD.wrapFold, el => cut(el) + Math.max(cut(el.querySelector('.w2-dcr')), cut(el.querySelector('.w2-dh b'))), [locale, q.data?.name, trail.length, tabs.map(x => x.title + (x.count ?? '')), q.data?.stage, q.data?.review, q.data?.issueLevel])
+  const fit = useFit<HTMLDivElement>(DFOLD.wrapFold, el => cut(el) + Math.max(cut(el.querySelector('.w2-dcr')), cut(el.querySelector('.w2-dh b'))), [locale, q.data?.name, trail.length, !!launch, tabs.map(x => x.title + (x.count ?? '')), q.data?.stage, q.data?.review, q.data?.issueLevel])
   const fold = (step: number) => fit.level >= step
   // on a row of its own the name has room again: the marks and the position come back (unless even that is short)
   const folded = (step: number) => fold(step) && (!fold(DFOLD.wrap) || fold(DFOLD.wrapFold))
@@ -189,7 +182,7 @@ export function DetailPage() {
       <div className={cn('w2-dbar', folded(DFOLD.tight) && 'w2-dbar--tight', fold(DFOLD.wrap) && 'w2-dbar--wrap')} ref={fit.ref}>
         <Btn variant="ghost" iconOnly icon="chevron-left" aria-label={t('common.back')} title={backTitle} onClick={() => back()} />
         <nav className="w2-dcr" aria-label={t('detail.trail')}>
-          <button type="button" className="w2-dcr__c" title={t('detail.toBrowse')} onClick={close}>{home}</button>
+          <button type="button" className="w2-dcr__c" title={state.canvasDelta ? t('detail.backTo', { name: home }) : t('detail.toBrowse')} onClick={close}>{home}</button>
           {hidden.length > 0 && <>
             <Icon name="chevron-right" size={12} />
             <Menu trigger={<button type="button" className="w2-dcr__c" aria-label={t('detail.earlier')}>…</button>}
@@ -223,8 +216,11 @@ export function DetailPage() {
         <Btn variant="ghost" iconOnly icon="chevron-left" aria-label={t('detail.prev')} title={`${t('detail.prev')} ←`} disabled={pos <= 0} onClick={() => step(-1)} />
         <Btn variant="ghost" iconOnly icon="chevron-right" aria-label={t('detail.next')} title={`${t('detail.next')} →`} disabled={pos < 0 || pos >= list.length - 1} onClick={() => step(1)} />
         <span className="w2-sep" />
+        {launch && <Btn variant="primary" size="sm" icon="waypoints" iconOnly={folded(DFOLD.tight)} aria-label={t('detail.createOnCanvas')} title={t('detail.createOnCanvas')} onClick={launch}>
+          {!folded(DFOLD.tight) && t('detail.createOnCanvas')}
+        </Btn>}
         <AssetActionsMenu ids={[asset.id]} context="detail" trigger={<Btn variant="ghost" iconOnly icon="ellipsis" aria-label={t('detail.more')} title={t('detail.more')} />} />
-        {!canvasMode && <Btn variant="ghost" iconOnly icon="panel-right" aria-pressed={inspectorOpen} aria-label={t('detail.inspector')} title={`${t('detail.inspector')} ${isMac ? '⌘I' : 'Ctrl+I'}`} onClick={toggleInspector} />}
+        <Btn variant="ghost" iconOnly icon="panel-right" aria-pressed={inspectorOpen} aria-label={t('detail.inspector')} title={`${t('detail.inspector')} ${isMac ? '⌘I' : 'Ctrl+I'}`} onClick={toggleInspector} />
       </div>
       <div className="w2-dtop">
         {replaced && <ReplacedBanner by={replaced.by} version={replaced.version} onShow={() => setReplaced(null)} />}
@@ -232,30 +228,8 @@ export function DetailPage() {
       </div>
       <div className="w2-dpane" key={tab} id={PANEL_ID} role="tabpanel" aria-labelledby={tabDomId(tab)}>
         {tab === 'view' && <ViewerHost lib={lib} asset={shown} className="w2-vhost" viewParams={viewParams} />}
-        {tab === 'rel' && (canvasMode
-          ? lineageQ.isPending ? <Skeleton rows={3} /> : (
-            <CreationCanvas key={`${lib}/${asset.id}`}
-              lib={lib}
-              workspaceId={`asset-${asset.id}`}
-              asset={asset}
-              lineage={lineageQ.data}
-              folder={folderOf(asset.path)}
-              onSwitchToGraph={() => setPreferClassicGraph(true)}
-              onOpenAsset={nid => go(nid, 'rel')}
-            />
-          ) : (
-            <div className="relative flex size-full min-h-0 flex-1 flex-col">
-              {hasCanvasCreators && (
-                <div className="absolute top-3 right-3 z-10">
-                  <Btn size="sm" variant="primary" icon="waypoints" onClick={() => {
-                    setPreferClassicGraph(false)
-                    if (focusRel) setTab('rel')
-                  }}>{t('detail.returnToCanvas')}</Btn>
-                </div>
-              )}
-              <RelationGraph key={JSON.stringify(focusRel)} lib={lib} asset={asset} creators={creators.data?.creators} onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />
-            </div>
-          ))}
+        {tab === 'rel' && <RelationGraph key={JSON.stringify(focusRel)} lib={lib} asset={asset} creators={creators.data?.creators}
+          onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />}
         {tab === 'ver' && <VersionsTab lib={lib} asset={asset} />}
         {tab === 'rev' && <ReviewTab lib={lib} asset={asset} />}
         {tab === 'obj' && <ObjectOverview lib={lib} asset={asset} onOpen={nid => go(nid)} />}

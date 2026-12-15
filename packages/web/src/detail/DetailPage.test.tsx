@@ -7,7 +7,6 @@ vi.mock('../components/Banner', async () => await import('../pages/shared/test/c
 vi.mock('../components/EmptyState', async () => await import('../pages/shared/test/components'))
 vi.mock('../components/marks', async () => await import('../pages/shared/test/components'))
 vi.mock('../components/AssetThumb', async () => await import('../pages/shared/test/components'))
-vi.mock('../canvas/CreationCanvas', () => ({ CreationCanvas: () => <div data-testid="creation-canvas" /> }))
 
 import * as React from 'react'
 import { DetailPage } from './DetailPage'
@@ -83,6 +82,7 @@ describe('detail page: the way back (浏览路径)', () => {
     fakeApi.search.mockResolvedValue({ items: [A], total: 1, cursor: null })
     renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${doc.id}`, state: { from, trail: [] } }])
     const tabs = await screen.findAllByRole('tab')
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
     expect(tabs.map(x => x.textContent)).toEqual(['总览3', '文档', '关系1', '版本1', '校验'])
   })
 
@@ -123,9 +123,11 @@ describe('keyboard and roles (a11y)', () => {
   })
 })
 
-describe('the creation canvas only with a routed creator (ADR-131)', () => {
+describe('detail tabs and canvas entry (ADR-133)', () => {
   const routed = { id: 'bowerbird.gen-image:generate', pluginId: 'bowerbird.gen-image', pluginName: '生图与贴图', displayName: '生成图片', params: {}, inputs: [],
     ioRoutes: [{ id: 'text-to-image', accepts: [], produces: 'image', modeLabel: '文生图' }] }
+  const acceptsModel = { ...routed, inputs: [{ role: 'model', formats: ['model'], required: false }],
+    ioRoutes: [{ id: 'edit', accepts: [{ kind: 'model' }], produces: 'model', modeLabel: '编辑' }] }
   const unrouted = { id: 'bowerbird.modeling:blockout', pluginId: 'bowerbird.modeling', pluginName: '建模', displayName: '起粗模', params: {}, inputs: [] }
   const open = (search: string) => renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${A.id}`, search, state: { from, trail: [] } }])
 
@@ -157,6 +159,21 @@ describe('the creation canvas only with a routed creator (ADR-131)', () => {
       return { x, y, z, left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)) }
     }
   }
+
+  it('first reveals the graph with the settled fit already applied', async () => {
+    const view = openGraph(2)
+    let first: ReturnType<typeof view> | undefined
+    const observer = new MutationObserver(() => {
+      const world = document.querySelector<HTMLElement>('.w2-rg__world')
+      if (world && getComputedStyle(world).opacity !== '0') first ??= view()
+    })
+    observer.observe(document.body, { childList: true, attributes: true, subtree: true })
+    try {
+      await waitFor(() => expect(first).toBeDefined())
+      expect(first!.y).toBeCloseTo(graphHeight / 2)
+      expect((first!.left + first!.right) / 2).toBeCloseTo(graphWidth / 2)
+    } finally { observer.disconnect() }
+  })
 
   it('centres a small graph in the settled area clear of the inspector', async () => {
     const view = openGraph(2)
@@ -230,24 +247,22 @@ describe('the creation canvas only with a routed creator (ADR-131)', () => {
     expect((await screen.findByRole('button', { name: '归属' })).getAttribute('aria-pressed')).toBe('false')
   })
 
-  it('opens a specific relation and slot with a routed creator, and lets the user return to the canvas', async () => {
+  it('opens a specific relation and slot with a routed creator, and keeps the graph focused', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
     fakeApi.creators.list.mockResolvedValue({ creators: [routed] })
     const outgoing = ['first.png', 'second.png'].map(slot => relation({ type: 'uses', from: A.id, to: B.id, slot, broken: true }))
     fakeApi.assets.get.mockResolvedValue({ ...A, relations: { outgoing, incoming: [] } })
     open(`?tab=rel&relType=uses&relTo=${B.id}&relSlot=second.png`)
     const panel = await screen.findByRole('complementary', { name: '关系详情' })
-    const back = await screen.findByRole('button', { name: '返回创作画布' })
     expect(panel.textContent).toContain('second.png')
     expect(panel.textContent).not.toContain('first.png')
     expect(screen.queryByTestId('creation-canvas')).toBeNull()
     expect(fakeApi.assets.lineage).not.toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ direction: 'both' }))
-    fireEvent.click(back)
-    await screen.findByTestId('creation-canvas')
-    expect(loc()).toBe(`/libraries/lib1/asset/${A.id}?tab=rel`)
+    expect(screen.queryByRole('button', { name: '在画布里创作' })).toBeNull()
+    expect(loc()).toContain('relSlot=second.png')
   })
 
-  it('creators without I/O routes only: the second tab is「关系」, the relation graph shows, no「返回创作画布」, no lineage fetched', async () => {
+  it('creators without I/O routes only: the second tab is「关系」, the relation graph shows, no「在画布里创作」, no lineage fetched', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
     fakeApi.creators.list.mockResolvedValue({ creators: [unrouted] })
     open('?tab=rel')
@@ -255,20 +270,38 @@ describe('the creation canvas only with a routed creator (ADR-131)', () => {
     await waitFor(() => expect(fakeApi.creators.list).toHaveBeenCalled())
     expect(screen.getAllByRole('tab')[1]!.textContent).toMatch(/^关系/)
     expect(screen.queryByTestId('creation-canvas')).toBeNull()
-    expect(screen.queryByRole('button', { name: '返回创作画布' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '在画布里创作' })).toBeNull()
     // the relation graph asks for its own lineage; the canvas's (depth 3, both ways) is not asked for
     expect(fakeApi.assets.lineage).not.toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ depth: 3, direction: 'both' }))
   })
 
-  it('a creator with I/O routes: the second tab is「画布」, opened by default, the canvas with the lineage', async () => {
+  it('defaults to View with routed creators, and opens the asset canvas from the header on both tabs', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
-    fakeApi.creators.list.mockResolvedValue({ creators: [unrouted, routed] })
-    open('')
-    await screen.findByTestId('creation-canvas')
-    const second = screen.getAllByRole('tab')[1]!
-    expect(second.textContent).toMatch(/^画布/)
-    expect(second.getAttribute('aria-selected')).toBe('true')
-    expect(fakeApi.assets.lineage).toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ depth: 3, direction: 'both' }))
+    fakeApi.creators.list.mockResolvedValue({ creators: [unrouted, acceptsModel] })
+    const first = open('')
+    const launch = await screen.findByRole('button', { name: '在画布里创作' })
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(x => x.textContent)).toEqual(['查看', '关系', '版本1', '校验'])
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+    expect(fakeApi.assets.lineage).not.toHaveBeenCalled()
+    fireEvent.click(launch)
+    expect(loc()).toBe(`/libraries/lib1/canvas/asset-${A.id}`)
+    first.unmount()
+    open('?tab=rel')
+    await screen.findByRole('button', { name: '建立关系…' })
+    expect(screen.getByRole('tab', { name: '关系' }).getAttribute('aria-selected')).toBe('true')
+    const buttons = await screen.findAllByRole('button', { name: '在画布里创作' })
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0]!)
+    expect(loc()).toBe(`/libraries/lib1/canvas/asset-${A.id}`)
+  })
+
+  it('hides the header entry for a routed creator that only accepts images', async () => {
+    fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
+    fakeApi.creators.list.mockResolvedValue({ creators: [{ ...routed, inputs: [{ role: 'image', formats: ['image'] }] }] })
+    open('?tab=rel')
+    await screen.findByRole('button', { name: '建立关系…' })
+    expect(screen.queryByRole('button', { name: '在画布里创作' })).toBeNull()
   })
 })
 

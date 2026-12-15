@@ -102,6 +102,8 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
 
   const viewRef = React.useRef<HTMLDivElement>(null)
   const [view, setView] = React.useState<View>({ z: 1, tx: 0, ty: 0 })
+  const [fittedAsset, setFittedAsset] = React.useState<string>()
+  const viewReady = fittedAsset === asset.id
   const [anim, setAnim] = React.useState(false)
   const [panel, setPanel] = React.useState<Panel>(null)
   const [sel, setSel] = React.useState<string[]>([])
@@ -127,7 +129,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   const zoomFloor = () => { const { W, H } = viewSize(); return G ? minZoom(G.bounds, W, H) : 0.35 }
 
   /* Opening and node changes use the readable scale until a manual pan or zoom. The inspector column
-     can still be animating when we switch from the canvas, so wait for a stable visible area. */
+     can still be animating when the graph opens, so wait for a stable visible area. */
   const userMoved = React.useRef(false)
   React.useLayoutEffect(() => { userMoved.current = false; fitted.current = null }, [asset.id])
   React.useLayoutEffect(() => {
@@ -148,6 +150,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
           observer?.disconnect()
           if (userMoved.current) return
           fit(false)
+          setFittedAsset(asset.id)
           fitted.current = key
         })
       })
@@ -183,6 +186,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   }
 
   const zoomBy = (f: number) => {
+    if (!viewReady) return
     userMoved.current = true
     const el = viewRef.current
     const W = (el?.clientWidth ?? 0) / 2, H = (el?.clientHeight ?? 0) / 2
@@ -194,7 +198,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
   const toWorld = (p: { x: number; y: number }) => ({ x: (p.x - view.tx) / view.z, y: (p.y - view.ty) / view.z })
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button) return
+    if (!viewReady || e.button) return
     const tgt = e.target as HTMLElement
     if (tgt.closest('.w2-rg__panel, .w2-rg__zoom, .w2-rg__legend, .w2-rg__selbar, button, .w2-ge__hit, .w2-gn, [role="menu"]')) return
     const p = local(e)
@@ -225,6 +229,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
     }
   }
   const onWheel = (e: React.WheelEvent) => {
+    if (!viewReady) return
     userMoved.current = true
     setAnim(false)
     if (e.ctrlKey || e.metaKey) {
@@ -438,7 +443,10 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
       <div ref={viewRef} className={cn('w2-rg__view', pan.current?.moved && 'panning')} data-panel={panel ? '' : undefined} tabIndex={-1}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { pan.current = null; setLink(null) }}
         onPointerLeave={() => { if (!link) setHover(null) }} onWheel={onWheel}>
-        <div className={cn('w2-rg__world', anim && 'anim', hover && 'w2-rg--focus', far && 'w2-rg--far')} style={{ transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.z})` }}>
+        <div className={cn('w2-rg__world', anim && 'anim', hover && 'w2-rg--focus', far && 'w2-rg--far')} style={{
+          ...(viewReady ? {} : { opacity: 0, animation: 'none', pointerEvents: 'none' }),
+          transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.z})`
+        }}>
           <svg className="w2-rg__edges" width="1" height="1">
             <defs>
               {([['src', 'var(--ink-2)'], ['stale', 'var(--warning-ink)'], ['broken', 'var(--danger-ink)'], ['uses', 'var(--line-control)']] as const).map(([k, c]) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { assetPath, backDelta, closeTarget, crumbs, stepTo, type DetailState } from './nav'
+import { assetPath, backDelta, closeTarget, crumbs, openAssetDetail, stepTo, type DetailState } from './nav'
 
 describe('detail page trail (浏览路径)', () => {
   const trail = [{ id: 'a', tab: 'rel' }, { id: 'b', tab: 'view' }, { id: 'c', tab: 'rel' }]
@@ -13,6 +13,17 @@ describe('detail page trail (浏览路径)', () => {
   it('goes back one history step per trail step', () => {
     expect(backDelta(trail)).toBe(-1)
     expect(backDelta(trail, 0)).toBe(-3)
+  })
+
+  it('keeps the original canvas entry reachable beyond the 20 visible steps', () => {
+    let state: DetailState = {}
+    const navigate = vi.fn((_to: string, o: { state: DetailState }) => { state = o.state })
+    const from = '/libraries/lib1/canvas/ws-1?folder=props'
+    openAssetDetail(navigate as never, 'lib1', 'a0', { from })
+    expect(state.canvasDelta).toBe(-1)
+    for (let i = 0; i < 25; i++) stepTo(navigate as never, 'lib1', { id: `a${i}`, tab: 'rel', state }, `a${i + 1}`, 'rel')
+    expect(state.trail).toHaveLength(20)
+    expect(state).toMatchObject({ from, canvasDelta: -26 })
   })
 
   it('closes to the browse page it came from, or the library root', () => {

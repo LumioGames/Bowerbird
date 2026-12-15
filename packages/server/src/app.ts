@@ -749,6 +749,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const req = parse(JobsRetryRequest, body(request))
     await (await lib(request)).retryJobs(req, ctx)
   })
+  on('canvasList', async request => {
+    const svc = await lib(request)
+    if (!svc.listCanvases) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持列出和删除画布`)
+    return { canvases: await svc.listCanvases() }
+  })
+  on('canvasDelete', async (request, _r, ctx) => {
+    const svc = await lib(request)
+    if (!svc.deleteCanvas) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持列出和删除画布`)
+    await svc.deleteCanvas(param(request, 'workspaceId'), ctx)
+  })
   on('canvasGet', async request => {
     const svc = await lib(request)
     if (!svc.canvas) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持画布草稿`)

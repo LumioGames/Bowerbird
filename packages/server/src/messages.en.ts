@@ -49,6 +49,7 @@ export const en = {
   '这个版本的内核还不支持候选文件流': 'This version of the kernel does not yet support streaming candidate files.',
   '这个版本的内核还不支持挑选候选': 'This version of the kernel does not yet support picking candidates.',
   '这个版本的内核还不支持清理候选': 'This version of the kernel does not yet support clearing candidates.',
+  '这个版本的内核还不支持列出和删除画布': 'This version of the kernel does not yet support listing and deleting canvases.',
   '这个版本的内核还不支持画布草稿': 'This version of the kernel does not yet support canvas drafts.'
 }
 

@@ -442,7 +442,7 @@ const zh: Record<string, string> = {
   'iss.done.slotFixed': '已去掉不合法的位置名',
   'iss.done.rewrite': '已用资产库记着的那份重写，读不出的文件移入了回收站',
   'iss.emptyTitle': '资产库没有问题',
-  'iss.emptyText': '扫描会随时发现新问题，并显示在这里和左栏的「有问题」里。',
+  'iss.emptyText': '扫描发现的新问题会显示在这里和左栏的「完整性」里。',
 
   /* trash */
   'trash.title': '回收站',
@@ -748,7 +748,6 @@ const zh: Record<string, string> = {
   'graph.legend.hideTip': '点一下，不画这种关系',
   'graph.legend.showTip': '点一下，画出这种关系',
   'set.p.optionalBuiltin': '可选内置',
-  'detail.returnToCanvas': '返回创作画布',
-  'detail.tab.canvas': '画布'
+  'detail.createOnCanvas': '在画布里创作'
 }
 export default zh

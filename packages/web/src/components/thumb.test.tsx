@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { BrowseToolbar } from '../browse/BrowseToolbar'
@@ -22,7 +22,13 @@ describe('browse toolbar with the sidebar expanded', () => {
 
   function mount(width: number) {
     vi.stubGlobal('innerWidth', width)
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    let measure = () => {}
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(el: Element) { if (el.getAttribute('role') === 'toolbar') measure = this.callback }
+      unobserve() {}
+      disconnect() {}
+    })
     const qc = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
     // jsdom has no flex layout. Model the portal spanning both columns, with the controls and
     // folder path taking 740px and the search box allowed to shrink from 180px to 48px.
@@ -51,7 +57,12 @@ describe('browse toolbar with the sidebar expanded', () => {
       </MemoryRouter></QueryClientProvider>
     }
     const view = render(<Frame folder="props/chest" />)
-    return { ...view, changeFolder: () => view.rerender(<Frame folder="props/lantern" />) }
+    const resize = (next: number) => {
+      vi.stubGlobal('innerWidth', next)
+      fireEvent.resize(window)
+      act(() => measure())
+    }
+    return { ...view, resize, changeFolder: () => view.rerender(<Frame folder="props/lantern" />) }
   }
 
   it.each([1440, 1100])('keeps the inspector open at %ipx when the buttons fit', width => {
@@ -60,6 +71,51 @@ describe('browse toolbar with the sidebar expanded', () => {
     expect(search.classList.contains('min-w-[48px]')).toBe(width === 1100)
     expect(getPrefs().inspClosed).toBe(false)
     expect(view.getByRole('button', { name: '检查器' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('restores an automatically hidden inspector and never saves the temporary state', () => {
+    setPrefs({ inspClosed: false })
+    const view = mount(1440)
+    view.resize(900)
+    expect(getPrefs().inspClosed).toBe(true)
+    act(() => setPrefs({ cellSize: 160 }))
+    expect(JSON.parse(localStorage.getItem('bowerbird.prefs')!).inspClosed).toBe(false)
+    view.resize(1440)
+    expect(getPrefs().inspClosed).toBe(false)
+  })
+
+  it('keeps a manual close across a round trip', () => {
+    const view = mount(1440)
+    fireEvent.click(view.getByRole('button', { name: '检查器' }))
+    view.resize(900)
+    view.resize(1440)
+    expect(getPrefs().inspClosed).toBe(true)
+  })
+
+  it('waits for 24px of spare space above the measured 1020px boundary', () => {
+    const view = mount(1440)
+    for (const width of [1019, 1023, 1017, 1022, 1043]) {
+      view.resize(width)
+      expect(getPrefs().inspClosed).toBe(true)
+    }
+    view.resize(1044)
+    expect(getPrefs().inspClosed).toBe(false)
+  })
+
+  it('keeps a focusable search and the full path tooltip in compact mode', () => {
+    const view = mount(820)
+    const path = view.getByRole('navigation')
+    expect(path.title).toBe('星落镇 / props/chest')
+    expect(path.firstElementChild?.className).toContain('[@container_(min-width:3em)]:block')
+    const input = view.getByRole('combobox')
+    expect(input.className).toContain('[@container_(width<104px)]:not-focus:opacity-0')
+    fireEvent.click(input.parentElement!)
+    expect(document.activeElement).toBe(input)
+    expect(input.parentElement?.className).toContain('focus-within:min-w-[180px]')
+    fireEvent.change(input, { target: { value: 'chest' } })
+    expect(input.className).not.toContain('opacity-0')
+    view.resize(1300)
+    expect(getPrefs().inspClosed).toBe(false)
   })
 
   it.each([800, 1100])('folds at 820px and honours reopening through refits until resizing to %ipx', width => {

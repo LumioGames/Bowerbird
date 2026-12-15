@@ -14,7 +14,7 @@ import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { getLocale, t } from '../lib/i18n'
 import { kbd } from '../lib/platform'
-import { setPrefs, usePrefs } from '../lib/prefs'
+import { setInspectorAutoClosed, setPrefs, usePrefs } from '../lib/prefs'
 import { setProgressMap } from '../lib/live'
 import { MenuEntries, type MenuEntry } from '../overlays/menu'
 import { toast, toastError } from '../overlays/toast'
@@ -38,6 +38,8 @@ import type { CompletionSource } from './complete'
 const SORTS: SortKey[] = ['relevance', 'name', 'modified', 'created', 'size', 'format']
 /** The steps a crowded bar takes, in order (components/fit.ts): each folds what it names and everything before it. */
 const FOLD = { sort: 1, words: 2, size: 3, search: 4, path: 5 } as const
+
+const REOPEN_MARGIN = 24
 
 let maxIdx = 0
 function useHistoryButtons() {
@@ -86,32 +88,42 @@ export function BrowseToolbar(p: {
     onSelect: () => p.onSort(k, p.sort.sort === k && k !== 'relevance' ? (p.sort.order === 'asc' ? 'desc' : 'asc') : k === 'name' || k === 'format' ? 'asc' : 'desc')
   }))
 
-  /* out of room (a narrow window, a longer language): the search box shrinks first (flex), then step by step the sort
-     and the buttons with words fold into their icons, the size slider into a button, the search box may get narrower,
-     and last the path's middle levels give way (the current level keeps its full name) */
+  // The portal spans both content and inspector. Its width stays the same when the inspector folds.
   const { toolbar } = useShellHosts()
   const inspectorButton = React.useRef<HTMLButtonElement>(null)
   const [fitRevision, remeasure] = React.useReducer(n => n + 1, 0)
+  const fits = React.useRef(false)
   const fit = useFit<HTMLDivElement>(FOLD.path, el => {
-    // Before the portal mounts, the bar is temporarily inside the narrower centre column.
     const button = inspectorButton.current
     if (!button || el.parentElement !== toolbar) return 0
-    return Math.max(0, Math.ceil(button.getBoundingClientRect().right - el.getBoundingClientRect().right))
+    const overflow = Math.ceil(button.getBoundingClientRect().right - el.getBoundingClientRect().right)
+    fits.current = overflow <= 0
+    // useFit remembers width + deficit for undoing this step. Only delay leaving the final fold.
+    return overflow > 0 && el.querySelector('[data-narrow-search]') ? overflow + REOPEN_MARGIN : overflow
   }, [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, menu.creators.length, fitRevision])
   const fold = (step: number) => fit.level >= step
-  // Only the last step means the rightmost button still overran the bar with the search box narrowed.
-  // Once reopened (including by shortcut), ignore content-driven refits until the window is resized.
-  const canAutoClose = React.useRef(true)
+  const compact = fold(FOLD.path)
+  const manualOpen = React.useRef(false)
+  const wasClosed = React.useRef(prefs.inspClosed)
   React.useLayoutEffect(() => {
-    if (prefs.inspClosed) { canAutoClose.current = false; return }
-    if (canAutoClose.current) return
-    const reset = () => { canAutoClose.current = true; remeasure() }
-    window.addEventListener('resize', reset, { once: true })
-    return () => window.removeEventListener('resize', reset)
-  }, [prefs.inspClosed])
+    if (wasClosed.current && !prefs.inspClosed) manualOpen.current = compact
+    wasClosed.current = prefs.inspClosed
+    if (manualOpen.current) return
+    if (compact) setInspectorAutoClosed(true)
+    else if (fits.current) setInspectorAutoClosed(false)
+  })
   React.useLayoutEffect(() => {
-    if (fit.level === FOLD.path && canAutoClose.current) setPrefs({ inspClosed: true })
-  }, [fit.level])
+    const reset = () => {
+      if (!manualOpen.current) return
+      manualOpen.current = false
+      remeasure()
+    }
+    window.addEventListener('resize', reset)
+    return () => {
+      window.removeEventListener('resize', reset)
+      setInspectorAutoClosed(false)
+    }
+  }, [])
   const sortLabel = t('sort.' + p.sort.sort)
 
   return (
@@ -121,8 +133,13 @@ export function BrowseToolbar(p: {
         <ToolbarButton icon="panel-left" label={t('bar.side')} shortcut={kbd('mod+\\')} pressed={!prefs.sideClosed} onClick={() => setPrefs({ sideClosed: !prefs.sideClosed })} />
         <ToolbarButton icon="chevron-left" label={t('bar.back')} disabled={!canBack} onClick={() => navigate(-1)} />
         <ToolbarButton icon="chevron-right" label={t('bar.forward')} disabled={!canForward} onClick={() => navigate(1)} />
-        <Crumbs parts={p.crumbs.map(c => c.label)} fixed={!fold(FOLD.path)} onPick={i => { const to = p.crumbs[i]?.to; if (to != null) navigate(to) }} />
-        <ToolbarGrow />
+        {compact ? (
+          <nav aria-label={t('bar.path')} title={p.crumbs.map(c => c.label).join(' / ')}
+            className="w-40 min-w-0 !shrink [container-type:inline-size]">
+            <b className="hidden truncate font-semibold [@container_(min-width:3em)]:block">{p.crumbs.at(-1)?.label}</b>
+          </nav>
+        ) : <Crumbs parts={p.crumbs.map(c => c.label)} fixed onPick={i => { const to = p.crumbs[i]?.to; if (to != null) navigate(to) }} />}
+        {!compact && <ToolbarGrow />}
         {fold(FOLD.size)
           ? (
             <Popover>

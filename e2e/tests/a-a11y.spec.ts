@@ -219,13 +219,12 @@ test.describe('只用键盘的对话框（并跑 axe）', () => {
     await noAxe(page, DIALOG)
   })
 
-  test('上传与重名：Tab 到「上传」打开，表单与重名对话框都只用键盘', async ({ page }) => {
+  test('上传与重名：Tab 到「新建」选「上传文件…」，表单与重名对话框都只用键盘', async ({ page }) => {
     await openBrowse(page, bb, 'folder=props%2Flantern')
-    const up = toolbar(page).getByRole('button', { name: '上传' })
-    const chooser = page.waitForEvent('filechooser')
-    await page.locator('body').focus()
-    await tabTo(page, up)
+    await tabTo(page, toolbar(page).getByRole('button', { name: '新建', exact: true }))
     await page.keyboard.press('Enter')
+    const chooser = page.waitForEvent('filechooser')
+    await chooseInMenu(page, /^上传文件…$/)
     await (await chooser).setFiles([{ name: 'lantern_concept.png', mimeType: 'image/png', buffer: fs.readFileSync(path.join(REPO, 'fixtures/upload-batch/lantern_concept.png')) }])
     const d = page.getByRole('dialog', { name: '上传 1 个文件' })
     await expect(d).toBeVisible()

@@ -249,6 +249,11 @@ describe('stored task messages (ADR-136)', () => {
     const summary = (await pipe.renderNext([id]))!
     const errorI18n = jobMessage('不能播放', { en: 'Cannot play.' })
     await pipe.renderSubmit(summary.job, {}, { errorI18n, retryable: false })
+    for (const task of [thumb, summary]) {
+      expect(pipe.job(task.job)).toMatchObject({ status: 'failed', retryable: false, attempts: 1 })
+    }
+    expect(pipe.overview().processing).toEqual([])
+    expect(await pipe.renderNext([id])).toBeNull()
     expect(deps.issues).toEqual([{ id, stage: 'thumbnail', error: 'Cannot play.' }])
     pipe.retry({ jobIds: [thumb.job] })
     await pipe.idle()

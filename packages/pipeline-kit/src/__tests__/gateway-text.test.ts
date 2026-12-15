@@ -29,11 +29,26 @@ describe('configured gateway key', () => {
   })
 
   it('does not reveal a key cut by the input bound after a previous mask shortens the message', () => {
-    const key = 'fakeid:ZZfakesecretZZ0123'
+    const key = 'fakeid:ZZ fakeSecretZZ0123'
     for (const echo of [key, encodeURIComponent(key)]) {
       const input = 'Bearer 1' + 'X'.repeat(7979) + ' ' + echo
       expect(redactGatewayText(input, key)).toBe('Bearer [redacted] [redacted]')
     }
+  })
+})
+
+describe('truncated gateway text', () => {
+  it('drops the unfinished token only when the input exceeds the limit', () => {
+    for (const [lead, part] of [[' Bearer ', fake.slice(0, 15)], ['\t', 'eyJhbGciOiJI'], ['\n', 'sk-preview']] as const) {
+      const input = 'token='.padEnd(8000 - lead.length - part.length, 'x') + lead + part
+      expect(redactGatewayText(input)).toBe('token=' + mask + lead + part)
+      expect(redactGatewayText(input + 'more')).toBe('token=' + mask + lead + mask)
+    }
+  })
+
+  it('discards a bounded tail even without a nearby space', () => {
+    const input = 'token='.padEnd(8000 - 513, 'x') + ';' + 'y'.repeat(512)
+    expect(redactGatewayText(input + 'more')).toBe('token=' + mask + ';' + mask)
   })
 })
 
@@ -45,6 +60,13 @@ describe('credential syntax', () => {
       expect(redactGatewayText('--' + name + ' "two words" next')).toBe('--' + name + ' "' + mask + '" next')
     }
     expect(redactGatewayText('tokenCount=3; keyId=a')).toBe('tokenCount=3; keyId=a')
+  })
+
+  it('recognizes jwt suffixes in both query strings and JSON fields', () => {
+    for (const name of ['jwt', 'client.JWT']) {
+      expect(redactGatewayText('/cb?' + name + '=x&state=y')).toBe('/cb?' + mask)
+      expect(redactGatewayText(JSON.stringify({ [name]: 'x', jwtId: 'y' }))).toBe(JSON.stringify({ [name]: mask, jwtId: 'y' }))
+    }
   })
 
   it('replaces a complete quoted machine value, respecting escapes and adjacent fields', () => {
@@ -94,10 +116,29 @@ describe('credential syntax', () => {
     }
   })
 
-  it('masks credential families, split JWT signatures and complete private key blocks without context', () => {
-    for (const prefix of ['sk-', 'tsk_', 'gsk_', 'hf_', 'r8_', 'xoxb-', 'xoxp-', 'glpat-', 'github_pat_', 'ghp_', 'AIza']) {
-      expect(redactGatewayText('bad ' + prefix + 'FakeOnlyLetters retry')).toBe('bad [redacted] retry')
+  it('ignores credential prefixes inside words even with a long suffix', () => {
+    for (const start of ['job-sk-', 'a_tsk_', '2AIza', 'xghp_', 'éya29.']) {
+      const word = start + 'a'.repeat(40)
+      expect(redactGatewayText(word)).toBe(word)
     }
+  })
+
+  it('keeps short suffixes in names and path segments', () => {
+    for (const name of ['sk-' + 'a'.repeat(23), 'tsk_build_assets_v3', 'tcli_dev', 'AIzaPreview', 'ya29.demo']) {
+      const path = 'cache/' + name + '/data'
+      expect(redactGatewayText(path)).toBe(path)
+    }
+  })
+
+  it('masks word-initial prefixes with at least 24 token characters', () => {
+    for (const prefix of ['sk-', 'sk_', 'tsk_', 'tcli_', 'gsk_', 'hf_', 'r8_', 'xoxb-', 'xoxp-', 'glpat-', 'github_pat_', 'ghp_', 'AIza', 'ya29.']) {
+      expect(redactGatewayText(prefix + 'a'.repeat(24))).toBe(mask)
+      expect(redactGatewayText('bad (' + prefix + 'Ab-9_'.repeat(8) + ') retry')).toBe('bad ([redacted]) retry')
+    }
+    expect(redactGatewayText('AKIA' + 'A'.repeat(16))).toBe(mask)
+  })
+
+  it('masks split JWT signatures and complete private key blocks without context', () => {
     for (const value of ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.\nc2lnbmF0\\/dXJl',
       '-----BEGIN RSA PRIVATE KEY-----\nnot real\n-----END RSA PRIVATE KEY-----',
       '-----BEGIN PRIVATE KEY-----\\nnot real\\n-----END PRIVATE KEY-----']) {

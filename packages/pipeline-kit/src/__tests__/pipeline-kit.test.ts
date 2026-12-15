@@ -30,7 +30,7 @@ describe('gateway diagnostics', () => {
     ['x-api-key: private-fixture123', 'x-api-key: [redacted]'],
     ['API-Key: private-fixture123', 'API-Key: [redacted]'],
     ['x-goog-api-key: private-fixture123', 'x-goog-api-key: [redacted]'],
-    ['sk-proj-example0123 AIzaExample_123456789 tsk_example01234567', '[redacted] [redacted] [redacted]'],
+    [`sk-proj-${'a'.repeat(40)} AIza${'b'.repeat(35)} tsk_${'c'.repeat(32)}`, '[redacted] [redacted] [redacted]'],
     ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.fake-signature', '[redacted]'],
     ['configured.secret', '[redacted]']
   ])('removes %s from both translations without dropping the explanation', async (input, expected) => {

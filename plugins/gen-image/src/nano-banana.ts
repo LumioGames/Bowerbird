@@ -275,7 +275,7 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 /** Only a provider enum may explain a refusal. Keep model prose and echoed keys out of both locales. */
 export function geminiNoImage(status: number, key: string, reasons: unknown[], hasOutputArray = true): LocalizedError {
   const reason = reasons.find((v): v is string =>
-    typeof v === 'string' && /^[A-Z0-9_]{1,40}$/.test(v) && redact(v, key) === v)
+    typeof v === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(v) && redact(v, key) === v)
   if (!hasOutputArray && !reason) return new LocalizedError(unexpectedGatewayResponse(status))
   return new LocalizedError(materializeMessage(reason
     ? msg`Gemini 接口没有返回图片（HTTP ${status}，原因 ${reason}）`

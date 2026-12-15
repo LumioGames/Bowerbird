@@ -108,15 +108,19 @@ describe('bowerbird.gen-image plugin', () => {
 
   it.each([
     ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'SAFETY', content: { parts: [{ text: 'raw-marker' }] } }] }, 'SAFETY'],
-    ['gemini-2.5-flash-image', { promptFeedback: { blockReason: 'BLOCK_2', blockReasonMessage: 'raw-marker' } }, 'BLOCK_2'],
+    ['gemini-2.5-flash-image', { promptFeedback: { blockReason: 'BLOCK_RULE', blockReasonMessage: 'raw-marker' } }, 'BLOCK_RULE'],
     ['imagen-3.0-generate-002', { predictions: [], promptFeedback: { blockReason: 'SAFETY' } }, 'SAFETY'],
     ['gemini-nano-banana-3', { status: 'FAILED', steps: [] }, 'FAILED'],
     ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'raw-marker' }] }, ''],
+    ['gemini-2.5-flash-image', { candidates: [{ finishReason: 'BLOCK_2' }] }, ''],
+    ['imagen-3.0-generate-002', { predictions: [], promptFeedback: { blockReason: 'ABCD1234'.repeat(4) } }, ''],
+    ['gemini-nano-banana-3', { status: '_FAILED', steps: [] }, ''],
+    ['gemini-nano-banana-3', { status: 'A'.repeat(40), steps: [] }, 'A'.repeat(40)],
     ['gemini-nano-banana-3', { status: 'A'.repeat(41), steps: [] }, ''],
-    ['gemini-nano-banana-3', { status: 'FAKEKEY8', steps: [] }, '']
+    ['gemini-nano-banana-3', { status: 'FAKEKEYX', steps: [] }, '']
   ] as const)('only reports a short enum when %s refuses an image (%j)', async (model, body, reason) => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [{
-      id: 'test', name: 'Test', protocol: 'google-gemini', baseUrl: 'https://fixture.invalid/v1', apiKey: 'FakeKey8', models: [model]
+      id: 'test', name: 'Test', protocol: 'google-gemini', baseUrl: 'https://fixture.invalid/v1', apiKey: 'FakeKeyX', models: [model]
     }] } })
     await plugin.activate(ctx)
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body))
@@ -124,7 +128,7 @@ describe('bowerbird.gen-image plugin', () => {
       { id: 'no-image', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
     expect(err.message).toBe('Gemini 接口没有返回图片（HTTP 200' + (reason ? '，原因 ' + reason : '') + '）')
     expect(err.errorI18n.translations.en).toBe('Gemini returned no image (HTTP 200' + (reason ? ', reason ' + reason : '') + ').')
-    expect(JSON.stringify(err)).not.toMatch(/raw-marker|FAKEKEY8/)
+    expect(JSON.stringify(err)).not.toMatch(/raw-marker|FAKEKEYX/)
   })
 
   it('reports automatic registration in both languages', async () => {

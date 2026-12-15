@@ -12,7 +12,7 @@ export function gatewayKey(value: unknown): string {
 
 export function isCredentialName(name: string): boolean {
   const normalized = name.toLowerCase().replace(/[-_.]/g, '')
-  return /(?:key|token|secret|password|passwd|pwd|signature|sig|sign|credentials?|auth|authorization|session|cookie|hmac)$/.test(normalized)
+  return /(?:key|token|jwt|secret|password|passwd|pwd|signature|sig|sign|credentials?|auth|authorization|session|cookie|hmac)$/.test(normalized)
 }
 
 function keyVariants(key: string): string[] {
@@ -162,7 +162,7 @@ function redactPrivateKeys(text: string): string {
 
 function redactLiterals(text: string): string {
   return text
-    .replace(/\b(?:sk[-_]|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|ghp_)[\w*-]+|AIza[\w-]+|\bAKIA[A-Z0-9]{16}|\bya29\.[\w-]+/gi, MASK)
+    .replace(/(?<![\p{L}\p{N}_-])(?:(?:sk[-_]|tsk_|tcli_|gsk_|hf_|r8_|xox[bp]-|glpat-|github_pat_|ghp_)[\w*-]{24,}|(?:AIza|ya29\.)[\w-]{24,}|AKIA[A-Z0-9]{16})/giu, MASK)
     .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+\.\s*[\w+/=\\-]+/g, MASK)
     .replace(/(?<![\w-])eyJ[\w-]+\.[\w-]+/g, MASK)
 }
@@ -190,8 +190,11 @@ export function redactGatewayText(text: string, configuredKey: unknown = '', fie
   input = exact(input)
   if (text.length > INPUT_LIMIT) {
     // A long token earlier in the field can collapse to one mask and bring the cut into view.
-    // Remove any prefix of a configured key left at that boundary, without reading past it.
+    // Drop the unfinished word, bounding the backward scan even for unbroken input.
+    const limit = Math.min(input.length, 512)
     let cut = 0
+    while (cut < limit && !/\s/.test(input.at(-1 - cut)!)) cut++
+    // A configured key may span whitespace or extend beyond that window.
     for (const secret of variants) {
       for (let n = Math.min(input.length, secret.length - 1); n > cut; n--) {
         if (input.endsWith(secret.slice(0, n))) { cut = n; break }

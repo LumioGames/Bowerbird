@@ -179,6 +179,8 @@ export function CreationCanvas({
     revealNode(node)
   }, [selectNode, revealNode])
 
+  const loadTiming = React.useRef<{ start: number; request: number; response: number; found: boolean } | null>(null)
+
   // Load saved workspace draft on mount / workspace change
   React.useEffect(() => {
     let cancelled = false
@@ -188,11 +190,15 @@ export function CreationCanvas({
     setUndoStack([])
     ;(async () => {
       try {
+        const trace = import.meta.env.DEV && !import.meta.env.TEST && workspaceId.startsWith('ws-')
+        const start = trace ? performance.now() : 0
         await savingDrafts.get(JSON.stringify([lib, workspaceId]))
         if (cancelled) return
+        const request = trace ? performance.now() : 0
         const saved = await api.canvases.get(lib, workspaceId)
         if (cancelled) return
         const ws = saved?.workspace
+        if (trace) loadTiming.current = { start, request, response: performance.now(), found: !!ws }
         let loaded = initialBoard
         if (ws && Array.isArray(ws.versions) && ws.versions.length > 0) {
           if (!ws.versions.every(v => typeof v.id === 'string' && Array.isArray(v.nodes) && Array.isArray(v.edges))) {
@@ -491,6 +497,15 @@ export function CreationCanvas({
     // Follow the stage width until the user takes control of the viewport.
     const fit = () => fitNodes(nodes, 1)
     fit()
+    if (import.meta.env.DEV && loadTiming.current) {
+      const { start, request, response, found } = loadTiming.current
+      const end = performance.now()
+      console.info('[canvas] first fit', {
+        workspaceId, found, saveWaitMs: request - start, draftGetMs: response - request,
+        responseToFitMs: end - response, totalMs: end - start
+      })
+      loadTiming.current = null
+    }
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(fit)
     observer.observe(stage)

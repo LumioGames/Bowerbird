@@ -69,7 +69,28 @@ describe('machine-local canvas drafts', () => {
     expect(fs.readFileSync(path.join(dir, 'a__b.json'), 'utf8')).toBe('{')
   })
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('skips unreadable drafts only when listing', async () => {
+  const permissionTest = it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)
+
+  permissionTest('reports a listable directory without search permission', async () => {
+    await store.put('draft', { id: 'draft', versions: [] })
+    fs.chmodSync(dir, 0o400)
+    try {
+      expect(fs.readdirSync(dir)).toEqual(['draft.json'])
+      await expect(store.list()).rejects.toMatchObject({ code: 'EACCES' })
+    } finally {
+      fs.chmodSync(dir, 0o700)
+    }
+  })
+
+  permissionTest('reports permission failure when every draft is unreadable', async () => {
+    for (const id of ['first', 'second']) {
+      await store.put(id, { id, versions: [] })
+      fs.chmodSync(path.join(dir, id + '.json'), 0o000)
+    }
+    await expect(store.list()).rejects.toMatchObject({ code: 'EACCES' })
+  })
+
+  permissionTest('skips unreadable drafts only when listing', async () => {
     await store.put('good', { id: 'good', versions: [] })
     await store.put('private', { id: 'private', versions: [] })
     fs.chmodSync(path.join(dir, 'private.json'), 0o000)

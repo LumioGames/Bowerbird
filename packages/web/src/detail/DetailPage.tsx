@@ -182,7 +182,7 @@ export function DetailPage() {
       <div className={cn('w2-dbar', folded(DFOLD.tight) && 'w2-dbar--tight', fold(DFOLD.wrap) && 'w2-dbar--wrap')} ref={fit.ref}>
         <Btn variant="ghost" iconOnly icon="chevron-left" aria-label={t('common.back')} title={backTitle} onClick={() => back()} />
         <nav className="w2-dcr" aria-label={t('detail.trail')}>
-          <button type="button" className="w2-dcr__c" title={t('detail.toBrowse')} onClick={close}>{home}</button>
+          <button type="button" className="w2-dcr__c" title={state.canvasDelta ? t('detail.backTo', { name: home }) : t('detail.toBrowse')} onClick={close}>{home}</button>
           {hidden.length > 0 && <>
             <Icon name="chevron-right" size={12} />
             <Menu trigger={<button type="button" className="w2-dcr__c" aria-label={t('detail.earlier')}>…</button>}

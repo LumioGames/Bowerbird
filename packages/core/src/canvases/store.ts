@@ -71,12 +71,16 @@ export class CanvasStore {
   async list(): Promise<CanvasSummary[]> {
     if (!await checkDir(this.dir)) return []
     const rows = new Map<string, CanvasSummary>()
+    let permissionError: NodeJS.ErrnoException | undefined
     // A draft may include large inline masks. Read one at a time and retain only the sidebar fields.
     for (const entry of await fsp.readdir(this.dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
       const file = path.join(this.dir, entry.name)
       const found = await readDraft(file, true).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'EACCES' || error.code === 'EPERM') return null
+        if (error.code === 'EACCES' || error.code === 'EPERM') {
+          permissionError ??= error
+          return null
+        }
         throw error
       })
       if (!found || !validId(found.draft.id)) continue
@@ -88,6 +92,7 @@ export class CanvasStore {
         updatedAt: updatedAt && Number.isFinite(Date.parse(updatedAt)) ? updatedAt : found.mtime.toISOString()
       })
     }
+    if (!rows.size && permissionError) throw permissionError
     return [...rows.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id))
   }
 

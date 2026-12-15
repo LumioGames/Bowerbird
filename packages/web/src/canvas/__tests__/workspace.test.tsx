@@ -86,6 +86,18 @@ describe('canvas workspace (ADR-133)', () => {
     expect(screen.queryByRole('menuitem', { name: '新建画布' })).toBeNull()
   })
 
+  it('offers retry without creators and shows recovered drafts', async () => {
+    fakeApi.canvases.list.mockRejectedValueOnce(new Error('500')).mockResolvedValue({
+      canvases: [{ id: 'ws-old', title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }]
+    })
+    renderRoutes([{ path: '/libraries/:lib', element: <Sidebar lib="lib1" info={libraryInfo()} onFolderInfo={() => {}} /> }], [browse])
+    const tree = within(await screen.findByRole('tree', { name: '画布' }))
+    expect(tree.queryByRole('treeitem', { name: '新建画布' })).toBeNull()
+    fireEvent.click(tree.getByRole('treeitem', { name: '重试' }))
+    await tree.findByRole('treeitem', { name: /Saved/ })
+    expect(tree.queryByRole('treeitem', { name: '重试' })).toBeNull()
+  })
+
   it('keeps saved drafts accessible without creators and links from the inspector to plugin settings', async () => {
     const draft = { id: workspaceId, ...buildBlankBoard(), title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }
     fakeApi.creators.list.mockResolvedValue({ creators: [] })
@@ -139,6 +151,7 @@ describe('canvas workspace (ADR-133)', () => {
     fireEvent.click(await screen.findByTitle('进入该资产详情'))
     expect(loc()).toBe(`/libraries/lib1/asset/${upstream.id}`)
     const crumb = await screen.findByRole('button', { name: '画布' })
+    expect(crumb.title).toBe('返回 画布')
     if (via === 'crumb') fireEvent.click(crumb)
     else if (via === 'escape') fireEvent.keyDown(window, { key: 'Escape' })
     else fireEvent.click(screen.getByRole('button', { name: '返回' }))

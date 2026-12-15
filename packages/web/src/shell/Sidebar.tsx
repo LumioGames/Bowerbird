@@ -192,7 +192,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
               count={counts ? fmtInt(v.id === 'issues' ? info!.stats.issueAssets : counts[v.id]) : undefined} selected={curView === v.id} onClick={() => openView(v.id)} data-view={v.id} />
           ))}
         </div>
-        {(canCreateCanvas || !!canvases.data?.canvases.length) && <>
+        {(canCreateCanvas || canvases.isError || !!canvases.data?.canvases.length) && <>
           <SectionLabel><span title={t('side.canvasesHint')}>{t('side.canvases')}</span></SectionLabel>
           <div role="tree" aria-label={t('side.canvases')} {...canvasKeys}>
             {canCreateCanvas && <Row icon="plus" label={t('bar.newCanvas')} data-onboard={onBrowse ? 'side.canvases' : undefined} onClick={() => showCanvas()} />}

@@ -407,12 +407,14 @@ export interface Template {
 export interface Action {
   id: string
   title: string
+  target?: { formats: string[]; title?: string }
   appliesTo(selection: AssetInfo[]): boolean
   params?: JsonSchema
   run(selection: AssetInfo[], params: unknown, ctx: ActionContext): Promise<ActionResult>
 }
 
 export interface ActionContext {
+  target?: AssetInfo                 // 另选的一个目标资产
   actor: string                      // 发起的人或 Agent
   log: Logger
   signal: AbortSignal                // 取消
@@ -420,8 +422,8 @@ export interface ActionContext {
 
 export interface ActionResult {
   assets?: RegisterRequest[]         // 动作产出的新资产，由内核逐个登记
-  replace?: Array<{                  // 所选资产的新内容，由内核逐个按「替换内容」写回
-    id: Guid                         // 必须是这次选中的资产
+  replace?: Array<{                  // 所选资产或目标资产的新内容，由内核逐个按「替换内容」写回
+    id: Guid                         // 必须是这次选中的资产或目标资产
     data: Uint8Array | string        // 字符串按 UTF-8 写
     note?: string                    // 版本记录的说明，不给用动作名
     ifHash?: string                  // 动作读到的文件内容的哈希（sha256:<hex>），文件已经变了就不写
@@ -433,7 +435,9 @@ export interface ActionResult {
 - 动作的标识对外写成 `<插件标识>:<动作标识>`。
 - `GET /actions?ids=…` 按 `appliesTo` 列出适用于所选资产的动作，`POST /actions/{id}/runs` 执行。
 - 每次执行是队列里一个 `kind` 为 `action` 的任务，产出共用一个批次号（ADR-052、ADR-070）。
-- 动作要改所选资产的内容时不自己写文件，把新内容放进 `replace`：内核逐个走「替换内容」——拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录、发 `asset.updated` 事件（`fields` 含 `content`）、重跑处理流程，GUID 与 `.bmeta` 不变。`id` 不在这次选中的资产里的那一项不写并报错，其余照常写；每一项写没写、为什么没写，追加在任务的消息里，有一项没写成任务就记为失败（可重试）。
+- 声明 `target` 的动作在参数表单之前选一次目标，按 `formats` 过滤。选择框标题用 `target.title`，省略时用动作标题，两者都按插件清单的翻译表显示。取消选择就结束；完成提示里的「打开」进入目标详情页。
+- 动作列表返回目标声明。执行时请求的 `target` 是一个资产 GUID。声明了目标时，内核核对请求带了目标、资产存在且不在回收站、格式在声明范围内，再把它放进 `ctx.target`，原来的选择不变。没声明时忽略请求里的目标。
+- 动作要改所选资产或目标资产的内容时不自己写文件，把新内容放进 `replace`：内核逐个走「替换内容」——拿资产库的写锁、记在发起动作的人或 Agent 名下、留一条版本记录、发 `asset.updated` 事件（`fields` 含 `content`）、重跑处理流程，GUID 与 `.bmeta` 不变。`id` 既不在所选资产中也不是目标资产的那一项不写并报错，其余照常写；每一项写没写、为什么没写，追加在任务的消息里，有一项没写成任务就记为失败（可重试）。
 - 动作的新内容是照它读到的文件算出来的，就在那一项带上 `ifHash`：读到的字节的内容哈希，和索引里的写法一样（`sha256:<64 位小写十六进制>`）。内核拿到写锁以后、写之前，从磁盘重新算一次这个文件的哈希；对不上（动作读完以后文件被人改过，扫描器还没看到也算）这一项就不写，任务消息里写「<路径> 在动作读取以后改过了，没有写；重新运行这个动作」，其余照常写。不带 `ifHash` 不检查，后写的为准。`ifHash` 写法不对的那一项也不写。
 - 动作经命令 `bb action` 与 MCP 工具 `bb_action` 出现，不必为插件单独补命令（ADR-071）。
 

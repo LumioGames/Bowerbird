@@ -1,17 +1,19 @@
 import { jobMessage, LocalizedError, type Creator } from '@bowerbird/plugin-sdk'
 import { serializeV3 } from '../shared/v3/write.js'
 
+const defaultNames = { 'zh-CN': '新场景', en: 'New scene', ja: '新規シーン', ko: '새 씬' }
+
 export const sceneCreator: Creator = {
   id: 'scene',
   displayName: '新建场景',
   inputs: [],
   params: {
     type: 'object',
-    properties: { name: { type: 'string', title: '名字', default: '新场景' } }
+    properties: { name: { type: 'string', title: '名字', default: defaultNames['zh-CN'] } }
   },
   async run(request, job) {
     const given = (request.params as { name?: unknown } | null)?.name
-    const name = (typeof given === 'string' && given.trim()) || '新场景'
+    const name = (typeof given === 'string' && given.trim()) || defaultNames[request.locale ?? 'zh-CN']
     if (/[/\\]/.test(name)) throw new LocalizedError(jobMessage('场景名字不能包含斜杠或反斜杠', {
       en: 'Scene names cannot contain slashes or backslashes.'
     }))

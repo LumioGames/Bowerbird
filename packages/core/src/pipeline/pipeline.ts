@@ -58,7 +58,7 @@ export interface PipelineImpl extends Pipeline {
    */
   summaryImage(assetId: Guid): { variant: ThumbVariant; path: string } | null
   /** Run a plugin action on a selection as an `action` job (K11; plugin-system.md「动作」). */
-  startAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo>
+  startAction(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo>
   yieldToScan(on: boolean): void
 }
 
@@ -1403,7 +1403,20 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  interface ActionParams { ids: Guid[]; params?: unknown }
+  interface ActionParams { ids: Guid[]; target?: Guid; params?: unknown }
+
+  function actionTarget(action: Action, id?: Guid): AssetSummary | undefined {
+    if (!action.target) return
+    if (!id) throw new CoreError('validation_failed', msg`「${action.title}」需要一个目标资产`)
+    const target = query.summaries([id])[0]
+    if (!target) {
+      if (prep('SELECT 1 FROM trash WHERE asset_id = ?').get(id)) throw new CoreError('validation_failed', msg`目标资产在回收站里：${id}`)
+      throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
+    }
+    if (target.flags.includes('missing')) throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
+    if (!action.target.formats.includes(target.format)) throw new CoreError('validation_failed', msg`目标资产的格式是 ${target.format}，需要 ${action.target.formats.join(', ')}`)
+    return target
+  }
 
   function actionSelection(entry: { action: Action }, ids: Guid[]): AssetSummary[] {
     const found = new Map(query.summaries(ids).map(s => [s.id, s]))
@@ -1422,15 +1435,17 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return encodeMessage(lines.length === 1 ? lines[0]! : joinMessages(lines))
   }
 
-  function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string): void {
+  function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string, target?: AssetSummary): void {
+    // Snapshot the authorized ids before handing mutable objects to plugin code.
+    const writable = [...selection, ...(target ? [target] : [])].map(a => ({ ...a }))
     const ctl = new AbortController()
     const { register } = registrar(jobId, entry, actor, ctl.signal, { provenance: { method: `${entry.pluginId}/${entry.action.id}` } })
     const actionLog = opts.log.child(`plugin.${entry.pluginId}`)
     const done = waitForSlot(entry.pluginId, ctl.signal)
-      .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { actor, log: actionLog, signal: ctl.signal })))
+      .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { ...(target ? { target } : {}), actor, log: actionLog, signal: ctl.signal })))
       .then(async result => {
         for (const output of result?.assets ?? []) await register(output)
-        const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], selection, actor, ctl.signal)
+        const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], writable, actor, ctl.signal)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
         const output = result?.message == null ? null : pluginMessage(result.message)
@@ -1451,20 +1466,20 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   }
 
   /**
-   * An action's `replace` entries (ActionResult.replace): each a「替换内容」of an asset in the selection through the
+   * An action's `replace` entries (ActionResult.replace): each a「替换内容」of a selected asset or target through the
    * service, by the action's actor, one after the other; an entry that fails (or names an asset outside the
-   * selection) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
+   * authorized set) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
    */
-  async function commitReplacements(jobId: string, title: string, entries: readonly ActionReplacement[], selection: AssetSummary[],
+  async function commitReplacements(jobId: string, title: string, entries: readonly ActionReplacement[], writable: AssetSummary[],
     actor: string, signal: AbortSignal): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
     const lines: TaskMessage[] = []
     const failed: TaskMessage[] = []
     if (!entries.length) return { lines, failed }
-    const inSelection = new Map(selection.map(a => [a.id, a]))
+    const allowed = new Map(writable.map(a => [a.id, a]))
     const fail = (line: TaskMessage) => { lines.push(line); failed.push(line) }
     for (const r of entries) {
-      const asset = inSelection.get(r?.id as Guid)
-      if (!asset) { fail(msg`没有写回 ${String(r?.id)}：不是这次选中的资产，动作只能替换所选资产的内容`); continue }
+      const asset = allowed.get(r?.id as Guid)
+      if (!asset) { fail(msg`没有写回 ${String(r?.id)}：不是这次选中的资产，也不是这次的目标资产`); continue }
       if (signal.aborted) { fail(msg`没有写回 ${asset.path}：任务已取消`); continue }
       if (typeof r.data !== 'string' && !(r.data instanceof Uint8Array)) { fail(msg`没有写回 ${asset.path}：data 要是字符串或 Uint8Array`); continue }
       if (r.ifHash !== undefined && (typeof r.ifHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(r.ifHash))) {
@@ -1502,10 +1517,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     let p: ActionParams
     try { p = JSON.parse(r.params_json ?? '{}') as ActionParams } catch { p = { ids: [] } }
     let selection: AssetSummary[]
-    try { selection = actionSelection(entry, p.ids ?? []) }
+    let target: AssetSummary | undefined
+    try {
+      selection = actionSelection(entry, p.ids ?? [])
+      target = actionTarget(entry.action, p.target)
+    }
     catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
     update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, ...runReasonFields(r), progress: 0, message: null })
-    launchAction(r.id, entry, p, selection, r.by ?? 'user:unnamed')
+    launchAction(r.id, entry, p, selection, r.by ?? 'user:unnamed', target)
     emitJob(r.id)
   }
 
@@ -1857,20 +1876,21 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       emitJob(jobId)
     },
 
-    async startAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
+    async startAction(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
       const entry = resolveAction(actionId)
       if (!entry) throw new CoreError('not_found', msg`没有这个动作：${actionId}`)
       const ids = [...new Set(req.ids ?? [])]
       const selection = actionSelection(entry, ids)
+      const target = actionTarget(entry.action, req.target)
       const id = uuidv7()
       const at = now()
-      const p: ActionParams = { ids, ...(req.params !== undefined ? { params: req.params } : {}) }
+      const p: ActionParams = { ids, ...(target ? { target: target.id } : {}), ...(req.params !== undefined ? { params: req.params } : {}) }
       prep(`INSERT INTO jobs (id, kind, creator, plugin, status, priority, attempts, progress, params_json, by, created_at, updated_at, run_after)
         VALUES (?, 'action', ?, ?, 'running', ?, 0, 0, ?, ?, ?, ?, 0)`)
         .run(id, `${entry.pluginId}:${entry.action.id}`, entry.pluginId, PRIORITY.visible, JSON.stringify(p), ctx.actor, at, at)
       bump({ kind: 'action', stage: null, status: 'running', asset_id: null }, 1)
       log.info('write', { op: 'action.start', job: id, action: actionId, by: ctx.actor, assets: ids.length })
-      launchAction(id, entry, p, selection, ctx.actor)
+      launchAction(id, entry, p, selection, ctx.actor, target)
       emitJob(id)
       return info(getJob(id)!)
     },

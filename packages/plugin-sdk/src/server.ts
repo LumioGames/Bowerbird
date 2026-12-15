@@ -5,7 +5,7 @@
  */
 import type {
   AssetDetail, AssetSummary, CreateDelivery, DiagnosticReport, DynamicParamSchema, Guid, Hash, IoRouteRule,
-  JobAction, LocalizedMessage, MediaKind, PipelineStage, RegisterFields, Stage, ViewGrid, Query, SearchResponse, Issue, Relation, Bmeta
+  JobAction, Locale, LocalizedMessage, MediaKind, PipelineStage, RegisterFields, Stage, ViewGrid, Query, SearchResponse, Issue, Relation, Bmeta
 } from '@bowerbird/schema'
 
 export type JsonSchema = Record<string, unknown>
@@ -348,15 +348,15 @@ export class LocalizedError extends Error {
   }
 }
 
-export interface ActionContext { actor: string; log: Logger; signal: AbortSignal }
+export interface ActionContext { target?: AssetInfo; actor: string; log: Logger; signal: AbortSignal }
 export interface ActionResult {
   /** New assets, registered by the kernel one by one. */
   assets?: RegisterRequest[]
   /**
-   * New content for assets of the selection, committed by the kernel one by one as「替换内容」: under the library's
+   * New content for selected assets or the declared target, committed by the kernel one by one as「替换内容」: under the library's
    * write lock, by the action's actor, with a version record (`note`, default the action's title), the
    * `asset.updated` event (`fields` holds `content`) and the pipeline run again — the GUID and the `.bmeta` stay. A
-   * string is written as UTF-8. An id outside the selection is refused for that entry, and so is an entry whose
+   * string is written as UTF-8. An id outside that scope is refused for that entry, and so is an entry whose
    * `ifHash` no longer matches the file; the others still commit. What happened to each entry is in the job's
    * message. Actions never write into the library folder themselves.
    */
@@ -377,6 +377,8 @@ export interface ActionReplacement {
 export interface Action {
   id: string
   title: string
+  /** Pick one target before the parameter form. The picker title uses manifest translations. */
+  target?: { formats: string[]; title?: string }
   appliesTo(selection: AssetInfo[]): boolean
   params?: JsonSchema
   run(selection: AssetInfo[], params: unknown, ctx: ActionContext): Promise<ActionResult>
@@ -439,6 +441,8 @@ export interface Creator {
 }
 
 export interface CreateRequest {
+  /** Language of the caller, when supplied by the host. */
+  locale?: Locale
   params: unknown
   inputs: Array<{ role: string; asset: AssetInfo }>
   /** Supplied for mixed runs in request order. Candidate paths are resolved by the kernel, never by clients. */

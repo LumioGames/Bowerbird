@@ -3162,15 +3162,15 @@ export class LibraryServiceImpl implements LibraryService {
     for (const { pluginId, action } of this.plugins().actions()) {
       let ok = false
       try { ok = !!action.appliesTo(sel) } catch (e) { this.log.warn('action appliesTo failed', { plugin: pluginId, action: action.id, error: String(e) }) }
-      if (ok) out.push({ id: `${pluginId}:${action.id}`, pluginId, pluginName: names.get(pluginId) ?? pluginId, title: action.title, ...(action.params ? { params: action.params } : {}) })
+      if (ok) out.push({ id: `${pluginId}:${action.id}`, pluginId, pluginName: names.get(pluginId) ?? pluginId, title: action.title, ...(action.target ? { target: action.target } : {}), ...(action.params ? { params: action.params } : {}) })
     }
     return out
   }
 
   /** Run an action: an `action` job of the pipeline (its outputs register through the kernel's channel). */
-  async runAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
+  async runAction(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
     this.assertWritable()
-    const p = this.requirePipeline() as Pipeline & { startAction?: (id: string, r: { ids: Guid[]; params?: unknown }, c: CallContext) => Promise<JobInfo> }
+    const p = this.requirePipeline() as Pipeline & { startAction?: (id: string, r: { ids: Guid[]; target?: Guid; params?: unknown }, c: CallContext) => Promise<JobInfo> }
     if (typeof p.startAction !== 'function') throw new CoreError('unsupported', msg`这个版本的管线还不能运行插件动作`)
     const i = actionId.indexOf(':')
     const entry = i > 0 ? this.plugins().actions().find(a => a.pluginId === actionId.slice(0, i) && a.action.id === actionId.slice(i + 1)) : undefined
@@ -3180,7 +3180,7 @@ export class LibraryServiceImpl implements LibraryService {
     let applies = false
     try { applies = !!entry.action.appliesTo(sel) } catch { applies = false }
     if (!applies) throw new CoreError('validation_failed', msg`这个动作不适用于选中的资产`, { id: actionId })
-    return p.startAction(actionId, { ids: req.ids, ...(req.params !== undefined ? { params: req.params } : {}) }, ctx)
+    return p.startAction(actionId, req, ctx)
   }
 
   async jobs(): Promise<JobsResponse> {

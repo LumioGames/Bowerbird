@@ -85,7 +85,7 @@ export function assetMenuEntries(i: AssetMenuInput, run: (id: string) => void): 
     item('relate', 'link', t('act.relate'), { disabled: many }),
     item('export', 'package', t('act.export')),
     'sep',
-    ...(i.actions ?? []).map(x => { const title = pluginText(x.pluginId, x.title); return item(`action:${x.id}`, 'puzzle', hasParams(x) ? `${title}…` : title, { hint: pluginText(x.pluginId, x.pluginName) }) }),
+    ...(i.actions ?? []).map(x => { const title = pluginText(x.pluginId, x.title); return item(`action:${x.id}`, 'puzzle', (x.target || hasParams(x)) && !title.endsWith('…') ? `${title}…` : title, { hint: pluginText(x.pluginId, x.pluginName) }) }),
     'sep',
     item('trash', 'trash-2', t('act.trash'), { kbd: mac ? '⌫' : 'Delete', danger: true })
   ]

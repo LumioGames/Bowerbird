@@ -159,7 +159,7 @@ const PLUGINS: Record<string, PluginCase> = {
   },
   'bowerbird.scene': {
     dir: 'plugins/scene',
-    registers: { formats: ['scene'], actions: ['upgrade'] },
+    registers: { formats: ['scene'], actions: ['upgrade', 'place'] },
     context: { settingsOf: { 'bowerbird.model': {} } },
     samples: () => [
       { file: S.scene!, format: 'scene', tech: { objects: 4, models: 2, cameras: 1, coordinates: 'gltf' }, badge: '2 个模型', summary: /湖边小屋试摆/ }

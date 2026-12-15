@@ -196,3 +196,16 @@ it('uses each plugin’s own translations for lists and forms, preserving origin
     expect((await run()).data).toEqual([original, { ...original, pluginId: 'other' }])
   }
 })
+
+it.each([['zh-CN', '目标=', '查看进度'], ['en', 'Target=', 'Check progress']] as const)('resolves the action target in %s', async (locale, label, progress) => {
+  const ctx = context()
+  const selected = '00000000-0000-7000-8000-000000000002'
+  ctx.client.actions.run = async (_, action, body) => {
+    expect(action).toBe('test:place')
+    expect(body).toEqual({ ids: [selected], target: id })
+    return job as never
+  }
+  const result = await capability('action')!.run({ ...ctx, locale }, { action: 'test:place', refs: [selected], target: locale === 'en' ? asset.path : id })
+  expect(result.text).toContain(label + id)
+  expect(result.text).toContain(progress)
+})

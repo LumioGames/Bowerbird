@@ -4,7 +4,7 @@
  * (`registerPreparer`, so the compare views load it the same way and show it so). It is shot at `defaults.time`, through the camera of that moment when it has one (the shot
  * playing, else `defaults.camera`); a scene with a look of its own is always drawn as the scene — its look at that
  * moment, background and all post, the aspect of `defaults.size`. The grid's hover preview of a scene starts from the
- * same shot (`shootScene`). A picture with nothing in it is a failure, not a thumbnail.
+ * same shot (`shootScene`). Only scenes with model members must have visible content.
  */
 import * as THREE from 'three'
 import type { AssetDetail } from '@bowerbird/schema'
@@ -175,11 +175,21 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellA
   try {
     const hub = requireHub()
     const choice = await thumbnailChoice(asset, undefined, shell)
-    shot = await shoot(p, asset, choice, 'thumb', shell)
-    p.stage.setDisplay({ ground: groundShown(choice) })
+    const empty = p.scene?.members.length === 0
+    shot = await shoot(p, asset, choice, empty ? 'summary' : 'thumb', shell)
     const { camera, width: w, height: h } = thumbnailView(p, shot.moment, choice)
+    // An opaque look can conceal a camera miss. Check the subject without its backdrop first.
+    if (!empty && p.scene && !trims(choice, 'thumb')) {
+      const time = shot.time
+      hub.draw(null, w, h, r => p.stage.render(r, camera, [{ channel: 'full', look: p.look, transparent: true }], { kind: 'none' }, w, h, time))
+      if (isBlank(hub.snapshot(w, h))) throw new BlankRenderError()
+    }
+    p.stage.setDisplay({ ground: empty || groundShown(choice), grid: empty })
     renderStill(p, w, h, camera, null, shot.time)
-    const picture = hub.snapshot(w, h)
+    const picture = hub.snapshot(w, h, empty ? ctx => {
+      ctx.fillStyle = '#2a2c31'
+      ctx.fillRect(0, 0, w, h)
+    } : undefined)
     // nothing in the picture (no mesh, no bones): say so instead of storing an empty image (ADR-087)
     if (isBlank(picture)) throw new BlankRenderError()
     const thumb = await canvasToBlob(picture, 'image/webp', 0.9)
@@ -200,6 +210,7 @@ async function summaryOf(asset: AssetDetail, source: FileSource, shell: ShellApi
   try {
     requireHub()
     shot = await shoot(p, asset, await thumbnailChoice(asset, undefined, shell), 'summary', shell)
+    if (p.scene?.members.length === 0) p.stage.setDisplay({ ground: true, grid: true })
     return await summarySheet(p, shot.time)
   } finally {
     release(p, shot)

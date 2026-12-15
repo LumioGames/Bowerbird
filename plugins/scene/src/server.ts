@@ -13,6 +13,7 @@ import { declsFromContributions } from './server/components.js'
 import { sceneCreator } from './server/creator.js'
 import { sceneHandler, type SceneHandlerContext } from './server/scene.js'
 import { modelSettings } from './server/settings.js'
+import { placeAction } from './server/place.js'
 import { upgradeAction } from './server/upgrade.js'
 
 /** This plugin's folder (`dist/server.js` sits one level below it): its component schema files are read from here. */
@@ -30,5 +31,6 @@ export default defineServerPlugin({
     ctx.register.format(sceneHandler(handler))
     ctx.register.creator(sceneCreator)
     ctx.register.action(upgradeAction(handler))
+    ctx.register.action(placeAction(handler))
   }
 })

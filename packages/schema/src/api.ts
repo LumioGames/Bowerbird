@@ -527,7 +527,7 @@ export const CreatorsResponse = z.object({ creators: z.array(CreatorInfo) })
 /** `GET /actions?ids=a,b`: actions whose appliesTo() accepts this selection. */
 export const ActionsResponse = z.object({ actions: z.array(ActionInfo) })
 /** `POST /actions/{id}/runs`: run an action on a selection; returns the job (new assets register through the kernel). */
-export const ActionRunRequest = z.object({ ids: z.array(Guid).min(1), params: z.unknown().optional() })
+export const ActionRunRequest = z.object({ target: Guid.optional(), ids: z.array(Guid).min(1), params: z.unknown().optional() })
 export const CreateRunRequest = z.object({
   params: z.unknown(),
   inputs: z.array(z.union([

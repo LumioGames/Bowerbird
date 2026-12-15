@@ -202,6 +202,7 @@ export const en = {
   ' 输入：{0}': ' Inputs: {0}',
   ' 参数：{0}': ' Parameters: {0}',
   '（在网页里打开它自己的页面）': ' (open its own page in the web app)',
+  '{0} 目标={1}': '{0} Target={1}',
   '这些资产没有可用的动作': 'No actions are available for these assets.',
   '{0} {1} 插件={2}': '{0} {1} Plugin={2}',
   '{0} 个文件，{1} 字节，依赖 {2} 个{3}': 'Files: {0}, bytes: {1}, dependencies: {2}{3}',

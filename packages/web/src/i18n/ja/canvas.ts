@@ -1,5 +1,7 @@
 export default {
   // Canvas and branches
+  'canvas.rename': '名前を変更',
+  'canvas.remove': '削除',
   'canvas.deleteBoard': 'キャンバスを削除',
   'canvas.deleteTitle': 'キャンバス「{name}」を削除しますか？',
   'canvas.deleteBoardHint': 'このマシンのキャンバスだけを削除します。ライブラリのアセットには影響しません。元に戻せません。',

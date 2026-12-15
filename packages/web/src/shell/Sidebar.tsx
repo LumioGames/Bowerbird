@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
 import type { FolderNode, LibraryInfo, SmartView } from '@bowerbird/schema'
 import {
@@ -10,6 +10,7 @@ import { Icon } from '../components/Icon'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
+import { deleteDraft, renameDraft } from '../canvas/drafts'
 import { openCanvas, type CanvasLocation } from '../canvas/navigation'
 import { fmtDateTime, fmtInt } from '../lib/format'
 import { kbd } from '../lib/platform'
@@ -54,6 +55,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
   const curView = onBrowse && curFolder == null && !curSmart ? sp.get('view') ?? 'all' : page === 'issues' ? 'issues' : page === 'trash' ? 'trash' : null
 
   const folders = useQuery({ queryKey: qk.folders(lib), queryFn: () => api.folders.tree(lib) })
+  const qc = useQueryClient()
   const canvases = useQuery({ queryKey: qk.canvases(lib), queryFn: () => api.canvases.list(lib) })
   const showCanvas = (workspaceId?: string) => {
     if (workspaceId && loc.pathname === libPath(lib, `/canvas/${encodeURIComponent(workspaceId)}`)) return
@@ -192,8 +194,22 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
           <div role="tree" aria-label={t('side.canvases')} {...canvasKeys}>
             <Row icon="plus" label={t('bar.newCanvas')} data-onboard={onBrowse ? 'side.canvases' : undefined} onClick={() => showCanvas()} />
             {canvases.data?.canvases.map(c => (
-              <Row key={c.id} icon="waypoints" label={c.title} title={c.title} sub={fmtDateTime(c.updatedAt)} subBlock
-                selected={loc.pathname === libPath(lib, `/canvas/${encodeURIComponent(c.id)}`)} onClick={() => showCanvas(c.id)} />
+              <ContextMenu key={c.id} modal={false}>
+                <ContextMenuTrigger asChild>
+                  <Row icon="waypoints" label={c.title} title={c.title} sub={fmtDateTime(c.updatedAt)} subBlock
+                    selected={loc.pathname === libPath(lib, `/canvas/${encodeURIComponent(c.id)}`)} onClick={() => showCanvas(c.id)}
+                    onKeyDown={e => {
+                      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+                      e.preventDefault()
+                      e.stopPropagation()
+                      if (!e.repeat) void deleteDraft(qc, lib, c)
+                    }} />
+                </ContextMenuTrigger>
+                <ContextMenuContent><MenuEntries kind="context" close={() => {}} entries={[
+                  { id: 'rename', icon: 'pencil', label: t('canvas.rename'), onSelect: () => void renameDraft(qc, lib, c) },
+                  { id: 'delete', icon: 'trash-2', label: t('canvas.remove'), danger: true, onSelect: () => void deleteDraft(qc, lib, c) }
+                ]} /></ContextMenuContent>
+              </ContextMenu>
             ))}
             {canvases.isError && <Row icon="refresh-cw" label={t('common.retry')} onClick={() => void canvases.refetch()} />}
           </div>

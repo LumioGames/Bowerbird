@@ -21,7 +21,7 @@ import { usePluginRegistry } from '../plugins/registry'
 import { CanvasMinimap } from './CanvasMinimap'
 import { Icon, kindIcon } from '../components/Icon'
 import { openQuickLook, type CandidateQuickLookItem } from '../overlays/quicklook'
-import { confirm } from '../overlays/dialogs'
+import { deleteDraft, enqueueDraftWrite, openDrafts, savingDrafts } from './drafts'
 import { forkBranch, seedBoard } from './entry'
 import { openCanvas, type CanvasSeed } from './navigation'
 import { toast, toastError } from '../overlays/toast'
@@ -55,9 +55,6 @@ import {
   type CanvasVersionBranch
 } from './types'
 import './canvas.css'
-
-// Keep writes ordered across a route change followed immediately by reopening the same draft.
-const savingDrafts = new Map<string, Promise<void>>()
 
 function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
   const dx = Math.max(48, Math.abs(x2 - x1) * 0.45)
@@ -258,7 +255,7 @@ export function CreationCanvas({
     const save = () => {
       if (pendingSave.current !== save || draft.current !== session) return
       pendingSave.current = null
-      const next = (savingDrafts.get(key) ?? Promise.resolve()).then(async () => {
+      void enqueueDraftWrite(key, async () => {
         // Compare after earlier writes finish, and only at flush time (never on every keystroke or drag).
         if (JSON.stringify(board) === JSON.stringify(session.saved)) return
         const { workspace } = await api.canvases.put(lib, workspaceId, {
@@ -274,9 +271,7 @@ export function CreationCanvas({
           const row = { id: workspaceId, title: board.title.trim() ? board.title : workspaceId, updatedAt: workspace.updatedAt }
           qc.setQueryData<CanvasListResponse>(queryKey, { canvases: [row, ...list.canvases.filter(c => c.id !== workspaceId)] })
         } else void qc.invalidateQueries({ queryKey })
-      }).catch(toastError)
-      savingDrafts.set(key, next)
-      void next.then(() => { if (savingDrafts.get(key) === next) savingDrafts.delete(key) })
+      })
     }
     pendingSave.current = save
     const timer = setTimeout(save, 600)
@@ -284,26 +279,20 @@ export function CreationCanvas({
   }, [board, hydrated, lib, workspaceId, asset?.id, folder, deleting, qc])
 
   const back = onBack ?? (() => navigate(libPath(lib)))
-  const deleteBoard = async () => {
-    if (!await confirm({ title: t('canvas.deleteTitle', { name: board.title }), body: t('canvas.deleteBoardHint'),
-      confirmLabel: t('canvas.deleteBoard'), danger: true })) return
-    // Cancel the debounce and wait for any in-flight write before deleting. Unmount must not recreate it.
-    pendingSave.current = null
-    setDeleting(true)
+  React.useLayoutEffect(() => {
+    if (!hydrated) return
     const key = JSON.stringify([lib, workspaceId])
-    const session = draft.current
-    const removal = (savingDrafts.get(key) ?? Promise.resolve()).then(async () => {
-      await api.canvases.remove(lib, workspaceId)
-      void qc.invalidateQueries({ queryKey: qk.canvases(lib) })
-      if (session && draft.current === session) {
-        draft.current = null
-        back()
-      }
-    }).catch(error => { setDeleting(false); toastError(error) })
-    savingDrafts.set(key, removal)
-    await removal
-    if (savingDrafts.get(key) === removal) savingDrafts.delete(key)
-  }
+    openDrafts.set(key, {
+      title: board.title,
+      rename: title => setBoard(prev => ({ ...prev, title })),
+      deleting: value => {
+        if (value) pendingSave.current = null
+        setDeleting(value)
+      },
+      removed: () => { draft.current = null; back() }
+    })
+    return () => { openDrafts.delete(key) }
+  }, [hydrated, lib, workspaceId, board.title, back])
 
   React.useEffect(() => {
     const flush = () => pendingSave.current?.()
@@ -477,7 +466,9 @@ export function CreationCanvas({
   const fitNodes = React.useCallback((nodes: CanvasNode[]) => {
     const el = stageRef.current
     if (!el || !nodes.length) { setVp({ x: 32, y: 28, scale: 1 }); return }
-    const pad = 64
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    const pad = Math.min(64, r.width / 8, r.height / 8)
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const n of nodes) {
       minX = Math.min(minX, n.x)
@@ -487,17 +478,15 @@ export function CreationCanvas({
     }
     const bw = Math.max(200, maxX - minX)
     const bh = Math.max(160, maxY - minY)
-    const r = el.getBoundingClientRect()
-    const scale = Math.min(1.15, Math.max(0.35, Math.min((r.width - pad * 2) / bw, (r.height - pad * 2) / bh)))
+    const scale = Math.min(1.15, (r.width - pad * 2) / bw, (r.height - pad * 2) / bh)
     const x = (r.width - bw * scale) / 2 - minX * scale
     const y = (r.height - bh * scale) / 2 - minY * scale
     setVp({ x, y, scale })
   }, [])
   React.useLayoutEffect(() => {
-    if (!hydrated || !seed) return
-    const node = nodes.find(n => n.id === seed.nodeId)
-    if (node) revealNode(node)
-  }, [hydrated, seed, revealNode])
+    // The stage excludes the rail and inspector. Fit the loaded branch once, including seeded inputs.
+    if (hydrated) fitNodes(nodes)
+  }, [hydrated, fitNodes])
 
   const fitView = React.useCallback(() => fitNodes(nodes), [nodes, fitNodes])
   const autoLayout = () => {
@@ -881,6 +870,8 @@ export function CreationCanvas({
   // Global keyboard shortcuts inside the canvas
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The sidebar tree handles its own keys after this window capture listener.
+      if (e.target instanceof Element && e.target.closest('[role="treeitem"]')) return
       if (!hydrated || e.defaultPrevented || e.isComposing || localEditState || overlayOpen()) return
       const mod = e.metaKey || e.ctrlKey
       if (mod && e.key === 'Enter' && selectedNode) {
@@ -994,7 +985,7 @@ export function CreationCanvas({
     const rect = e.currentTarget.getBoundingClientRect()
     const px = e.clientX - rect.left, py = e.clientY - rect.top
     setVp(v => {
-      const nextScale = Math.min(2, Math.max(0.3, v.scale * delta))
+      const nextScale = Math.min(2, Math.max(Math.min(0.3, v.scale), v.scale * delta))
       const ratio = nextScale / v.scale
       return { x: px - (px - v.x) * ratio, y: py - (py - v.y) * ratio, scale: nextScale }
     })
@@ -1068,7 +1059,7 @@ export function CreationCanvas({
         <span className="flex-1" />
 
         {savedDraft && (
-          <Button size="icon-sm" variant="ghost" disabled={deleting} title={t('canvas.deleteBoard')} aria-label={t('canvas.deleteBoard')} onClick={() => void deleteBoard()}>
+          <Button size="icon-sm" variant="ghost" disabled={deleting} title={t('canvas.deleteBoard')} aria-label={t('canvas.deleteBoard')} onClick={() => void deleteDraft(qc, lib, { id: workspaceId, title: board.title })}>
             <Icon name="trash-2" size={12} />
           </Button>
         )}
@@ -1519,7 +1510,7 @@ export function CreationCanvas({
             onPan={(x, y) => setVp(v => ({ ...v, x, y }))} />}
           {/* Bottom-left Viewport HUD */}
           <div className="bb-cv-hud">
-            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label={t('canvas.zoomOut')} onClick={() => setVp(v => ({ ...v, scale: Math.max(0.3, v.scale * 0.85) }))}>−</button>
+            <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label={t('canvas.zoomOut')} onClick={() => setVp(v => ({ ...v, scale: Math.max(Math.min(0.3, v.scale), v.scale * 0.85) }))}>−</button>
             <span className="w-10 text-center font-mono tabular-nums">{Math.round(vp.scale * 100)}%</span>
             <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" aria-label={t('canvas.zoomIn')} onClick={() => setVp(v => ({ ...v, scale: Math.min(2, v.scale * 1.15) }))}>+</button>
             <button type="button" className="rounded px-1.5 py-0.5 hover:bg-fill-hover" onClick={fitView}>{t('canvas.fitShort')}</button>

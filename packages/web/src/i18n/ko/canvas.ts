@@ -1,5 +1,7 @@
 export default {
   // Canvas and branches
+  'canvas.rename': '이름 바꾸기',
+  'canvas.remove': '삭제',
   'canvas.deleteBoard': '캔버스 삭제',
   'canvas.deleteTitle': '‘{name}’ 캔버스를 삭제할까요?',
   'canvas.deleteBoardHint': '이 컴퓨터의 캔버스만 삭제해요. 라이브러리에 등록한 에셋에는 영향이 없어요. 이 작업은 취소할 수 없어요.',

@@ -79,9 +79,9 @@ export function useDialogCreatorResults(lib: string) {
     if (job.status !== 'done' || !job.outputs.length) return
     const outputs = job.outputs
     const open = () => openAssetDetail(navigate, lib, outputs[0]!, { list: outputs })
+    if (outputs.length === 1 && current.current === origin) return open()
     toast({ kind: 'success', title: outputs.length === 1 ? t('cr.completedOne') : t('cr.completed', { n: outputs.length }),
       action: { label: t('common.open'), onClick: open } })
-    if (outputs.length === 1 && current.current === origin) open()
   }, [lib, navigate, pending])
 
   React.useEffect(() => {

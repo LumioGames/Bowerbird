@@ -160,6 +160,21 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     }
   }
 
+  it('first reveals the graph with the settled fit already applied', async () => {
+    const view = openGraph(2)
+    let first: ReturnType<typeof view> | undefined
+    const observer = new MutationObserver(() => {
+      const world = document.querySelector<HTMLElement>('.w2-rg__world')
+      if (world && getComputedStyle(world).opacity !== '0') first ??= view()
+    })
+    observer.observe(document.body, { childList: true, attributes: true, subtree: true })
+    try {
+      await waitFor(() => expect(first).toBeDefined())
+      expect(first!.y).toBeCloseTo(graphHeight / 2)
+      expect((first!.left + first!.right) / 2).toBeCloseTo(graphWidth / 2)
+    } finally { observer.disconnect() }
+  })
+
   it('centres a small graph in the settled area clear of the inspector', async () => {
     const view = openGraph(2)
     await waitFor(() => expect(view().y).toBeCloseTo(graphHeight / 2))
@@ -260,7 +275,7 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     expect(fakeApi.assets.lineage).not.toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ depth: 3, direction: 'both' }))
   })
 
-  it('defaults to View with routed creators, and opens the asset canvas from either toolbar', async () => {
+  it('defaults to View with routed creators, and opens the asset canvas from the header on both tabs', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
     fakeApi.creators.list.mockResolvedValue({ creators: [unrouted, acceptsModel] })
     const first = open('')
@@ -276,8 +291,8 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     await screen.findByRole('button', { name: '建立关系…' })
     expect(screen.getByRole('tab', { name: '关系' }).getAttribute('aria-selected')).toBe('true')
     const buttons = await screen.findAllByRole('button', { name: '在画布里创作' })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[1]!)
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0]!)
     expect(loc()).toBe(`/libraries/lib1/canvas/asset-${A.id}`)
   })
 

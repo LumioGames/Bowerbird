@@ -51,8 +51,8 @@ describe('canvas routes with the real kernel and typed HTTP client', () => {
   })
 })
 
-it('reports unsupported for both canvas commands on a kernel without the draft store', async () => {
-  const fake = createFakeHub()
+it('reports unsupported for both canvas commands on a kernel with only get and save', async () => {
+  const fake = createFakeHub({ svc: { canvas: async () => null, saveCanvas: async (_id, ws) => ws } })
   const app = await buildApp({ hub: fake.hub, host: '127.0.0.1' })
   try {
     const base = `/api/v1/libraries/${LIB}/canvases`

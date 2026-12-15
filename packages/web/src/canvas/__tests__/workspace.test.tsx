@@ -82,7 +82,21 @@ describe('canvas workspace (ADR-133)', () => {
     expect(fakeApi.canvases.put).not.toHaveBeenCalled()
   })
 
-  it('loads an existing asset-<id> draft and keeps the sidebar in sync through rename and delete', async () => {
+  it('renames a closed draft through its menu without opening it or replacing the contents', async () => {
+    const workspace = { id: workspaceId, ...buildBlankBoard(), title: 'Saved', folder: 'props' }
+    fakeApi.canvases.list.mockResolvedValue({ canvases: [{ id: workspaceId, title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }] })
+    fakeApi.canvases.get.mockResolvedValue({ workspace })
+    mount()
+    fireEvent.contextMenu(await screen.findByRole('treeitem', { name: /Saved/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'New name' } })
+    fireEvent.click(dialog.getByRole('button', { name: '重命名' }))
+    await waitFor(() => expect(fakeApi.canvases.put).toHaveBeenCalledWith('lib1', workspaceId, { ...workspace, title: 'New name' }))
+    expect(loc()).toBe(browse)
+  })
+
+  it.each(['keyboard', 'toolbar', 'menu'])('keeps an open draft in sync through rename and delete via %s', async via => {
     const draft = { id: workspaceId, ...buildBlankBoard('concept-to-3d'), title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }
     let saved = true
     fakeApi.canvases.get.mockResolvedValue({ workspace: draft })
@@ -100,7 +114,14 @@ describe('canvas workspace (ADR-133)', () => {
     await screen.findByRole('treeitem', { name: /Renamed/ }, { timeout: 2000 })
     expect(screen.queryByRole('treeitem', { name: /Saved/ })).toBeNull()
     fireEvent.change(title, { target: { value: 'Pending' } })
-    fireEvent.click(screen.getByRole('button', { name: '删除画布' }))
+    const row = screen.getByRole('treeitem', { name: /Renamed/ })
+    if (via === 'keyboard') fireEvent.keyDown(row, { key: 'Delete' })
+    else if (via === 'toolbar') fireEvent.click(screen.getByRole('button', { name: '删除画布' }))
+    else {
+      fireEvent.contextMenu(row)
+      fireEvent.click(await screen.findByRole('menuitem', { name: '删除' }))
+    }
+    expect(document.querySelectorAll('[data-node-id]')).toHaveLength(4)
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '删除画布' }))
     await waitFor(() => expect(loc()).toBe(browse))
     expect(fakeApi.canvases.remove).toHaveBeenCalledWith('lib1', workspaceId)
@@ -165,14 +186,31 @@ describe('canvas workspace (ADR-133)', () => {
 
   it('derives from the selected asset, preserving the saved nodes and wiring the compatible input role', async () => {
     fakeApi.canvases.get.mockResolvedValue({ workspace: { id: workspaceId, ...buildBlankBoard(), title: 'Existing' } })
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(46, 44, 620, 480))
     mount()
     fireEvent.click(screen.getByText('derive'))
     const inspector = await screen.findByTestId('canvas-inspector')
     expect(loc()).toBe(path)
     expect((screen.getByLabelText('生成引擎') as HTMLSelectElement).value).toBe(model.id)
     expect(inspector.textContent).toContain(source.name)
+    rect.mockRestore()
     expect(document.querySelectorAll('[data-node-id]')).toHaveLength(3)
+    const world = document.querySelector<HTMLElement>('.bb-cv-world')!
+    const [, x, y, scale] = world.style.transform.match(/translate\((.+)px, (.+)px\) scale\((.+)\)/)!.map(Number)
+    for (const node of document.querySelectorAll<HTMLElement>('[data-node-id]')) {
+      const left = x! + parseFloat(node.style.left) * scale!
+      const top = y! + parseFloat(node.style.top) * scale!
+      expect(left).toBeGreaterThanOrEqual(0)
+      expect(top).toBeGreaterThanOrEqual(0)
+      expect(left + parseFloat(node.style.width) * scale!).toBeLessThanOrEqual(620)
+      expect(top + parseFloat(node.style.height) * scale!).toBeLessThanOrEqual(480)
+    }
+    const fitted = world.style.transform
+    fireEvent.wheel(world, { deltaY: -100, clientX: 200, clientY: 200 })
+    const zoomed = world.style.transform
+    expect(zoomed).not.toBe(fitted)
     fireEvent.change(screen.getByLabelText('画布名称'), { target: { value: 'Changed' } })
+    expect(world.style.transform).toBe(zoomed)
     fireEvent.click(screen.getByRole('button', { name: '返回' }))
     await waitFor(() => expect(fakeApi.canvases.put).toHaveBeenCalled())
     const branch = fakeApi.canvases.put.mock.calls[0]![2].versions[0]
@@ -202,7 +240,7 @@ describe('unrouted dialog job results', () => {
     done([source.id])
     done([source.id])
     expect(loc()).toBe(`/libraries/lib1/asset/${source.id}`)
-    expect(vi.mocked(toast).mock.calls.filter(([o]) => o.action?.label === '打开')).toHaveLength(1)
+    expect(vi.mocked(toast).mock.calls.filter(([o]) => o.action?.label === '打开')).toHaveLength(0)
   })
   it('recovers completion before the job response and does not open results with no registered assets', async () => {
     await start([])

@@ -1,5 +1,7 @@
 export default {
   // Canvas and branches
+  'canvas.rename': '重命名',
+  'canvas.remove': '删除',
   'canvas.deleteBoard': '删除画布',
   'canvas.deleteTitle': '删除画布「{name}」？',
   'canvas.deleteBoardHint': '只删除本机上的画布，已入库的资产不受影响。此操作无法撤销。',

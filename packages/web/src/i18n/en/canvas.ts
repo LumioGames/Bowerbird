@@ -1,5 +1,7 @@
 export default {
   // Canvas and branches
+  'canvas.rename': 'Rename',
+  'canvas.remove': 'Delete',
   'canvas.deleteBoard': 'Delete canvas',
   'canvas.deleteTitle': 'Delete canvas “{name}”?',
   'canvas.deleteBoardHint': 'This permanently deletes the local canvas. Assets in the library are unaffected.',

@@ -12,7 +12,7 @@ import type Database from 'better-sqlite3'
 import { formatMessage, type Locale, type MessageTemplate, type RenderResultFields } from '@bowerbird/schema'
 import type {
   AssetDetail, AssetPatch, AssetSummary, BatchRequest, BatchResponse, Bmeta, CacheResponse, CandidateFileView,
-  CanvasWorkspace, CheckView, ConfigResponse, CopyResponse, CreateDelivery, CreateRunRequest, CreatorInfo, DiagnosticReport,
+  CanvasSummary, CanvasWorkspace, CheckView, ConfigResponse, CopyResponse, CreateDelivery, CreateRunRequest, CreatorInfo, DiagnosticReport,
   DynamicParamSchema, EventType, EventPayload, ExportPlan, ExportRequest, FolderDefaults, FolderNode, Guid,
   Issue, IssueType, JobAction, JobCandidatesResponse, JobInfo, JobsResponse, LibraryInfo, LibraryJson, LibraryRef,
   LibrarySettings, Lineage, LineageQuery, MachineConfig, OnConflict, PickCandidatesRequest, PickCandidatesResponse,
@@ -453,6 +453,8 @@ export interface LibraryService {
   discardJobCandidates?(jobId: string, ctx: CallContext): Promise<void>
   cancelJob(id: string, ctx: CallContext): Promise<void>
   retryJobs(req: { assetIds?: Guid[]; stage?: PipelineStage; failed?: boolean; jobIds?: string[] }, ctx: CallContext): Promise<void>
+  listCanvases?(): Promise<CanvasSummary[]>
+  deleteCanvas?(workspaceId: string, ctx: CallContext): Promise<void>
   canvas?(workspaceId: string): Promise<CanvasWorkspace | null>
   saveCanvas?(workspaceId: string, workspace: CanvasWorkspace, ctx: CallContext): Promise<CanvasWorkspace>
 

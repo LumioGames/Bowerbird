@@ -230,7 +230,7 @@ export function DetailPage() {
       <div className="w2-dpane" key={tab} id={PANEL_ID} role="tabpanel" aria-labelledby={tabDomId(tab)}>
         {tab === 'view' && <ViewerHost lib={lib} asset={shown} className="w2-vhost" viewParams={viewParams} />}
         {tab === 'rel' && <RelationGraph key={JSON.stringify(focusRel)} lib={lib} asset={asset} creators={creators.data?.creators}
-          onOpenAsset={nid => go(nid, 'rel')} onCreateOnCanvas={launch} focusRel={focusRel} />}
+          onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />}
         {tab === 'ver' && <VersionsTab lib={lib} asset={asset} />}
         {tab === 'rev' && <ReviewTab lib={lib} asset={asset} />}
         {tab === 'obj' && <ObjectOverview lib={lib} asset={asset} onOpen={nid => go(nid)} />}

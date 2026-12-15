@@ -95,12 +95,13 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
         return
       }
       const isStore = (x: PluginInfo) => x.contributes.includes('versionStore')
+      // The built-in fallback steps aside automatically. Disabling it here would persist a user opt-out.
+      const others = (q.data?.plugins ?? []).filter(x => x.id !== p.id && !x.defaultVersionStore && x.status === 'enabled' && isStore(x))
       if (p.status === 'enabled') {
         await api.plugins.disable(p.id, lib)
         toast({ title: t(isStore(p) ? 'set.p.vsDisabled' : 'set.p.disabled', { name: p.displayName }) })
-      } else if (isStore(p) && (q.data?.plugins ?? []).some(x => x.id !== p.id && x.status === 'enabled' && isStore(x))) {
+      } else if (isStore(p) && others.length) {
         /* a library uses one version plugin at a time (versioning.md): switch over, or change nothing */
-        const others = (q.data?.plugins ?? []).filter(x => x.id !== p.id && x.status === 'enabled' && isStore(x))
         const other = others.map(x => pluginText(x.id, x.displayName)).join('、')
         const ok = await confirm({ title: t('set.p.vsSwitchTitle', { name: p.displayName }), body: t('set.p.vsSwitchText', { name: p.displayName, other }), confirmLabel: t('set.p.vsSwitch', { name: p.displayName, other }) })
         if (!ok) return

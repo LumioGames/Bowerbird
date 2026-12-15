@@ -110,7 +110,9 @@ const ja: Record<string, string> = {
 
   /* versions */
   'ver.noPluginTitle': '変更だけを記録し、古いファイルは保存していません',
-  'ver.noPluginText': 'Bowerbird 自体は古いバージョンの内容を保存しません。バージョンプラグインを入れると、プレビュー・比較・復元ができます。',
+  'ver.noDefaultStore': 'バージョンプラグインが無効です。設定で選択できます。',
+  'ver.noPluginText': 'バージョンプラグインが無効です。設定で{name}を再び有効にするか、別のプラグインを選べます。',
+  'ver.pluginSettings': 'プラグイン設定を開く',
   'ver.pickPlugin': 'バージョンプラグインを選択…',
   'ver.pickTitle': 'バージョンプラグインを選択',
   'ver.pickNote': '既存のバージョン記録に内容は補完されず、インストール後から保存されます。',

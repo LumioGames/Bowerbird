@@ -53,9 +53,9 @@ test('正常：「N 个资产 · M 条问题」；按错误 / 警告 / 提示分
   await expect(btns('plugin-missing')).toHaveText(['去安装'])
   await expect(btns('duplicate-content')).toHaveText(['忽略', '标为副本'])
   for (const b of await page.locator('.w2-it__acts button').all()) await expect(b).not.toHaveClass(/primary|danger/)
-  // without a version plugin「对比变化」is off and says why
-  await expect(btns('stale-upstream').first()).toBeDisabled()
-  await expect(btns('stale-upstream').first()).toHaveAttribute('title', /版本插件/)
+  // The default version store makes the upstream comparison available.
+  await expect(btns('stale-upstream').first()).toBeEnabled()
+  await expect(btns('stale-upstream').first()).not.toHaveAttribute('title', /版本插件/)
 })
 
 test('级别筛选：全部 / 错误 / 警告 / 提示 带数量，只显示选中的级别', async ({ page }) => {

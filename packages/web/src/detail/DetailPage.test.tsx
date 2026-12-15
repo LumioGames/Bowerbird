@@ -319,6 +319,14 @@ describe('no made-up history (P1-6)', () => {
     expect(document.body.textContent).not.toMatch(/时的关系/)
   })
 
+  it('offers plugin settings to turn snapshots back on', async () => {
+    fakeApi.assets.versions.mockResolvedValue({ versions: [], store: null, defaultStore: { id: 'test.default', displayName: '本地历史' } })
+    fakeApi.assets.get.mockImplementation(async () => two)
+    renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${two.id}`, search: '?tab=ver', state: { from, trail: [] } }])
+    expect(await screen.findByRole('button', { name: '前往插件设置' })).toBeDefined()
+    expect(screen.getByText(/重新开启本地历史/)).toBeDefined()
+  })
+
   it('the versions tab with a version plugin has no「全部 / 内容 / 标签与关系」filter (nothing records that history)', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ versionStore: store as never }))
     fakeApi.assets.get.mockImplementation(async () => two)

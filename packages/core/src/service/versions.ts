@@ -3,7 +3,7 @@
  * commit; asset files are committed together with their sidecars. Without a version store plugin nothing happens.
  *
  * A commit that fails is not dropped: its paths are handed over again with the next one, and the failure is reported
- * (a library issue, versioning.md「提交失败」) until a commit succeeds.
+ * (a library issue, versioning.md「提交失败」) until the failed work itself succeeds.
  */
 import { SIDECAR_SUFFIX } from '@bowerbird/schema'
 import type { CoreLogger, LibraryPlugins } from '../contracts.js'
@@ -28,6 +28,7 @@ export class VersionCommitter {
   private failedPaths = new Set<string>()
   private failedActors = new Set<string>()
   private failedMessages = new Set<string>()
+  private setupFailure: CommitFailure | null = null
   private lastFailure: CommitFailure | null = null
   private timer: NodeJS.Timeout | null = null
   /** The commit under way, if any: commits go one after another, and `flush` waits for all of them (ADR-095). */
@@ -40,7 +41,7 @@ export class VersionCommitter {
     private readonly report?: CommitReport
   ) {}
 
-  /** The last failure not made up for yet; null when the last commit succeeded. */
+  /** The last failure not made up for yet, including setup failures. */
   get failure(): CommitFailure | null { return this.lastFailure }
 
   /** Whether a batch that failed waits to be handed over again. */
@@ -80,16 +81,18 @@ export class VersionCommitter {
   setUp(ok: boolean, error?: unknown): void {
     const vs = this.plugins()?.versionStore()
     if (ok) {
+      this.setupFailure = null
       if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
       return
     }
     if (!vs) return
-    this.lastFailure = { at: new Date().toISOString(), error: messageOf(error), paths: this.failedPaths.size }
+    this.setupFailure = this.lastFailure = { at: new Date().toISOString(), error: messageOf(error), paths: this.failedPaths.size }
     this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
   }
 
   /** The version store changed or went away: what failed for the old one is not handed to the new one. */
   reset(): void {
+    this.setupFailure = null
     this.failedPaths.clear(); this.failedActors.clear(); this.failedMessages.clear()
     if (this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
   }
@@ -121,9 +124,16 @@ export class VersionCommitter {
         for (const p of retried.paths) this.failedPaths.delete(p)
         for (const a of retried.actors) this.failedActors.delete(a)
         for (const m of retried.messages) this.failedMessages.delete(m)
-        if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
+        if (!this.failedPaths.size && this.setupFailure) {
+          this.lastFailure = this.setupFailure
+          this.report?.failed({ ...this.lastFailure, plugin: vs.pluginId, store: vs.displayName })
+        } else if (!this.failedPaths.size && this.lastFailure) { this.lastFailure = null; this.report?.succeeded() }
       } catch (e) {
-        for (const p of paths) this.failedPaths.add(p)
+        const subset = (e as { failedPaths?: unknown } | null)?.failedPaths
+        const failed = Array.isArray(subset) ? new Set(subset) : null
+        const retry = failed ? paths.filter(p => failed.has(p)) : []
+        for (const p of retried.paths) this.failedPaths.delete(p)
+        for (const p of retry.length ? retry : paths) this.failedPaths.add(p)
         for (const a of fresh.actors) this.failedActors.add(a)
         for (const m of fresh.messages) this.failedMessages.add(m)
         this.lastFailure = { at, error: messageOf(e), paths: this.failedPaths.size }

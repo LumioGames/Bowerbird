@@ -1,0 +1,118 @@
+{
+  "name": "@bowerbird/plugin-version-snapshot",
+  "version": "0.1.0",
+  "description": "Local, content-addressed asset version snapshots",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LumioGames/Bowerbird.git",
+    "directory": "plugins/version-snapshot"
+  },
+  "homepage": "https://github.com/LumioGames/Bowerbird#readme",
+  "bugs": {
+    "url": "https://github.com/LumioGames/Bowerbird/issues"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b && bowerbird-plugin-build",
+    "typecheck": "tsc -b"
+  },
+  "bowerbird": {
+    "id": "bowerbird.version-snapshot",
+    "displayName": "版本快照",
+    "description": "在资产库里保存每一版文件，供预览、对比和恢复。启用其他版本插件时自动停用。",
+    "apiVersion": 1,
+    "optionalBuiltin": true,
+    "server": "./dist/server.js",
+    "web": "./dist/web.js",
+    "contributes": {
+      "versionStore": {
+        "id": "snapshot",
+        "displayName": "版本快照"
+      },
+      "settings": {
+        "type": "object",
+        "properties": {
+          "keep": {
+            "type": "integer",
+            "title": "每个文件保留的版本数",
+            "description": "包含当前版本。下次保存时会清理超出数量的旧内容，版本记录仍然保留。",
+            "scope": "library",
+            "minimum": 1,
+            "default": 10
+          },
+          "preSave": {
+            "type": "string",
+            "title": "预先保存当前文件",
+            "description": "自动模式仅在文件系统支持写时复制克隆时预先保存。不支持时，开启会把资产库再存一份。",
+            "scope": "library",
+            "enum": [
+              "auto",
+              "on",
+              "off"
+            ],
+            "enumNames": [
+              "自动",
+              "开",
+              "关"
+            ],
+            "default": "auto"
+          }
+        }
+      },
+      "ui": {
+        "settingsPages": [
+          "storage"
+        ]
+      }
+    },
+    "l10n": {
+      "en": {
+        "版本快照": "Version snapshots",
+        "在资产库里保存每一版文件，供预览、对比和恢复。启用其他版本插件时自动停用。": "Saves file versions in the library for preview, comparison and restore. Steps aside when another version plugin is enabled.",
+        "每个文件保留的版本数": "Versions to keep per file",
+        "包含当前版本。下次保存时会清理超出数量的旧内容，版本记录仍然保留。": "Includes the current version. The next save removes older content beyond this limit and keeps the version records.",
+        "预先保存当前文件": "Pre-save current files",
+        "自动模式仅在文件系统支持写时复制克隆时预先保存。不支持时，开启会把资产库再存一份。": "Auto pre-saves only on file systems with copy-on-write cloning. Turning this on elsewhere makes a second copy of the library.",
+        "自动": "Auto",
+        "开": "On",
+        "关": "Off"
+      },
+      "ja": {
+        "版本快照": "バージョンスナップショット",
+        "在资产库里保存每一版文件，供预览、对比和恢复。启用其他版本插件时自动停用。": "プレビュー、比較、復元のために各バージョンをライブラリに保存します。他のバージョンプラグインが有効になると自動で停止します。",
+        "每个文件保留的版本数": "ファイルごとに保持するバージョン数",
+        "包含当前版本。下次保存时会清理超出数量的旧内容，版本记录仍然保留。": "現在のバージョンを含みます。次回保存時に上限を超えた古い内容を削除し、履歴は残します。",
+        "预先保存当前文件": "現在のファイルを事前に保存",
+        "自动模式仅在文件系统支持写时复制克隆时预先保存。不支持时，开启会把资产库再存一份。": "自動では書き込み時コピーのクローンに対応する場合のみ保存します。非対応の環境でオンにするとライブラリ全体が複製されます。",
+        "自动": "自動",
+        "开": "オン",
+        "关": "オフ"
+      },
+      "ko": {
+        "版本快照": "버전 스냅샷",
+        "在资产库里保存每一版文件，供预览、对比和恢复。启用其他版本插件时自动停用。": "미리 보기, 비교 및 복원을 위해 라이브러리에 각 파일 버전을 저장합니다. 다른 버전 플러그인을 켜면 자동으로 중지됩니다.",
+        "每个文件保留的版本数": "파일별 보관 버전 수",
+        "包含当前版本。下次保存时会清理超出数量的旧内容，版本记录仍然保留。": "현재 버전을 포함합니다. 다음 저장 시 한도를 초과한 이전 내용은 삭제되고 버전 기록은 유지됩니다.",
+        "预先保存当前文件": "현재 파일 미리 저장",
+        "自动模式仅在文件系统支持写时复制克隆时预先保存。不支持时，开启会把资产库再存一份。": "자동은 쓰기 시 복제 기능을 지원할 때만 저장합니다. 지원하지 않는 환경에서 켜면 라이브러리가 한 번 더 복사됩니다.",
+        "自动": "자동",
+        "开": "켜기",
+        "关": "끄기"
+      }
+    },
+    "defaultVersionStore": true
+  },
+  "dependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@bowerbird/plugin-build": "workspace:*",
+    "@types/react": "19.3.2",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  }
+}

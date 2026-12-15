@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
@@ -62,7 +63,7 @@ export function VersionStoreCard({ lib, pluginId }: { lib: string; pluginId: str
       </div>
       {q.isPending ? <Skeleton rows={2} />
         : q.isError ? <p className="m-0 text-[12px] text-danger-ink" role="alert">{t('set.vs.statusError', { error: errText(q.error) })}</p>
-          : !info!.store ? <p className="m-0 text-[12px] text-ink-2">{t('set.vs.none')}</p>
+          : !info!.store ? <p className="m-0 text-[12px] text-ink-2">{t('set.vs.none')} <Link to={`/libraries/${encodeURIComponent(lib)}/settings/plugins`}>{t('ver.pluginSettings')}</Link></p>
             : !mine ? <p className="m-0 text-[12px] text-ink-2" data-level="warning">{t('set.vs.notUsed', { used: pluginText(info!.store.id, info!.store.displayName) })}</p>
               : (
                 <div className="grid gap-1.5 text-[12px]">

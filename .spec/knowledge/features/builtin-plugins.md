@@ -8,7 +8,7 @@ metadata:
 
 # 内置插件
 
-随内核发布十个内置插件，代码在 `plugins/` 下：图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；生图与贴图、Tripo3D 生成模型、建模三个可选，随主包分发，清单里写 `optionalBuiltin: true`，资产库的 `library.json` 声明了才启用（ADR-104）。它们使用与第三方插件完全相同的接口与构建方式，本身也是插件接口的参考实现。实现细则见 ADR-055（图片、视频、音频、文档、关键词搜索）与 ADR-056（3D 模型）；模型的取景与动画见 ADR-085 至 ADR-089。
+主包分发十一个内置插件，代码在 `plugins/` 下。图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开。其余四个在清单里写 `optionalBuiltin: true`，可按资产库开关。版本快照默认启用（ADR-135），生图与贴图、Tripo3D 生成模型、建模由资产库的 `library.json` 声明后启用（ADR-104）。它们使用与第三方插件相同的接口与构建方式。实现细则见 ADR-055（图片、视频、音频、文档、关键词搜索）与 ADR-056（3D 模型），模型的取景与动画见 ADR-085 至 ADR-089。
 
 ## 背景 / 目标
 
@@ -30,6 +30,7 @@ metadata:
 | `bowerbird.scene` | 3D 场景（`*.scene.json`），见下文「3D 场景」与 [`scene-plugin.md`](scene-plugin.md) | 浏览器 | 无 |
 | `bowerbird.doc` | Markdown、HTML、TXT、JSON；着色、配置与表格类的文本文件（清单见「文档」）；带 `index.html` 的包式资产 | 不生成图片 | 无 |
 | `bowerbird.search-keyword` | — | — | 无 |
+| `bowerbird.version-snapshot`（默认启用） | 保存资产文件的历史版本，见下文「版本快照」 | — | 无 |
 | `bowerbird.gen-image`（可选） | 不认领格式，提供生图与贴图的创建方式，见 [`generation-pipelines.md`](generation-pipelines.md) | — | 生图服务的接口 |
 | `bowerbird.gen-model`（可选） | 不认领格式，提供 Tripo3D 生成模型的创建方式，见 [`generation-pipelines.md`](generation-pipelines.md) | — | Tripo3D（MCP 或接口） |
 | `bowerbird.modeling`（可选） | 模型源（`*.model.ts`），见下文「建模」与 [`modeling-plugin.md`](modeling-plugin.md) | 浏览器 | 无 |
@@ -489,6 +490,12 @@ size: 1.26 × 0.95 × 0.87 m   # 宽 × 高 × 深
 **对比视图**：Markdown、TXT、JSON 与按纯文本显示的格式按行显示文本差异，可在并排与合并两种视图间切换，并显示增加与删除的行数；HTML 并排显示两个原型，其他方式不可用，原因是「网页原型只能并排」。
 
 **Agent 摘要**：标题与开头若干行文字；写了目标尺寸时一并给出。无概览图。
+
+### 版本快照
+
+`bowerbird.version-snapshot` 通过版本存储扩展点把资产文件保存在库内的 `.bowerbird/versions/`。相同内容按 SHA-256 去重，每个文件默认保留最近 10 版，含当前版。插件设置可调整保留数量、查看占用、清理旧版本。版本记录由内核保留，清理后仍能查看。
+
+新库和已有库默认启用。每个资产单独保存历史。覆盖文件前先保存磁盘上的内容，保存失败就停止替换。预先保存当前文件可选自动、开、关，默认自动，仅在支持写时复制克隆时进行。其他文件系统上开启会额外复制整库。其他版本插件生效时，版本快照自动停用，原有快照留在原处。使用者也可以单独关闭它。详见 [版本管理](versioning.md)。
 
 ### 关键词搜索
 

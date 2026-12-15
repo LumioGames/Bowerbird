@@ -427,6 +427,29 @@ describe('settings · version plugins', () => {
     expect(screen.queryByRole('button', { name: '同步' })).toBeNull()
   })
 
+  it('offers a switch to re-enable the disabled default store', async () => {
+    const fallback = plugin({ id: 'test.fallback', defaultVersionStore: true, displayName: '版本快照', builtin: true,
+      optionalBuiltin: true, contributes: ['versionStore'], formats: [], status: 'disabled' })
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [fallback] })
+    fakeApi.plugins.enable.mockResolvedValue({ plugins: [] })
+    renderRoutes(page, ['/libraries/lib1/settings/plugins'])
+    fireEvent.click(await screen.findByRole('switch', { name: '启用 版本快照' }))
+    await waitFor(() => expect(fakeApi.plugins.enable).toHaveBeenCalledWith(fallback.id, 'lib1'))
+  })
+
+  it('enabling Git when only snapshots are active needs no confirmation or explicit disable', async () => {
+    const ask = vi.fn(async () => false)
+    setConfirmImpl(ask)
+    const snapshots = plugin({ id: 'test.fallback', defaultVersionStore: true, displayName: '版本快照', builtin: true, optionalBuiltin: true, contributes: ['versionStore'], formats: [] })
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [snapshots, git] })
+    fakeApi.plugins.enable.mockResolvedValue({ plugins: [] })
+    renderRoutes(page, ['/libraries/lib1/settings/plugins'])
+    fireEvent.click(await screen.findByRole('switch', { name: '启用 Git LFS' }))
+    await waitFor(() => expect(fakeApi.plugins.enable).toHaveBeenCalledWith(git.id, 'lib1'))
+    expect(ask).not.toHaveBeenCalled()
+    expect(fakeApi.plugins.disable).not.toHaveBeenCalled()
+  })
+
   it('turning on a second version plugin asks to switch; yes disables the other first, no changes nothing', async () => {
     let asked: ConfirmOptions | null = null
     let answer = false

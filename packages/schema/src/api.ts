@@ -290,6 +290,8 @@ export const LineageQuery = z.object({
 export type LineageQuery = z.infer<typeof LineageQuery>
 
 export const VersionsResponse = z.object({
+  /** Installed default offered when no version store is active. */
+  defaultStore: z.object({ id: z.string(), displayName: z.string() }).optional(),
   versions: z.array(VersionView),
   /** Enabled version store plugin, null without one (records only). */
   store: z.object({ id: z.string(), displayName: z.string() }).nullable()
@@ -302,10 +304,12 @@ export type VersionsResponse = z.infer<typeof VersionsResponse>
  * store could not answer; `statusError` says why.
  */
 export const VersionStoreInfo = z.object({
+  /** Installed default offered when no version store is active. */
+  defaultStore: z.object({ id: z.string(), displayName: z.string() }).optional(),
   store: z.object({ id: z.string(), displayName: z.string() }).nullable(),
   /** Other version plugins enabled for the library and not used (only the first one is). */
   unused: z.array(z.string()),
-  status: z.object({ ready: z.boolean(), dirty: z.boolean(), remoteReachable: z.boolean().optional(), message: z.string().optional() }).nullable(),
+  status: z.object({ ready: z.boolean(), dirty: z.boolean(), protectsOverwrite: z.boolean().optional(), remoteReachable: z.boolean().optional(), message: z.string().optional() }).nullable(),
   statusError: z.string().optional(),
   /** The last commit that failed and has not been made since: when, why, how many paths wait for it. */
   failed: z.object({ at: IsoTime, error: z.string(), paths: z.number().int() }).nullable(),

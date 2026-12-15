@@ -184,7 +184,7 @@ test('Agent 接入：地址（可复制）、搜索的默认范围、名字约�
   await expect(body(page).getByLabel('命令行', { exact: true })).toContainText('bb search')
 })
 
-test('插件：固定的安全说明；内置插件不能禁用；资产库需要但本机未安装（安装先确认）', async ({ page }) => {
+test('插件：固定的安全说明；常开内置插件不能禁用；资产库需要但本机未安装（安装先确认）', async ({ page }) => {
   await open(page, 'plugins')
   await expect(body(page).locator('.w2-st__trust')).toHaveText('插件在本机以完全信任的方式运行，能读写资产库里的所有文件。只安装来源可信的插件。')
   await expect(body(page).locator('h2 small')).toContainText('每台电脑各自安装')
@@ -201,6 +201,17 @@ test('插件：固定的安全说明；内置插件不能禁用；资产库需�
   await expect(d).toContainText('安装 community.spine？')
   await expect(d).toContainText('来源：npm 包 community.spine ^1.4.0。插件在本机以完全信任的方式运行，能读写资产库里的所有文件。')
   await d.getByRole('button', { name: '取消' }).click()
+})
+
+test('版本快照默认开启，可按库开关，设置页显示保留数量、占用和清理入口', async ({ page }) => {
+  await open(page, 'plugins')
+  const snapshots = plugin(page, 'bowerbird.version-snapshot')
+  await expect(snapshots.getByRole('switch', { name: '启用 版本快照' })).toBeChecked()
+  await snapshots.getByRole('button', { name: '插件设置' }).click()
+  await expect(body(page)).toContainText('每个文件保留的版本数')
+  await expect(body(page)).toContainText(/占用 .+，共 \d+ 份不同的文件内容/)
+  await expect(body(page).getByRole('button', { name: '清理旧版本…' })).toBeVisible()
+  await expect(body(page).getByRole('button', { name: '同步', exact: true })).toHaveCount(0)
 })
 
 test('插件：「安装插件…」填本机路径安装 Forge；禁用 / 启用；有设置的出现在「插件设置」', async ({ page }) => {

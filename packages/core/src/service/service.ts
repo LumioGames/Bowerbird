@@ -47,6 +47,7 @@ import { planExport } from './export.js'
 import { createHandle } from './handle.js'
 import { similarTags, similarity, tagFieldHint } from './similar.js'
 import { VersionCommitter } from './versions.js'
+import { setDefaultEnabled } from '../plugins/default-version-store.js'
 import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
 import { CanvasStore } from '../canvases/store.js'
 
@@ -274,7 +275,9 @@ export class LibraryServiceImpl implements LibraryService {
         await query.clearProviders().catch(() => {})
       }
       // idle(): the index is built once the retry for files still being written has run too
-      this.startupScan = this.scanner.scan('full').then(() => this.scanner.idle()).catch(e => this.log.error('startup scan failed', { error: String(e) })).finally(() => { this.indexBuilding = false })
+      this.startupScan = this.scanner.scan('full').then(() => this.scanner.idle())
+        .catch(e => this.log.error('startup scan failed', { error: String(e) }))
+        .finally(() => { this.indexBuilding = false })
       this.startBackground()
     }
     return this
@@ -1453,27 +1456,54 @@ export class LibraryServiceImpl implements LibraryService {
   async purge(trashId: string, ctx: CallContext): Promise<void> {
     await this.write('trash.purge', ctx, { trashId }, async () => {
       if (!this.store.trashRow(trashId)) throw new CoreError('not_found', msg`回收站里没有这一项：${trashId}`, { trashId })
-      await this.purgeEntry(trashId)
+      await this.purgeEntries([trashId])
       this.emit('trash.updated', {})
     })
   }
 
   async emptyTrash(ctx: CallContext): Promise<void> {
     await this.write('trash.empty', ctx, {}, async () => {
-      for (const t of this.store.trashRows()) await this.purgeEntry(t.id)
+      await this.purgeEntries(this.store.trashRows().map(t => t.id))
       this.emit('trash.updated', {})
     })
   }
 
-  private async purgeEntry(trashId: string): Promise<void> {
-    const t = this.store.trashRow(trashId)
-    if (t?.meta_json) {
-      const meta = JSON.parse(t.meta_json) as Bmeta
-      if (meta.thumbnail) await this.fs.removeThumb(meta.thumbnail)
+  private async purgeEntries(trashIds: string[]): Promise<number> {
+    const plugins = this._plugins
+    const vs = plugins?.versionStore()
+    const purged = new Set<Guid>()
+    let count = 0
+    try {
+      for (const trashId of trashIds) {
+        const t = this.store.trashRow(trashId)
+        if (!t) continue // restored while expiry was waiting for the lock
+        if (t.meta_json) {
+          const meta = JSON.parse(t.meta_json) as Bmeta
+          if (meta.thumbnail) await this.fs.removeThumb(meta.thumbnail)
+        }
+        // Removing a vanished folder is a successful no-op. The index alone cannot authorize forgetting.
+        const info = vs?.store.forget ? await this.fs.readTrashInfo(trashId) : null
+        await this.fs.purgeTrashEntry(trashId)
+        this.store.deleteTrash(trashId)
+        count++
+        // A loose sidecar can carry the GUID of a live asset. It and folder settings are not assets.
+        if (info?.id === trashId && info.assetId === t.asset_id && !info.kind) purged.add(t.asset_id)
+        this.emit('asset.removed', { id: t.asset_id, reason: 'purged' })
+      }
+    } finally {
+      // Even if a later entry failed, notify the active store about the completed part of this batch.
+      if (purged.size && plugins && vs?.store.forget) {
+        try {
+          // A backup can bring the same GUID back more than once. Check what remains after the entire batch.
+          for (const t of this.store.trashRows()) {
+            if (purged.has(t.asset_id) && (JSON.parse(t.info_json) as TrashInfo).kind !== 'folder-meta') purged.delete(t.asset_id)
+          }
+          const ids = [...purged].filter(id => !this.store.row(id))
+          if (ids.length) await plugins.invoke(vs.pluginId, 'versionStore.forget', () => vs.store.forget!(ids))
+        } catch (e) { this.log.warn('version store forget failed', { plugin: vs.pluginId, count: purged.size, error: String(e) }) }
+      }
     }
-    await this.fs.purgeTrashEntry(trashId)
-    this.store.deleteTrash(trashId)
-    if (t) this.emit('asset.removed', { id: t.asset_id, reason: 'purged' })
+    return count
   }
 
   /** Entries older than `settings.trashDays` are removed for good. */
@@ -1482,12 +1512,13 @@ export class LibraryServiceImpl implements LibraryService {
     const days = this.settings().trashDays ?? 7
     const expired = this.store.trashRows().filter(t => this.now() - Date.parse(t.deleted_at) >= days * DAY)
     if (!expired.length) return 0
-    await this.core.lock.run(async () => {
-      for (const t of expired) await this.purgeEntry(t.id)
-      this.log.info('write', { op: 'trash.expire', actor: SCANNER_ACTOR, library: this.id, count: expired.length })
+    const count = await this.core.lock.run(async () => {
+      const removed = await this.purgeEntries(expired.map(t => t.id))
+      this.log.info('write', { op: 'trash.expire', actor: SCANNER_ACTOR, library: this.id, count: removed })
+      return removed
     })
     this.emit('trash.updated', {})
-    return expired.length
+    return count
   }
 
   /* ───────────── content ───────────── */
@@ -1519,6 +1550,15 @@ export class LibraryServiceImpl implements LibraryService {
       let now: string | null = null
       try { now = await this.fs.hash(row.path) } catch { now = null }
       if (now !== extra.ifHash) throw new CoreError('conflict', msg`${row.path} 在动作读取以后改过了，没有写；重新运行这个动作`, { hash: now })
+    }
+    const vs = this._plugins?.versionStore()
+    if (vs?.store.beforeOverwrite) {
+      try {
+        await this._plugins!.invoke(vs.pluginId, 'versionStore.beforeOverwrite', () =>
+          vs.store.beforeOverwrite!({ path: row.path, assetId: row.id, hash: freshMeta.hash }))
+      } catch (e) {
+        throw new CoreError('conflict', msg`没能保存上一版，所以没有替换。请重试。原因：${messageOf(e)}`)
+      }
     }
     if (file.kind === 'bytes') await this.fs.writeFile(row.path, file.data)
     else if (file.kind === 'path') await this.fs.copyIn(file.abs, row.path)
@@ -1902,7 +1942,12 @@ export class LibraryServiceImpl implements LibraryService {
       const restoredFrom = typeof (v as Record<string, unknown>).restoredFrom === 'number' ? (v as Record<string, unknown>).restoredFrom as number : undefined
       out.push({ ...v, n: i + 1, current: i === list.length - 1, hasContent, ...(restoredFrom ? { restoredFrom } : {}) })
     }
-    return { versions: out, store: vs ? { id: vs.pluginId, displayName: vs.displayName } : null }
+    return { versions: out, ...(!vs && this.defaultStoreInfo()), store: vs ? { id: vs.pluginId, displayName: vs.displayName } : null }
+  }
+
+  private defaultStoreInfo() {
+    const plugin = this.o.pluginHost.list(this.handle).find(p => p.builtin && p.defaultVersionStore)
+    return plugin ? { defaultStore: { id: plugin.id, displayName: plugin.displayName } } : {}
   }
 
   /**
@@ -1912,12 +1957,13 @@ export class LibraryServiceImpl implements LibraryService {
   async versionStoreInfo(): Promise<VersionStoreInfo> {
     const vs = this._plugins?.versionStore() ?? null
     const failed = vs ? this.committer.failure : null
-    if (!vs) return { store: null, unused: [], status: null, failed: null, canSync: false }
+    if (!vs) return { ...this.defaultStoreInfo(), store: null, unused: [], status: null, failed: null, canSync: false }
     let status: VersionStoreInfo['status'] = null
     let statusError: string | undefined
     try {
       const st = await this._plugins!.invoke(vs.pluginId, 'versionStore.status', () => vs.store.status())
       status = { ready: !!st.ready, dirty: !!st.dirty, ...(st.remoteReachable !== undefined ? { remoteReachable: st.remoteReachable } : {}), ...(st.message ? { message: st.message } : {}) }
+      if (st.ready && st.protectsOverwrite && vs.store.beforeOverwrite && !this.readOnly) status.protectsOverwrite = true
     } catch (e) { statusError = e instanceof Error ? e.message : String(e) }
     return {
       store: { id: vs.pluginId, displayName: vs.displayName }, unused: [...(vs.conflicts ?? [])], status,
@@ -3822,7 +3868,7 @@ export class LibraryServiceImpl implements LibraryService {
     let done: Promise<void> = Promise.resolve()
     if (vs && this._plugins && !this.readOnly) {
       const library = { id: this.id, name: this.libName(), root: this.paths.root }
-      const init = this._plugins.invoke(vs.pluginId, 'versionStore.init', () => vs.store.init(library))
+      const init = this._plugins.invoke(vs.pluginId, 'versionStore.init', () => vs.store.init(library, this.scanner.indexReady))
       // commits and overwrites wait for it: the store may be taking its first copy of the library
       this.committer.track(init)
       done = init.then(() => this.committer.setUp(true), e => {
@@ -3877,7 +3923,8 @@ export class LibraryServiceImpl implements LibraryService {
 
   /**
    * Enable / disable a plugin for this library: declare it in library.json `plugins` as `^<version>` or remove it.
-   * Built-in plugins cannot be disabled. Enabling a non-builtin plugin records its extensions in `pluginFormats`
+   * The default version store records only an opt-out. Non-optional built-ins cannot be disabled.
+   * Enabling a non-builtin plugin records its extensions in `pluginFormats`
    * (ADR-044; kept on disable). Assets the change affects are identified again.
    */
   async setPluginEnabled(pluginId: string, enabled: boolean, ctx: CallContext): Promise<void> {
@@ -3886,8 +3933,11 @@ export class LibraryServiceImpl implements LibraryService {
     if (!info && enabled) throw new CoreError('not_found', msg`插件不存在：${pluginId}`, { id: pluginId })
     if (info?.builtin && !info.optionalBuiltin && !enabled) throw new CoreError('validation_failed', msg`内置插件不能禁用`, { id: pluginId })
     const exts = info?.formats.flatMap(f => f.extensions) ?? []
+    // Finish the outgoing store's batch before a switch can give those paths to a different store.
+    if (info?.contributes.includes('versionStore') && this.versionStoreId) await this.committer.flush()
     await this.write('plugin.toggle', ctx, { plugin: pluginId, enabled }, async () => {
       await this.updateLibraryJson(lib => {
+        if (info?.defaultVersionStore) return setDefaultEnabled(lib, pluginId, enabled)
         const plugins = { ...lib.plugins }
         if (enabled) {
           if (!info?.version) throw new CoreError('validation_failed', msg`插件没有安装：${pluginId}`, { id: pluginId })
@@ -3980,12 +4030,14 @@ export function dedupeRelations(list: Relation[]): Relation[] {
 /** library.json for a fresh library: declares every built-in plugin as `^<version>` (ADR-033). */
 export async function initialLibraryJson(host: PluginHost, handle: LibraryHandle, plugins: LibraryPlugins | null, name: string, id?: string): Promise<LibraryJson> {
   const declared: Record<string, string> = {}
-  let list: Array<{ id: string; version: string | null; builtin: boolean; optionalBuiltin?: boolean }> = []
+  let list: Array<{ id: string; version: string | null; builtin: boolean; optionalBuiltin?: boolean; defaultVersionStore?: boolean }> = []
   try { list = host.list(handle) } catch { list = [] }
-  // the always-on built-ins only, as for a new empty library (hub.builtinDeclarations): an optional built-in — the
-  // generation plugins — is on only where a library turns it on (ADR-104)
+  // Only declare always-on built-ins, as for a new empty library (hub.builtinDeclarations).
+  // Default stores work without a declaration, including for hosts with no always-on built-ins.
   for (const p of list) if (p.builtin && !p.optionalBuiltin && p.version) declared[p.id] = `^${p.version}`
-  if (!Object.keys(declared).length) for (const p of plugins?.enabled() ?? []) declared[p.id] = `^${p.version}`
+  if (!Object.keys(declared).length) {
+    for (const p of plugins?.enabled() ?? []) if (!list.some(x => x.id === p.id && x.defaultVersionStore)) declared[p.id] = `^${p.version}`
+  }
   return {
     bb: FORMAT_VERSION, id: id ?? handle.id, name, created: nowIso(), plugins: declared,
     settings: { defaultStage: 'production', agentSearchScope: 'all', trashDays: 7 }

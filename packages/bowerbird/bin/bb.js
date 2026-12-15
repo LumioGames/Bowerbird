@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // bb / bowerbird — the published entry. At pack time (scripts/stage.mjs), the internal @bowerbird/* runtime
-// packages, the ten built-in plugins and the built web shell are bundled/copied into this package so it installs
+// packages, the eleven built-in plugins and the built web shell are bundled/copied into this package so it installs
 // standalone with zero @bowerbird/* npm dependencies. In an unstaged monorepo checkout it falls back to
 // packages/cli/dist/main.js, which locates plugins/ and packages/web/dist/ itself.
 import fs from 'node:fs'

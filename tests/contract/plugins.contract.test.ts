@@ -194,6 +194,10 @@ const PLUGINS: Record<string, PluginCase> = {
     registers: { searchProviders: ['keyword'] },
     search: { shortTerms: true }
   },
+  'bowerbird.version-snapshot': {
+    dir: 'plugins/version-snapshot',
+    registers: { routes: ['GET usage', 'POST cleanup'] }
+  },
   'community.forge': {
     dir: 'fixtures/plugins/forge',
     registers: { creators: ['image', 'model'] }

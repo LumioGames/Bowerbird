@@ -157,6 +157,7 @@ export type LibrarySettings = z.infer<typeof LibrarySettings>
 
 /** `.bowerbird/library.json`. */
 export const LibraryJson = z.looseObject({
+  disabledDefaultPlugins: z.array(z.string()).optional(),
   bb: z.literal(FORMAT_VERSION),
   id: Guid,
   name: z.string().min(1),

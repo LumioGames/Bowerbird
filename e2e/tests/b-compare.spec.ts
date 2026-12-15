@@ -220,7 +220,7 @@ test.describe('公共', () => {
     await a.click()
     const menu = page.getByRole('menu').last()
     await expect(menu).toContainText('版本')
-    // v1 has no saved content without a version plugin
+    // The sample library's v1 predates snapshots.
     const v1 = menu.getByRole('menuitem', { name: /^v1 · / })
     await expect(v1).toHaveAttribute('aria-disabled', 'true')
     await expect(v1).toContainText('未保存')
@@ -296,7 +296,7 @@ test.describe('公共', () => {
     await expect(t).toHaveCount(0)
   })
 
-  test('技术信息表：同一资产两个版本是「新减旧」；没有版本插件时不能「恢复为当前版本…」', async ({ page }) => {
+  test('技术信息表：同一资产两个版本是「新减旧」；没有保存内容的旧版不能「恢复为当前版本…」', async ({ page }) => {
     const id = await idOf(bb, 'props/chest/chest.glb')
     await page.goto(libPath(bb, `/compare?a=${id}&b=${id}&av=1&bv=2`))
     await expect(tech(page).locator('.w2-ct__lab').first()).toHaveText('差值：新减旧')

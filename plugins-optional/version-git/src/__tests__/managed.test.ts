@@ -208,6 +208,7 @@ describe.skipIf(!LFS)('managed repository', () => {
     for (const junk of ['.DS_Store', 'props/clip.mp4.part', 'props/~$plan.docx', 'render.tmp', 'Thumbs.db', 'big.zip.crdownload', 'raw/sketch.psd', 'notes.json', '.bowerbird/.tmp-1']) write(root, junk, PNG_1)
     write(root, '.bowerbird/tags.json', '{}\n')
     write(root, '.bowerbird/cache/ab/thumb.png', PNG_2)
+    write(root, '.bowerbird/versions/objects/ab/abc', PNG_1)
     // rules for assets: they must not reach the library's own data
     write(root, '.bbignore', 'raw/\n*.json\ncache/\n')
     g(root, 'init', '--quiet')
@@ -221,10 +222,12 @@ describe.skipIf(!LFS)('managed repository', () => {
     expect(exclude.startsWith('# mine\n*.log\n' + ATTRIBUTES_BEGIN)).toBe(true)
     expect(exclude).not.toContain('raw/')
     // what the kernel reports is committed whatever .bbignore says (a bundle's files, for one)
+    write(root, '.bowerbird/versions/history/ab/abc.json', '{}')
     write(root, 'ui/shop/data.json', '{"a":1}\n')
     write(root, 'ui/shop/.DS_Store', PNG_1)
     expect(await store.commit({ paths: ['ui/shop'] }, meta('user:cui', 'bundle'))).not.toBeNull()
     expect(g(root, 'ls-files', 'ui')).toBe('ui/shop/data.json')
+    expect(g(root, 'ls-files', '.bowerbird/versions')).toBe('')
     // opened again: the block is not added twice; .bbignore read again for the sweep
     write(root, '.bbignore', 'raw/\n*.json\ncache/\nwip/\n')
     write(root, 'wip/draft.png', PNG_2)
@@ -334,4 +337,10 @@ describe.skipIf(!LFS)('reading an LFS object this machine does not have', () => 
     expect(await store.has('props/chest.png', sha(PNG_1))).toBe(true)
     expect((await bytes(await store.read('props/chest.png', point!.id))).equals(PNG_1)).toBe(true)
   })
+})
+
+it('excludes snapshot storage from incremental and whole-library staging', async () => {
+  const rules = await import('../store.js')
+  expect(rules.excludeBlock()).toContain('.bowerbird/versions/')
+  expect(rules.snapshotExcludes('*')).toContain('!.bowerbird/**\n.bowerbird/versions/')
 })

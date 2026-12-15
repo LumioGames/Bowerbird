@@ -1,6 +1,7 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '没能保存上一版，所以没有替换。请重试。原因：{0}': 'Could not save the previous version, so the file was left unchanged. Please try again. Reason: {0}',
   '{0} 的记录刚被别处改过，请再试一次': 'The record for {0} just changed elsewhere. Try again.',
   '经由已清理的 {0}': 'Via discarded asset {0} (moved to trash)',
   '已废弃 · {0}': 'Discarded · {0}',

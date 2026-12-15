@@ -14,6 +14,7 @@ import { CoreError, type LibraryHandle, type LibraryPlugins, type PluginHost, ty
 import { contributedKeys, pluginContributionKeys, expandHome, isPathSpec, looksLikePlugin, packageNameOf, readManifest, settingsProps } from './manifest.js'
 import { LibraryPluginsImpl, type HostInternals, type KnownPlugin } from './library-plugins.js'
 import { findOnPath } from './context.js'
+import { setDefaultEnabled } from './default-version-store.js'
 
 /** Consecutive failures from which the plugin settings show a warning (never auto-disabled). */
 export const FAILURE_THRESHOLD = 3
@@ -232,6 +233,10 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
     const alwaysOnBuiltin = k.source === 'builtin' && !optionalBuiltin
     if (k.error) { status = 'failed'; reason = k.error }
     else if (activationError) { status = 'failed'; reason = activationError }
+    else if (k.source === 'builtin' && k.manifest?.defaultVersionStore) {
+      const enabled = lp ? lp.active.has(k.id) : !lib?.disabledDefaultPlugins?.includes(k.id)
+      status = enabled ? 'enabled' : 'disabled'
+    }
     else if (alwaysOnBuiltin || required !== undefined) status = 'enabled'
     else status = 'disabled'
     // The warning shows the worst kind of work that is failing in a row.
@@ -245,6 +250,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       displayName: k.displayName,
       ...(k.description ? { description: k.description } : {}),
       builtin: k.source === 'builtin',
+      ...(k.source === 'builtin' && k.manifest?.defaultVersionStore ? { defaultVersionStore: true } : {}),
       ...(optionalBuiltin ? { optionalBuiltin: true } : {}),
       ...(hasDiagnose ? { hasDiagnose: true } : {}),
       status,
@@ -398,6 +404,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       }
       await lp.handle.updateLibraryJson(lib => {
         lib.plugins ??= {}
+        if (k?.source === 'builtin' && k.manifest?.defaultVersionStore) return setDefaultEnabled(lib, id, enabled)
         if (enabled) lib.plugins[id] = `^${k!.version ?? '0.0.0'}`
         else delete lib.plugins[id]
       })

@@ -10,7 +10,7 @@ import type { CleanupReason, CleanupResult, Usage } from './shared/cleanup.js'
 const failure = (zh: string, en: string) => new LocalizedError(jobMessage(zh, { en }))
 const OBJECT_GRACE_MS = 86_400_000
 type Progress = { mode: string; cursor: string | null; done: boolean; completedAt?: string }
-type Collection = { hashes: Set<string>; changed: Set<string> }
+type Collection = { hashes: Set<string>; changed: Set<string>; released: Set<string> }
 type Point = VersionPoint & { hash: string }
 type FileHistory = { path: string; assetId?: string; version: 1; points: Point[] }
 const HASH = /^sha256:[a-f0-9]{64}$/
@@ -65,8 +65,9 @@ export class SnapshotStore implements VersionStore {
   private collecting?: Collection
   private maintenance = Promise.resolve()
   private sweepTimer?: NodeJS.Timeout
-  // 0 requests a pass, Infinity means idle. A young orphan sets the next useful time to check again.
+  // 0 requests a pass, Infinity means idle. A pending release sets the next useful time to check again.
   private nextSweepAt = 0
+  private logRevision = 0
 
   constructor(private readonly library: LibraryReader, private readonly settings: SettingsReader,
     private readonly warn: (message: string, details: Record<string, unknown>) => void = console.warn,
@@ -212,11 +213,11 @@ export class SnapshotStore implements VersionStore {
     return null
   }
 
-  private async writeHistory(dest: string, history: FileHistory) {
+  private async writeHistory(dest: string, history: FileHistory, trimmed: Point[], manual = false) {
     const temp = this.temp()
     try {
       await fs.writeFile(temp, JSON.stringify(history), { flag: 'wx' })
-      await syncFile(temp)
+      await this.release(trimmed, manual, temp)
       await this.publish(temp, dest)
     } finally { await fs.rm(temp, { force: true }) }
   }
@@ -327,9 +328,8 @@ export class SnapshotStore implements VersionStore {
         history.path = p
         if (added) history.points.unshift({ ...point, hash })
         const trimmed = history.points.splice(this.keep)
-        await this.writeHistory(dest, history)
+        await this.writeHistory(dest, history, trimmed)
         this.collecting?.changed.add(dest)
-        if (trimmed.length) this.nextSweepAt = 0
         return added
       }
       return generation === undefined ? await finish() : await this.serialize(finish)
@@ -366,6 +366,75 @@ export class SnapshotStore implements VersionStore {
     }))
   }
 
+  private get log() { return this.dataDir && path.join(this.dataDir, 'released.log') }
+
+  // Called under the publication lock, before replacing or removing the history.
+  private async release(points: Point[], manual = false, stagedHistory?: string) {
+    if (!points.length || !this.log) {
+      if (stagedHistory) await syncFile(stagedHistory)
+      return
+    }
+    await fs.mkdir(this.dataDir!, { recursive: true })
+    const at = Date.now()
+    // Separate a torn last line from the next batch, even after an interrupted append.
+    const lines = points.map(({ hash }) => at + ' ' + hash + '\n')
+    await fs.appendFile(this.log, '\n' + lines.join(''))
+    // Issue both flushes together and wait for both, even if one fails.
+    const writes = await Promise.allSettled([syncFile(this.log), stagedHistory && syncFile(stagedHistory)])
+    for (const write of writes) if (write.status === 'rejected') throw write.reason
+    this.logRevision++
+    if (!manual) {
+      for (const { hash } of points) this.collecting?.released.add(hash)
+      this.nextSweepAt = Math.min(this.nextSweepAt, at + this.graceMs + 1)
+    }
+  }
+
+  private async readReleases(file: string) {
+    const entries = new Map<string, number>()
+    let tail = ''
+    try {
+      for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+        const lines = (tail + chunk).split('\n')
+        tail = lines.pop()!
+        if (tail.length > 90) tail = '!'
+        for (const line of lines) {
+          const match = /^(\d{1,16}) (sha256:[a-f0-9]{64})$/.exec(line)
+          if (!match) continue
+          const at = Number(match[1]), hash = match[2]!
+          if (Number.isSafeInteger(at)) entries.set(hash, Math.max(at, entries.get(hash) ?? 0))
+        }
+      }
+      return entries
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.warn('snapshot release log unreadable', { error: String(error) })
+        this.nextSweepAt = 0
+      }
+      return null
+    }
+  }
+
+  private async compact(file: string, entries: Map<string, number>, revision: number) {
+    const temp = file + '.' + randomUUID() + '.tmp'
+    try {
+      const handle = await fs.open(temp, 'wx')
+      try {
+        let buffer = ''
+        for (const [hash, at] of entries) {
+          buffer += at + ' ' + hash + '\n'
+          if (buffer.length >= 65536) { await handle.writeFile(buffer); buffer = '' }
+        }
+        if (buffer) await handle.writeFile(buffer)
+        await handle.sync()
+      } finally { await handle.close() }
+      // Never replace an append made during streaming or deletion.
+      await this.serialize(async () => {
+        if (!this.stopped && this.logRevision === revision) await fs.rename(temp, file)
+        else this.nextSweepAt = 0
+      })
+    } finally { await fs.rm(temp, { force: true }) }
+  }
+
   async forget(assetIds: Guid[]) {
     const errors: unknown[] = []
     for (const id of assetIds) {
@@ -375,9 +444,11 @@ export class SnapshotStore implements VersionStore {
           const shard = await stat(path.dirname(dest))
           if (!shard) return
           if (!shard.isDirectory()) throw failure('快照目录不可用', 'Snapshot directory unavailable')
+          const history = await this.load(dest)
+          if (!history) return
+          await this.release(history.points)
           await fs.unlink(dest)
           this.collecting?.changed.add(dest)
-          this.nextSweepAt = 0
         })
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error)
@@ -451,7 +522,7 @@ export class SnapshotStore implements VersionStore {
   sweep(manual = false) {
     const run = this.maintenance.then(async () => {
       if (this.stopped) return 'notReady' as const
-      const guard = { hashes: new Set<string>(), changed: new Set<string>() }
+      const guard = { hashes: new Set<string>(), changed: new Set<string>(), released: new Set<string>() }
       await this.serialize(async () => {
         this.collecting = guard
         this.nextSweepAt = Infinity
@@ -472,7 +543,7 @@ export class SnapshotStore implements VersionStore {
   private async collect(manual: boolean, guard: Collection): Promise<CleanupReason | undefined> {
     const retained = guard.hashes
     const pending = new Set<string>()
-    let unknown = false, deferred = false
+    let unknown = false
     const read = async (dest: string) => {
       try { return await this.scanHistory(dest, retained) }
       catch (error) {
@@ -481,6 +552,11 @@ export class SnapshotStore implements VersionStore {
         return 'historyUnavailable' as const
       }
     }
+    // On automatic passes, remove references from the candidate map as we go.
+    // Only the write barrier and damaged archives need a separate set of hashes.
+    // Manual trims can add candidates, so they need the full reference set.
+    const revision = this.logRevision
+    const candidates = !manual && this.log ? await this.readReleases(this.log) : null
     // Every history is a root, including histories that arrived before their assets.
     for await (const dest of this.files(this.histories)) {
       const h = await read(dest)
@@ -499,7 +575,10 @@ export class SnapshotStore implements VersionStore {
           return 'lookupFailed'
         }
       }
-      for (const point of h.points) retained.add(point.hash)
+      for (const point of h.points) {
+        if (manual) retained.add(point.hash)
+        else candidates?.delete(point.hash)
+      }
     }
     // Validate all manual lookups before any writes. A concurrent publisher or forget owns the newer state.
     for (const dest of pending) {
@@ -507,39 +586,61 @@ export class SnapshotStore implements VersionStore {
       const h = await read(dest)
       if (h === 'historyUnavailable') return h
       if (!h) continue
-      await this.serialize(async () => {
-        if (this.stopped || guard.changed.has(dest) || h.points.length <= 1) return
-        h.points.length = 1
-        await this.writeHistory(dest, h)
-      })
+      try {
+        await this.serialize(async () => {
+          if (this.stopped || guard.changed.has(dest) || h.points.length <= 1) return
+          const trimmed = h.points.splice(1)
+          await this.writeHistory(dest, h, trimmed, true)
+        })
+      } catch (error) {
+        this.warn('snapshot history trim failed', { dest, error: String(error) })
+        return 'historyUnavailable'
+      }
       for (const point of h.points) retained.add(point.hash)
     }
-    const batch: string[] = []
-    const flush = () => this.serialize(async () => {
-      for (const dest of batch.splice(0)) {
-        if (this.stopped) return
-        if (!retained.has('sha256:' + path.basename(dest))) await fs.unlink(dest)
-      }
-    })
+    let deferred = false
+    if (this.log && !this.stopped) {
+      const snapshot = manual ? this.logRevision : revision
+      const entries = manual ? await this.readReleases(this.log) : candidates
+      if (entries) deferred = await this.collectReleased(this.log, guard, entries, snapshot)
+    }
+    if (this.stopped) return 'notReady'
+    if (unknown) return 'unknownAssets'
+    if (deferred) return 'gracePeriod'
+  }
+
+  private async collectReleased(file: string, guard: Collection, entries: Map<string, number>, revision: number) {
+    const retained = guard.hashes
+    let deferred = false
     const now = Date.now()
-    for await (const dest of this.files(this.objects)) {
-      const name = path.basename(dest)
-      if (!OBJECT.test(name) || retained.has('sha256:' + name)) continue
-      const candidate = await stat(dest)
-      if (!candidate?.isFile()) continue
-      const expires = candidate.mtimeMs + this.graceMs
-      if (expires >= now) {
+    for (const [hash, at] of entries) {
+      if (this.stopped) return false
+      // A concurrent trim may have happened after its history was scanned.
+      if (guard.released.has(hash)) continue
+      if (retained.has(hash)) { entries.delete(hash); continue }
+      const dest = this.object(hash)
+      if (!(await stat(path.dirname(dest)))?.isDirectory() || !(await stat(dest))?.isFile()) {
+        entries.delete(hash)
+        continue
+      }
+      const expires = at + this.graceMs
+      if (at > now || expires >= now) {
         deferred = true
         this.nextSweepAt = Math.min(this.nextSweepAt, expires + 1)
         continue
       }
-      batch.push(dest)
-      if (batch.length === 16) await flush()
+      // Return the queue to foreground callers after each unlink.
+      await this.serialize(async () => {
+        if (this.stopped || guard.released.has(hash)) return
+        if (!retained.has(hash)) {
+          try { await fs.unlink(dest) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        }
+        entries.delete(hash)
+      })
     }
-    if (batch.length) await flush()
-    if (this.stopped) return 'notReady'
-    if (unknown) return 'unknownAssets'
-    if (deferred) return 'gracePeriod'
+    await this.compact(file, entries, revision)
+    return deferred
   }
 
   async cleanup(): Promise<CleanupResult> {

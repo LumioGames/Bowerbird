@@ -88,7 +88,7 @@ describe('version snapshots', () => {
     await write('b', 'other')
     expect(await route('usage')).toMatchObject({ objects: 14, old: 12 })
     expect(await route('cleanup')).toMatchObject({ objects: 14, reason: 'gracePeriod' })
-    for (let n = 1; n <= 13; n++) await fs.utimes(blob(String(n)), 1, 1)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_001)
     expect(await route('cleanup')).toMatchObject({ objects: 2, old: 0 })
     expect(await store.has('a', sha('12'))).toBe(true)
     expect(await store.has('a', sha('13'))).toBe(false)
@@ -272,11 +272,12 @@ it('protects an unreferenced object reused after history enumeration starts', as
   await open(1)
   await write('a', 'candidate')
   await write('a', 'current')
-  await fs.utimes(blob('candidate'), 1, 1)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_001)
   const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
-  const original = fs.opendir
-  vi.spyOn(fs, 'opendir').mockImplementation(async (...args) => {
-    if (String(args[0]).includes('/objects/')) { paused.resolve(); await resume.promise }
+  const original = fs.lstat
+  let first = true
+  vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+    if (first && args[0] === blob('candidate')) { first = false; paused.resolve(); await resume.promise }
     return original(...args)
   })
   const sweep = (store as SnapshotStore).sweep()
@@ -289,7 +290,7 @@ it('protects an unreferenced object reused after history enumeration starts', as
 
 it('keeps every referenced object through 100 interleaved sweeps, commits and overwrites', async () => {
   const reader = { root, get: async () => ({}), getByPath: async (id: string) => ({ id }) } as unknown as LibraryReader
-  const s = new SnapshotStore(reader, { get: () => 'off' } as unknown as SettingsReader, vi.fn(), undefined, 0)
+  const s = new SnapshotStore(reader, { get: () => 'off' } as unknown as SettingsReader, vi.fn(), file('.data'), 0)
   await s.init()
   try {
     for (let i = 0; i < 100; i++) {
@@ -354,11 +355,12 @@ it('only stats unreferenced objects and respects the one-day boundary on automat
   for (const [text, age] of [['old', 86_400_001], ['boundary', 86_400_000], ['fresh', 0]] as const) {
     await fs.mkdir(path.dirname(blob(text)), { recursive: true })
     await fs.writeFile(blob(text), text)
-    const time = new Date(now - age)
-    await fs.utimes(blob(text), time, time)
+    await fs.appendFile(file('.data/data/released.log'), (now - age) + ' ' + sha(text) + '\n')
   }
+  await fs.appendFile(file('.data/data/released.log'), 'bad\n1 ' + sha('fresh') + '\n1 ' + sha('missing') + '\n')
   const stats = vi.spyOn(fs, 'lstat')
   await (store as SnapshotStore).sweep()
+  expect(await fs.readFile(file('.data/data/released.log'), 'utf8')).not.toContain(sha('missing'))
   expect(stats.mock.calls.map(c => c[0])).not.toContain(blob('kept'))
   await expect(fs.access(blob('old'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await route('cleanup')).toMatchObject({ objects: 3, reason: 'gracePeriod' })
@@ -470,7 +472,7 @@ it('waits for the initial scan without polling, and stops even if the signal nev
 it('runs after five minutes, skips idle hours and resumes on trims, expiry of the grace period or forget', async () => {
   vi.useFakeTimers()
   const reader = { root, getByPath: async (id: string) => ({ id }) } as unknown as LibraryReader
-  const s = new SnapshotStore(reader, { get: (key: string) => key === 'keep' ? 1 : 'off' } as unknown as SettingsReader)
+  const s = new SnapshotStore(reader, { get: (key: string) => key === 'keep' ? 1 : 'off' } as unknown as SettingsReader, undefined, file('.data'))
   const sweep = vi.spyOn(s, 'sweep')
   const advance = async (ms: number) => {
     await vi.advanceTimersByTimeAsync(ms)
@@ -491,16 +493,19 @@ it('runs after five minutes, skips idle hours and resumes on trims, expiry of th
     expect(sweep).toHaveBeenCalledTimes(1)
     await save('v2')
     await advance(3_600_000)
-    expect(sweep).toHaveBeenCalledTimes(2)
+    expect(sweep).toHaveBeenCalledTimes(1)
     await fs.access(blob('v1'))
     await advance(3_600_000)
-    expect(sweep).toHaveBeenCalledTimes(2)
-    await advance(21 * 3_600_000)
+    expect(sweep).toHaveBeenCalledTimes(1)
+    await advance(23 * 3_600_000)
     await expect(fs.access(blob('v1'))).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(sweep).toHaveBeenCalledTimes(3)
+    expect(sweep).toHaveBeenCalledTimes(2)
     await s.forget(['asset'])
     await advance(3_600_000)
-    expect(sweep).toHaveBeenCalledTimes(4)
+    expect(sweep).toHaveBeenCalledTimes(2)
+    await fs.access(blob('v2'))
+    await advance(24 * 3_600_000)
+    expect(sweep).toHaveBeenCalledTimes(3)
     await expect(fs.access(blob('v2'))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally { await s.stop(); vi.useRealTimers() }
 })

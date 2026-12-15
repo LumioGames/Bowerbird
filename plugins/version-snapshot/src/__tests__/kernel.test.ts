@@ -326,3 +326,132 @@ it('pre-saves new and changed tracked assets on reactivation without a new commi
     expect(await snapshots().has(added.path, added.hash)).toBe(true)
   })
 })
+
+it('keeps old objects arriving before 25 of 60 histories on another machine', async () => {
+  await open()
+  const assets = []
+  for (let i = 0; i < 60; i++) assets.push(await twoVersions('sync-' + i))
+  await hub.close()
+  const source = root
+  root = path.join(base, 'second')
+  await fs.cp(path.join(source, '.bowerbird/library.json'), path.join(root, '.bowerbird/library.json'))
+  const objects = path.join(root, '.bowerbird/versions/objects')
+  await fs.cp(path.join(source, '.bowerbird/versions/objects'), objects, { recursive: true })
+  const files = async () => (await fs.readdir(objects, { recursive: true })).filter(x => path.basename(x).length === 64)
+  const old = new Date(Date.now() - 3 * 86_400_000)
+  for (const file of await files()) await fs.utimes(path.join(objects, file), old, old)
+  const sync = async (id: string) => fs.cp(path.join(source, path.relative(root, historyFile(id))), historyFile(id))
+  for (const a of assets.slice(0, 35)) await sync(a.id)
+  await open(true, false, 'second-home')
+  for (let i = 0; i < 3; i++) {
+    await snapshots().sweep()
+    expect(await files()).toHaveLength(61)
+  }
+  expect(await snapshots().cleanup()).toMatchObject({ objects: 61 })
+  for (const a of assets.slice(35)) await sync(a.id)
+  await fs.cp(path.join(source, 'ui'), path.join(root, 'ui'), { recursive: true })
+  for (const a of assets) await fs.utimes(path.join(root, 'ui', a.name + '.md'), old, old)
+  await svc.rescan(undefined, ctx)
+  for (const a of assets) expect(await content(a.id, a.old)).toBe(a.name)
+}, 30_000)
+
+const releaseLog = () => path.join(snapshots()['dataDir']!, 'released.log')
+const day = 86_400_000
+
+it('dates retention trims locally, including clock rollback and shared content', async () => {
+  await open()
+  await svc.setPluginLibrarySettings(snapshot, { keep: 1 }, ctx)
+  const a = await tracked('trim')
+  await svc.versions(a.id)
+  await fs.utimes(objectFile(a.hash!), 1, 1)
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  await svc.replaceContent(a.id, upload('shared current'), undefined, ctx)
+  await svc.versions(a.id)
+  const b = await tracked('other')
+  await svc.replaceContent(b.id, upload('shared current'), undefined, ctx)
+  await svc.versions(b.id)
+  await svc.replaceContent(b.id, upload('last'), undefined, ctx)
+  await svc.versions(b.id)
+  for (const time of [now - day, now + day]) {
+    clock.mockReturnValue(time)
+    await snapshots().sweep()
+    await fs.access(objectFile(a.hash!))
+  }
+  clock.mockReturnValue(now + day + 1)
+  await snapshots().sweep()
+  await expect(fs.access(objectFile(a.hash!))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await content(a.id, (await svc.versions(a.id)).versions.at(-1)!.hash)).toBe('shared current')
+  expect(await fs.readFile(releaseLog(), 'utf8')).toBe('')
+})
+
+it('keeps content reused after purge and drops the release record', async () => {
+  await open()
+  const a = await twoVersions('reuse')
+  await svc.purge((await svc.trash(a.id, { force: false }, ctx)).trashId, ctx)
+  await expect(fs.access(historyFile(a.id))).rejects.toMatchObject({ code: 'ENOENT' })
+  await snapshots().sweep()
+  await fs.access(objectFile(a.old))
+  const b = await tracked('reuse')
+  await svc.versions(b.id)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * day)
+  await snapshots().sweep()
+  await fs.access(objectFile(a.old))
+  expect(await fs.readFile(releaseLog(), 'utf8')).toBe('')
+})
+
+it('survives a crash between logging and unlinking a history', async () => {
+  await open()
+  const a = await twoVersions('crash')
+  const unlink = fs.unlink
+  vi.spyOn(fs, 'unlink').mockImplementation(async file => {
+    if (file === historyFile(a.id)) {
+      expect(await fs.readFile(releaseLog(), 'utf8')).toContain(a.old)
+      throw new Error('interrupted')
+    }
+    return unlink(file)
+  })
+  await expect(snapshots().forget([a.id])).rejects.toThrow('interrupted')
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * day)
+  await snapshots().sweep()
+  expect(await content(a.id, a.old)).toBe('crash')
+  expect(await fs.readFile(releaseLog(), 'utf8')).toBe('')
+})
+
+it('ignores unknown objects, torn lines, empty and unreadable logs, and keeps counting all bytes', async () => {
+  await open()
+  const hash = 'sha256:' + 'a'.repeat(64)
+  const file = objectFile(hash)
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, 'unknown')
+  const old = new Date(Date.now() - 365 * day)
+  await fs.utimes(file, old, old)
+  const log = releaseLog()
+  for (const text of ['', 'bad\n-1 ' + hash + '\n1 ' + hash.slice(0, -2)]) {
+    await fs.writeFile(log, text)
+    await snapshots().sweep()
+    expect(await snapshots().cleanup()).toMatchObject({ bytes: 7, objects: 1 })
+  }
+  await fs.unlink(log)
+  await fs.mkdir(log)
+  const warn = vi.spyOn(snapshots() as unknown as { warn: (msg: string) => void }, 'warn')
+  await snapshots().sweep()
+  expect(warn).toHaveBeenCalledWith('snapshot release log unreadable', expect.anything())
+  const a = await twoVersions('blocked')
+  expect(await snapshots().cleanup()).toEqual({ reason: 'historyUnavailable' })
+  expect(await content(a.id, a.old)).toBe('blocked')
+  await fs.access(file)
+})
+
+it('keeps pending releases when the local data directory is lost', async () => {
+  await open()
+  const a = await twoVersions('lost')
+  expect(await snapshots().cleanup()).toMatchObject({ reason: 'gracePeriod' })
+  expect(await fs.readFile(releaseLog(), 'utf8')).toContain(a.old)
+  await hub.close()
+  await open(true, false, 'fresh-home')
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * day)
+  await snapshots().sweep()
+  expect(await snapshots().cleanup()).toMatchObject({ objects: 2 })
+  await fs.access(objectFile(a.old))
+})

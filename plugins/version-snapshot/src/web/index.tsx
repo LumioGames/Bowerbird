@@ -9,7 +9,7 @@ const messages = defineMessages({
     lookupFailed: '查询资产失败，未清理旧版本。请稍后重试。',
     historyUnavailable: '无法读取快照历史，已停止清理。请检查文件是否可访问。',
     unknownAssets: '本机找不到的资产已跳过，其快照全部保留。',
-    gracePeriod: '为等待同步，修改时间距今不足一天的内容文件会保留到后续回收。',
+    gracePeriod: '本机移除旧版本后，至少保留一天。届时仍无历史引用的内容才会从磁盘删除。',
     usage: '占用 {size}，共 {count} 份不同的文件内容', refresh: '刷新', clean: '清理旧版本…', confirm: '清理旧版本？',
     warning: '本机可用的每个资产只保留最新的快照。旧快照将无法预览、对比或恢复。资产文件和版本记录都会保留。',
     remove: '清理旧版本', failed: '无法读取或清理快照，请重试。'
@@ -20,7 +20,7 @@ const messages = defineMessages({
     lookupFailed: 'Could not look up assets. No versions were removed. Try again later.',
     historyUnavailable: 'Cleanup stopped because snapshot history could not be read. Check file access.',
     unknownAssets: 'All snapshots were kept for assets unavailable on this device.',
-    gracePeriod: 'To allow time for sync, files modified within the last 24 hours are kept for a later cleanup.',
+    gracePeriod: 'After this device removes a version, its content stays on disk for at least 24 hours and is deleted only if no history still refers to it.',
     usage: '{size} used by {count} unique files', refresh: 'Refresh', clean: 'Clean up old versions…', confirm: 'Clean up old versions?',
     warning: 'Only the latest snapshot of each locally available asset will remain. Older snapshots can no longer be previewed, compared or restored. Asset files and version records will be kept.',
     remove: 'Clean up old versions', failed: 'Could not read or clean up snapshots. Please try again.'
@@ -31,7 +31,7 @@ const messages = defineMessages({
     lookupFailed: 'アセットを検索できなかったため、古いバージョンは削除されませんでした。後でもう一度お試しください。',
     historyUnavailable: 'スナップショットの履歴を読み取れないため、削除を中止しました。ファイルへのアクセス権を確認してください。',
     unknownAssets: 'この端末で見つからないアセットのスナップショットはすべて残しました。',
-    gracePeriod: '同期を待つため、更新から 24 時間以内のファイルは次回以降のクリーンアップまで残ります。',
+    gracePeriod: 'この端末で古いバージョンを削除してから 24 時間以上経過し、どの履歴からも参照されていない内容だけをディスクから削除します。',
     usage: '使用量 {size}、重複を除くファイル数 {count}', refresh: '更新', clean: '古いバージョンを削除…', confirm: '古いバージョンを削除しますか？',
     warning: 'この端末で利用できる各アセットの最新のスナップショットだけを残します。古いスナップショットはプレビュー、比較、復元できなくなります。アセットファイルとバージョン履歴は残ります。',
     remove: '古いバージョンを削除', failed: 'スナップショットの読み込みまたは削除ができません。もう一度お試しください。'
@@ -42,7 +42,7 @@ const messages = defineMessages({
     lookupFailed: '에셋을 조회할 수 없어 이전 버전을 삭제하지 않았습니다. 나중에 다시 시도하세요.',
     historyUnavailable: '스냅샷 기록을 읽을 수 없어 정리를 중단했습니다. 파일 접근 권한을 확인하세요.',
     unknownAssets: '이 기기에서 찾을 수 없는 에셋의 스냅샷은 모두 보존했습니다.',
-    gracePeriod: '동기화 시간을 확보하기 위해 최근 24시간 이내에 수정한 파일은 다음 정리까지 보관합니다.',
+    gracePeriod: '이 기기에서 이전 버전을 삭제한 뒤 최소 24시간이 지나고 어떤 기록에서도 참조하지 않는 내용만 디스크에서 삭제합니다.',
     usage: '중복 제외 파일 {count}개에 {size} 사용 중', refresh: '새로 고침', clean: '이전 버전 정리…', confirm: '이전 버전을 정리할까요?',
     warning: '이 기기에서 사용할 수 있는 각 에셋의 최신 스냅샷만 남깁니다. 이전 스냅샷은 미리 보기, 비교 또는 복원할 수 없습니다. 에셋 파일과 버전 기록은 유지됩니다.',
     remove: '이전 버전 정리', failed: '스냅샷을 읽거나 정리할 수 없습니다. 다시 시도하세요.'

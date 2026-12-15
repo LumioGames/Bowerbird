@@ -192,8 +192,23 @@ describe('browser render worker (ADR-025)', () => {
     expect(b.submit).toHaveBeenCalledWith('j1', {}, { error: '读取超时', retryable: true })
   })
 
+  it('submits localized failures and their reason, retaining legacy string failures', async () => {
+    const errorI18n = { source: '读取超时', translations: { en: 'Reading timed out', ja: 'タイムアウト', ko: '시간 초과' } }
+    const fields = { errorI18n, retryable: false, failureReason: 'timeout' }
+    const a = deps(view({ renderThumbnail: async () => { throw Object.assign(new Error(errorI18n.source), fields) } }))
+    await runOneRender(a.d)
+    expect(a.submit).toHaveBeenCalledWith('j1', {}, { error: errorI18n.source, ...fields })
+    const b = deps(view({ renderThumbnail: async () => { throw 'legacy' } }))
+    await runOneRender(b.d)
+    expect(b.submit).toHaveBeenCalledWith('j1', {}, { error: 'legacy', retryable: true })
+    expect(renderFailure({ message: 'legacy', errorI18n: { source: 1 } })).toEqual({ error: 'legacy', retryable: true })
+  })
+
   it('renderFailure: missing or odd fields fall back to a retryable failure with the text', () => {
-    expect(renderFailure(new Error('坏了'))).toEqual({ error: '坏了', retryable: true })
+    expect(renderFailure(new Error('坏了'))).toEqual({
+      error: '处理失败: 坏了', retryable: true,
+      errorI18n: { source: '处理失败: 坏了', translations: { en: 'Processing failed: 坏了', ja: '処理に失敗: 坏了', ko: '처리 실패: 坏了' } }
+    })
     expect(renderFailure('解码失败')).toEqual({ error: '解码失败', retryable: true })
     expect(renderFailure({ message: 'x', retryable: 'no' })).toEqual({ error: 'x', retryable: true })
     expect(renderFailure({ message: '', retryable: false })).toEqual({ error: '处理失败', retryable: false })

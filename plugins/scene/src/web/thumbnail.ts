@@ -25,7 +25,7 @@ import { createSceneRuntime, readSceneJson, type SceneRuntime } from './runtime/
 import { drawsMomentLook, RuntimeLook } from './runtime/look'
 import { FORMAT_SCENE } from '../shared/scene/format'
 import { openingTime } from '../shared/v3/evaluate'
-import { t } from './i18n'
+import './i18n'
 // a scene's look (`scene:<path>`, its own look) and its errors, known to the kit before anything is drawn
 import './lookdev/catalog'
 import './failure'
@@ -166,7 +166,7 @@ export async function shootScene(p: Prepared, asset: AssetDetail, shell: ShellAp
 
 /** `renderThumbnail`: thumb + aspect. */
 export function renderThumbnail(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<RenderedSet> {
-  return forWorker(options, shell => thumbnailOf(asset, source, shell), t)
+  return forWorker(options, shell => thumbnailOf(asset, source, shell))
 }
 
 async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellApi): Promise<RenderedSet> {
@@ -191,7 +191,7 @@ async function thumbnailOf(asset: AssetDetail, source: FileSource, shell: ShellA
 
 /** `renderSummary`: front, side, back, top in a 2 × 2 sheet at one scale (1024 × 1024 WebP), at `defaults.time`. */
 export function renderSummary(asset: AssetDetail, source: FileSource, options?: ThumbnailOptions): Promise<Blob> {
-  return forWorker(options, shell => summaryOf(asset, source, shell), t)
+  return forWorker(options, shell => summaryOf(asset, source, shell))
 }
 
 async function summaryOf(asset: AssetDetail, source: FileSource, shell: ShellApi): Promise<Blob> {

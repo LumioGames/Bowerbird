@@ -14,7 +14,8 @@ import { describeLookdevError } from './lookdev/errors'
 import { ShaderFileError } from './lookdev/glsl'
 import { CameraError } from '../shared/camera'
 import { PreviewLookError } from '../shared/preview-look'
-import type { Key, T } from './i18n'
+import { localizedMessage, type LocalizedMessage } from '@bowerbird/plugin-sdk/web'
+import { inLocale, type Key, type T } from './i18n'
 
 /** The browser has no usable WebGL (disabled, blocked, or no GPU). */
 export class NoWebGLError extends Error {
@@ -98,7 +99,12 @@ export function describeFailure(e: unknown, tr: T): FailureText {
 
 /** The error the render worker receives: one sentence (title, then detail) and whether to retry. */
 export class RenderFailure extends Error {
-  constructor(message: string, readonly retryable: boolean) { super(message); this.name = 'RenderFailure' }
+  readonly errorI18n?: LocalizedMessage
+  constructor(message: string | LocalizedMessage, readonly retryable: boolean) {
+    super(typeof message === 'string' ? message : message.source)
+    if (typeof message !== 'string') this.errorI18n = message
+    this.name = 'RenderFailure'
+  }
 }
 
 /** Whether trying the same render again can give another answer. */
@@ -120,8 +126,14 @@ function isStructured(e: unknown): boolean {
     e instanceof CameraError || e instanceof PreviewLookError || e instanceof LookSettingsError || isLookFailure(e)
 }
 
-export function toRenderFailure(e: unknown, tr: T): RenderFailure {
-  const { title, detail } = describeFailure(e, tr)
-  const message = isStructured(e) ? (detail ? `${title}: ${detail}` : title) : (detail ?? title)
-  return new RenderFailure(message, retryableFailure(e))
+export function toRenderFailure(e: unknown): RenderFailure {
+  if (!isStructured(e)) return new RenderFailure((e as Error)?.message ?? String(e), true)
+  // Nested reasons, separators and titles must all use the same locale.
+  const sentence = (locale: string) => {
+    const { title, detail } = describeFailure(e, inLocale(locale))
+    return { failure: detail ? `${title}: ${detail}` : title }
+  }
+  return new RenderFailure(localizedMessage({
+    'zh-CN': sentence('zh-CN'), en: sentence('en'), ja: sentence('ja'), ko: sentence('ko')
+  }, 'failure'), retryableFailure(e))
 }

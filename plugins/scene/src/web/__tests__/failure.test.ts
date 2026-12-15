@@ -19,7 +19,7 @@ describe('a scene that cannot be used', () => {
     expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: 'stage/route.scene.json 的 lookdev.base：资产库里没有 stage/looks/gone.lookdev.json' })
     // in the language asked for, whatever the error was made with
     expect(describeFailure(e, en)).toEqual({ title: 'Could not load scene', detail: 'stage/route.scene.json, lookdev.base: stage/looks/gone.lookdev.json is not in the library' })
-    expect(toRenderFailure(e, zh)).toMatchObject({
+    expect(toRenderFailure(e)).toMatchObject({
       retryable: false, message: '无法加载场景: stage/route.scene.json 的 lookdev.base：资产库里没有 stage/looks/gone.lookdev.json'
     })
   })
@@ -30,14 +30,14 @@ describe('a scene that cannot be used', () => {
     expect(d.title).toBe('无法加载场景')
     expect(d.detail).toMatch(/^stage\/route\.scene\.json 的 defaults\.camera：/)
     expect(d.raw).toBeFalsy()
-    expect(toRenderFailure(e, zh)).toMatchObject({ retryable: false, message: `无法加载场景: ${d.detail}` })
+    expect(toRenderFailure(e)).toMatchObject({ retryable: false, message: `无法加载场景: ${d.detail}` })
   })
 
   it('a scene thumbnail taken before the page remembered a shell is tried again; a member that is not there is not', () => {
     const early = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/puppet.glb', 'rig/puppet.glb', 'noShell')
-    expect(toRenderFailure(early, zh)).toMatchObject({ retryable: true, message: '无法加载场景: 成员「walker」（/rig/puppet.glb）需要通过资产库加载' })
+    expect(toRenderFailure(early)).toMatchObject({ retryable: true, message: '无法加载场景: 成员「walker」（/rig/puppet.glb）需要通过资产库加载' })
     const missing = new SceneMemberError('stage/route.scene.json', 'walker', '/rig/gone.glb', 'rig/gone.glb', 'missing')
-    expect(toRenderFailure(missing, zh).retryable).toBe(false)
+    expect(toRenderFailure(missing).retryable).toBe(false)
   })
 })
 
@@ -47,13 +47,13 @@ describe('a version 3 scene that cannot be used', () => {
     e.object = true
     expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: '物体「stage/walker」的模型 rig/gone.glb（解析为 rig/gone.glb）在资产库里找不到' })
     expect(describeFailure(e, en).detail).toBe('object "stage/walker": model rig/gone.glb (resolved to rig/gone.glb) is not in the library')
-    expect(toRenderFailure(e, zh).retryable).toBe(false)
+    expect(toRenderFailure(e).retryable).toBe(false)
   })
 
   it('a version 3 file that does not check is titled as a scene, its sentence the detail, and final', () => {
     const e = new SceneFormatError('stage/v3.scene.json：物体 walker 的组件 model 缺少 file', 'stage/v3.scene.json', 'walker')
     expect(describeFailure(e, zh)).toEqual({ title: '无法加载场景', detail: e.message })
     expect(describeFailure(e, en)).toEqual({ title: 'Could not load scene', detail: e.message })
-    expect(toRenderFailure(e, en)).toMatchObject({ retryable: false })
+    expect(toRenderFailure(e)).toMatchObject({ retryable: false })
   })
 })

@@ -180,7 +180,7 @@ describe('version snapshots', () => {
   })
 })
 
-it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interruption and resume', async mode => {
+it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interruption and a fresh pass', async mode => {
   const paths = ['first', 'second']
   for (const p of paths) await fs.writeFile(file(p), p)
   const wait = Promise.withResolvers<void>()
@@ -215,7 +215,7 @@ it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interrupti
   await s.init()
   await vi.waitFor(async () => expect(await s.has('second', sha('second'))).toBe(true))
   expect(await s.history('first')).toEqual([point])
-  expect(search.mock.calls.map(([q]) => q.cursor)).toEqual([null, 'next', 'next'])
+  expect(search.mock.calls.map(([q]) => q.cursor)).toEqual([null, 'next', null, 'next'])
   await s.stop()
 })
 
@@ -324,6 +324,60 @@ it('does not recreate a forgotten history while manual cleanup is re-reading it'
   expect(await s.history('a')).toEqual([])
 })
 
+it('flushes one release batch before any unlink and keeps every history if the flush fails', async () => {
+  await open(10, true)
+  await write('a', 'one')
+  await write('b', 'two')
+  const log = file('.data/data/released.log')
+  const append = vi.spyOn(fs, 'appendFile')
+  const sync = vi.fn().mockRejectedValueOnce(new Error('flush failed'))
+  const openFile = fs.open, unlink = fs.unlink
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await openFile(...args)
+    if (args[0] === log) {
+      const flush = handle.sync.bind(handle)
+      vi.spyOn(handle, 'sync').mockImplementation(async () => { await sync(); await flush() })
+    }
+    return handle
+  })
+  const remove = vi.spyOn(fs, 'unlink').mockImplementation(async dest => {
+    expect(sync).toHaveBeenCalledTimes(2)
+    const text = await fs.readFile(log, 'utf8')
+    for (const data of ['one', 'two']) expect(text).toContain(sha(data))
+    await unlink(dest)
+  })
+  const s = store as SnapshotStore
+  await expect(s.forget(['a', 'b'])).rejects.toThrow('flush failed')
+  expect(remove).not.toHaveBeenCalled()
+  expect(await s.has('a', sha('one'))).toBe(true)
+  expect(await s.has('b', sha('two'))).toBe(true)
+  await s.forget(['a', 'b'])
+  expect(append).toHaveBeenCalledTimes(2)
+  expect(sync).toHaveBeenCalledTimes(2)
+  expect(remove).toHaveBeenCalledTimes(2)
+})
+
+it('yields between forget chunks without unlinking a newer save or losing releases to a sweep', async () => {
+  await open(10, true)
+  const ids = Array.from({ length: 100 }, (_, i) => 'asset' + i)
+  const last = ids.at(-1)!
+  const s = store as SnapshotStore
+  for (const id of ids) await write(id, id)
+  await fs.writeFile(file(last), 'newer')
+  const unlink = fs.unlink
+  let save: Promise<unknown> | undefined, sweep: Promise<unknown> | undefined
+  vi.spyOn(fs, 'unlink').mockImplementation(async dest => {
+    if (!save) { save = commit(last); sweep = s.sweep() }
+    await unlink(dest)
+  })
+  await s.forget(ids)
+  await Promise.all([save, sweep])
+  expect(await s.has(last, sha('newer'))).toBe(true)
+  expect(await s.has(last, sha(last))).toBe(true)
+  const log = await fs.readFile(file('.data/data/released.log'), 'utf8')
+  for (const id of ids.slice(0, -1)) expect(log).toContain(sha(id))
+})
+
 it('stops before deleting objects if a history cannot be read', async () => {
   await write('a', 'old')
   await fs.utimes(blob('old'), 1, 1)
@@ -392,11 +446,13 @@ it('keeps recoverable archive hashes and reports unreadable archives', async () 
   expect(await fs.readFile(blob('orphan'), 'utf8')).toBe('orphan')
 })
 
-it('persists pre-save completion locally, ignores unregistered files and invalidates on re-enable or empty storage', async () => {
+it('checks every registered asset again regardless of its date, skipping stored bytes and repairing missing objects', async () => {
   let mode = 'on'
-  const search = vi.fn(async (_query: { filter: { modified?: { after: string } } }) => ({ items: [{ path: 'registered', metaPath: 'registered.bmeta', flags: [] },
-    { path: 'seen', flags: [] }], cursor: null }))
-  const reader = { root, search, getByPath: async () => null } as unknown as LibraryReader
+  const assets = [{ id: 'registered', path: 'registered', metaPath: 'registered.bmeta', flags: [], hash: sha('ok'), size: 2 }]
+  const search = vi.fn(async ({ filter }: { filter: { modified?: unknown } }) => ({
+    items: [...(filter.modified ? [] : assets), { path: 'seen', flags: [] }], cursor: null
+  }))
+  const reader = { root, search, getByPath: async (p: string) => assets.find(a => a.path === p) } as unknown as LibraryReader
   const create = () => new SnapshotStore(reader, { get: () => mode } as unknown as SettingsReader, vi.fn(), file('.local'))
   await fs.writeFile(file('registered'), 'ok')
   await fs.writeFile(file('seen'), 'seen')
@@ -405,17 +461,21 @@ it('persists pre-save completion locally, ignores unregistered files and invalid
   await vi.waitFor(async () => expect(JSON.parse(await fs.readFile(file('.local/pre-save.json'), 'utf8')).done).toBe(true))
   const marker = JSON.parse(await fs.readFile(file('.local/pre-save.json'), 'utf8'))
   expect(Date.parse(marker.completedAt)).toBeGreaterThan(0)
-  await s.init()
-  await s['background']
-  expect(search.mock.calls[1]![0].filter.modified).toEqual({ after: marker.completedAt })
   await s.stop()
   expect(await s.history('seen')).toEqual([])
+  // The new arrival shares an existing object, but needs a history of its own.
+  assets.push({ ...assets[0]!, id: 'synced', path: 'synced', metaPath: 'synced.bmeta' })
+  await fs.writeFile(file('synced'), 'ok')
   const next = create()
   await next.init()
   await next['background']
-  await next.stop()
-  expect(search).toHaveBeenCalledTimes(3)
-  expect(search.mock.calls[2]![0].filter.modified?.after).toBeDefined()
+  expect(search.mock.calls[1]![0].filter).toEqual({ includeAuxiliary: true, discarded: 'include' })
+  expect(await next.has('synced', sha('ok'))).toBe(true)
+  const stats = vi.spyOn(fs, 'stat')
+  await next.init()
+  await next['background']
+  expect(stats.mock.calls.map(c => c[0])).not.toContain(file('registered'))
+  await fs.unlink(blob('ok'))
   mode = 'off'
   await next.init()
   await next['background']
@@ -423,13 +483,13 @@ it('persists pre-save completion locally, ignores unregistered files and invalid
   mode = 'on'
   await next.init()
   await next['background']
-  expect(search.mock.calls[3]![0].filter.modified).toBeUndefined()
+  expect(await next.has('registered', sha('ok'))).toBe(true)
   await next.stop()
   await fs.rm(dir, { recursive: true })
   await next.init()
   await next['background']
   expect(search).toHaveBeenCalledTimes(5)
-  expect(search.mock.calls[4]![0].filter.modified).toBeUndefined()
+  expect(await next.has('synced', sha('ok'))).toBe(true)
   await next.stop()
 })
 
@@ -444,13 +504,23 @@ it('stops a running traversal before the next history and never sweeps a partial
     return original(...args)
   })
   const s = store as SnapshotStore
+  await fs.mkdir(path.dirname(blob('released')), { recursive: true })
+  await fs.writeFile(blob('released'), 'released')
+  await fs.writeFile(file('.data/data/released.log'), '1 ' + sha('released') + '\n')
   const sweep = s.sweep()
   await paused.promise
   const stopped = s.stop()
   resume.resolve()
-  await Promise.all([stopped, sweep])
+  await stopped
+  expect(await sweep).toBe('notReady')
   expect(reads).toBe(1)
   await Promise.all([fs.access(blob('first')), fs.access(blob('second'))])
+  await fs.access(blob('released'))
+  expect(s['nextSweepAt']).toBe(0)
+  await s.init()
+  expect(s['nextSweepAt']).toBe(0)
+  await s.sweep()
+  await expect(fs.access(blob('released'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('waits for the initial scan without polling, and stops even if the signal never arrives', async () => {
@@ -506,6 +576,13 @@ it('runs after five minutes, skips idle hours and resumes on trims, expiry of th
     await fs.access(blob('v2'))
     await advance(24 * 3_600_000)
     expect(sweep).toHaveBeenCalledTimes(3)
+    await expect(fs.access(blob('v2'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await s.stop()
+    await fs.writeFile(blob('v2'), 'v2')
+    await fs.writeFile(file('.data/released.log'), '1 ' + sha('v2') + '\n')
+    await s.init()
+    await advance(300_000)
+    expect(sweep).toHaveBeenCalledTimes(4)
     await expect(fs.access(blob('v2'))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally { await s.stop(); vi.useRealTimers() }
 })

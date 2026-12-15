@@ -3,6 +3,7 @@ import { constants, createReadStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { isDeepStrictEqual } from 'node:util'
 import { LocalizedError, jobMessage } from '@bowerbird/plugin-sdk'
 import type { ChangeSet, CommitMeta, Guid, LibraryInfoLite, LibraryReader, SettingsReader, VersionPoint, VersionStore } from '@bowerbird/plugin-sdk'
 import type { CleanupReason, CleanupResult, Usage } from './shared/cleanup.js'
@@ -60,10 +61,10 @@ export class SnapshotStore implements VersionStore {
   private writing = Promise.resolve()
   private generation = 0
   private background = Promise.resolve()
-  private progress?: Progress
   private stopped = false
   private collecting?: Collection
   private maintenance = Promise.resolve()
+  private forgetting = Promise.resolve()
   private sweepTimer?: NodeJS.Timeout
   // 0 requests a pass, Infinity means idle. A pending release sets the next useful time to check again.
   private nextSweepAt = 0
@@ -99,6 +100,7 @@ export class SnapshotStore implements VersionStore {
 
   async init(_library?: LibraryInfoLite, indexReady?: Promise<void>) {
     const generation = ++this.generation
+    if (this.stopped) this.nextSweepAt = 0
     this.stopped = false
     await this.serialize(async () => {
       for (const d of [path.dirname(this.dir), this.dir, this.objects, this.histories]) await directory(d)
@@ -123,11 +125,7 @@ export class SnapshotStore implements VersionStore {
   private async preSave(generation: number) {
     const mode = this.settings.get<string>('preSave') ?? 'auto'
     const marker = this.dataDir && path.join(this.dataDir, 'pre-save.json')
-    if (!this.progress && marker) {
-      try { this.progress = JSON.parse(await fs.readFile(marker, 'utf8')) } catch { /* rebuildable */ }
-    }
     const checkpoint = async (progress: Progress) => {
-      this.progress = progress
       if (marker) {
         await fs.mkdir(this.dataDir!, { recursive: true })
         await fs.writeFile(marker, JSON.stringify(progress))
@@ -136,32 +134,34 @@ export class SnapshotStore implements VersionStore {
     if (generation !== this.generation) return
     if (mode === 'off') return checkpoint({ mode, cursor: null, done: false })
     if (mode === 'auto' && !await this.supportsClone()) return
-    let cursor: string | null = null, after: string | undefined
-    if (this.progress?.mode === mode && await this.nonempty(this.histories) && await this.nonempty(this.objects)) {
-      cursor = this.progress.done ? null : this.progress.cursor
-      after = this.progress.completedAt
-    }
-    const filter = { includeAuxiliary: true, ...(after ? { modified: { after } } : {}) }
+    // Both dates and a saved cursor can skip assets synced while the plugin was stopped.
+    let cursor: string | null = null
     do {
       if (generation !== this.generation) return
-      const page = await this.library.search({ limit: 100, cursor, filter })
-      for (const a of page.items) {
+      const page = await this.library.search({ limit: 100, cursor, filter: { includeAuxiliary: true, discarded: 'include' } })
+      const assets = page.items.filter(a => a.metaPath && !a.bundle && !a.flags.includes('missing'))
+      for (let i = 0; i < assets.length; i += 16) {
         if (generation !== this.generation) return
-        if (!a.metaPath || a.bundle || a.flags.includes('missing')) continue
-        try {
-          await this.save(a.path, this.point('开始保存版本'), undefined, generation)
-        } catch (error) { this.warn('snapshot skipped', { path: a.path, error: String(error) }) }
+        // Check metadata in small parallel groups, but copy large files one at a time.
+        const missing = await Promise.all(assets.slice(i, i + 16).map(async ({ path: p }) => {
+          try {
+            const asset = await this.library.getByPath(p)
+            if (asset && await this.stored(p, this.location(p, asset.id), asset.hash, asset.size)) return null
+          } catch { /* retry through save, which rechecks the source and reports failures */ }
+          return p
+        }))
+        for (const p of missing) {
+          if (generation !== this.generation) return
+          if (!p) continue
+          try {
+            await this.save(p, this.point('开始保存版本'), undefined, generation)
+          } catch (error) { this.warn('snapshot skipped', { path: p, error: String(error) }) }
+        }
       }
       if (generation !== this.generation) return
       cursor = page.cursor
-      // A resumed incremental pass must keep the same lower bound as its saved cursor.
-      await checkpoint({ mode, cursor, done: !cursor, completedAt: cursor ? after : new Date().toISOString() })
+      await checkpoint({ mode, cursor, done: !cursor, completedAt: cursor ? undefined : new Date().toISOString() })
     } while (cursor)
-  }
-
-  private async nonempty(dir: string) {
-    for await (const _ of this.files(dir)) return true
-    return false
   }
 
   async stop() {
@@ -171,6 +171,7 @@ export class SnapshotStore implements VersionStore {
     this.sweepTimer = undefined
     await this.background
     await this.maintenance
+    await this.forgetting
     await this.writing
   }
 
@@ -189,7 +190,7 @@ export class SnapshotStore implements VersionStore {
     return path.join(this.histories, k.slice(0, 2), k + '.json')
   }
 
-  private async load(dest: string, scan?: Set<string>): Promise<FileHistory | null> {
+  private async load(dest: string, scan?: Set<string> | 'check'): Promise<FileHistory | null> {
     const shard = await stat(path.dirname(dest))
     if (shard && !shard.isDirectory()) throw failure(`快照目录不可用：${path.dirname(dest)}`, `Snapshot directory unavailable: ${path.dirname(dest)}`)
     const s = await stat(dest)
@@ -203,7 +204,7 @@ export class SnapshotStore implements VersionStore {
           [p.id, p.at, p.actor, p.message].every(v => typeof v === 'string'))) return h
     } catch { /* malformed JSON or fields */ }
     if (scan) {
-      this.retainArchive(text, scan)
+      if (scan !== 'check') this.retainArchive(text, scan)
       return null
     }
     if (!this.ready) return null
@@ -271,6 +272,17 @@ export class SnapshotStore implements VersionStore {
     return added ? point : null
   }
 
+  // An object can belong to another asset. Our own history must also point to it.
+  private async stored(p: string, dest: string, hash: string, size: number) {
+    if (!HASH.test(hash)) return false
+    const previous = await this.load(dest, 'check')
+    if (previous?.points[0]?.hash !== hash || previous.path !== p) return false
+    const existing = await stat(this.object(hash))
+    if (!existing?.isFile() || existing.size !== size) return false
+    this.collecting?.hashes.add(hash)
+    return true
+  }
+
   // Foreground callers already own the queue. Background copies only join it for publication.
   private async save(p: string, point: VersionPoint, requiredId?: string, generation?: number) {
     // Only an absent path component is safe to skip. Directories, symlinks and read failures still block.
@@ -286,17 +298,8 @@ export class SnapshotStore implements VersionStore {
     const assetId = requiredId ?? asset?.id
     const dest = this.location(p, assetId)
     const before = await fs.stat(source)
-    // Overwrite protection always verifies the bytes on disk, even with a current index.
-    if (asset?.hash && HASH.test(asset.hash)) {
-      const previous = generation === undefined ? await this.load(dest) : await this.serialize(() => this.load(dest))
-      if (previous?.points[0]?.hash === asset.hash && previous.path === p) {
-        const existing = await stat(this.object(asset.hash))
-        if (existing?.isFile() && existing.size === before.size) {
-          this.collecting?.hashes.add(asset.hash)
-          return false
-        }
-      }
-    }
+    // Pre-save checked the index already. Overwrite protection always verifies the bytes on disk.
+    if (generation === undefined && asset && await this.stored(p, dest, asset.hash, before.size)) return false
     const hash = await fingerprint(source)
     // A background save can discover an orphan before it joins the publication queue.
     this.collecting?.hashes.add(hash)
@@ -435,25 +438,36 @@ export class SnapshotStore implements VersionStore {
     } finally { await fs.rm(temp, { force: true }) }
   }
 
-  async forget(assetIds: Guid[]) {
+  forget(assetIds: Guid[]) {
+    const run = this.forgetting.then(() => this.forgetBatch(assetIds))
+    this.forgetting = run.catch(() => {})
+    return run
+  }
+
+  private async forgetBatch(assetIds: Guid[]) {
     const errors: unknown[] = []
-    for (const id of assetIds) {
-      try {
-        await this.serialize(async () => {
-          const dest = this.location('', id)
-          const shard = await stat(path.dirname(dest))
-          if (!shard) return
-          if (!shard.isDirectory()) throw failure('快照目录不可用', 'Snapshot directory unavailable')
-          const history = await this.load(dest)
-          if (!history) return
-          await this.release(history.points)
-          await fs.unlink(dest)
-          this.collecting?.changed.add(dest)
-        })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error)
+    const ids = [...new Set(assetIds)]
+    const histories = new Map<string, FileHistory>()
+    const eachChunk = async (visit: (dest: string) => Promise<void>) => {
+      for (let i = 0; i < ids.length; i += 32) {
+        await this.serialize(() => Promise.all(ids.slice(i, i + 32).map(async id => {
+          try { await visit(this.location('', id)) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error) }
+        })))
       }
     }
+    await eachChunk(async dest => {
+      const history = await this.load(dest)
+      if (history) histories.set(dest, history)
+    })
+    await this.serialize(() => this.release([...histories.values()].flatMap(h => h.points)))
+    await eachChunk(async dest => {
+      const history = histories.get(dest)
+      // A save between chunks may have replaced this history with one the batch did not log.
+      if (!history || !isDeepStrictEqual(history, await this.load(dest, 'check'))) return
+      await fs.unlink(dest)
+      this.collecting?.changed.add(dest)
+    })
     if (errors.length) throw new AggregateError(errors, String(errors[0]))
   }
 
@@ -518,9 +532,11 @@ export class SnapshotStore implements VersionStore {
     return { bytes, objects, old: old || Number(canTrim) }
   }
 
-  // Only collectors exclude each other. Install the write barrier after any in-flight publication.
+  // Install the write barrier after any in-flight publication.
   sweep(manual = false) {
     const run = this.maintenance.then(async () => {
+      // Never start scanning between a batch's durable release and its last unlink.
+      await this.forgetting
       if (this.stopped) return 'notReady' as const
       const guard = { hashes: new Set<string>(), changed: new Set<string>(), released: new Set<string>() }
       await this.serialize(async () => {
@@ -529,7 +545,7 @@ export class SnapshotStore implements VersionStore {
       })
       try {
         const reason = await this.collect(manual, guard)
-        if (reason === 'historyUnavailable' || reason === 'lookupFailed') this.nextSweepAt = 0
+        if (reason === 'historyUnavailable' || reason === 'lookupFailed' || reason === 'notReady') this.nextSweepAt = 0
         return reason
       } catch (error) {
         this.nextSweepAt = 0

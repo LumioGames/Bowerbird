@@ -1487,14 +1487,20 @@ export class LibraryServiceImpl implements LibraryService {
         this.store.deleteTrash(trashId)
         count++
         // A loose sidecar can carry the GUID of a live asset. It and folder settings are not assets.
-        if (info?.id === trashId && info.assetId === t.asset_id && !info.kind && !this.store.row(t.asset_id)) purged.add(t.asset_id)
+        if (info?.id === trashId && info.assetId === t.asset_id && !info.kind) purged.add(t.asset_id)
         this.emit('asset.removed', { id: t.asset_id, reason: 'purged' })
       }
     } finally {
       // Even if a later entry failed, notify the active store about the completed part of this batch.
       if (purged.size && plugins && vs?.store.forget) {
-        try { await plugins.invoke(vs.pluginId, 'versionStore.forget', () => vs.store.forget!([...purged])) }
-        catch (e) { this.log.warn('version store forget failed', { plugin: vs.pluginId, count: purged.size, error: String(e) }) }
+        try {
+          // A backup can bring the same GUID back more than once. Check what remains after the entire batch.
+          for (const t of this.store.trashRows()) {
+            if (purged.has(t.asset_id) && !(JSON.parse(t.info_json) as TrashInfo).kind) purged.delete(t.asset_id)
+          }
+          const ids = [...purged].filter(id => !this.store.row(id))
+          if (ids.length) await plugins.invoke(vs.pluginId, 'versionStore.forget', () => vs.store.forget!(ids))
+        } catch (e) { this.log.warn('version store forget failed', { plugin: vs.pluginId, count: purged.size, error: String(e) }) }
       }
     }
     return count

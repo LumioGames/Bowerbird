@@ -241,6 +241,42 @@ async function twoVersions(name: string, folder?: string) {
   return { id, history, name, old: first!.hash, current: current!.hash }
 }
 
+async function trashTwice() {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await open()
+  const a = await twoVersions('backup')
+  const file = path.join(root, 'ui/backup.md')
+  const bytes = await fs.readFile(file), sidecar = await fs.readFile(file + '.bmeta')
+  const first = await svc.trash(a.id, { force: false }, ctx)
+  await fs.writeFile(file, bytes)
+  await fs.writeFile(file + '.bmeta', sidecar)
+  vi.setSystemTime(Date.now() + 5 * day)
+  await svc.rescan(undefined, ctx)
+  const second = await svc.trash(a.id, { force: false }, ctx)
+  expect((await svc.trashList()).items.map(t => t.assetId)).toEqual([a.id, a.id])
+  return { a, first, second, forget: vi.spyOn(snapshots(), 'forget') }
+}
+
+it.each(['purge', 'expiry'])('%s keeps history while another trash record for the same asset can be restored', async op => {
+  const { a, first, second, forget } = await trashTwice()
+  if (op === 'purge') await svc.purge(first.trashId, ctx)
+  else vi.setSystemTime(Date.now() + 3 * day)
+  expect((await svc.trashList()).items.map(t => t.id)).toEqual([second.trashId])
+  expect(forget).not.toHaveBeenCalled()
+  expect(await fs.readFile(historyFile(a.id), 'utf8')).toBe(a.history)
+  await svc.restore(second.trashId, true, ctx)
+  expect(await content(a.id, a.old)).toBe('backup')
+})
+
+it.each(['emptyTrash', 'expiry'])('%s forgets the same asset once when both trash records are removed together', async op => {
+  const { a, forget } = await trashTwice()
+  if (op === 'emptyTrash') await svc.emptyTrash(ctx)
+  else vi.setSystemTime(Date.now() + 8 * day)
+  expect((await svc.trashList()).items).toEqual([])
+  expect(forget).toHaveBeenCalledExactlyOnceWith([a.id])
+  await expect(fs.access(historyFile(a.id))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
 it.each(['purge', 'emptyTrash', 'purgeExpired'])('%s removes only successfully purged histories and preserves restored and shared versions', async op => {
   vi.useFakeTimers({ toFake: ['Date'] })
   await open()
@@ -312,12 +348,15 @@ it('keeps histories while only versions have synced to a fresh machine, then rea
   await check()
 })
 
-it('pre-saves new and changed tracked assets on reactivation without a new commit', async () => {
+it('pre-saves new and changed tracked assets on reactivation even with older metadata dates', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
   await open()
   const a = await tracked('changed')
   await svc.setPluginLibrarySettings(snapshot, { preSave: 'on' }, ctx)
   await vi.waitFor(async () => expect(await snapshots().has(a.path, a.hash)).toBe(true))
+  await snapshots()['background']
   await svc.setPluginEnabled(snapshot, false, ctx)
+  vi.setSystemTime(Date.now() - 2 * day)
   const added = await tracked('added')
   const changed = await svc.replaceContent(a.id, upload('while disabled'), undefined, ctx)
   await svc.setPluginEnabled(snapshot, true, ctx)

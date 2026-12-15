@@ -4,7 +4,7 @@ import { BowerbirdApiError, type ApiClient } from '@bowerbird/schema'
 import { expect, it } from 'vitest'
 import { capability, type CapContext } from './capabilities.js'
 import { errorText } from './resolve.js'
-import { createMcpServer } from './tools.js'
+import { capContext, createMcpServer } from './tools.js'
 
 const id = '00000000-0000-7000-8000-000000000001'
 const asset = {
@@ -135,5 +135,47 @@ it('preserves the original Chinese preview and sync text with or without an expl
     const sync = await capability('sync')!.run(ctx, {})
     expect(sync.text).toBe('已同步：拉下 2 个版本，推上 1 个版本')
     expect(sync.data).toEqual((await capability('sync')!.run(context(), {})).data)
+  }
+})
+
+it.each(['en', undefined] as const)('requests vocabulary and summary in the capability language (%s)', async locale => {
+  const ctx = capContext({ baseUrl, surface: 'mcp', library: id, locale, fetch: async (url, init) => {
+    const en = new Headers(init?.headers).get('Accept-Language') === 'en'
+    if (String(url).includes('/vocabulary')) return Response.json({
+      stages: [{ id: 'reference', name: 'Reference', description: en ? 'Collected inspiration' : '收集来的灵感' }],
+      reviews: [{ id: 'pending', name: 'Pending', description: en ? 'Awaiting review' : '尚未校验' }],
+      formats: [], relationTypes: [], tags: [], methods: [], actors: [], templates: [], designObjects: []
+    })
+    if (String(url).endsWith('/summary')) return Response.json({ image: null, imageMissingReason: en ? 'The summary image has not been rendered yet.' : '概览图还没有渲染，有人打开页面后才会生成' })
+    return Response.json(asset)
+  } })
+  const vocabulary = await capability('vocabulary')!.run(ctx, {})
+  expect(vocabulary.text).toContain(locale ? 'Collected inspiration' : '收集来的灵感')
+  expect(vocabulary.text).toContain(locale ? 'Awaiting review' : '尚未校验')
+  expect((await capability('get')!.run(ctx, { ref: id })).text).toContain(locale ? 'The summary image has not been rendered yet.' : '概览图还没有渲染，有人打开页面后才会生成')
+})
+
+it('uses each plugin’s own translations for lists and forms, preserving original data and untranslated plugins', async () => {
+  const ctx = context()
+  const params = { properties: { size: { title: '尺寸', description: '大小', default: '尺寸' } } }
+  const common = { id: 'test', pluginId: 'scene', pluginName: '场景', params }
+  const creator = { ...common, displayName: '新建场景', inputs: [] }
+  const action = { ...common, title: '裁掉透明边' }
+  Object.assign(ctx.client, {
+    plugins: { list: async () => ({ plugins: [{ id: 'scene', l10n: { en: { 新建场景: 'New scene', 裁掉透明边: 'Trim transparent edges', 尺寸: 'Size', 大小: 'Dimensions' } } }] }) },
+    creators: { list: async () => ({ creators: [creator, { ...creator, pluginId: 'other' }] }) },
+    actions: { forSelection: async () => ({ actions: [action, { ...action, pluginId: 'other' }] }) }
+  })
+  for (const [name, original, translated] of [['create', creator, 'New scene'], ['action', action, 'Trim transparent edges']] as const) {
+    const run = () => capability(name)!.run(ctx, { refs: [id] })
+    ctx.locale = 'en'
+    const result = await run()
+    expect(result.text).toContain(translated)
+    expect(result.data).toMatchObject([
+      { params: { properties: { size: { title: 'Size', description: 'Dimensions', default: '尺寸' } } } },
+      { ...original, pluginId: 'other' }
+    ])
+    ctx.locale = 'zh-CN'
+    expect((await run()).data).toEqual([original, { ...original, pluginId: 'other' }])
   }
 })

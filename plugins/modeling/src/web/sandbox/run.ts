@@ -57,12 +57,15 @@ export async function runTimeoutSeconds(shell: Pick<ShellApi, 'api' | 'library'>
   }
 }
 
+/** Only the host classifies transient failures. Never trust a retry flag sent by the source's worker. */
+type SourceOutcome = RunOutcome & { readonly retryable?: true }
+
 export async function runSource(
   shell: ShellApi,
   asset: AssetDetail,
   text: string,
   opts: { params?: Record<string, number>; untilStep?: number; signal?: AbortSignal } = {}
-): Promise<RunOutcome> {
+): Promise<SourceOutcome> {
   const began = performance.now()
   const ms = (): number => Math.round(performance.now() - began)
   const { signal } = opts
@@ -86,5 +89,10 @@ export async function runSource(
     ...(opts.params !== undefined ? { params: opts.params } : {}),
     ...(opts.untilStep !== undefined ? { untilStep: opts.untilStep } : {})
   }
-  return pageSandbox(shell).run(input, { timeoutMs: seconds * 1000, signal })
+  const outcome = await pageSandbox(shell).run(input, { timeoutMs: seconds * 1000, signal })
+  if (outcome.ok) return outcome
+  const { error, steps, ms: duration } = outcome
+  const transient = error.code === SANDBOX_CODES.sandbox || error.code === SANDBOX_CODES.timeout ||
+    error.code === SANDBOX_CODES.worker || error.code === 'sandbox-unsafe'
+  return { ok: false, error, steps, ms: duration, ...(transient ? { retryable: true } : {}) }
 }

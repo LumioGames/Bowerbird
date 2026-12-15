@@ -9,7 +9,7 @@
  *
  * Anything without a translation is shown as the plugin wrote it.
  */
-import { localizeText, type AssetSummary, type CheckView, type Locale, type PluginInfo } from '@bowerbird/schema'
+import { localizeText, type AssetSummary, type CheckView, type CreatorInput, type Locale, type PluginInfo } from '@bowerbird/schema'
 import { getLocale, t } from '../lib/i18n'
 import type { PluginRegistry } from './registry'
 
@@ -38,6 +38,11 @@ export function pluginText(pluginId: string | null | undefined, text: string | n
 export function pluginText(pluginId: string | null | undefined, text: string | null | undefined, locale: string = getLocale()): string | undefined {
   if (!text) return text ?? undefined
   return textOf(pluginId ? byId.get(pluginId) : undefined, text, locale)
+}
+
+/** The form label is localizable. The role remains the identifier written into relations. */
+export function creatorInputName(pluginId: string, input: CreatorInput, locale: string = getLocale()): string {
+  return pluginText(pluginId, input.displayName ?? input.role, locale)
 }
 
 type Schema = Record<string, unknown>

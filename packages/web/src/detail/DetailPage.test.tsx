@@ -17,6 +17,8 @@ import { detail, fakeApi, gid, libraryInfo, lineage, relation, resetFakeApi, ver
 import { setDetailList } from './nav'
 import { ShellContext, type ShellApi } from '@bowerbird/plugin-sdk/web'
 import { createShellApi } from '../plugins/shell-api'
+import { setLocale } from '../lib/i18n'
+import { resetGraphTypes } from '../graph/RelationGraph'
 
 const A = detail({ id: gid(1), name: 'chest.glb', format: 'model' })
 const B = detail({ id: gid(2), name: 'chest_basecolor.png' })
@@ -27,11 +29,12 @@ const from = '/libraries/lib1'
 
 beforeEach(() => {
   fakeApi.libraries.get.mockResolvedValue(libraryInfo())
+  fakeApi.plugins.list.mockResolvedValue({ plugins: [] })
   fakeApi.assets.get.mockImplementation(async (_l: string, id: string) => [A, B, C].find(x => x.id === id))
   fakeApi.assets.versions.mockResolvedValue({ versions: [], store: null })
   fakeApi.assets.lineage.mockImplementation(async (_l: string, id: string) => lineage(id, [], []))
 })
-afterEach(() => { cleanup(); resetFakeApi(); setDetailList([]) })
+afterEach(() => { cleanup(); resetFakeApi(); setDetailList([]); resetGraphTypes(); setLocale('zh-CN'); vi.restoreAllMocks() })
 
 describe('detail page: the way back (浏览路径)', () => {
   const entries = [
@@ -125,6 +128,124 @@ describe('the creation canvas only with a routed creator (ADR-131)', () => {
     ioRoutes: [{ id: 'text-to-image', accepts: [], produces: 'image', modeLabel: '文生图' }] }
   const unrouted = { id: 'bowerbird.modeling:blockout', pluginId: 'bowerbird.modeling', pluginName: '建模', displayName: '起粗模', params: {}, inputs: [] }
   const open = (search: string) => renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${A.id}`, search, state: { from, trail: [] } }])
+
+  // jsdom has no layout. At 1440 × 900 the graph loses the sidebar, its margins, and finally the inspector.
+  const graphWidth = 1440 - 232 - 2 * 16 - 320
+  const graphHeight = 900 - 48 - 44 - 16
+  function openGraph(upstream: number) {
+    let width = graphWidth + 320
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+      if (!this.classList.contains('w2-rg__view')) return 0
+      const measured = width
+      width = graphWidth
+      return measured
+    })
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(graphHeight)
+    const nodes = Array.from({ length: upstream }, (_, i) => detail({ id: gid(i + 2), name: 'up-' + i }))
+    const links = nodes.map((a, i) => ({ type: 'source', from: gid(i + 1), to: a.id, stale: false, broken: false }))
+    fakeApi.assets.lineage.mockImplementation(async (_l: string, id: string, q: { direction: string; types: string[] }) =>
+      q.direction === 'up' && q.types.includes('source') ? lineage(id, nodes, links) : lineage(id, [], []))
+    const { container } = open('?tab=rel')
+    return () => {
+      const transform = container.querySelector<HTMLElement>('.w2-rg__world')!.style.transform
+      const match = /translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(transform)!
+      const x = Number(match[1]), y = Number(match[2]), z = Number(match[3])
+      const boxes = [...container.querySelectorAll<HTMLElement>('.w2-gn')].map(n => {
+        const left = x + parseFloat(n.style.left) * z
+        return { left, right: left + parseFloat(n.style.width) * z }
+      })
+      return { x, y, z, left: Math.min(...boxes.map(b => b.left)), right: Math.max(...boxes.map(b => b.right)) }
+    }
+  }
+
+  it('centres a small graph in the settled area clear of the inspector', async () => {
+    const view = openGraph(2)
+    await waitFor(() => expect(view().y).toBeCloseTo(graphHeight / 2))
+    const { z, left, right } = view()
+    expect(z).toBe(1)
+    expect((left + right) / 2).toBeCloseTo(graphWidth / 2)
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThanOrEqual(graphWidth)
+  })
+
+  it('opens a large graph at 55 % with the centre in view, then fits the whole graph on request', async () => {
+    const view = openGraph(7)
+    await waitFor(() => expect(view().z).toBe(0.55))
+    expect(view().x).toBeCloseTo(graphWidth * 0.62)
+    expect(view().y).toBeCloseTo(graphHeight / 2)
+    fireEvent.click(screen.getByRole('button', { name: '适应' }))
+    expect(view().z).toBeLessThan(0.55)
+    expect(view().left).toBeGreaterThanOrEqual(0)
+    expect(view().right).toBeLessThanOrEqual(graphWidth)
+  })
+
+  it('refits on node changes until the user zooms', async () => {
+    const view = openGraph(7)
+    await waitFor(() => expect(view().z).toBe(0.55))
+    const sources = screen.getByRole('button', { name: '来源' })
+    fireEvent.click(sources)
+    await waitFor(() => expect(view().x).toBeCloseTo(graphWidth / 2))
+    expect(view().z).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: '放大' }))
+    const manual = view()
+    expect(manual.z).toBeGreaterThan(1)
+    fireEvent.click(sources)
+    await screen.findByText('up-6')
+    await act(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    expect(view()).toMatchObject({ x: manual.x, y: manual.y, z: manual.z })
+  })
+
+  it('uses localized creator names and the shell actor label, preserving unknown provenance methods', async () => {
+    setLocale('en')
+    const creator = { ...routed, ioRoutes: [] }
+    fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
+    fakeApi.creators.list.mockResolvedValue({ creators: [creator] })
+    let resolveManifests!: (value: unknown) => void
+    fakeApi.plugins.list.mockReturnValue(new Promise(resolve => { resolveManifests = resolve }))
+    const provenance = { method: 'bowerbird.gen-image/generate', by: 'user:unnamed', at: A.created }
+    fakeApi.assets.get.mockResolvedValue({ ...A, provenance })
+    fakeApi.assets.lineage.mockImplementation(async (_l: string, id: string, q: { direction: string }) =>
+      q.direction === 'down' ? lineage(id, [B, C], [B, C].map(a => ({ type: 'source', from: a.id, to: id, stale: false, broken: false })),
+        { provenance: { [B.id]: provenance, [C.id]: { ...provenance, method: 'unknown/run' } } }) : lineage(id, [], []))
+    open('?tab=rel')
+    await screen.findByText('生成图片', { selector: '.w2-gn--rec b' })
+    resolveManifests({ plugins: [{ id: creator.pluginId, l10n: { en: { 生成图片: 'Generate Image' } } }] })
+    await screen.findByText('Generate Image', { selector: '.w2-gn--rec b' })
+    expect(screen.getByText('Generate Image · Unnamed')).toBeTruthy()
+    expect(screen.getByText('unknown/run · Unnamed')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('user:unnamed')
+  })
+
+  it('reveals a linked missing design object even if the legend was hiding that type', async () => {
+    const outgoing = [relation({ type: 'belongs', from: A.id, to: B.id, broken: true, targetName: B.name })]
+    fakeApi.assets.get.mockResolvedValue({ ...A, relations: { outgoing, incoming: [] } })
+    const first = open('?tab=rel')
+    fireEvent.click(await screen.findByRole('button', { name: '归属' }))
+    first.unmount()
+    const linked = open(`?relType=belongs&relTo=${B.id}`)
+    await screen.findByRole('complementary', { name: '关系详情' })
+    expect(screen.getByRole('button', { name: '归属' }).getAttribute('aria-pressed')).toBe('true')
+    linked.unmount()
+    open('?tab=rel')
+    expect((await screen.findByRole('button', { name: '归属' })).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('opens a specific relation and slot with a routed creator, and lets the user return to the canvas', async () => {
+    fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
+    fakeApi.creators.list.mockResolvedValue({ creators: [routed] })
+    const outgoing = ['first.png', 'second.png'].map(slot => relation({ type: 'uses', from: A.id, to: B.id, slot, broken: true }))
+    fakeApi.assets.get.mockResolvedValue({ ...A, relations: { outgoing, incoming: [] } })
+    open(`?tab=rel&relType=uses&relTo=${B.id}&relSlot=second.png`)
+    const panel = await screen.findByRole('complementary', { name: '关系详情' })
+    const back = await screen.findByRole('button', { name: '返回创作画布' })
+    expect(panel.textContent).toContain('second.png')
+    expect(panel.textContent).not.toContain('first.png')
+    expect(screen.queryByTestId('creation-canvas')).toBeNull()
+    expect(fakeApi.assets.lineage).not.toHaveBeenCalledWith('lib1', A.id, expect.objectContaining({ direction: 'both' }))
+    fireEvent.click(back)
+    await screen.findByTestId('creation-canvas')
+    expect(loc()).toBe(`/libraries/lib1/asset/${A.id}?tab=rel`)
+  })
 
   it('creators without I/O routes only: the second tab is「关系」, the relation graph shows, no「返回创作画布」, no lineage fetched', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))

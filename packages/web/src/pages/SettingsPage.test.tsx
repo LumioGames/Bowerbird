@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ConfirmOptions } from '@bowerbird/plugin-sdk/web'
 import type { PluginInfo } from '@bowerbird/schema'
 
@@ -15,6 +15,8 @@ import { setConfirmImpl } from '../overlays/dialogs'
 import { renderRoutes } from './shared/test/harness'
 import { fakeApi, libraryInfo, resetFakeApi } from './shared/test/fake'
 import { toast } from '../overlays/toast'
+import { setLocale } from '../lib/i18n'
+import { setPluginTexts } from '../plugins/text'
 import { schemaProps, validateProp } from './settings/plugins'
 
 const config = { host: '127.0.0.1', port: 7420, libraries: [], cacheDirs: {}, scanIntervalMinutes: 10, allowedOrigins: [], plugins: {}, installed: [] }
@@ -38,7 +40,7 @@ beforeEach(() => {
     plugin({ id: 'community.psd', packageName: '@community/psd', displayName: 'PSD 分层', builtin: false, status: 'failed', reason: '这个插件需要更新版本的 Bowerbird（2.x），现在是 1.4', source: 'npm' })
   ] })
 })
-afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset() })
+afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset(); setPluginTexts([]); setLocale('zh-CN') })
 
 describe('settings · this machine', () => {
   it('opening to the local network asks first and is a danger action; cancelling changes nothing', async () => {
@@ -71,6 +73,17 @@ describe('settings · this machine', () => {
 })
 
 describe('settings · library', () => {
+  it.each([
+    ['zh-CN', '<名字>', '将 <名字> 换成这个 Agent 自己的名字。'],
+    ['en', '<name>', 'Replace <name> with this agent’s name.']
+  ] as const)('MCP config pairs --name with the placeholder in the %s hint', async (locale, name, hint) => {
+    setLocale(locale)
+    renderRoutes(page, ['/libraries/lib1/settings/agent'])
+    const config = JSON.parse((await screen.findByLabelText('MCP')).textContent!)
+    expect(config.mcpServers.bowerbird.args).toEqual(['mcp', '--name', name, '--server', 'http://127.0.0.1:7420', '--library', 'lib1'])
+    expect(screen.getByText(hint)).toBeTruthy()
+  })
+
   it('saves only the changed field and shows a save failure under the row', async () => {
     fakeApi.libraries.patch.mockRejectedValueOnce(new Error('磁盘只读'))
     renderRoutes(page, ['/libraries/lib1/settings/library'])
@@ -87,6 +100,56 @@ describe('settings · library', () => {
 })
 
 describe('settings · plugins', () => {
+  it('labels extension points and lists each shared file extension once', async () => {
+    const extensions = ['.glb', '.gltf', '.fbx']
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [
+      plugin({ id: 'models', formats: ['model', 'animation'].map(id => ({ id, displayName: id, extensions })) }),
+      plugin({ id: 'forge', formats: [], contributes: ['creators', 'searchProviders'] })
+    ] })
+    renderRoutes(page, ['/libraries/lib1/settings/plugins'])
+    await screen.findByText('创建方式')
+    expect(screen.getByText('搜索服务')).toBeTruthy()
+    for (const label of ['GLB', 'GLTF', 'FBX']) expect(screen.getAllByText(label)).toHaveLength(1)
+  })
+
+  it('translates default gateway names without changing the configuration on save', async () => {
+    setLocale('en')
+    const profile = { id: 'team', name: '团队聚合网关', protocol: 'openai-compatible', baseUrl: 'https://gateway.example', models: ['demo'] }
+    const p = plugin({
+      id: 'bowerbird.gen-image', displayName: 'Image Generation', l10n: { en: { 团队聚合网关: 'Team gateway', 生图网关配置: 'Image generation gateways' } },
+      settings: { type: 'object', properties: { profiles: { type: 'array', title: '生图网关配置', scope: 'machine',
+        items: { type: 'object', properties: { models: { type: 'array' } } }, default: [profile] } } }
+    })
+    setPluginTexts([p])
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [p] })
+    fakeApi.plugins.machineSettings.mockResolvedValue({ values: { profiles: [profile] } })
+    fakeApi.plugins.putMachineSettings.mockResolvedValue({})
+    renderRoutes(page, ['/libraries/lib1/settings/bowerbird.gen-image'])
+    await screen.findByText('Image generation gateways')
+    expect((screen.getByLabelText('Gateway name 1') as HTMLInputElement).value).toBe('Team gateway')
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://new.example' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save gateway settings' }))
+    await waitFor(() => expect(fakeApi.plugins.putMachineSettings).toHaveBeenCalledWith(p.id, {
+      profiles: [expect.objectContaining({ ...profile, baseUrl: 'https://new.example' })]
+    }))
+  })
+
+  it('uses shell and plugin translations for diagnostics, including details and discovered tools', async () => {
+    setLocale('en')
+    const p = plugin({ id: 'community.forge', displayName: 'Forge', hasDiagnose: true,
+      l10n: { en: { 配置: 'Configuration', 已就绪: 'Ready to use', '发现 {n} 个工具': 'Tools found: {n}', 自动绑骨: 'Automatic rigging' } } })
+    setPluginTexts([p])
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [p] })
+    fakeApi.plugins.diagnose.mockResolvedValue({ state: 'ready', summary: '已就绪',
+      steps: [{ id: 'config', status: 'pass', label: '配置', detail: '发现 1 个工具' }], discoveredTools: [{ name: 'rig', role: '自动绑骨' }] })
+    renderRoutes(page, ['/libraries/lib1/settings/community.forge'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Run checks' }))
+    await screen.findByText('Ready to use')
+    expect(screen.getByText('Configuration')).toBeTruthy()
+    expect(screen.getByText('Tools found: 1')).toBeTruthy()
+    expect(screen.getByText('rig · Automatic rigging')).toBeTruthy()
+  })
+
   it('shows the extension points a plugin defines, what it adds to others, and whose settings it reads', async () => {
     fakeApi.plugins.list.mockResolvedValue({ plugins: [
       plugin({ id: 'bowerbird.scene', displayName: '场景', extensionPoints: [{ id: 'components' }], readsSettings: ['bowerbird.model'] }),
@@ -186,6 +249,97 @@ describe('settings · plugins', () => {
     const select = await screen.findByRole('combobox', { name: '缩略图' }) as HTMLSelectElement
     await waitFor(() => expect(select.value).toBe('preview'))
     expect([...select.options].map(o => o.textContent)).toEqual(['内置工作室', '预览设定'])
+  })
+
+  it('任务 counts unpicked candidates even when several picks replaced the same asset', async () => {
+    const job = { kind: 'create', status: 'waiting-pick', delivery: 'pick', outputs: ['a'], candidateCount: 1, message: '已生成 1 张候选，待画布挑选' }
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false }, failed: [],
+      creates: [
+        { ...job, id: 'single' }, { ...job, id: 'cleared', status: 'done', candidateCount: undefined },
+        { ...job, id: 'all', candidateCount: 2 }, { ...job, id: 'some', candidateCount: 2 },
+        { ...job, id: 'none', candidateCount: 3, outputs: [] }
+      ]
+    })
+    fakeApi.jobs.candidates.mockImplementation((_lib: string, id: string) => Promise.resolve({
+      candidates: id === 'single' ? [{ pickedAssetId: 'a' }] : [{ pickedAssetId: 'a' }, id === 'all' ? { pickedAssetId: 'a' } : {}]
+    }))
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    await screen.findByText(/还有 1 个候选待画布挑选/)
+    expect(document.querySelector('[data-job="some"]')!.textContent).toContain('还有 1 个候选')
+    expect(document.querySelector('[data-job="none"]')!.textContent).toContain('还有 3 个候选')
+    for (const id of ['single', 'cleared', 'all']) {
+      expect(document.querySelector(`[data-job="${id}"]`)!.textContent).toContain('完成')
+    }
+    expect(screen.queryByText(/已生成 1 张候选/)).toBeNull()
+  })
+
+  it('任务 still counts an unpicked candidate when another was used to replace two assets', async () => {
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false }, failed: [],
+      creates: [{ id: 'twice', kind: 'create', status: 'waiting-pick', delivery: 'pick', outputs: ['a', 'b'], candidateCount: 2 }]
+    })
+    fakeApi.jobs.candidates.mockResolvedValue({ candidates: [{ pickedAssetId: 'b' }, {}] })
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    await screen.findByText(/还有 1 个候选待画布挑选/)
+    expect(fakeApi.jobs.candidates).toHaveBeenCalledWith('lib1', 'twice')
+  })
+
+  it('任务 offers neither retry nor installation for a non-retryable failure from an installed plugin', async () => {
+    const error = '这台电脑的浏览器放不了这种视频（ProRes 4444）'
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [plugin({ id: 'bowerbird.video' })] })
+    fakeApi.issues.list.mockResolvedValue({ issues: [] })
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false }, creates: [],
+      failed: [{ id: 'codec', kind: 'render', status: 'failed', assetId: 'a', pluginId: 'bowerbird.video', error, retryable: false }]
+    })
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    const row = within((await screen.findByText(error)).closest<HTMLElement>('[data-failed]')!)
+    expect(row.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(row.queryByRole('button', { name: '去安装' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '全部重试' })).toBeNull()
+  })
+
+  it('任务 waits for the plugin list before offering installation for an uninstalled creator with no asset', async () => {
+    let loaded!: (list: { plugins: PluginInfo[] }) => void
+    fakeApi.plugins.list.mockReturnValue(new Promise(resolve => { loaded = resolve }))
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false }, creates: [],
+      failed: [{ id: 'removed', kind: 'create', status: 'failed', pluginId: 'community.removed', error: '无法创建', retryable: false }]
+    })
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    await screen.findByText('无法创建')
+    expect(screen.queryByRole('button', { name: '去安装' })).toBeNull()
+    loaded({ plugins: [] })
+    fireEvent.click(await screen.findByRole('button', { name: '去安装' }))
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/libraries/lib1/settings/plugins?focus=community.removed'))
+  })
+
+  it('任务 offers retry for a retryable failure and installation only for a missing plugin', async () => {
+    const error = '已启用建模插件，但沙箱页面没有加载出来。请检查浏览器扩展或网络策略是否拦截了该页面，然后重试。'
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [plugin({ id: 'bowerbird.modeling' })] })
+    fakeApi.issues.list.mockResolvedValue({ issues: [
+      // A stale issue for a now installed plugin must not offer another installation.
+      { type: 'plugin-missing', assetId: 'a', details: { plugin: 'bowerbird.modeling' } },
+      { type: 'plugin-missing', assetId: 'b', details: { plugin: 'community.spine' } }
+    ] })
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false }, creates: [],
+      failed: [
+        { id: 'model', assetId: 'a', pluginId: 'bowerbird.modeling', error, retryable: true },
+        { id: 'missing', assetId: 'b', error: '无法处理', retryable: false },
+        { id: 'unrelated', assetId: 'c', error: 'plugin', retryable: false }
+      ]
+    })
+    fakeApi.jobs.retry.mockResolvedValue(undefined)
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    const install = await screen.findByRole('button', { name: '去安装' })
+    expect(install.closest('[data-failed]')!.getAttribute('data-failed')).toBe('missing')
+    const model = within(screen.getByText(error).closest<HTMLElement>('[data-failed]')!)
+    fireEvent.click(model.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(fakeApi.jobs.retry).toHaveBeenCalledWith('lib1', { jobIds: ['model'] }))
+    fireEvent.click(install)
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/libraries/lib1/settings/plugins?focus=community.spine'))
   })
 
   it('任务 says how many assets wait for a browser to render (waitingRender)', async () => {

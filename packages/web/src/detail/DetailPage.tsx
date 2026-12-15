@@ -97,16 +97,18 @@ export function DetailPage() {
   const asset = q.data
   React.useEffect(() => { markFormatSeen(asset?.format) }, [asset?.format])
   const pluginTabs = asset ? reg.ui.detailTabs.filter(d => safeApplies(d.pluginId, d.appliesTo, asset)) : []
-  const tabs = asset ? tabsFor(asset, pluginTabs, hasCanvasCreators) : []
-  const wanted = params.get('tab')
+  const to = params.get('relTo')
+  const focusRel: FocusRel | null = to ? { type: params.get('relType') ?? 'uses', to, slot: params.get('relSlot') ?? undefined } : null
+  const tabs = asset ? tabsFor(asset, pluginTabs, hasCanvasCreators && !focusRel) : []
+  const wanted = focusRel ? 'rel' : params.get('tab')
   const tab = tabs.find(x => x.id === wanted)?.id ?? (hasCanvasCreators && !wanted ? 'rel' : tabs[0]?.id ?? 'view')
-  const canvasMode = tab === 'rel' && hasCanvasCreators && !preferClassicGraph
+  const canvasMode = tab === 'rel' && hasCanvasCreators && !preferClassicGraph && !focusRel
   const { setCanvasInspector } = useShellHosts()
   React.useLayoutEffect(() => {
     setCanvasInspector?.(canvasMode)
     return () => setCanvasInspector?.(false)
   }, [canvasMode, setCanvasInspector])
-  const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, Boolean(id && hasCanvasCreators && tab === 'rel'))
+  const lineageQ = useLineage(lib, id, { depth: 3, direction: 'both' }, canvasMode)
 
   /* the viewer's temporary state lives in the query string: read from the live location, written with replace so there is no history entry and nothing remounts */
   const live = React.useRef({ search: location.search, state, navigate })
@@ -178,7 +180,6 @@ export function DetailPage() {
   const shown = replaced?.snapshot ?? asset
   const { shown: shownCrumbs, hidden } = crumbs(trail)
   const home = state.fromLabel ?? (baseName(folderOf(asset.path)) || t('detail.home'))
-  const focusRel: FocusRel | null = params.get('relTo') ? { type: params.get('relType') ?? 'uses', to: params.get('relTo')!, slot: params.get('relSlot') ?? undefined } : null
   const prevStep = trail[trail.length - 1]
   const backTitle = prevStep ? `${t('detail.backTo', { name: prevStep.name ?? '' })}  ${isMac ? '⌘[' : 'Ctrl+['}` : `${t('detail.backTo', { name: home })}  Esc`
   const crumbName = (i: number) => (i < trail.length ? trail[i]!.name ?? null : null)
@@ -246,10 +247,13 @@ export function DetailPage() {
             <div className="relative flex size-full min-h-0 flex-1 flex-col">
               {hasCanvasCreators && (
                 <div className="absolute top-3 right-3 z-10">
-                  <Btn size="sm" variant="primary" icon="waypoints" onClick={() => setPreferClassicGraph(false)}>返回创作画布</Btn>
+                  <Btn size="sm" variant="primary" icon="waypoints" onClick={() => {
+                    setPreferClassicGraph(false)
+                    if (focusRel) setTab('rel')
+                  }}>{t('detail.returnToCanvas')}</Btn>
                 </div>
               )}
-              <RelationGraph lib={lib} asset={asset} onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />
+              <RelationGraph key={JSON.stringify(focusRel)} lib={lib} asset={asset} creators={creators.data?.creators} onOpenAsset={nid => go(nid, 'rel')} focusRel={focusRel} />
             </div>
           ))}
         {tab === 'ver' && <VersionsTab lib={lib} asset={asset} />}

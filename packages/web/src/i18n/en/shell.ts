@@ -104,6 +104,7 @@ const en: Record<string, string> = {
   'fp.humanAria': 'Tag conditions match human tags only', 'fp.aux': 'Auxiliary files', 'fp.auxAria': 'Show auxiliary files', 'fp.results': '{n} results',
   'fp.saveSmart': 'Save as smart folder',
 
+  'grid.newAsset': '{n} new asset · Show',
   'grid.newAssets': '{n} new assets · Show', 'grid.label': 'Assets', 'cell.processing': 'Processing', 'cell.waiting': 'Thumbnail comes later',
   'cell.rendering': 'Rendering thumbnail', 'cell.failed': 'Processing failed', 'cell.needs': 'Needs {name}',
   'hit.prompt': 'Prompt', 'hit.description': 'Description', 'hit.text': 'Text', 'hit.tags': 'Tags', 'hit.path': 'Path', 'hit.name': 'Name',

@@ -8,6 +8,19 @@ import { gid, summary } from '../pages/shared/test/fake'
 afterEach(cleanup)
 
 describe('AssetThumb', () => {
+  it.each([undefined, 32, 128])('queries both cell dimensions before showing the failure label (size %s)', size => {
+    const asset = summary({ id: gid(3), name: 'broken.png', thumbnail: null, thumbState: 'failed' })
+    const { getByRole, getByText } = render(<div style={{ width: 88, height: 32 }}><AssetThumb asset={asset} size={size} /></div>)
+    const cell = getByRole('img', { name: '处理失败' })
+    expect(cell.title).toBe('处理失败')
+    expect(cell.querySelector('svg')).toBeTruthy()
+    // jsdom has no layout or container queries. The label is hidden until both dimensions fit.
+    expect(cell.classList.contains('[container-type:size]')).toBe(true)
+    const label = getByText('处理失败')
+    expect(label.classList.contains('hidden')).toBe(true)
+    expect(label.classList.contains('[@container_(min-width:56px)_and_(min-height:56px)]:block')).toBe(true)
+  })
+
   it('lays the picture out in one track that is exactly its box, so a thumbnail taller than the box is shown whole', () => {
     // jsdom does not lay out: the browser test (e2e a-shell-browse「检查器预览」) measures the boxes. This keeps the
     // rule the layout rests on — an explicit `minmax(0, 1fr)` row and column, the image filling it with object-fit.

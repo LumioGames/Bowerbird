@@ -300,7 +300,8 @@ describe('settings · plugins', () => {
     expect(screen.queryByRole('button', { name: '全部重试' })).toBeNull()
   })
 
-  it('任务 waits for the plugin list before offering installation for an uninstalled creator with no asset', async () => {
+  it.each([['zh-CN', '去安装'], ['en', 'Install…']] as const)('任务 (%s) waits for the plugin list before offering installation for an uninstalled creator with no asset', async (locale, install) => {
+    setLocale(locale)
     let loaded!: (list: { plugins: PluginInfo[] }) => void
     fakeApi.plugins.list.mockReturnValue(new Promise(resolve => { loaded = resolve }))
     fakeApi.jobs.overview.mockResolvedValue({
@@ -309,9 +310,9 @@ describe('settings · plugins', () => {
     })
     renderRoutes(page, ['/libraries/lib1/settings/tasks'])
     await screen.findByText('无法创建')
-    expect(screen.queryByRole('button', { name: '去安装' })).toBeNull()
+    expect(screen.queryByRole('button', { name: install })).toBeNull()
     loaded({ plugins: [] })
-    fireEvent.click(await screen.findByRole('button', { name: '去安装' }))
+    fireEvent.click(await screen.findByRole('button', { name: install }))
     await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/libraries/lib1/settings/plugins?focus=community.removed'))
   })
 

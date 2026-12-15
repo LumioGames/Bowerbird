@@ -135,8 +135,9 @@
   }
 
   /* ── slots ── */
-  function newMenu(anchor) {
-    App.menu([{ icon: 'upload', label: '上传文件…', act: function () { App.upload(); } }, 'sep', { header: NAME }].concat(CREATORS.map(function (c) { return { icon: c.icon, label: c.name + '…', act: function () { form(c, S.sel.map(App.byId).filter(Boolean)); } }; })), anchor);
+  function creatorItems() {
+    if (!ON) return [];
+    return ['sep', { header: NAME }].concat(CREATORS.map(function (c) { return { icon: c.icon, label: c.name + '…', act: function () { form(c, S.sel.map(App.byId).filter(Boolean)); } }; }));
   }
   /* right-click: a creation way shows up when the selection fits one of its required inputs (the turnaround → 生成模型) */
   function ctxItems(as) {
@@ -195,6 +196,6 @@
   };
   function set(on) { ON = on; if (!on) JOBS.forEach(function (j) { clearInterval(j.timer); }); App.render(); App.syncBar(); if (App.detailRefresh) App.detailRefresh(); }
 
-  App.dream = { on: function () { return ON; }, card: card, jobs: function () { return ON ? JOBS : []; }, cancel: cancel, pick: pick, newMenu: newMenu, ctxItems: function (as) { return ON ? ctxItems(as) : []; },
+  App.dream = { on: function () { return ON; }, card: card, jobs: function () { return ON ? JOBS : []; }, cancel: cancel, pick: pick, creatorItems: creatorItems, ctxItems: function (as) { return ON ? ctxItems(as) : []; },
     tabs: function (a) { return ON ? tabs(a) : []; }, tabHtml: tabHtml, toolbar: function () { return ON ? toolbar() : ''; }, toolbarPop: toolbarPop, side: function () { return ON ? side() : ''; } };
 })();

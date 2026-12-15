@@ -9,12 +9,15 @@
 //           single file change → asset.updated event, pure filter query (also with exclusions and file names),
 //           keyword query (HTTP round trip)
 //   web:    first screen visible, grid scroll frame rate, folder switch, quick look of an image
+//   quickLookReadyAfterIndexMs: full scan done → first observation of the selected PNG's format=image (reference only)
+//   quickLookImageMs: Space → loaded, visible main image for that already identified PNG (excludes filmstrip)
 // Prints a table and writes tests/perf/results.json. Requires `pnpm build` and Playwright's chromium.
 import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -29,7 +32,6 @@ const LIB = path.join(WORK, 'library')
 const HOME = path.join(WORK, 'home')
 const results = { count: COUNT, machine: { cpus: os.cpus().length, cpu: os.cpus()[0]?.model, memGB: Math.round(os.totalmem() / 1e9), node: process.version }, server: {}, web: {} }
 
-const sleep = ms => new Promise(r => setTimeout(r, ms))
 const now = () => performance.now()
 function median(a) { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 function p95(a) { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * 0.95))] }
@@ -48,8 +50,8 @@ async function startServer() {
     await sleep(100)
   }
 }
-async function api(srv, method, p, body) {
-  const r = await fetch(srv.url + '/api/v1' + p, { method, headers: { origin: srv.url, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+async function api(srv, method, p, body, signal) {
+  const r = await fetch(srv.url + '/api/v1' + p, { method, signal, headers: { origin: srv.url, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
   if (!r.ok) throw new Error(`${method} ${p} → ${r.status} ${await r.text()}`)
   return r.status === 204 ? null : r.json()
 }
@@ -76,11 +78,27 @@ function firstFile(dir, ext) {
   }
   return null
 }
-async function assetAt(srv, abs) {
+async function assetAt(srv, abs, signal) {
   const rel = path.relative(LIB, abs).split(path.sep).join('/')
   const folder = path.posix.dirname(rel)
-  const res = await api(srv, 'POST', `/libraries/${srv.lib}/search`, { filter: { folder }, limit: 1000 })
+  const res = await api(srv, 'POST', `/libraries/${srv.lib}/search`, { filter: { folder }, limit: 1000 }, signal)
   return res.items.find(a => a.path === rel) ?? null
+}
+async function waitForPng(srv) {
+  const indexedAt = now()
+  const signal = AbortSignal.timeout(120_000)
+  try {
+    const png = firstFile(LIB, '.png')
+    const asset = png && await assetAt(srv, png, signal)
+    if (!asset) return { reason: '未找到已索引的 PNG' }
+    for (;;) {
+      const detail = await api(srv, 'GET', `/libraries/${srv.lib}/assets/${asset.id}`, undefined, signal)
+      if (detail.format === 'image') return { asset, readyMs: Math.round(now() - indexedAt) }
+      await sleep(500, undefined, { signal })
+    }
+  } catch (error) {
+    return { reason: signal.aborted ? '全量索引完成后 120 秒内未确认 PNG 的 format 为 image' : String(error) }
+  }
 }
 async function stop(srv) { running.delete(srv); srv.child.kill('SIGTERM'); await new Promise(r => srv.child.once('exit', r)) }
 
@@ -104,6 +122,8 @@ async function main() {
   // 1. full index build (fresh home = no index)
   let srv = await startServer()
   const full = await waitScanDone(srv)
+  // Observe readiness concurrently so earlier benchmarks don't inflate the readiness time.
+  const pngReady = SKIP_WEB ? null : waitForPng(srv)
   results.server.fullIndexBuildMs = Math.round(full.ms + srv.startedMs)
   results.server.assets = full.info.stats.assets
   results.server.hashRateMBps = +((size.bytes / 1e6) / ((full.ms + srv.startedMs) / 1000)).toFixed(1)
@@ -182,16 +202,22 @@ async function main() {
     }
     results.web.folderSwitchMs = tSwitch.length ? { median: Math.round(median(tSwitch)), max: Math.round(Math.max(...tSwitch)) } : null
     // quick look of an image: a PNG's folder, its cell selected
-    const png = firstFile(LIB, '.png')
-    const pngAsset = png ? await assetAt(srv, png) : null
-    if (pngAsset) await page.goto(`${srv.url}/libraries/${srv.lib}?folder=${encodeURIComponent(path.posix.dirname(pngAsset.path))}`)
-    const cell = pngAsset ? page.locator(`[data-asset-cell="${pngAsset.id}"]`) : page.locator(CELL).first()
-    await cell.waitFor({ timeout: 30_000 }).catch(() => {})
-    if (await cell.count()) {
-      await cell.click()
+    const { asset, readyMs, reason } = await pngReady
+    results.web.quickLookReadyAfterIndexMs = readyMs ?? null
+    results.web.quickLookImageMs = null
+    if (!asset) {
+      results.web.quickLookSkipReason = reason
+    } else {
+      await page.goto(`${srv.url}/libraries/${srv.lib}?folder=${encodeURIComponent(path.posix.dirname(asset.path))}`)
+      await page.locator(`[data-asset-cell="${asset.id}"]`).click()
       const t2 = now()
       await page.keyboard.press(' ')
-      await page.waitForSelector('[role="dialog"] img, [role="dialog"] canvas', { timeout: 10_000 })
+      await page.waitForFunction(id => {
+        const img = document.querySelector(`[data-quick-look-viewer="${id}"] img`)
+        if (!img?.complete || !img.naturalWidth || !img.checkVisibility({ visibilityProperty: true })) return false
+        const rect = img.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0
+      }, asset.id, { timeout: 10_000 })
       results.web.quickLookImageMs = Math.round(now() - t2)
     }
     await browser.close()
@@ -206,7 +232,7 @@ async function main() {
   await stop(srv)
 
   fs.writeFileSync(path.join(REPO, 'tests/perf/results.json'), JSON.stringify(results, null, 2) + '\n')
-  const T = { fullIndexBuildMs: '以指纹计算速度为上限', incrementalStartScanMs: '< 30000', fileChangeToEventMs: '< 3000', rssSteadyMB: '< 500', filterQuery: '< 100', excludeQuery: '< 100', nameQuery: '< 100', excludeTextQuery: '< 100', keywordQuery: '< 200', firstScreenMs: '< 1000', scroll: '60 fps', folderSwitchMs: '< 300', quickLookImageMs: '< 200' }
+  const T = { fullIndexBuildMs: '以指纹计算速度为上限', incrementalStartScanMs: '< 30000', fileChangeToEventMs: '< 3000', rssSteadyMB: '< 500', filterQuery: '< 100', excludeQuery: '< 100', nameQuery: '< 100', excludeTextQuery: '< 100', keywordQuery: '< 200', firstScreenMs: '< 1000', scroll: '60 fps', folderSwitchMs: '< 300', quickLookReadyAfterIndexMs: '仅供参考，无目标', quickLookImageMs: '< 200' }
   console.log(JSON.stringify(results, null, 2))
   console.log('targets:', T)
   if (!args.includes('--keep')) fs.rmSync(HOME, { recursive: true, force: true })

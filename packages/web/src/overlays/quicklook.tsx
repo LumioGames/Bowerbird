@@ -690,7 +690,7 @@ function QuickLookBody({
             pins={[]}
           />
         ) : fv && detail.data && source ? (
-          <div className="flex size-full min-h-0"><PluginSlot pluginId={fv.pluginId} component={fv.view.Viewer} props={{ asset: detail.data, source, mode: 'quicklook' as const }} /></div>
+          <div data-quick-look-viewer={id} className="flex size-full min-h-0"><PluginSlot pluginId={fv.pluginId} component={fv.view.Viewer} props={{ asset: detail.data, source, mode: 'quicklook' as const }} /></div>
         ) : a.cellText && !a.thumbnail ? (
           <DocCard large title={a.cellText.title ?? a.name} excerpt={a.cellText.excerpt} />
         ) : (

@@ -149,7 +149,7 @@ describe('confirm', () => {
     // the action did not touch the folder
     expect(fs.readFileSync(f.abs, 'utf8')).toBe(before)
     expect(r.replace).toHaveLength(1)
-    expect(r.replace![0]).toMatchObject({ id: f.id, note: '升级到 version 3（原来是 version 2）' })
+    expect(r.replace![0]).toMatchObject({ id: f.id, note: { source: '升级到 version 3（原来是 version 2）', translations: { en: 'Upgraded from version 2 to version 3' } } })
     // the hash of the bytes the action read: the kernel writes only while the file is still those (C5)
     expect(r.replace![0]!.ifHash).toBe('sha256:' + createHash('sha256').update(fs.readFileSync(f.abs)).digest('hex'))
     const message = messageSource(r.message!)
@@ -234,7 +234,8 @@ describe('place models', () => {
     const result = await place.run(selection as never, null, { ...actx, target: target as never })
     for (const model of selection) doc.objects.push(modelObject(indexObjects(doc), target.path, model.path))
     const write = result.replace![0]!
-    expect(write.note).toBe(count === 1 ? '放进场景：tree 2' : '放进场景：tree 2、tree 3')
+    expect(localizeMessage(write.note!, 'en')).toBe(count === 1 ? 'Added to scene: tree 2' : 'Added to scene: tree 2, tree 3')
+    expect(messageSource(write.note!)).toBe(count === 1 ? '放进场景：tree 2' : '放进场景：tree 2、tree 3')
     expect(write.id).toBe(target.id)
     expect(JSON.parse(String(write.data))).toEqual(doc)
     expect(doc.objects.at(-1)!.name).toBe('tree ' + (count + 1))
@@ -244,11 +245,12 @@ describe('place models', () => {
     fs.writeFileSync(target.abs, 'changed')
     expect(write.ifHash).not.toBe(fingerprint())
   })
-  it('summarizes large selections in the request language', async () => {
+  it('keeps both languages for large selections', async () => {
     const target = sceneFile({ bowerbird: 'scene', version: 3, objects: [] })
     const run = (locale: 'en' | 'zh-CN') => place.run([...models, ...models] as never, null, { ...actx, locale, target: target as never })
-    expect((await run('zh-CN')).replace![0]!.note).toBe('放进场景：tree 等 4 个模型')
-    expect((await run('en')).replace![0]!.note).toBe('Added 4 models to the scene, including tree')
+    const note = (await run('en')).replace![0]!.note!
+    expect(messageSource(note)).toBe('放进场景：tree 等 4 个模型')
+    expect(localizeMessage(note, 'en')).toBe('Added 4 models to the scene, including tree')
   })
   it('rejects an oversized scene before parsing', async () => {
     const target = sceneFile('{}')

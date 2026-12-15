@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createHub, type Hub } from '@bowerbird/core'
 import { buildApp, lanWarning } from '@bowerbird/server'
-import { LocalizedMessage, localizeMessage, type JobInfo, type IssuesResponse, type VersionView } from '@bowerbird/schema'
+import { VersionStoreInfo, LocalizedMessage, localizeMessage, type JobInfo, type IssuesResponse, type VersionView } from '@bowerbird/schema'
 import { makeGlb, makeWav } from '@bowerbird/plugin-sdk/testing'
 import { jobMessage } from '@bowerbird/plugin-sdk'
 import { createMcpServer } from '@bowerbird/mcp'
@@ -209,8 +209,8 @@ it('merges a tag renamed to an existing tag', async () => {
 it('stores both languages for conflicting stores and setup failures', async () => {
   const dir = path.join(tmp, 'stores'), folder = path.join(tmp, 'versioned')
   for (const id of ['test.one', 'test.two']) writePlugin(dir, id, {
-    id, manifest: { contributes: { versionStore: { id: 'vs', displayName: '测试存储' } }, l10n: { en: { 测试存储: 'Test store' } } },
-    server: `export default { activate(ctx) { ctx.register.versionStore({ id: 'vs', async init() {
+    id, manifest: { contributes: { versionStore: { id: 'vs', displayName: '测试存储' } }, l10n: { en: { 测试存储: 'Test store', 同步完成: 'Sync complete' } } },
+    server: `export default { activate(ctx) { ctx.register.versionStore({ id: 'vs', async status() { return { ready: false, dirty: false, message: '同步完成' } }, async init() {
       throw Object.assign(new Error('初始化失败'), { errorI18n: { source: '初始化失败', translations: { en: 'Setup failed' } } })
     } }) } }`
   })
@@ -218,7 +218,8 @@ it('stores both languages for conflicting stores and setup failures', async () =
   fs.writeFileSync(path.join(folder, '.bowerbird/library.json'), JSON.stringify(libraryJson({ 'test.one': '*', 'test.two': '*' })))
   const other = await createHub({ home: path.join(tmp, 'stores-home'), builtinPluginDirs: [dir], watch: false })
   try {
-    const svc = await other.library((await other.addLibrary(folder)).id)
+    const id = (await other.addLibrary(folder)).id
+    const svc = await other.library(id)
     await svc.ready?.()
     await vi.waitFor(async () => {
       const { issues } = await svc.issues({})
@@ -233,6 +234,14 @@ it('stores both languages for conflicting stores and setup failures', async () =
         expect(zh).toContain('测试存储')
       }
     })
+    const server = await buildApp({ hub: other, host: '127.0.0.1' })
+    try {
+      const response = await server.inject({ url: `/api/v1/libraries/${id}/version-store`, headers: { 'accept-language': 'en' } })
+      expect(response.statusCode).toBe(200)
+      const info = VersionStoreInfo.parse(response.json())
+      expect(localizeMessage(info.failed!.errorI18n!, 'en')).toBe('Setup failed')
+      expect(localizeMessage(info.status!.messageI18n!, 'en')).toBe('Sync complete')
+    } finally { await server.close() }
   } finally { await other.close() }
 })
 
@@ -320,7 +329,6 @@ async function upgrade(name: string, data: string, status: string) {
   return { id, en: await get(route, 'en') as JobInfo, zh: await get(route, 'zh-CN') as JobInfo }
 }
 
-// Keep setup outside it.fails.
 describe('scene action records', () => {
   let notes: string[]
   let failed: Awaited<ReturnType<typeof upgrade>>, written: typeof failed
@@ -333,12 +341,11 @@ describe('scene action records', () => {
       const { versions }: { versions: VersionView[] } = await get('/assets/' + written.id + '/versions', lang)
       expect(versions.length).toBeGreaterThan(1)
       const current = versions.find(v => v.current)
-      expect(current?.note).toContain('version 3')
-      return current!.note!
+      expect(current?.note).toBe('升级到 version 3（原来是 version 1）')
+      return localizeMessage(LocalizedMessage.parse(current!.noteI18n), lang)
     }))
   })
-  // upgradeAction also writes its own Chinese version note (not a user-entered note).
-  it.fails('scene version note', () => pair('upgrade version note', notes[0]!, notes[1]!))
+  it('scene version note', () => pair('upgrade version note', notes[0]!, notes[1]!))
   it('scene action failure', () => failure('upgrade error', failed.en, failed.zh))
   it('scene action write report', () => {
     const { en, zh } = written

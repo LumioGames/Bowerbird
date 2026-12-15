@@ -5,6 +5,7 @@
  * record a merge left both sides in can be kept either way or merged; the store's own leftovers are not assets.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { localizeMessage, VersionStoreInfo } from '@bowerbird/schema'
 import type { ChangeSet, CommitMeta, SyncResult, VersionStore } from '@bowerbird/plugin-sdk'
 import { cleanupTmp, ctx, fakeVersionStore, makeLib, type TestLib } from './harness.js'
 
@@ -56,6 +57,8 @@ describe('a commit that fails (versioning.md「提交失败」)', () => {
     await up(t, 'a.png', 'a1')
     await flush(t)
     expect(JSON.parse(t.issues('version-commit-failed')[0]!.details_json)).toMatchObject({ error: errorI18n.source, errorI18n })
+    const info = VersionStoreInfo.parse(await t.svc.versionStoreInfo())
+    expect(localizeMessage(info.failed!.errorI18n!, 'en')).toBe('Commit failed')
     const result = await t.svc.resolveIssue('version-commit-failed', { action: 'retry' }, { ...ctx, locale: 'en' })
     expect(result.failed[0]?.message).toBe('Still could not save a version: Commit failed')
   })
@@ -125,6 +128,20 @@ describe('the version store\'s status and sync (versioning.md「状态与同步�
       store: { id: 'test.version', displayName: '测试版本' }, unused: ['Git LFS'],
       status: { ready: true, dirty: false }, failed: null, canSync: true
     })
+  })
+
+  it('preserves translated status messages and errors for English readers', async () => {
+    const { t, store } = await withStore()
+    const messageI18n = { source: '同步完成', translations: { en: 'Sync complete' } }
+    store.status = async () => ({ ready: true, dirty: false, message: messageI18n.source, messageI18n })
+    const info = VersionStoreInfo.parse(await t.svc.versionStoreInfo())
+    expect(info.status?.message).toBe(messageI18n.source)
+    expect(localizeMessage(info.status!.messageI18n!, 'en')).toBe('Sync complete')
+    const errorI18n = { source: '无法读取状态', translations: { en: 'Could not read status' } }
+    store.status = async () => { throw Object.assign(new Error(errorI18n.source), { errorI18n }) }
+    const failure = VersionStoreInfo.parse(await t.svc.versionStoreInfo())
+    expect(failure.statusError).toBe(errorI18n.source)
+    expect(localizeMessage(failure.statusErrorI18n!, 'en')).toBe('Could not read status')
   })
 
   it('a sync hands over the commit window first; a refusal is a conflict with the store\'s reason', async () => {

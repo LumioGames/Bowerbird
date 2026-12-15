@@ -19,7 +19,7 @@ import { t, useLocale } from '../lib/i18n'
 import { libPath } from '../shell/runtime'
 import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugins/text'
 import { Icon, kindIcon } from '../components/Icon'
-import { pickedHere, versionLabel, connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
+import { nodeJobMessage, pickedHere, versionLabel, connectedInputs, creatorSchemaQuery, currentRound, formDeclares, formParams, formQueryFor, validateCustomSize, type CanvasEdge, type CanvasNode, type FormQuery } from './types'
 
 interface SchemaPropDef {
   type?: string
@@ -622,7 +622,7 @@ export function DynamicInspector({
       {/* Bottom Action Footer */}
       <div className="flex flex-col gap-2 border-t border-line-hairline bg-surface-panel p-3">
         {node.jobStatus === 'failed' && node.jobMessage && (
-          <p className="m-0 rounded-md bg-danger-soft px-2 py-1 text-[11px] text-danger-ink">{pluginText(node.jobPluginId ?? pluginId, node.jobMessage)}</p>
+          <p className="m-0 rounded-md bg-danger-soft px-2 py-1 text-[11px] text-danger-ink">{nodeJobMessage(node, pluginId)}</p>
         )}
         <div className="flex items-center gap-2">
           {creator && (node.format ?? node.kind) === 'image' && (node.assetId || node.imageUrl || activeRound?.candidates[0]?.url) && dynSchema.editMaskMode !== 'none' && (

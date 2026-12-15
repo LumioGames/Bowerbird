@@ -2,9 +2,10 @@
  * Data structures, lineage-to-canvas mapping, Day-0 templates, and OpenAI gpt-image-2.6 custom size validator
  * for the Unified Lineage Creation Canvas (ADR-108).
  */
-import { MEDIA_KINDS, toAssetSummary, type AssetDetail, type AssetSummary, type CreatorInfo, type CreatorInput, type DynamicParamSchema, type Lineage, type MediaKind } from '@bowerbird/schema'
+import { MEDIA_KINDS, toAssetSummary, type AssetDetail, type AssetSummary, type CreatorInfo, type CreatorInput, type DynamicParamSchema, type JobInfo, type Lineage, type LocalizedMessage, type MediaKind } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { qk } from '../lib/keys'
 
 export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc' | 'unknown'
@@ -40,6 +41,16 @@ export interface CanvasRound {
   inputKey?: string
 }
 
+export function jobFields(job: JobInfo) {
+  return job.error != null
+    ? { jobMessage: job.error, jobMessageI18n: job.errorI18n }
+    : { jobMessage: job.message ?? undefined, jobMessageI18n: job.messageI18n }
+}
+
+export function nodeJobMessage(node: CanvasNode, pluginId?: string) {
+  return storedMessage({ message: node.jobMessage, messageI18n: node.jobMessageI18n }, 'message', node.jobPluginId ?? pluginId)
+}
+
 export interface CanvasNode {
   id: string
   kind: CanvasNodeKind
@@ -70,6 +81,7 @@ export interface CanvasNode {
   submittedInputKey?: string
   jobProgress?: number
   jobMessage?: string
+  jobMessageI18n?: LocalizedMessage
   jobPluginId?: string
   /** Generation rounds (`R1`, `R2`, ...) with multi-candidate sets. */
   rounds?: CanvasRound[]

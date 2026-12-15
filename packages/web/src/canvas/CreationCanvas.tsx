@@ -49,7 +49,7 @@ import {
   canReplace, copyNode, pickedHere, versionLabel,
   formQueryFor,
   kindFromFormat,
-  nodeCreator,
+  nodeCreator, jobFields, nodeJobMessage,
   uid,
   type CanvasBoardState,
   type CanvasCandidate,
@@ -615,7 +615,7 @@ export function CreationCanvas({
             ...n,
             jobStatus: list.length ? 'waiting-pick' : 'done',
             jobProgress: 1,
-            jobMessage: list.length ? t('canvas.readyToPick', { count: list.length }) : t('canvas.done'),
+            jobMessageI18n: undefined, jobMessage: list.length ? t('canvas.readyToPick', { count: list.length }) : t('canvas.done'),
             imageUrl: list[0]?.url ?? n.imageUrl,
             rounds: nextRounds,
             activeRoundIndex: nextRounds.length - 1
@@ -623,7 +623,7 @@ export function CreationCanvas({
         })
       }), false)
     } catch (e) {
-      updateNode(nodeId, { jobStatus: 'failed', jobMessage: e instanceof Error ? e.message : String(e) })
+      updateNode(nodeId, { jobStatus: 'failed', jobMessageI18n: undefined, jobMessage: e instanceof Error ? e.message : String(e) })
     }
   }, [lib, commitBoard, updateNode])
 
@@ -644,7 +644,7 @@ export function CreationCanvas({
           if (!['queued', 'running', 'failed', 'done'].includes(status)) return n
           return {
             ...n, jobStatus: status as CanvasNode['jobStatus'], jobProgress: j.progress,
-            jobPluginId: j.pluginId ?? n.jobPluginId, jobMessage: j.error ?? j.message ?? undefined
+            jobPluginId: j.pluginId ?? n.jobPluginId, ...jobFields(j)
           }
         }) }), false)
       }
@@ -726,7 +726,7 @@ export function CreationCanvas({
             hasViews: result?.hasViews ?? n.hasViews,
             imageUrl: createdId ? `${api.assets.thumbnailUrl(lib, createdId)}?t=${Date.now()}` : cand.url,
             jobStatus: 'done',
-            jobMessage: replaceAssetId ? t('canvas.replaced') : t('canvas.added'),
+            jobMessageI18n: undefined, jobMessage: replaceAssetId ? t('canvas.replaced') : t('canvas.added'),
             badge: cand.meta?.width && cand.meta?.height ? `${cand.meta.width}×${cand.meta.height}` : n.badge,
             rounds: n.rounds?.map(r => ({
               ...r,
@@ -844,7 +844,7 @@ export function CreationCanvas({
       jobId: undefined,
       jobStatus: 'running',
       jobProgress: 0.1,
-      jobMessage: t('canvas.submitting'),
+      jobMessageI18n: undefined, jobMessage: t('canvas.submitting'),
       ...(overrideEdit ? { localEdit: undefined, prompt: overrideEdit.prompt || node.prompt } : {})
     })
 
@@ -884,7 +884,7 @@ export function CreationCanvas({
         jobPluginId: job.pluginId ?? creator.pluginId,
         jobStatus: job.status === 'waiting-pick' ? 'waiting-pick' : job.status === 'done' ? 'done' : job.status === 'failed' ? 'failed' : 'running',
         jobProgress: job.progress ?? 0.15,
-        jobMessage: job.error ?? job.message ?? undefined
+        ...jobFields(job)
       })
       void qc.invalidateQueries({ queryKey: qk.jobs(lib) })
       if (job.status === 'waiting-pick') {
@@ -892,7 +892,7 @@ export function CreationCanvas({
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      updateNode(node.id, { jobStatus: 'failed', jobMessage: message })
+      updateNode(node.id, { jobStatus: 'failed', jobMessageI18n: undefined, jobMessage: message })
       const translated = pluginText(creator.pluginId, message)
       toastError(translated === message ? e : new Error(translated))
     } finally { submitting.current.delete(node.id) }
@@ -1341,6 +1341,7 @@ export function CreationCanvas({
                 <div
                   key={node.id}
                   data-node-id={node.id}
+                  title={node.jobStatus === 'failed' ? nodeJobMessage(node, pluginId) : undefined}
                   data-outdated={outdatedNodes.has(node.id) || undefined}
                   className={`bb-cv-node ${selected ? 'bb-cv-node--selected' : ''} ${isEmpty ? 'bb-cv-node--empty' : ''}`}
                   style={{ left: node.x, top: node.y, width: node.w, height: node.h }}
@@ -1443,7 +1444,7 @@ export function CreationCanvas({
                     ) : isRunning ? (
                       <div className="flex size-full flex-col items-center justify-center gap-2 bg-surface-well/80 p-4 text-center">
                         <Icon name="loader" size={20} className="bb-spin text-accent-ink" />
-                        <span className="text-[11px] text-ink-2">{pluginText(node.jobPluginId ?? pluginId, node.jobMessage) ?? t('canvas.generating')}</span>
+                        <span className="text-[11px] text-ink-2">{nodeJobMessage(node, pluginId) ?? t('canvas.generating')}</span>
                         <div className="h-1.5 w-32 overflow-hidden rounded-full bg-fill-rest">
                           <div className="h-full bg-accent-fill transition-all" style={{ width: `${Math.max(12, Math.round((node.jobProgress ?? 0.25) * 100))}%` }} />
                         </div>

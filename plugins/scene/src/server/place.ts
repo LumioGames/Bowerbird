@@ -1,4 +1,3 @@
-import { localizeMessage } from '@bowerbird/schema'
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { jobMessage, LocalizedError, type Action } from '@bowerbird/plugin-sdk'
@@ -14,7 +13,7 @@ export function placeAction(ctx: SceneHandlerContext): Action {
     id: 'place', title: '放进场景…',
     target: { formats: [FORMAT_SCENE], title: '选一个场景' },
     appliesTo: sel => sel.length > 0 && sel.every(a => a.format === 'model'),
-    async run(sel, _, { target, signal, locale }) {
+    async run(sel, _, { target, signal }) {
       if (!target) throw new LocalizedError(jobMessage('请先选一个场景', { en: 'Choose a scene first.' }))
       const absPath = await ctx.library.filePath(target.id)
       if (!absPath) throw new LocalizedError(jobMessage(`${target.path}：找不到文件`, { en: `Could not find the file ${target.path}.` }))
@@ -33,7 +32,7 @@ export function placeAction(ctx: SceneHandlerContext): Action {
         : jobMessage(`放进场景：${names.join('、')}`, { en: `Added to scene: ${names.join(', ')}` })
       const ifHash = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
       return {
-        replace: [{ id: target.id, data: serializeV3(doc), ifHash, note: localizeMessage(note, locale ?? 'zh-CN') }],
+        replace: [{ id: target.id, data: serializeV3(doc), ifHash, note }],
         message: jobMessage(`已把 ${sel.length} 个模型放进「${target.name}」`, {
           en: `Added ${sel.length} ${sel.length === 1 ? 'model' : 'models'} to “${target.name}”.`
         })

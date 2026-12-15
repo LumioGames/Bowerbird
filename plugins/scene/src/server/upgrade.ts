@@ -187,7 +187,9 @@ export function upgradeAction(ctx: SceneHandlerContext & { library: SceneHandler
           const s = await loadScene(ctx, { path: a.path, name: a.name, absPath: abs, read: async () => bytes }, sceneText(a.name, bytes))
           const plan = planUpgrade(a.path, s, ctx)
           if (confirm && plan.status === 'preview') {
-            replace.push({ id: a.id, data: plan.json!, note: `升级到 version 3（原来是 version ${plan.fromVersion}）`, ifHash })
+            replace.push({ id: a.id, data: plan.json!, ifHash,
+              note: jobMessage(`升级到 version 3（原来是 version ${plan.fromVersion}）`, { en: `Upgraded from version ${plan.fromVersion} to version 3` })
+            })
             plan.status = 'write'
           }
           files.push(plan)

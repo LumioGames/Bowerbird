@@ -151,6 +151,11 @@ describe('action target', () => {
     const t = await rig(() => ({}), target as never)
     const req = { ids: [await up(t, 'source.txt', 'S')], target: await up(t, 'target.txt', 'A') }
     await t.svc.applyIdentify(req.target, { format: 'doc', pluginId: 'test.doc', pluginVersion: '1.0.0', thumbnail: 'server' })
+    expect(await t.svc.actions!(req.ids)).toEqual([])
+    expect(await t.svc.actions!(req.ids)).toEqual([])
+    expect(t.logs.filter(l => l.msg === 'invalid action target')).toEqual([
+      expect.objectContaining({ level: 'warn', data: { plugin: 'test.tools', action: 'rewrite' } })
+    ])
     await expect(t.svc.runAction!(key, req, ctx)).rejects.toThrow('插件 test.tools 的动作 rewrite 声明的目标不合要求')
   })
 

@@ -7,8 +7,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { FS_FOLDERS_LIMIT, type FsFoldersResponse } from '@bowerbird/schema'
+import { FS_FOLDERS_LIMIT, type FsFoldersResponse, type MessageTemplate } from '@bowerbird/schema'
 import { HttpError } from './errors.js'
+import { msg } from './messages.en.js'
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 /** What the file managers leave in a folder; a folder holding only these counts as empty. */
@@ -21,7 +22,7 @@ export function expandHome(p: string, home: string): string {
   return p
 }
 
-function bad(reason: 'not_absolute' | 'not_found' | 'not_directory' | 'unreadable', message: string, p: string): HttpError {
+function bad(reason: 'not_absolute' | 'not_found' | 'not_directory' | 'unreadable', message: MessageTemplate, p: string): HttpError {
   return new HttpError(400, 'validation_failed', message, { reason, path: p })
 }
 
@@ -50,13 +51,13 @@ export async function listFolders(raw: string | undefined, opts: { home?: string
   const home = path.resolve(opts.home ?? os.homedir())
   const limit = opts.limit ?? FS_FOLDERS_LIMIT
   const given = raw?.trim() ? expandHome(raw.trim(), home) : home
-  if (!path.isAbsolute(given)) throw bad('not_absolute', `要给出完整的文件夹路径：${given}`, given)
+  if (!path.isAbsolute(given)) throw bad('not_absolute', msg`要给出完整的文件夹路径：${given}`, given)
   const dir = path.resolve(given)
   let st: fs.Stats
-  try { st = await fs.promises.stat(dir) } catch { throw bad('not_found', `找不到这个文件夹：${dir}`, dir) }
-  if (!st.isDirectory()) throw bad('not_directory', `这不是文件夹：${dir}`, dir)
+  try { st = await fs.promises.stat(dir) } catch { throw bad('not_found', msg`找不到这个文件夹：${dir}`, dir) }
+  if (!st.isDirectory()) throw bad('not_directory', msg`这不是文件夹：${dir}`, dir)
   let entries: fs.Dirent[]
-  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }) } catch { throw bad('unreadable', `读不了这个文件夹（没有权限）：${dir}`, dir) }
+  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }) } catch { throw bad('unreadable', msg`读不了这个文件夹（没有权限）：${dir}`, dir) }
   const names: string[] = []
   for (const e of entries) {
     if (e.name.startsWith('.')) continue
@@ -81,5 +82,5 @@ export function assertNewFolder(root: string): void {
   let st: fs.Stats
   try { st = fs.statSync(abs) } catch { return }
   const taken = !st.isDirectory() || fs.readdirSync(abs).some(n => !SYSTEM_FILES.has(n))
-  if (taken) throw new HttpError(409, 'conflict', `${abs} 已经存在，里面有内容；换一个名称`, { reason: 'not_empty', path: abs })
+  if (taken) throw new HttpError(409, 'conflict', msg`${abs} 已经存在，里面有内容；换一个名称`, { reason: 'not_empty', path: abs })
 }

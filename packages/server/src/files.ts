@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
 import type { FastifyReply, FastifyRequest } from 'fastify'
-import { notFound } from './errors.js'
+import { HttpError, notFound } from './errors.js'
+import { msg } from './messages.en.js'
 
 /** Returned by helpers that already sent the response (never return the thenable reply from inner async code). */
 export const SENT: unique symbol = Symbol('sent')
@@ -62,16 +63,14 @@ export async function sendFile(
   opts: { download?: boolean; cacheControl?: string; referrerPolicy?: string } = {}
 ): Promise<Sent> {
   let st: fs.Stats
-  try { st = await fs.promises.stat(file.absPath) } catch { throw notFound('文件不存在') }
-  if (!st.isFile()) throw notFound('文件不存在')
+  try { st = await fs.promises.stat(file.absPath) } catch { throw notFound(msg`文件不存在`) }
+  if (!st.isFile()) throw notFound(msg`文件不存在`)
   const size = st.size
   const range = parseRange(request.headers.range, size)
   reply.header('Accept-Ranges', 'bytes')
   if (range === 'unsatisfiable') {
     reply.header('Content-Range', `bytes */${size}`)
-    reply.code(416).header('Content-Type', 'application/json; charset=utf-8')
-      .send({ error: { code: 'range_not_satisfiable', message: '请求的范围超出了文件大小' } })
-    return SENT
+    throw new HttpError(416, 'range_not_satisfiable', msg`请求的范围超出了文件大小`)
   }
   reply.header('Content-Type', withCharset(file.mime || 'application/octet-stream'))
   reply.header('Content-Disposition', contentDisposition(file.name || path.basename(file.absPath), !!opts.download))

@@ -11,7 +11,9 @@
  */
 import net from 'node:net'
 import os from 'node:os'
+import { formatMessage, matchLocale, SOURCE_LOCALE, type Locale } from '@bowerbird/schema'
 import { HttpError } from './errors.js'
+import { msg } from './messages.en.js'
 
 export function isLoopbackAddress(addr: string | undefined | null): boolean {
   if (!addr) return false
@@ -149,8 +151,8 @@ export function checkRequestOrigin(
 
 export function originError(reason: 'host' | 'origin'): HttpError {
   return reason === 'host'
-    ? new HttpError(403, 'forbidden', '主机名不被允许：请用 localhost、本机地址或允许列表里的地址访问', { reason: 'host' })
-    : new HttpError(403, 'forbidden', '请求来源不被允许', { reason: 'origin' })
+    ? new HttpError(403, 'forbidden', msg`主机名不被允许：请用 localhost、本机地址或允许列表里的地址访问`, { reason: 'host' })
+    : new HttpError(403, 'forbidden', msg`请求来源不被允许`, { reason: 'origin' })
 }
 
 /** Sub-resource destinations a sandboxed page may load from its own bundle (module scripts, styles, images, fetch). */
@@ -200,17 +202,17 @@ export function parseActor(raw: string | string[] | undefined): string {
     try { v = decodeURIComponent(v) } catch { /* keep as is */ }
   }
   v = v.normalize('NFC')
-  if (!ACTOR_RE.test(v)) throw new HttpError(400, 'validation_failed', '执行者格式不对：应为 user:<名称> 或 agent:<名称>', { header: 'X-Bowerbird-Actor' })
+  if (!ACTOR_RE.test(v)) throw new HttpError(400, 'validation_failed', msg`执行者格式不对：应为 user:<名称> 或 agent:<名称>`, { header: 'X-Bowerbird-Actor' })
   return v
 }
 
 /** LAN warning printed at startup (copy.md「局域网常驻警告」, plugin-system.md「信任模型」). */
-export function lanWarning(address: string): string {
+export function lanWarning(address: string, locale: Locale = matchLocale([process.env.BOWERBIRD_LANG ?? '']) ?? SOURCE_LOCALE): string {
   return [
-    '警告：任何能访问这个地址的人，都能读写整个资产库，也能在这台电脑上安装插件、运行程序。',
-    'Bowerbird 没有登录功能。只在可信的局域网里打开，不要直接暴露到公网。',
-    `现在的地址：${address}`
-  ].join('\n')
+    msg`警告：任何能访问这个地址的人，都能读写整个资产库，也能在这台电脑上安装插件、运行程序。`,
+    msg`Bowerbird 没有登录功能。只在可信的局域网里打开，不要直接暴露到公网。`,
+    msg`现在的地址：${address}`
+  ].map(line => formatMessage(line, locale)).join('\n')
 }
 
 /** A reachable LAN address for a wildcard listen host (first non-internal IPv4). */

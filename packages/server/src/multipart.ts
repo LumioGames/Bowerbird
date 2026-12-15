@@ -9,6 +9,7 @@ import crypto from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import type { FastifyRequest } from 'fastify'
 import { HttpError } from './errors.js'
+import { msg } from './messages.en.js'
 
 export interface UploadedFile { field: string; filename: string; mimetype: string; tmpPath: string; size: number }
 
@@ -30,7 +31,7 @@ export function isMultipart(request: FastifyRequest): boolean {
 }
 
 export async function readMultipart(request: FastifyRequest, tmpRoot: string): Promise<MultipartBody> {
-  if (!isMultipart(request)) throw new HttpError(400, 'validation_failed', '请求内容不合法：需要 multipart/form-data')
+  if (!isMultipart(request)) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：需要 multipart/form-data`)
   const dir = path.join(tmpRoot, 'uploads')
   await fs.promises.mkdir(dir, { recursive: true })
   const fields: Record<string, string> = {}
@@ -45,7 +46,7 @@ export async function readMultipart(request: FastifyRequest, tmpRoot: string): P
         const entry: UploadedFile = { field: part.fieldname, filename: part.filename || part.fieldname, mimetype: part.mimetype, tmpPath, size: 0 }
         files.push(entry)
         await pipeline(part.file, fs.createWriteStream(tmpPath))
-        if (part.file.truncated) throw new HttpError(400, 'validation_failed', '上传的文件太大')
+        if (part.file.truncated) throw new HttpError(400, 'validation_failed', msg`上传的文件太大`)
         entry.size = (await fs.promises.stat(tmpPath)).size
         // A JSON part sent as a Blob (some clients) counts as a field.
         if (part.fieldname === 'meta' && !(part.fieldname in fields)) {
@@ -76,6 +77,6 @@ export function jsonField(fields: Record<string, string>, name: string): unknown
   const raw = fields[name]
   if (raw === undefined || raw.trim() === '') return {}
   try { return JSON.parse(raw) } catch {
-    throw new HttpError(400, 'validation_failed', `请求内容不合法：${name} 不是合法的 JSON`)
+    throw new HttpError(400, 'validation_failed', msg`请求内容不合法：${name} 不是合法的 JSON`)
   }
 }

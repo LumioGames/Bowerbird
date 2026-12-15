@@ -139,9 +139,11 @@ export function LibraryChoices({ onPick, inDialog }: { onPick: (k: LibraryChoice
 export async function firstOpenFlow(info: LibraryInfo): Promise<void> {
   const fo = info.firstOpen
   if (!fo) return
+  const files = fmtInt(fo.files)
+  const count = t('first.count', { files, folders: fmtInt(fo.folders) })
   const ok = await openDialog<boolean>(close => (
     <FormDialog size="wide" title={t('first.title', { path: info.root })} onClose={() => close(false)} primary={{ label: t('common.start'), onClick: () => close(true) }}>
-      <p className="m-0 mb-3 text-ink-2"><b className="text-[20px] font-semibold tabular-nums text-ink-1">{fmtInt(fo.files)}</b> {t('first.countRest', { folders: fmtInt(fo.folders) })}</p>
+      <p className="m-0 mb-3 text-ink-2"><b className="text-[20px] font-semibold tabular-nums text-ink-1">{files}</b>{count.slice(files.length)}</p>
       {/* files are only read; a .bmeta appears beside a file once something is said about it (ADR-067) */}
       <p className="m-0 mt-2 leading-[19px] text-ink-2">{t('first.bmeta')}</p>
       {fo.unsupported.length > 0 && <>

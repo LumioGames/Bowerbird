@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LOCALES, placeholdersOf } from '@bowerbird/schema'
+import pages from '../i18n/en/pages'
+import shell from '../i18n/en/shell'
 import { DICTS, initialLocale } from './i18n'
 
 /**
@@ -10,6 +12,28 @@ const COMPLETE = ['zh-CN', 'en', 'ja', 'ko'] as const
 const source = DICTS['zh-CN']
 
 describe('shell dictionaries', () => {
+  it('uses plural forms for English counts in shell and page strings', () => {
+    const exceptions = new Set([
+      'is', 'was', 'stays', 'uses', 'references', 'belongs', // verbs
+      'as', // preposition after a name or version
+      'fps', // fixed unit
+      '{ext} files', '{name} settings', '{names} settings' // file extension or plugin names, not counts
+    ])
+    const missed = []
+    for (const [key, value] of Object.entries({ ...shell, ...pages })) {
+      for (const [phrase, word] of value.matchAll(/\{\w+\}\s+([a-z]+s)\b/gi)) {
+        if (!exceptions.has(word!) && !exceptions.has(phrase)) missed.push({ key, phrase })
+      }
+    }
+    expect(missed).toEqual([])
+  })
+
+  it('removes redundant keys in every language', () => {
+    const removed = ['grid.newAsset', 'cr.completedOne', 'first.countRest',
+      ...['marked', 'restored', 'used', 'tag', 'hidden', 'via', 'stack', 'moved', 'rewired', 'skipped'].map(k => `discard.${k}One`)]
+    for (const id of COMPLETE) expect(removed.filter(k => k in DICTS[id]), id).toEqual([])
+  })
+
   for (const { id } of LOCALES) {
     it(`${id}: only keys the source has, with the same placeholders`, () => {
       const dict = DICTS[id]

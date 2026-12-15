@@ -142,7 +142,6 @@ const ja: Record<string, string> = {
   'lib.name.taken': '「{name}」はすでにあり、中身があります。別の名前にしてください',
   'first.title': '{path} を開く',
   'first.count': '{files} 個のファイル · {folders} 個のフォルダ',
-  'first.countRest': '個のファイル · {folders} 個のフォルダ',
   'first.bmeta': 'ファイルは読み取るだけで、元のファイルは変更しません。タグ・関係・出所を記録すると、そのファイルの隣に同じ名前の .bmeta ができます。',
   'first.unsupported': 'まだプラグインが読めない形式',
   'first.unsupportedNote': 'これらのファイルもそのままライブラリに入ります。プラグインを入れるとプレビューが作られます。',
@@ -318,7 +317,6 @@ const ja: Record<string, string> = {
   'fp.saveSmart': 'スマートフォルダとして保存',
 
   /* grid */
-  'grid.newAsset': '新しいアセットが {n} 個あります · 表示',
   'grid.newAssets': '新しいアセットが {n} 個あります · 表示',
   'grid.label': 'アセット',
   'cell.processing': '処理中',
@@ -676,7 +674,6 @@ const ja: Record<string, string> = {
   'cr.noneForRole': '使える{role}がありません',
   'cr.to': '{folder} に保存',
   'cr.completed': 'アセットを {n} 件作成しました',
-  'cr.completedOne': 'アセットを 1 件作成しました',
   'cr.started': '{name}を開始しました',
   'cr.viewJobs': 'タスクを表示',
   'cr.needInput': '先に{role}を選んでください',

@@ -142,7 +142,6 @@ const ko: Record<string, string> = {
   'lib.name.taken': '「{name}」이(가) 이미 있고 안에 내용이 있어요. 다른 이름을 쓰세요',
   'first.title': '{path} 열기',
   'first.count': '{files}개 파일 · {folders}개 폴더',
-  'first.countRest': '개 파일 · {folders}개 폴더',
   'first.bmeta': '파일은 읽기만 하고 원본은 바꾸지 않아요. 태그·관계·제작 정보를 기록하면 그 파일 옆에 같은 이름의 .bmeta가 생겨요.',
   'first.unsupported': '아직 읽을 수 있는 플러그인이 없는 형식',
   'first.unsupportedNote': '이 파일들도 똑같이 라이브러리에 들어가요. 플러그인을 설치하면 미리보기를 만들어요.',
@@ -318,7 +317,6 @@ const ko: Record<string, string> = {
   'fp.saveSmart': '스마트 폴더로 저장',
 
   /* grid */
-  'grid.newAsset': '새 에셋 {n}개 · 보기',
   'grid.newAssets': '새 에셋 {n}개 · 보기',
   'grid.label': '에셋',
   'cell.processing': '처리 중',
@@ -676,7 +674,6 @@ const ko: Record<string, string> = {
   'cr.noneForRole': '사용할 수 있는 {role} 항목이 없어요',
   'cr.to': '{folder}에 저장',
   'cr.completed': '에셋 {n}개를 만들었어요',
-  'cr.completedOne': '에셋 1개를 만들었어요',
   'cr.started': '시작했어요: {name}',
   'cr.viewJobs': '작업 보기',
   'cr.needInput': '먼저 {role} 항목을 선택하세요',

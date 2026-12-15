@@ -28,7 +28,7 @@ const EN: Record<Key, string> = {
   'stage.reference': 'Reference', 'stage.production': 'Production', 'stage.runtime': 'Runtime',
   'review.pending': 'To review', 'review.approved': 'Approved', 'review.rejected': 'Sent back', 'review.exempt': 'No review',
   lines: 'lines', current: 'current', reasonText: 'Text is compared line by line', reasonHtml: 'Web prototypes can only sit side by side',
-  showMore: 'Show {n} more lines ({rest} left)',
+  showMore: 'Show {n} more {n|line|lines} ({rest} left)',
   'tech.title': 'Title', 'tech.lines': 'Lines', 'tech.words': 'Words', 'tech.targetWidth': 'Target width', 'tech.targetHeight': 'Target height', 'tech.targetDepth': 'Target depth'
 }
 

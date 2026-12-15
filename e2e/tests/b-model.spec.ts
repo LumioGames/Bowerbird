@@ -306,11 +306,12 @@ test('网格悬停约半秒后转台：不到半秒不转，停在上面后画�
           observer.disconnect()
           el.setAttribute('data-turntable-delay', String(performance.now() - start))
         })
-        observer.observe(el, { childList: true, subtree: true })
+        observer.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
       }, { once: true })
     })
     await c.hover()
     await expect(c.locator('canvas.bbm-cell3d')).toBeVisible({ timeout: 15_000 }) // starts ~0.5 s after the hover, once the model is prepared
+    await expect(c).toHaveAttribute('data-turntable-delay', /\d/)
     expect(Number(await c.getAttribute('data-turntable-delay'))).toBeGreaterThanOrEqual(400)
     const a = await shot(c)
     await page.waitForTimeout(400)

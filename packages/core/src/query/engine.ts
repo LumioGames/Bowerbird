@@ -5,7 +5,7 @@
  */
 import type Database from 'better-sqlite3'
 import {
-  dirOf, normalizeTag, parseQueryText, type AssetSummary, type FacetCount, type Filter, type Guid, type Query, type SearchRequest,
+  dirOf, normalizeTag, parseQueryText, type AssetSummary, type FacetCount, type Filter, type Guid, type LibraryInfo, type Query, type SearchRequest,
   type SearchResponse
 } from '@bowerbird/schema'
 import type { IdSet, ScoredHit, SearchDoc } from '@bowerbird/plugin-sdk'
@@ -65,7 +65,7 @@ function watchCountedTables(db: Database.Database): { version(): number } {
     db.exec([
       on('bb_q_assets_ins', 'INSERT ON main.assets'),
       on('bb_q_assets_del', 'DELETE ON main.assets'),
-      on('bb_q_assets_upd', 'UPDATE OF auxiliary, review, issue_level, id ON main.assets'),
+      on('bb_q_assets_upd', 'UPDATE OF auxiliary, discarded, review, issue_level, id ON main.assets'),
       on('bb_q_tags_ins', 'INSERT ON main.tags'),
       on('bb_q_tags_del', 'DELETE ON main.tags'),
       on('bb_q_tags_upd', 'UPDATE ON main.tags'),
@@ -82,17 +82,17 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
   const log = opts.log.child('query')
 
   // Covering indexes (rebuildable like the rest of the index; owned by the query engine):
-  // - q_facets: facet counts; `auxiliary` goes last, as a leading column the planner would take it for the
+  // - q_facets: facet counts; scope flags go last, as leading columns the planner would take them for the
   //   (unselective) default scope;
   // - q_tags_count: tag counts;
   // - q_narrow: a narrow copy of the columns whole-library counts read, so they never scan the wide rows
   //   (meta_json makes a row ~1–2 KB). Leading `id`, so it is only ever used for id lookups or covering scans.
   db.exec(`DROP INDEX IF EXISTS q_assets_facets;
-    CREATE INDEX IF NOT EXISTS q_facets ON assets(format, stage, review, auxiliary);
+    CREATE INDEX IF NOT EXISTS q_facets ON assets(format, stage, review, auxiliary, discarded);
     CREATE INDEX IF NOT EXISTS q_tags_count ON tags(tag, ai, asset_id);
-    CREATE INDEX IF NOT EXISTS q_narrow ON assets(id, auxiliary, review, issue_level);`)
+    CREATE INDEX IF NOT EXISTS q_narrow ON assets(id, auxiliary, review, issue_level, discarded);`)
   const changes = watchCountedTables(db)
-  let countsCache: { version: string; value: ReturnType<QueryEngine['counts']> } | null = null
+  let countsCache: { version: string; value: Required<LibraryInfo['counts']> } | null = null
   const stmts = new Map<string, Database.Statement>()
   function stmt(sql: string): Database.Statement {
     let s = stmts.get(sql)
@@ -136,12 +136,10 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
       for (const x of rows) m.set(pick(x), (m.get(pick(x)) ?? 0) + x.n)
       return [...m].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
     }
-    // Default scope (only auxiliary files hidden): exclude the few auxiliary ids instead of listing ~all ids.
-    const scope = !w.restrictive && w.sql === 'a.auxiliary = 0'
-      ? { sql: 'asset_id NOT IN (SELECT id FROM assets WHERE auxiliary = 1)', params: [] as unknown[] }
-      : !w.restrictive && w.sql === '1'
-        ? { sql: '1', params: [] as unknown[] }
-        : { sql: `asset_id IN (SELECT a.id FROM assets a WHERE ${w.sql})`, params: w.params }
+    // Default exclusions are sparse. List hidden ids instead of nearly every id in the library.
+    const scope = w.restrictive
+      ? { sql: `asset_id IN (SELECT a.id FROM assets a WHERE ${w.sql})`, params: w.params }
+      : { sql: w.sql === '1' ? '1' : `asset_id NOT IN (SELECT a.id FROM assets a WHERE NOT (${w.sql}))`, params: w.params }
     const tags = stmt(`SELECT tag AS value, COUNT(*) AS count FROM tags WHERE ${scope.sql}${humanTagsOnly ? ' AND ai = 0' : ''}
       GROUP BY tag ORDER BY count DESC, value LIMIT ${TAG_FACETS}`).all(...scope.params) as FacetCount[]
     return { format: tally(x => x.f), stage: tally(x => x.s), review: tally(x => x.r), tags }
@@ -170,21 +168,23 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
       if (ids.length === 0) return { list: [], total: 0 }
       candidates = idSet(ids)
     }
-    const limit = Math.max(PROVIDER_MIN, want)
-    const lists = await Promise.all(providers.map(({ pluginId, provider }) =>
-      plugins.invoke(pluginId, `search.query:${provider.id}`, () => provider.query(q, candidates ? { candidates, limit } : { limit }))
-        .then(r => (Array.isArray(r) ? r : []))
-        .catch((e: unknown): ScoredHit[] => {
-          log.warn('search provider failed', { plugin: pluginId, provider: provider.id, error: errMessage(e) })
-          return []
-        })))
-    const fused = fuse(lists)
-    if (fused.length === 0) return { list: [], total: 0 }
-    // Post-filter: providers may answer for the whole library or hold stale ids.
-    const ok = new Set(stmt(`SELECT a.id FROM assets a WHERE (${where.sql}) AND a.id IN (SELECT value FROM json_each(?))`)
-      .pluck().all(...where.params, JSON.stringify(fused.map(h => h.id))) as string[])
-    const list = fused.filter(h => ok.has(h.id))
-    return { list, total: list.length }
+    // Providers may rank hidden or stale hits first. Widen only saturated windows.
+    for (let limit = Math.max(PROVIDER_MIN, want); ; limit = Math.min(IDS_CAP, limit * 2)) {
+      const lists = await Promise.all(providers.map(({ pluginId, provider }) =>
+        plugins.invoke(pluginId, `search.query:${provider.id}`, () => provider.query(q, candidates ? { candidates, limit } : { limit }))
+          .then(r => (Array.isArray(r) ? r : []))
+          .catch((e: unknown): ScoredHit[] => {
+            log.warn('search provider failed', { plugin: pluginId, provider: provider.id, error: errMessage(e) })
+            return []
+          })))
+      const fused = fuse(lists)
+      if (fused.length === 0) return { list: [], total: 0 }
+      // Post-filter: providers may answer for the whole library or hold stale ids.
+      const ok = new Set(stmt(`SELECT a.id FROM assets a WHERE (${where.sql}) AND a.id IN (SELECT value FROM json_each(?))`)
+        .pluck().all(...where.params, JSON.stringify(fused.map(h => h.id))) as string[])
+      const list = fused.filter(h => ok.has(h.id))
+      if (list.length >= want || limit >= IDS_CAP || lists.every(l => l.length < limit)) return { list, total: list.length }
+    }
   }
 
   function decorate(items: AssetSummary[], byId: Map<string, FusedHit>, words: string[] | undefined): AssetSummary[] {
@@ -254,6 +254,8 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
       if (ids && !ids.has(s.id)) return false
       if (filter.untagged === true && (s.tags.length || s.autoTags.length)) return false
       if (filter.untagged === false && !(s.tags.length || s.autoTags.length)) return false
+      if (filter.discarded === 'only' && !s.discarded) return false
+      if (filter.discarded === 'exclude' && s.discarded) return false
       if (!filter.includeAuxiliary && !ids && s.auxiliary) return false
       for (const w of words) {
         const hay = [s.name, ...tagPool, s.description ?? ''].join('\n').toLowerCase()
@@ -386,9 +388,10 @@ export const createQueryEngine: CreateQueryEngine = (opts) => {
           COALESCE(SUM(CASE WHEN a.review = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
           COALESCE(SUM(CASE WHEN a.issue_level >= 2 THEN 1 ELSE 0 END), 0) AS issues,
           COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM tags t WHERE t.asset_id = a.id) THEN 1 ELSE 0 END), 0) AS untagged
-        FROM assets a INDEXED BY q_narrow WHERE a.auxiliary = 0`).get() as { total: number; pending: number; issues: number; untagged: number }
+        FROM assets a INDEXED BY q_narrow WHERE a.auxiliary = 0 AND a.discarded = 0`).get() as { total: number; pending: number; issues: number; untagged: number }
+      const discarded = stmt('SELECT COUNT(*) FROM assets WHERE discarded = 1').pluck().get() as number
       const trash = stmt('SELECT COUNT(*) FROM trash').pluck().get() as number
-      const value = { all: r.total, untagged: r.untagged, pending: r.pending, issues: r.issues, trash }
+      const value = { all: r.total, untagged: r.untagged, pending: r.pending, issues: r.issues, discarded, trash }
       countsCache = { version, value }
       return { ...value }
     },

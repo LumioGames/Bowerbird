@@ -12,7 +12,7 @@ import fastifyStatic from '@fastify/static'
 import yazl from 'yazl'
 import {
   API_BASE, ENDPOINTS, Guid, isLocale, RESERVED_PLUGIN_PATHS, THUMB_VARIANTS, ThumbVariant,
-  AssetPatch, BatchRequest, BundleRequest, CacheCleanRequest, CanvasPutRequest, ConfigPatchRequest, ContentReplaceFields, CopyRequest,
+  AssetPatch, BatchRequest, BundleRequest, CacheCleanRequest, CleanDiscardedRequest, CanvasPutRequest, ConfigPatchRequest, ContentReplaceFields, CopyRequest,
   CreateRunRequest, CreatorSchemaQuery, ExportRequest, FolderCreateRequest, FolderDefaultsRequest, FolderDeleteRequest, FolderDifferingQuery, FolderPatchRequest, IssueBatchResolveRequest,
   IssueResolveRequest, IssuesQuery, JobsRetryRequest, LibraryAddRequest, LibraryPatchRequest, LibraryTagRequest,
   LineageQuery, MoveRequest, PickCandidatesRequest, PluginInstallRequest, PluginSettingsPut, PluginToggleRequest, PrecheckRequest, ApplyRequest,
@@ -652,9 +652,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   /* ───────────── issues & trash ───────────── */
 
+  on('cleanDiscarded', async (request, _r, ctx) => {
+    const req = parse(CleanDiscardedRequest, request.body === undefined ? {} : request.body)
+    return (await lib(request)).cleanDiscarded(req, ctx)
+  })
   on('issues', async request => {
     const qs = q(request)
-    const iq = parse(IssuesQuery, { type: list(qs.type), level: list(qs.level), assetId: one(qs.assetId) }, 'query')
+    const iq = parse(IssuesQuery, {
+      type: list(qs.type), level: list(qs.level), assetId: one(qs.assetId),
+      ...(qs.includeDiscarded !== undefined ? { includeDiscarded: flag(qs.includeDiscarded) } : {})
+    }, 'query')
     return (await lib(request)).issues(iq)
   })
   on('issueResolve', async (request, _r, ctx) => {

@@ -11,7 +11,7 @@ import { LocalApiError, msg } from './messages.en.js'
 import { formatMessage, joinMessages, localizeMessage, LocalizedMessage, localizeText, messageOf, type ActionInfo, type CreatorInfo, type Locale } from '@bowerbird/schema'
 import { en } from './capability-text.en.js'
 import {
-  BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
+  ApplyItem as ApplyItemSchema, BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
   type ApiClient, type ApplyItem, type ApplyResponse, type AssetDetail, type FolderDefaultsRequest, type LibraryInfo, type ProvenanceInput,
   type RegisterResponse, type RelationInput, type StageDifferences
 } from '@bowerbird/schema'
@@ -199,6 +199,7 @@ const ApplyItemZ = z.object({
   tags: z.object({ add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }).optional().describe('有哪些标签、没有哪些标签'),
   description: z.string().nullable().optional(),
   review: z.enum(['pending', 'exempt']).optional().describe(REVIEW_HELP),
+  discarded: ApplyItemSchema.shape.discarded.describe('true 标为废弃，false 取消废弃，{ note } 标为废弃并写备注'),
   provenance: ProvenanceZ.nullable().optional().describe('怎么做出来的；null 清除'),
   relations: z.object({ add: z.array(RelationZ).optional(), remove: z.array(z.object({ type: z.string(), to: z.string(), slot: z.string().optional() })).optional() }).optional(),
   views: z.object({ rows: z.number().int().min(1).max(8), cols: z.number().int().min(1).max(8), cells: z.array(z.enum(VIEW_NAMES).nullable()) }).nullable().optional(),
@@ -427,15 +428,17 @@ function legacyStream(r: Renderer, sequence: boolean): StreamRenderer {
 export const CAPABILITIES: Capability[] = [
   {
     name: 'search', title: '搜索',
-    summary: '搜索资产。查询支持文本语法，例如 stage:runtime format:model tag:宝箱 tris:<5000 folder:props/ name:chest_*.png review:approved is:issue editor:agent:me batch:<批次号> 红色宝箱。'
+    summary: '搜索资产。默认隐藏废弃资产，is:discarded 只查废弃的。查询支持文本语法，例如 stage:runtime format:model tag:宝箱 tris:<5000 folder:props/ name:chest_*.png review:approved is:issue editor:agent:me batch:<批次号> 红色宝箱。'
       + '键前面加减号是排除，可以写多个，例如 -tag:废弃 -folder:explore/ -format:doc；减号对 tag stage format folder name review is by editor method 这些键有效。'
       + 'name: 查文件名：普通文字是文件名里含有它，带 * 或 ? 时是对整个文件名的通配',
     allowUnknownOptions: true,
     args: [
       { name: 'query', kind: 'strings', positional: 'many', description: '查询（文本语法）' },
       {
-        name: 'filter', kind: 'json', schema: Filter,
-        description: '结构化筛选（JSON），盖过文本里的同名条件。name 是文件名条件的数组，每一条都要符合，写法同 name:；'
+        name: 'filter', kind: 'json', schema: Filter.extend({
+          discarded: Filter.shape.discarded.describe('exclude 默认排除废弃资产，only 只查废弃的，include 包含两者。按 ids 点名时不默认排除')
+        }),
+        description: '结构化筛选（JSON），盖过文本里的同名条件。discarded 可选 exclude（默认排除废弃资产）、only（只查废弃资产）或 include（全部）。name 是文件名条件的数组，每一条都要符合，写法同 name:；'
           + 'not 是排除，里面 stage format folder name review issue by modifiedBy method 各是一个数组，符合其中任何一个值就排除；排除标签用 tags.none'
       },
       { name: 'sort', kind: 'enum', choices: SORT_KEYS, description: '排序' },
@@ -455,7 +458,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'get', title: '详情',
-    summary: '一个资产的详情：技术信息、出处、两个方向的关系、问题、Agent 摘要。image 为真时附上概览图（MCP）',
+    summary: '一个资产的详情：废弃标记、技术信息、出处、两个方向的关系、问题、Agent 摘要。image 为真时附上概览图（MCP）',
     args: [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
       { name: 'image', kind: 'boolean', description: '附上概览图（只有 MCP 能显示）' }
@@ -475,7 +478,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'trace', title: '追溯',
-    summary: '沿关系追溯：up 看它从哪来，down 看用它做了什么。默认走来源与参考两种关系，每个资产带它的出处',
+    summary: '沿关系追溯：up 看它从哪来，down 看用它做了什么。默认走来源与参考两种关系，每个资产带它的出处和废弃标记',
     args: [
       { name: 'ref', kind: 'string', positional: 'one', required: true, description: 'GUID 或路径' },
       { name: 'direction', kind: 'enum', choices: ['up', 'down', 'both'], description: '方向（默认 up）' },
@@ -570,7 +573,7 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'apply', title: '按结果写入',
-    summary: '说出资产应该有的信息（阶段、标签、描述、出处、来源与参考、四视图、自定义字段），只写有差别的部分；同样的清单重跑不会多写。dryRun 只比较不写入。第一次给一个文件记信息又没写阶段时，回复会说按哪个默认值记成了什么；写的阶段和所在文件夹的默认值不同时也会提一句。命令行读一份 JSONL 清单（每行一项），也可以读 JSON 数组；- 表示标准输入',
+    summary: '说出资产应该有的信息（阶段、标签、描述、废弃标记、出处、来源与参考、四视图、自定义字段），只写有差别的部分；同样的清单重跑不会多写。discarded 设为 true 标为废弃，false 取消废弃，{ "note": "…" } 标为废弃并写备注。dryRun 只比较不写入。第一次给一个文件记信息又没写阶段时，回复会说按哪个默认值记成了什么；写的阶段和所在文件夹的默认值不同时也会提一句。命令行读一份 JSONL 清单（每行一项），也可以读 JSON 数组；- 表示标准输入',
     args: [
       { name: 'file', kind: 'string', positional: 'one', only: 'cli', description: 'JSONL / JSON 清单文件，- 表示标准输入' },
       { name: 'items', kind: 'json', schema: z.array(ApplyItemZ), description: '清单（JSON 数组），每项用 id 或 path 指明资产' },
@@ -799,14 +802,15 @@ export const CAPABILITIES: Capability[] = [
     args: [
       { name: 'type', kind: 'strings', choices: ISSUE_TYPES, description: `问题类型，可重复：${ISSUE_TYPES.join(' ')}` },
       { name: 'level', kind: 'strings', choices: ISSUE_LEVELS, description: `级别，可重复：${ISSUE_LEVELS.join(' ')}` },
-      { name: 'ref', kind: 'string', description: '只看这个资产的问题（GUID 或路径）' }
+      { name: 'ref', kind: 'string', description: '只看这个资产的问题（GUID 或路径）' },
+      { name: 'includeDiscarded', kind: 'boolean', description: '包括废弃资产身上的问题' }
     ],
     async run(ctx, a) {
       const lib = await ctx.library()
       for (const t of strs(a.type)) if (!(ISSUE_TYPES as readonly string[]).includes(t)) throw new LocalApiError(400, 'validation_failed', msg`没有这种问题类型：${t}`, ctx.locale)
       for (const t of strs(a.level)) if (!(ISSUE_LEVELS as readonly string[]).includes(t)) throw new LocalApiError(400, 'validation_failed', msg`没有这个级别：${t}`, ctx.locale)
       const assetId = str(a.ref) ? await ref(ctx, lib, str(a.ref)!) : undefined
-      const res = await ctx.client.issues.list(lib, { ...(strs(a.type).length ? { type: strs(a.type) as never } : {}), ...(strs(a.level).length ? { level: strs(a.level) as never } : {}), ...(assetId ? { assetId } : {}) })
+      const res = await ctx.client.issues.list(lib, { ...(strs(a.type).length ? { type: strs(a.type) as never } : {}), ...(strs(a.level).length ? { level: strs(a.level) as never } : {}), ...(assetId ? { assetId } : {}), ...(bool(a.includeDiscarded) ? { includeDiscarded: true } : {}) })
       // the stage hint is not an issue (ADR-092): it follows the list unless the filters leave the hint level out;
       // a server from before it has no such endpoint, and then there is simply no hint
       let differing: StageDifferences | null = null
@@ -818,10 +822,11 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'resolve', title: '处理问题', mcp: false,
-    summary: '对问题执行一种处理：按标识逐条，或对一类问题全部，例如 --type stale-upstream --action acknowledge 把「上游已更新」全部标为已复核',
+    summary: '对问题执行一种处理：按标识逐条，或按类型处理可见问题，例如 --type stale-upstream --action acknowledge',
     args: [
       { name: 'ids', kind: 'strings', positional: 'many', description: '问题标识（bb health 列出的）' },
-      { name: 'type', kind: 'enum', choices: ISSUE_TYPES, description: '这一类的全部问题' },
+      { name: 'type', kind: 'enum', choices: ISSUE_TYPES, description: '这一类的可见问题' },
+      { name: 'includeDiscarded', kind: 'boolean', description: '按类型处理时也包括废弃资产上的问题' },
       { name: 'action', kind: 'string', required: true, description: '处理方式，例如 acknowledge、ignore、remove-relation、confirm' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '处理的参数（JSON）' }
     ],
@@ -829,7 +834,7 @@ export const CAPABILITIES: Capability[] = [
       const lib = await ctx.library()
       const ids = strs(a.ids)
       if (!ids.length && !str(a.type)) throw new LocalApiError(400, 'validation_failed', msg`给出问题标识，或用 --type 指定一类问题`, ctx.locale)
-      const r = await ctx.client.issues.resolveMany(lib, { action: String(a.action), ...(a.params ? { params: a.params as Record<string, unknown> } : {}), ...(ids.length ? { ids } : { type: a.type as never }) })
+      const r = await ctx.client.issues.resolveMany(lib, { action: String(a.action), ...(a.params ? { params: a.params as Record<string, unknown> } : {}), ...(ids.length ? { ids } : { type: a.type as never, includeDiscarded: bool(a.includeDiscarded) }) })
       const lines = [formatMessage(msg`已处理 ${r.resolved.length} 条${r.failed.length ? msg`，${r.failed.length} 条没有处理` : ''}`, ctx.locale), ...r.failed.map(f => formatMessage(msg`  × ${f.id}：${f.message}`, ctx.locale))]
       return { text: lines.join('\n'), data: r, failed: r.failed.length > 0 }
     }
@@ -851,7 +856,7 @@ export const CAPABILITIES: Capability[] = [
       const items: import('@bowerbird/schema').AssetSummary[] = []
       let cursor: string | null | undefined = null
       do {
-        const res = await ctx.client.search(lib, { filter: { modifiedBy: by, includeAuxiliary: true, review: [...ALL_REVIEW], ...(modified ? { modified } : {}), ...(str(a.folder) ? { folder: str(a.folder) } : {}) }, sort: 'modified', limit: 1000, ...(cursor ? { cursor } : {}) })
+        const res = await ctx.client.search(lib, { filter: { modifiedBy: by, includeAuxiliary: true, discarded: 'include', review: [...ALL_REVIEW], ...(modified ? { modified } : {}), ...(str(a.folder) ? { folder: str(a.folder) } : {}) }, sort: 'modified', limit: 1000, ...(cursor ? { cursor } : {}) })
         items.push(...res.items)
         cursor = res.items.length ? res.cursor : null
       } while (cursor && items.length < 10_000)
@@ -900,13 +905,41 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     name: 'rm', title: '移入回收站', mcp: false,
-    summary: '把资产（文件和 .bmeta）移入回收站；被别的资产引用时需要 --force',
+    summary: '把资产（文件和 .bmeta）移入回收站。清理废弃资产时改接来源、去掉参考，仍在使用的会跳过，除非加 --force',
     args: [
-      { name: 'refs', kind: 'strings', positional: 'many', required: true, description: 'GUID 或路径' },
+      { name: 'refs', kind: 'strings', positional: 'many', description: 'GUID 或路径。清理全部废弃资产用 --discarded --all' },
+      { name: 'discarded', kind: 'boolean', description: '只清理废弃资产，可以用 GUID 或路径限定范围' },
+      { name: 'all', kind: 'boolean', description: '和 --discarded 一起用，清理全部废弃资产，不能同时指定资产' },
+      { name: 'dryRun', kind: 'boolean', description: '和 --discarded 一起用，预演清理，不写入' },
       { name: 'force', kind: 'boolean', description: '被引用时也移入回收站' }
     ],
     async run(ctx, a) {
+      const refs = strs(a.refs)
+      if (bool(a.all) && (!bool(a.discarded) || refs.length)) throw new LocalApiError(400, 'validation_failed', msg`--all 只能和 --discarded 一起用，不能同时指定资产`, ctx.locale)
+      if (bool(a.discarded) && !refs.length && !bool(a.all)) throw new LocalApiError(400, 'validation_failed', msg`请指定要清理的资产，清理全部请用 --discarded --all`, ctx.locale)
+      if (!bool(a.discarded)) {
+        if (bool(a.dryRun)) throw new LocalApiError(400, 'validation_failed', msg`--dry-run 需要和 --discarded 一起用`, ctx.locale)
+        if (!refs.length) throw new LocalApiError(400, 'validation_failed', msg`给出要移入回收站的资产，或用 --discarded 清理废弃资产`, ctx.locale)
+      }
       const lib = await ctx.library()
+      if (bool(a.discarded)) {
+        const ids = await Promise.all(refs.map(r => ref(ctx, lib, r)))
+        const res = await ctx.client.discarded.clean(lib, {
+          ...(refs.length ? { ids } : {}), dryRun: bool(a.dryRun), force: bool(a.force)
+        })
+        const lines = [formatMessage(res.dryRun
+          ? msg`预演：会移入回收站 ${res.trashed} 个，改接 ${res.rewired} 条来源，跳过 ${res.skipped} 个`
+          : msg`已移入回收站 ${res.trashed} 个，改接 ${res.rewired} 条来源，跳过 ${res.skipped} 个`, ctx.locale)]
+        for (const reason of res.reasons) {
+          const users = reason.usedBy.map(u => `${u.path} (${u.type}, ${u.id})`)
+          const paths = joinMessages(users, msg`、`)
+          lines.push(formatMessage(reason.reason === 'cycle'
+            ? msg`跳过 ${reason.path}，改接来源会成环：${paths}`
+            : reason.reason === 'parked' ? msg`跳过 ${reason.path}，下游文件缺失且原路径已被占用：${paths}`
+              : msg`跳过 ${reason.path}，仍在使用它的资产：${paths}`, ctx.locale))
+        }
+        return { text: lines.join('\n'), data: res }
+      }
       const done: Array<{ id: string; trashId: string; referrers: string[] }> = []
       const failed: Array<{ ref: string; code: string; message: string; details?: Record<string, unknown> }> = []
       for (const r of strs(a.refs)) {
@@ -1114,6 +1147,9 @@ function describeFields(schema: z.ZodTypeAny, path: string, args: Record<string,
   if (schema instanceof z.ZodOptional) return describeFields(schema.unwrap() as z.ZodTypeAny, path, args).optional()
   if (schema instanceof z.ZodNullable) return describeFields(schema.unwrap() as z.ZodTypeAny, path, args).nullable()
   if (schema instanceof z.ZodArray) return schema.clone({ ...schema.def, element: child(schema.element as z.ZodTypeAny, path + '[]') })
+  if (schema instanceof z.ZodUnion) {
+    return schema.clone({ ...schema.def, options: schema.options.map(s => describeFields(s as z.ZodTypeAny, path, args)) })
+  }
   if (schema instanceof z.ZodObject) {
     const shape = Object.fromEntries(Object.keys(schema.shape).map(k => [k, child(schema.shape[k], path + '.' + k)]))
     return schema.clone({ ...schema.def, shape })

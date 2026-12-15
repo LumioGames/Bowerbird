@@ -7,14 +7,16 @@
  * which the worker submits as `RenderResultFields.error` / `retryable`.
  */
 import type { AssetDetail } from '@bowerbird/schema'
-import type { FileSource, RenderedSet } from '@bowerbird/plugin-sdk/web'
-import { t as tr } from './i18n.js'
+import { localizedMessage, type FileSource, type LocalizedMessage, type RenderedSet } from '@bowerbird/plugin-sdk/web'
+import { messages } from './i18n.js'
 import { fitEdge, posterTime, sampleTimes, SCRUB_COLS, SCRUB_FRAMES, SCRUB_ROWS, SCRUB_TILE, undecodableMessage } from './lib/time.js'
 
 export class RenderError extends Error {
   readonly retryable: boolean
-  constructor(message: string, retryable: boolean) {
-    super(message)
+  readonly errorI18n?: LocalizedMessage
+  constructor(message: string | LocalizedMessage, retryable: boolean) {
+    super(typeof message === 'string' ? message : message.source)
+    if (typeof message !== 'string') this.errorI18n = message
     this.name = 'RenderError'
     this.retryable = retryable
   }
@@ -38,13 +40,13 @@ export function openVideo(url: string, codec: string | null, signal?: AbortSigna
       v.onloadeddata = v.onerror = null
       if (err) { v.removeAttribute('src'); v.load(); reject(err) } else resolve(v)
     }
-    const timer = setTimeout(() => finish(new RenderError(tr('timeout'), true)), LOAD_TIMEOUT)
-    signal?.addEventListener('abort', () => finish(new RenderError(tr('cancelled'), true)))
+    const timer = setTimeout(() => finish(new RenderError(localizedMessage(messages, 'timeout'), true)), LOAD_TIMEOUT)
+    signal?.addEventListener('abort', () => finish(new RenderError(localizedMessage(messages, 'cancelled'), true)))
     v.onloadeddata = () => finish(v.videoWidth > 0 ? null : new RenderError(undecodableMessage(codec), false))
     v.onerror = () => {
       const code = v.error?.code
       // 3 = decode error, 4 = source not supported: retrying on this browser cannot help.
-      finish(code === 3 || code === 4 ? new RenderError(undecodableMessage(codec), false) : new RenderError(v.error?.message || tr('readFailed'), true))
+      finish(code === 3 || code === 4 ? new RenderError(undecodableMessage(codec), false) : new RenderError(v.error?.message || localizedMessage(messages, 'readFailed'), true))
     }
     v.src = url
   })
@@ -55,7 +57,7 @@ export function seek(v: HTMLVideoElement, t: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const target = Math.min(Math.max(0, t), Math.max(0, (v.duration || t) - 0.001))
     if (Math.abs(v.currentTime - target) < 0.0005 && v.readyState >= 2) return resolve()
-    const timer = setTimeout(() => { v.onseeked = null; reject(new RenderError(tr('timeout'), true)) }, SEEK_TIMEOUT)
+    const timer = setTimeout(() => { v.onseeked = null; reject(new RenderError(localizedMessage(messages, 'timeout'), true)) }, SEEK_TIMEOUT)
     v.onseeked = () => {
       clearTimeout(timer)
       v.onseeked = null
@@ -76,7 +78,7 @@ export function frameCanvas(v: HTMLVideoElement, edge: number): HTMLCanvasElemen
 }
 
 export function toBlob(c: HTMLCanvasElement, type = 'image/webp', quality = 0.82): Promise<Blob> {
-  return new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new RenderError(tr('encodeFailed'), true))), type, quality))
+  return new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new RenderError(localizedMessage(messages, 'encodeFailed'), true))), type, quality))
 }
 
 function durationOf(v: HTMLVideoElement, asset: AssetDetail): number {

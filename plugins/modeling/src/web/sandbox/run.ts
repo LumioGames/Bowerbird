@@ -5,9 +5,11 @@
  * cannot be read is not run: the outcome is `missing-file` with their paths.
  */
 import type { AssetDetail } from '@bowerbird/schema'
-import type { ShellApi } from '@bowerbird/plugin-sdk/web'
+import { findText } from '@bowerbird/schema/locale'
+import { localizedMessage, type LocalizedMessage, type ShellApi } from '@bowerbird/plugin-sdk/web'
 import type { RunInput, RunOutcome } from '@bowerbird/modeling-kernel/contract'
 import { t } from '../i18n'
+import { sandboxMessages, ZH, EN } from './i18n'
 import { collectInput } from './collect'
 import { createSandbox, type Sandbox } from './host'
 import { SANDBOX_CODES } from './protocol'
@@ -58,7 +60,32 @@ export async function runTimeoutSeconds(shell: Pick<ShellApi, 'api' | 'library'>
 }
 
 /** Only the host classifies transient failures. Never trust a retry flag sent by the source's worker. */
-type SourceOutcome = RunOutcome & { readonly retryable?: true }
+type SourceOutcome = RunOutcome & { readonly retryable?: true; readonly errorI18n?: LocalizedMessage }
+
+// host.ts returns completed UI text, in Chinese or English. Translate only host templates,
+// retaining the worker's detail verbatim even if the page language changed during the run.
+function hostMessage(text: string, keys: (keyof typeof ZH)[]): LocalizedMessage {
+  const sentence = (dict: typeof ZH) => {
+    const entries = Object.fromEntries(keys.flatMap(key => [[ZH[key], dict[key]], [EN[key], dict[key]]]))
+    return { failure: findText(entries, text) ?? text }
+  }
+  return localizedMessage({
+    'zh-CN': sentence(ZH), en: sentence(EN), ja: sentence(sandboxMessages.ja), ko: sentence(sandboxMessages.ko)
+  }, 'failure')
+}
+
+function unsafeMessage(text: string): LocalizedMessage | undefined {
+  const reason = findText({ [ZH['sandbox.unsafe']]: '{reason}' }, text)
+  if (!reason) return undefined
+  const detail = hostMessage(reason, ['sandbox.noCheck', 'sandbox.unblocked'])
+  const sentence = (dict: typeof ZH, value = detail.source) => ({
+    failure: dict['sandbox.unsafe'].replace('{reason}', () => value)
+  })
+  return localizedMessage({
+    'zh-CN': sentence(ZH), en: sentence(EN, detail.translations.en),
+    ja: sentence(sandboxMessages.ja, detail.translations.ja), ko: sentence(sandboxMessages.ko, detail.translations.ko)
+  }, 'failure')
+}
 
 export async function runSource(
   shell: ShellApi,
@@ -69,18 +96,21 @@ export async function runSource(
   const began = performance.now()
   const ms = (): number => Math.round(performance.now() - began)
   const { signal } = opts
-  const failed = (code: string, message: string): RunOutcome => ({ ok: false, error: { code, message, site: null, step: null }, steps: [], ms: ms() })
-  if (signal?.aborted) return failed(SANDBOX_CODES.cancelled, t('sandbox.cancelled'))
+  const failed = (code: string, key: keyof typeof ZH, params?: Record<string, string>): SourceOutcome => ({
+    ok: false, error: { code, message: t(key, params), site: null, step: null }, steps: [], ms: ms(),
+    errorI18n: localizedMessage(sandboxMessages, key, params)
+  })
+  if (signal?.aborted) return failed(SANDBOX_CODES.cancelled, 'sandbox.cancelled')
   let collected: Awaited<ReturnType<typeof collectInput>>
   let seconds: number
   try {
     [collected, seconds] = await Promise.all([collectInput(shell, asset, text, { signal }), runTimeoutSeconds(shell)])
   } catch (e) {
-    if (signal?.aborted) return failed(SANDBOX_CODES.cancelled, t('sandbox.cancelled'))
+    if (signal?.aborted) return failed(SANDBOX_CODES.cancelled, 'sandbox.cancelled')
     throw e
   }
   if (collected.missing.length > 0) {
-    return failed(SANDBOX_CODES.missingFile, t('sandbox.missingFiles', { paths: collected.missing.join(', ') }))
+    return failed(SANDBOX_CODES.missingFile, 'sandbox.missingFiles', { paths: collected.missing.join(', ') })
   }
   const input: RunInput = {
     entry: asset.path,
@@ -94,5 +124,11 @@ export async function runSource(
   const { error, steps, ms: duration } = outcome
   const transient = error.code === SANDBOX_CODES.sandbox || error.code === SANDBOX_CODES.timeout ||
     error.code === SANDBOX_CODES.worker || error.code === 'sandbox-unsafe'
-  return { ok: false, error, steps, ms: duration, ...(transient ? { retryable: true } : {}) }
+  const errorI18n = error.code === SANDBOX_CODES.sandbox ? hostMessage(error.message, ['sandbox.notLoaded', 'sandbox.noWorker', 'sandbox.restarted'])
+    : error.code === SANDBOX_CODES.worker ? hostMessage(error.message, ['sandbox.worker', 'sandbox.badResult'])
+    : error.code === 'sandbox-unsafe' ? unsafeMessage(error.message)
+    : error.code === SANDBOX_CODES.timeout ? hostMessage(error.message, ['sandbox.timeout'])
+    : error.code === SANDBOX_CODES.cancelled ? localizedMessage(sandboxMessages, 'sandbox.cancelled')
+    : undefined
+  return { ok: false, error, steps, ms: duration, ...(errorI18n ? { errorI18n } : {}), ...(transient ? { retryable: true } : {}) }
 }

@@ -33,7 +33,6 @@ import { PLUGIN_ID } from './settings'
 import { HOME } from './three/orbit'
 import { VIEW_DIR, VIEW_ORDER, viewExtent } from './lib/turnaround'
 import { BlankRenderError, LookSettingsError, NoWebGLError, toRenderFailure } from './failure'
-import { t, type T } from './i18n'
 
 /** `shot`: what stills frame — the rest pose's box, or for an animation the box of the frame it was posed in. */
 export interface Prepared { stage: ModelStage; info: ModelAnalysis; look: LookdevScene | null; shot: Framed }
@@ -195,9 +194,9 @@ export function requireHub(): RenderHub {
  * Render-worker entry points: drawn with the shell the worker passes (`ThumbnailOptions.shell`; one a component of
  * the page remembered when an older shell passes none), so the library's settings and a scene's members are read
  * through it. Without either the task fails as retryable (`LookSettingsError`) rather than draw a guess. Failures
- * follow the shell's convention: a sentence and `retryable` (see failure.ts), in `tr`'s words.
+ * follow the shell's convention: a sentence and `retryable` (see failure.ts) in all shell languages.
  */
-export async function forWorker<R>(options: ThumbnailOptions | undefined, work: (shell: ShellApi) => Promise<R>, tr: T = t): Promise<R> {
+export async function forWorker<R>(options: ThumbnailOptions | undefined, work: (shell: ShellApi) => Promise<R>): Promise<R> {
   try {
     requireHub()
     const shell = options?.shell ?? currentShell()
@@ -205,7 +204,10 @@ export async function forWorker<R>(options: ThumbnailOptions | undefined, work: 
     return await work(shell)
   } catch (e) {
     if ((e as Error)?.name === 'AbortError') throw e
-    throw toRenderFailure(e, tr)
+    const failure = toRenderFailure(e)
+    // Let the shell describe unexpected exceptions. Keep the kit's retry policy for tagged errors.
+    if (!failure.errorI18n && e instanceof Error && !('retryable' in e)) throw e
+    throw failure
   }
 }
 

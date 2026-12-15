@@ -1,4 +1,5 @@
-import { t } from '../i18n.js'
+import { localizedMessage } from '@bowerbird/plugin-sdk/web'
+import { messages } from '../i18n.js'
 
 /**
  * Time, frame and sprite maths for the video viewer, grid cell and browser-rendered thumbnails. Pure.
@@ -65,7 +66,7 @@ export function frameFileName(assetName: string, frame: number): string {
   return `${stem}_f${String(frame).padStart(3, '0')}.png`
 }
 
-/** Error text when the browser cannot decode a codec (copy.md「失败任务」), in the page language. */
-export function undecodableMessage(codec: string | null | undefined): string {
-  return codec ? t('cannotPlayCodec', { codec }) : t('cannotPlay')
+/** Error text when the browser cannot decode a codec (copy.md「失败任务」) for the render worker. */
+export function undecodableMessage(codec: string | null | undefined) {
+  return codec ? localizedMessage(messages, 'cannotPlayCodec', { codec }) : localizedMessage(messages, 'cannotPlay')
 }

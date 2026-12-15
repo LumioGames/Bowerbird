@@ -199,6 +199,9 @@ export type BundleFile = z.infer<typeof BundleFile>
 
 export const AssetDetail = AssetSummary.extend({
   hash: Hash,
+  /** Cached format summary, in the original language even when the caller requests a translation. */
+  summary: z.string().optional(),
+  summaryI18n: LocalizedMessage.optional().catch(undefined),
   /** Human description in full, and the AI one. */
   descriptionFull: z.string().nullable(),
   auto: AutoInfo.nullable(),

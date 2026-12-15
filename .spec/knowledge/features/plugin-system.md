@@ -287,6 +287,11 @@ export interface FormatHandler {
   renderInputs?(asset: AssetFile): Promise<RenderInput[]>
 }
 
+export interface SummaryText {
+  text: string                                      // 中文原文
+  textI18n?: LocalizedMessage                        // 各语言的摘要，source 与 text 相同
+}
+
 export type RenderInput = { path: string } | { value: string }
 
 export interface ProbeRelation {
@@ -307,6 +312,8 @@ export interface ProbeResult {
   aspect?: number                                   // 提取时就知道的缩略图宽高比
 }
 ```
+
+`summarize` 可以只返回 `{ text }`，也可以用 `materializeMessage` 生成 `textI18n`，返回 `{ text: textI18n.source, textI18n }`。内核一起缓存原文与译文，读取时按调用方的语言选取。更改摘要或补充译文时应更新插件版本，以便重算缓存。
 
 `references` 里的名字只表示「文件里有这样一个位置」，不表示引用的是谁。外部贴图名、`.bin` 文件名，以及打包在文件内的贴图的名字，都按位置名交给内核。位置对应哪个资产，由内核记在元数据文件里带 `slot` 的引用关系上，并以它为准：第一次读到时按文件名自动配上，之后重新提取不覆盖。还没有元数据文件的资产，配对只记在索引里（ADR-074）。`embedded` 里的名字照常配对，没配上时不算「引用的文件未找到」，因为文件里带着自己的一份。规则见 [`pipeline-and-cache.md`](pipeline-and-cache.md)。
 

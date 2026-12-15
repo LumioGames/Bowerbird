@@ -528,7 +528,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     } finally { await mp.cleanup() }
   })
   on('thumbnailDelete', async (request, _r, ctx) => (await lib(request)).clearManualThumbnail(guidParam(request), ctx))
-  on('summary', async request => (await lib(request)).summary(guidParam(request)))
+  on('summary', async (request, _r, ctx) => {
+    const svc: { summary(id: string, ctx?: CallContext): ReturnType<LibraryService['summary']> } = await lib(request)
+    return svc.summary(guidParam(request), ctx)
+  })
   on('lineage', async request => {
     const qs = q(request)
     const lq = parse(LineageQuery, {

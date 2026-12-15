@@ -352,6 +352,18 @@ describe('issues', () => {
 })
 
 describe('thumbnails and summary', () => {
+  it('selects the caller’s language for an uncached plugin summary', async () => {
+    const t = await lib()
+    const id = await up(t, 'a.png')
+    await t.svc.deps.applyIdentify(id, { pluginId: 'test.image', pluginVersion: '1.0.0', format: 'image', thumbnail: 'server' })
+    const format = t.plugins.format('image')!
+    const textI18n = { source: '图片。', translations: { en: 'An image.' } }
+    t.plugins.format = () => ({ ...format, handler: { id: 'image', match: async () => null, summarize: async () => ({ text: textI18n.source, textI18n }) } })
+    expect((await t.svc.summary(id)).text).toBe('图片。')
+    expect((await t.svc.summary(id, { ...ctx, locale: 'en' })).text).toBe('An image.')
+    expect((await t.svc.summary(id, { ...ctx, locale: 'ko' })).text).toBe('An image.')
+  })
+
   it('manual thumbnail is kept and goes stale when the content changes', async () => {
     const t = await lib()
     const id = await up(t, 'm.gltf', '{}')

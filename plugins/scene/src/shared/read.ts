@@ -8,7 +8,7 @@ import { checkScene } from './scene/format.js'
 import type { ComponentDecl } from './v3/components.js'
 import { convertDetailed, type LegacySceneJson, type Origin, type TrackOrigin } from './v3/convert.js'
 import type { LegacyPlaces } from './v3/look.js'
-import { parseSceneV3 } from './v3/parse.js'
+import { parseSceneV3, type ParseResult } from './v3/parse.js'
 import type { SceneDocV3 } from './v3/types.js'
 
 export interface ReadSceneOptions {
@@ -25,6 +25,7 @@ export interface ReadScene {
   trackOrigins?: TrackOrigin[]
   /** Not errors: components of plugins that are not enabled, conversion notes. */
   notices: string[]
+  componentNotices: ParseResult['componentNotices']
 }
 
 export function sceneVersion(json: unknown): number | undefined {
@@ -34,14 +35,13 @@ export function sceneVersion(json: unknown): number | undefined {
 
 export function readScene(json: unknown, file: string, opts: ReadSceneOptions = {}): ReadScene {
   if (sceneVersion(json) === 3) {
-    const { doc, notices } = parseSceneV3(json, file, { components: opts.components })
-    return { doc, sourceVersion: 3, notices }
+    return { ...parseSceneV3(json, file, { components: opts.components }), sourceVersion: 3 }
   }
   checkScene(json)
   const version = sceneVersion(json) === 2 ? 2 : 1
   const { doc, origins, tracks, notes } = convertDetailed(json as LegacySceneJson, version)
   const parsed = parseSceneV3(doc, file, { components: opts.components })
-  return { doc: parsed.doc, sourceVersion: version, origins, trackOrigins: tracks, notices: [...parsed.notices, ...notes.slice(1)] }
+  return { ...parsed, sourceVersion: version, origins, trackOrigins: tracks, notices: [...parsed.notices, ...notes.slice(1)] }
 }
 
 /**

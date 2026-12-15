@@ -77,6 +77,7 @@ describe('videoFormat', () => {
     const mov = files.write('prores.mov', makeMp4({ quicktime: true, codec: 'ap4h', width: 3840, height: 2160, fps: 24, duration: 1.5 }))
     const t = await videoFormat.summarize!(assetFileFor(mov))
     expect(t.text).toBe('视频 0:02（1.5 秒），3840×2160，24 fps，编码 ProRes 4444，无声音。')
+    expect(t.textI18n).toEqual({ source: t.text, translations: { en: 'The video lasts 0:02 (1.5 s). Its resolution is 3840×2160. Its frame rate is 24 fps. The codec is ProRes 4444. The video has no audio.' } })
     expect(summaryOf({ container: 'mp4', duration: null, width: 0, height: 0, frameRate: null, codec: null, codecTag: null, hasVideo: true, hasAudio: false })).toBe('视频，时长未知，编码未知，无声音。')
   })
 })

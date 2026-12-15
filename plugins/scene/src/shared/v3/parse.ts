@@ -3,6 +3,8 @@
  * the component and the field (scene-plugin.md「报错」); the first problem found is thrown as a `SceneFormatError`.
  * Pure: the caller reads the file and passes the parsed JSON and the component declarations of the enabled plugins.
  */
+import { formatMessage, type MessageTemplate } from '@bowerbird/schema'
+import { msg } from '../summary.en.js'
 import {
   BUILTIN_COMPONENTS, TRANSFORM_PROPS, lightFieldProblems, validateFields,
   type ComponentDecl, type ValueKind
@@ -23,6 +25,8 @@ export interface ParseResult {
   doc: SceneDocV3
   /** Reminders, not errors: a component from a plugin that is not enabled. The file opens; the component is kept as written. */
   notices: string[]
+  /** The summary needs the original arguments, separate from any conversion notes. */
+  componentNotices: MessageTemplate[]
 }
 
 type Obj = Record<string, unknown>
@@ -38,7 +42,7 @@ export function parseSceneV3(json: unknown, file: string, opts: ParseOptions = {
 
 class Reader {
   private readonly decls = new Map<string, ComponentDecl>()
-  private readonly notices: string[] = []
+  private readonly componentNotices = new Map<string, MessageTemplate>()
 
   constructor(private readonly file: string, opts: ParseOptions) {
     for (const d of BUILTIN_COMPONENTS) this.decls.set(d.type, d)
@@ -116,7 +120,8 @@ class Reader {
     const defaults = o.defaults === undefined ? undefined : this.readDefaults(o.defaults, index, timeline)
     return {
       doc: { bowerbird: 'scene', version: 3, ...(name !== undefined ? { name } : {}), coordinates, ...(defaults ? { defaults } : {}), objects, ...(timeline ? { timeline } : {}) },
-      notices: this.notices
+      notices: [...this.componentNotices.values()].map(n => formatMessage(n)),
+      componentNotices: [...this.componentNotices.values()]
     }
   }
 
@@ -171,8 +176,7 @@ class Reader {
       if (!decl) {
         if (!type.includes(':')) this.fail(at, `组件 ${type} 不认识（别的插件的组件要写成 插件标识:类型）`)
         if (!isObj(value)) this.fail(at, '应是对象')
-        const note = `组件 ${type} 来自没启用的插件 ${type.slice(0, type.indexOf(':'))}`
-        if (!this.notices.includes(note)) this.notices.push(note)
+        this.componentNotices.set(type, msg`组件 ${type} 来自没启用的插件 ${type.slice(0, type.indexOf(':'))}`)
         out[type] = structuredClone(value) as Obj
         continue
       }

@@ -5,6 +5,8 @@
  */
 import { embeddedImageSlot, uriSlot } from './slots.js'
 import { imageSize } from './image-size.js'
+import { formatMessage, joinMessages, localizeMessage, type Locale, type LocalizedMessage, type MessageTemplate } from '@bowerbird/schema'
+import { msg } from './summary.en.js'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any
@@ -142,6 +144,7 @@ export interface GltfImageInfo {
   height?: number
   /** What the materials use it for, e.g. 基础色, 法线, 遮蔽 · 粗糙 · 金属. */
   use: string
+  useI18n?: LocalizedMessage
 }
 
 export interface GltfInfo {
@@ -161,6 +164,9 @@ export interface GltfInfo {
   bounds: Bounds | null
   materialNames: string[]
   clipNames: string[]
+  /** Only generated labels are translatable. Authored names are always data. */
+  materialLabels?: (string | MessageTemplate)[]
+  clipLabels?: (string | MessageTemplate)[]
   images: GltfImageInfo[]
   /** Every slot name in the file: external buffers and images, named packed images (ADR-018). */
   references: string[]
@@ -246,13 +252,19 @@ export function imageRoles(source: Json): Map<number, ImageRole[]> {
   return out
 }
 
-const ROLE_ZH: Record<ImageRole, string> = { base: '基础色', normal: '法线', orm: '遮蔽 · 粗糙 · 金属', ao: '遮蔽', mr: '粗糙 · 金属', emit: '自发光' }
+const ROLE_NAMES: Record<ImageRole, MessageTemplate> = {
+  base: msg`基础色`, normal: msg`法线`, orm: msg`遮蔽 · 粗糙 · 金属`, ao: msg`遮蔽`, mr: msg`粗糙 · 金属`, emit: msg`自发光`
+}
+
+function imageUseMessages(source: Json): Map<number, LocalizedMessage> {
+  const out = new Map<number, LocalizedMessage>()
+  for (const [i, roles] of imageRoles(source)) out.set(i, joinMessages(roles.map(r => ROLE_NAMES[r]), ' · '))
+  return out
+}
 
 /** The same in words, for the agent summary: 基础色, 法线, 遮蔽 · 粗糙 · 金属 … */
-export function imageUses(source: Json): Map<number, string> {
-  const out = new Map<number, string>()
-  for (const [i, roles] of imageRoles(source)) out.set(i, roles.map(r => ROLE_ZH[r]).join(' · '))
-  return out
+export function imageUses(source: Json, locale?: Locale): Map<number, string> {
+  return new Map([...imageUseMessages(source)].map(([i, use]) => [i, localizeMessage(use, locale)]))
 }
 
 export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Promise<Uint8Array | null>): Promise<GltfInfo> {
@@ -325,7 +337,7 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
   }
 
   /* images */
-  const uses = imageUses(json)
+  const uses = imageUseMessages(json)
   const images: GltfImageInfo[] = []
   let maxTextureSize = 0
   for (const [index, img] of ((json.images ?? []) as Json[]).entries()) {
@@ -343,7 +355,8 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
     }
     const size = bytes ? imageSize(bytes) : null
     if (size) maxTextureSize = Math.max(maxTextureSize, size.width, size.height)
-    images.push({ index, slot, embedded: packed, ...(size ? { width: size.width, height: size.height } : {}), use: uses.get(index) ?? '' })
+    const useI18n = uses.get(index)
+    images.push({ index, slot, embedded: packed, ...(size ? { width: size.width, height: size.height } : {}), use: useI18n?.source ?? '', useI18n })
   }
 
   /* scene graph: instances, counts, bounds */
@@ -447,6 +460,8 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
   for (const s of json.skins ?? []) for (const j of s.joints ?? []) joints.add(j)
 
   const bounds = Number.isFinite(min[0]) ? { min, max } : null
+  const materialLabels = (json.materials as Json[]).map((m, i) => (typeof m.name === 'string' && m.name) || msg`材质 ${i + 1}`)
+  const clipLabels = (json.animations as Json[]).map((a, i) => (typeof a.name === 'string' && a.name) || msg`动画 ${i + 1}`)
   return {
     binary: c.binary,
     triangles, vertices, meshes: meshInstances,
@@ -457,8 +472,8 @@ export async function gltfInfo(c: GltfContainer, readSlot: (slot: string) => Pro
     animations: (json.animations ?? []).length,
     hasUV, hasNormals, hasVertexColors, vertexColorSets,
     bounds,
-    materialNames: ((json.materials ?? []) as Json[]).map((m, i) => (typeof m.name === 'string' && m.name) || `材质 ${i + 1}`),
-    clipNames: ((json.animations ?? []) as Json[]).map((a, i) => (typeof a.name === 'string' && a.name) || `动画 ${i + 1}`),
+    materialNames: materialLabels.map(label => formatMessage(label)), materialLabels,
+    clipNames: clipLabels.map(label => formatMessage(label)), clipLabels,
     images, references, embedded, missingBuffers
   }
 }

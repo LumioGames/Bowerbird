@@ -8,7 +8,9 @@ import sharp, { type Sharp, type SharpOptions } from 'sharp'
 import { defineServerPlugin, type AssetFile, type FileRef, type FormatHandler, type ProbeResult, type ThumbnailSet } from '@bowerbird/plugin-sdk'
 import { detectImage, type ImageKind } from './detect.js'
 import { dominantColors, type Swatch } from './shared/palette.js'
-import { describeGrid, type ViewGridLike } from './shared/grid.js'
+import { formatMessage, joinMessages, type MessageTemplate } from '@bowerbird/schema'
+import { gridMessage, type ViewGridLike } from './shared/grid.js'
+import { msg } from './shared/summary.en.js'
 
 export const FORMAT_ID = 'image'
 /** Long edges (pipeline-and-cache.md「规格」). */
@@ -82,16 +84,23 @@ export async function analyse(buf: Uint8Array, info: ImageInfo): Promise<ImageAn
   return { palette: dominantColors(px), transparent }
 }
 
-const SPACE_NAMES: Record<string, string> = { srgb: 'sRGB', rgb: 'RGB', rgb16: 'RGB 16 位', 'b-w': '灰度', grey16: '灰度 16 位', cmyk: 'CMYK', lab: 'Lab', scrgb: 'scRGB' }
-export function spaceName(space: string): string { return SPACE_NAMES[space] ?? space }
+const SPACE_NAMES: Record<string, string | MessageTemplate> = { srgb: 'sRGB', rgb: 'RGB', rgb16: msg`RGB 16 位`, 'b-w': msg`灰度`, grey16: msg`灰度 16 位`, cmyk: 'CMYK', lab: 'Lab', scrgb: 'scRGB' }
+export function spaceName(space: string): string { return formatMessage(SPACE_NAMES[space] ?? space) }
+
+function imageSummary(info: ImageInfo, a: ImageAnalysis, views: AssetFile['views']) {
+  const space = SPACE_NAMES[info.colorSpace] ?? info.colorSpace
+  const colors = a.palette.map(s => s.hex)
+  const palette = colors.length > 1
+    ? msg`；主色 ${joinMessages(colors.slice(0, -1), msg`、`)}、${colors.at(-1)}`
+    : colors.length ? msg`；主色 ${colors[0]}` : ''
+  const parts = [msg`图片 ${badgeOf(info.width, info.height)}，${space}，${a.transparent ? msg`带透明` : msg`不透明`}${palette}。`]
+  if (info.frames > 1) parts.push(msg`动图，${info.frames} 帧。`)
+  if (views) parts.push(msg`四视图，格子 ${gridMessage(views as ViewGridLike)}。`)
+  return joinMessages(parts, '')
+}
 
 export function summaryText(info: ImageInfo, a: ImageAnalysis, views: AssetFile['views']): string {
-  const parts = [`图片 ${badgeOf(info.width, info.height)}，${spaceName(info.colorSpace)}，${a.transparent ? '带透明' : '不透明'}`]
-  if (a.palette.length) parts.push(`主色 ${a.palette.map(s => s.hex).join('、')}`)
-  let text = parts.join('；') + '。'
-  if (info.frames > 1) text += `动图，${info.frames} 帧。`
-  if (views) text += `四视图，格子 ${describeGrid(views as ViewGridLike)}。`
-  return text
+  return imageSummary(info, a, views).source
 }
 
 async function infoOf(asset: AssetFile): Promise<{ buf: Uint8Array; info: ImageInfo }> {
@@ -156,7 +165,8 @@ export const imageFormat: FormatHandler = {
 
   async summarize(asset) {
     const { buf, info } = await infoOf(asset)
-    return { text: summaryText(info, await analyse(buf, info), asset.views) }
+    const textI18n = imageSummary(info, await analyse(buf, info), asset.views)
+    return { text: textI18n.source, textI18n }
   }
 }
 

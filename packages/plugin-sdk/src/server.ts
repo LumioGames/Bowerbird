@@ -233,7 +233,12 @@ export interface ThumbnailSet {
   aspect?: number
 }
 
-export interface SummaryText { text: string }
+export interface SummaryText {
+  /** Original summary, also used by clients without a language preference. */
+  text: string
+  /** Completed translations. The source must be identical to text. */
+  textI18n?: LocalizedMessage
+}
 
 export interface FormatHandler {
   /** Format id from the manifest `contributes.formats`. */

@@ -6,7 +6,7 @@ import { assetFileFor, createTestContext, fileRefFor } from '@bowerbird/plugin-s
 import type { AssetFile, FormatHandler, Validator } from '@bowerbird/plugin-sdk'
 import plugin, { checkSize } from '../server.js'
 import { GltfBuilder, asciiFbx, png, pngHeader, sampleBinaryFbx } from './builders.js'
-import { readGltfContainer, gltfInfo, boundsSize } from '@bowerbird/three-kit/shared/gltf'
+import { readGltfContainer, gltfInfo, boundsSize, imageUses } from '@bowerbird/three-kit/shared/gltf'
 import { compareSize, sizeMessage, sizeMatches } from '@bowerbird/three-kit/shared/size'
 import { embeddedImageSlot, slotCandidates, uriSlot, fbxSlot } from '@bowerbird/three-kit/shared/slots'
 import { imageSize } from '@bowerbird/three-kit/shared/image-size'
@@ -74,6 +74,44 @@ describe('image headers', () => {
 })
 
 describe('GLB probe', () => {
+  it('labels separate occlusion, metallic-roughness and emissive uses in the requested language', () => {
+    const json = {
+      textures: [{ source: 0 }, { source: 1 }],
+      materials: [{ occlusionTexture: { index: 0 }, emissiveTexture: { index: 0 }, pbrMetallicRoughness: { metallicRoughnessTexture: { index: 1 } } }]
+    }
+    expect(imageUses(json)).toEqual(new Map([[0, '遮蔽 · 自发光'], [1, '粗糙 · 金属']]))
+    expect(imageUses(json, 'en')).toEqual(new Map([[0, 'Occlusion · Emissive'], [1, 'Roughness · metalness']]))
+  })
+
+  it('translates generated labels but keeps identical names supplied by the author', async () => {
+    const b = new GltfBuilder()
+    b.json.materials = [{}, { name: '材质 2' }]
+    b.json.animations = [{}, { name: '动画 2' }]
+    const s = await model.summarize!(asset(write('labels/model.glb', b.glb())))
+    expect(s.text).toContain('材质 1、材质 2')
+    expect(s.textI18n?.translations.en).toContain('Material 1, 材质 2')
+    expect(s.textI18n?.translations.en).toContain('Animation 1, 动画 2')
+  })
+
+  it('summarises the same file and its texture roles in Chinese and English', async () => {
+    const s = await model.summarize!(asset(write('summary/chest.glb', chest().glb())))
+    expect(s.text).toBe([
+      'chest.glb：3D 模型（GLB）· 24 面 · 48 顶点 · 2 个网格',
+      '材质 1 个：M_Chest',
+      '贴图 3 张：chest_basecolor.png 1024×1024（基础色）、chest_normal.png（法线）、textures/chest orm.png（遮蔽 · 粗糙 · 金属）',
+      '骨骼 0 根；动画 1 段：open',
+      '包围盒 1.26 × 0.95 × 0.87 m'
+    ].join('\n'))
+    expect(s.textI18n?.source).toBe(s.text)
+    expect(s.textI18n?.translations.en).toBe([
+      'chest.glb is a 3D model (GLB) with 24 triangles, 48 vertices and 2 meshes.',
+      'It has 1 material (M_Chest).',
+      'It uses 3 textures: chest_basecolor.png 1024×1024 (Base color), chest_normal.png (Normal), textures/chest orm.png (Occlusion · roughness · metalness).',
+      'It has 0 bones and 1 animation clip (open).',
+      'The bounding box measures 1.26 × 0.95 × 0.87 m.'
+    ].join('\n'))
+  })
+
   it('claims GLB by its header and reads counts, bounds, slots and texture sizes', async () => {
     const p = write('props/chest/chest.glb', chest().glb())
     write('props/chest/chest_normal.png', pngHeader(2048, 2048))
@@ -200,6 +238,8 @@ describe('FBX (light parse)', () => {
     const s = await model.summarize!(asset(p))
     expect(s.text).toContain('walk')
     expect(s.text).toContain('hat.png 8×4（打包在文件内）')
+    expect(s.textI18n?.translations.en).toContain('hat.png 8×4 (embedded)')
+    expect(s.textI18n?.translations.en).not.toMatch(/[\p{Script=Han}，。；、：（）]/u)
   })
 
   it('reads a binary FBX with a zlib-compressed index array', async () => {

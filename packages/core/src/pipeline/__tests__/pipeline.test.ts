@@ -10,7 +10,7 @@ import { silentLogger } from '../../log.js'
 import type { IndexDb, LibraryPlugins } from '../../contracts.js'
 import { createPipeline } from '../index.js'
 import { createPipelineImpl, type PipelineImpl } from '../pipeline.js'
-import { cacheKey } from '../cache.js'
+import { CacheStore, cacheKey } from '../cache.js'
 import { seedRelation, seedTrash } from '../../query/__tests__/seed.js'
 import { FakeDeps, fakeHandle, gid, pluginsWith, seedAsset, tmp, type FormatDef } from './fakes.js'
 
@@ -515,6 +515,68 @@ describe('browser render worker (ADR-025)', () => {
 })
 
 describe('cache keys and stale work', () => {
+  it('reads legacy summary JSON until the summary stage rebuilds it once under a new key', async () => {
+    let calls = 0
+    const textI18n = { source: '原文', translations: { en: 'English.', ja: '日本語' } }
+    const format = imageFormat({ summarize: async () => { calls++; return { text: textI18n.source, textI18n } } })
+    const upgraded = rig([format])
+    const { db, base } = upgraded
+    const id = seedAsset(db, { path: 'old.png', hash: 'sha256:aa', format: 'image', plugin: 'bowerbird.image' })
+    db.prepare("INSERT INTO pipeline_stages (asset_id, stage, hash, plugin, at) VALUES (?, 'summary', 'sha256:aa', 'bowerbird.image@1.0.0', '')").run(id)
+    const cache = new CacheStore(db, fakeHandle(base).paths.cacheDir)
+    const key = cacheKey({ hash: 'sha256:aa', refs: [], plugin: 'bowerbird.image', version: '1.0.0', stage: 'summary', variant: 'text' })
+    await cache.write(id, 'summary', 'text', key, 'json', Buffer.from('{"text":"旧摘要"}'))
+    expect(await upgraded.pipe.summaryText(id, 'en')).toBe('旧摘要')
+    upgraded.pipe.start()
+    await upgraded.pipe.idle()
+    expect(calls).toBe(1)
+    expect(upgraded.deps.thumbs).toHaveLength(0)
+    expect(await upgraded.pipe.summaryText(id)).toBe('原文')
+    expect(await upgraded.pipe.summaryText(id, 'en')).toBe('English.')
+    expect(await upgraded.pipe.summaryText(id, 'ja')).toBe('日本語')
+    expect(await upgraded.pipe.summaryText(id, 'ko')).toBe('English.')
+    const rows = db.prepare("SELECT key, rel_path FROM cache_files WHERE asset_id = ? AND stage = 'summary'").all(id) as { key: string; rel_path: string }[]
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.key).not.toBe(key)
+    expect(JSON.parse(fs.readFileSync(cache.abs(rows[0]!.rel_path), 'utf8'))).toEqual({ text: '原文', textI18n })
+    await upgraded.pipe.stop()
+    const again = rig([format], { db, base })
+    again.pipe.start()
+    again.pipe.enqueue(id, ['summary'])
+    await again.pipe.idle()
+    expect(calls).toBe(1)
+    expect(await again.pipe.summaryText(id, 'en')).toBe('English.')
+  })
+
+  it('refreshes translated summaries after a plugin version change even if the source is unchanged', async () => {
+    const versioned = (version: string, en: string): FormatDef => ({
+      ...imageFormat({ summarize: async () => ({ text: '原文', textI18n: { source: '原文', translations: { en } } }) }),
+      version
+    })
+    const first = rig([versioned('1.0.0', 'Initial.')])
+    const id = seedAsset(first.db, { path: 'a.png', hash: 'sha256:aa' })
+    first.pipe.start()
+    await first.pipe.idle()
+    expect(await first.pipe.summaryText(id, 'en')).toBe('Initial.')
+    await first.pipe.stop()
+    const next = rig([versioned('1.0.1', 'Revised.')], { db: first.db, base: first.base })
+    next.pipe.start()
+    await next.pipe.idle()
+    expect(await next.pipe.summaryText(id)).toBe('原文')
+    expect(await next.pipe.summaryText(id, 'en')).toBe('Revised.')
+  })
+
+  it('keeps plain plugin summaries and ignores invalid optional translations', async () => {
+    const { db, pipe } = rig([imageFormat({ summarize: async a => a.name === 'plain.png'
+      ? { text: '纯文字' } : { text: '原文', textI18n: { source: '原文', translations: { en: 7 } } as never } })])
+    const plain = seedAsset(db, { path: 'plain.png', hash: 'sha256:01' })
+    const bad = seedAsset(db, { path: 'bad.png', hash: 'sha256:02' })
+    pipe.start()
+    await pipe.idle()
+    expect(await pipe.summaryText(plain, 'en')).toBe('纯文字')
+    expect(await pipe.summaryText(bad, 'en')).toBe('原文')
+  })
+
   it('the key changes with the plugin version and the referenced assets; start() re-queues what changed', async () => {
     const k = (o: Partial<Parameters<typeof cacheKey>[0]>) => cacheKey({ hash: 'sha256:aa', refs: ['sha256:01', 'sha256:02'], plugin: 'p', version: '1.0.0', stage: 'thumbnail', variant: 'thumb', ...o })
     expect(k({})).toMatch(/^[0-9a-f]{64}$/)

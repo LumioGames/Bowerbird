@@ -9,6 +9,8 @@
  * and the field.
  */
 import fs from 'node:fs/promises'
+import { formatMessage, joinMessages, type MessageArg } from '@bowerbird/schema'
+import { msg } from '../shared/summary.en.js'
 import type { AssetFile, FileRef, FormatHandler, MatchResult, ProbeResult, RenderInput, SettingsReader, PluginContext } from '@bowerbird/plugin-sdk'
 import { FORMAT_SCENE, isScenePath, sceneBadge, SceneError } from '../shared/scene/format.js'
 import { SceneLookError, composeLookdev } from '../shared/scene/compose.js'
@@ -237,7 +239,7 @@ function modelFiles(scenePath: string, index: SceneIndex): string[] {
 }
 
 /** The reminders about components of plugins that are not enabled (`read.notices` also carries the lines of a conversion). */
-export const componentNotices = (read: ReadScene): string[] => read.notices.filter(n => n.startsWith('组件 '))
+export const componentNotices = (read: ReadScene): string[] => read.componentNotices.map(n => formatMessage(n))
 
 const componentTypes = (o: { components?: Record<string, unknown> }): string[] => Object.keys(o.components ?? {})
 
@@ -307,49 +309,76 @@ export function sceneProbeResult({ scenePath, read, raws }: SceneProbeInput): Pr
 
 const num = (n: number): number => Number(n.toFixed(2))
 
-function objectLine(index: SceneIndex, path: string): string {
+/** Only translated legacy group names are synthetic. A version 3 path is always the author's own text. */
+function summaryPath(read: ReadScene, path: string): MessageArg {
+  if (!read.origins) return path
+  const root = path.split('/', 1)[0]!
+  const kind = read.origins.get(root)?.kind
+  if (kind !== 'group' && kind !== 'volume') return path
+  const suffix = root.match(/\d+$/)?.[0] ?? ''
+  return joinMessages([kind === 'group' ? msg`镜头${suffix}` : msg`画面${suffix}`, path.slice(root.length)], '')
+}
+
+function objectLine(read: ReadScene, index: SceneIndex, path: string) {
   const e = index.get(path)!
   const o = e.object
   const c = o.components ?? {}
-  const parts: string[] = []
-  if (c.model) parts.push(`模型 ${c.model.file}`)
-  if (c.animator) parts.push(`动作 ${c.animator.clip ?? '（未指定）'}${c.animator.clipFile ? `（来自 ${c.animator.clipFile}）` : ''}`)
-  if (c.camera) parts.push(c.camera.projection === 'ortho' || (c.camera.height !== undefined && c.camera.fov === undefined) ? '正交镜头' : '镜头')
-  if (c.light) parts.push(`灯 ${c.light.type ?? ''}`.trim())
-  if (c.volume) parts.push(`画面${c.volume.lookdev ? `（底子 ${c.volume.lookdev}）` : ''}`)
+  const parts: MessageArg[] = []
+  if (c.model) parts.push(msg`模型 ${c.model.file}`)
+  if (c.animator) parts.push(msg`动作 ${c.animator.clip ?? msg`（未指定）`}${c.animator.clipFile ? msg`（来自 ${c.animator.clipFile}）` : ''}`)
+  if (c.camera) parts.push(c.camera.projection === 'ortho' || (c.camera.height !== undefined && c.camera.fov === undefined) ? msg`正交镜头` : msg`镜头`)
+  if (c.light) parts.push(c.light.type ? msg`灯 ${c.light.type}` : msg`灯`)
+  if (c.volume) parts.push(c.volume.lookdev ? msg`画面（底子 ${c.volume.lookdev}）` : msg`画面`)
   for (const t of Object.keys(c)) if (t.includes(':')) parts.push(t)
-  const pos = o.position ? ` @ [${o.position.map(n => Number(n.toFixed(2))).join(', ')}]` : ''
-  const vis = o.visible === false ? ' · 隐藏' : ''
-  return `${'  '.repeat(e.depth + 1)}- ${e.name}${parts.length ? `：${parts.join(' · ')}` : ''}${pos}${vis}`
+  const pos = o.position ? ` @ [${o.position.map(num).join(', ')}]` : ''
+  const vis = o.visible === false ? msg` · 隐藏` : ''
+  const description = parts.length ? msg`：${joinMessages(parts, ' · ')}` : ''
+  return joinMessages([`${'  '.repeat(e.depth + 1)}- `, e.depth ? e.name : summaryPath(read, path), description, pos, vis], '')
 }
 
-export function sceneSummaryText(name: string, read: ReadScene): string {
+function sceneSummary(name: string, read: ReadScene) {
   const doc = read.doc
   const index = indexObjects(doc)
-  const title = doc.name ? `${name}（${doc.name}）` : name
+  const title = doc.name ? msg`${name}（${doc.name}）` : name
   const cameras = index.order.filter(p => index.get(p)!.object.components?.camera)
   const models = index.order.filter(p => index.get(p)!.object.components?.model)
-  const lines = [`${title}：3D 场景 · ${index.order.length} 个物体 · ${models.length} 个模型 · ${cameras.length} 个镜头 · 坐标 ${doc.coordinates}`]
-  if (read.sourceVersion !== 3) lines.push(`文件是 version ${read.sourceVersion}，按 version 3 的物体树读出（可用动作 bowerbird.scene:upgrade 升级）`)
-  lines.push('物体：')
-  for (const p of index.order) lines.push(objectLine(index, p))
-  if (cameras.length) lines.push(`镜头：${cameras.join('、')}`)
+  const objects = index.order.length === 1 ? msg`1 个物体` : msg`${index.order.length} 个物体`
+  const modelCount = models.length === 1 ? msg`1 个模型` : msg`${models.length} 个模型`
+  const cameraCount = cameras.length === 1 ? msg`1 个镜头` : msg`${cameras.length} 个镜头`
+  const lines: MessageArg[] = [msg`${title}：3D 场景 · ${objects} · ${modelCount} · ${cameraCount} · 坐标 ${doc.coordinates}`]
+  if (read.sourceVersion !== 3) lines.push(msg`文件是 version ${read.sourceVersion}，按 version 3 的物体树读出（可用动作 bowerbird.scene:upgrade 升级）`)
+  lines.push(msg`物体：`)
+  for (const p of index.order) lines.push(objectLine(read, index, p))
+  if (cameras.length) lines.push(msg`镜头：${joinMessages(cameras.map(p => summaryPath(read, p)), msg`、`)}`)
   const g = globalVolume(index)
   if (g?.object.components?.volume) {
     const v = g.object.components.volume
-    lines.push(`画面设定：${g.path}${v.lookdev ? `，底子 ${v.lookdev}` : '，用默认预览设定'}，改了 ${lookChanges(doc, index)} 处`)
+    const base = v.lookdev ? msg`，底子 ${v.lookdev}` : msg`，用默认预览设定`
+    const changes = lookChanges(doc, index)
+    lines.push(msg`画面设定：${summaryPath(read, g.path)}${base}，${changes === 1 ? msg`改了 1 处` : msg`改了 ${changes} 处`}`)
   }
   const d = doc.defaults
-  if (d && (d.camera !== undefined || d.time)) lines.push(`默认：${d.camera !== undefined ? `镜头 ${d.camera}，` : ''}时刻 ${num(d.time ?? 0)} 秒`)
+  if (d?.camera !== undefined) lines.push(msg`默认：镜头 ${summaryPath(read, d.camera)}，时刻 ${num(d.time ?? 0)} 秒`)
+  else if (d?.time) lines.push(msg`默认：时刻 ${num(d.time)} 秒`)
   if (doc.timeline) {
     const tl = doc.timeline
-    lines.push(`时间轴：时长 ${num(tl.duration)} 秒 · ${tl.fps} fps · ${tl.shots.length} 个分镜 · ${tl.tracks.length} 条轨道`)
-    for (const t of tl.tracks) if ('clips' in t) lines.push(`  动作轨道 ${t.object}：${t.clips.map(a => `${a.clip}${a.clipFile ? `（来自 ${a.clipFile}）` : ''} ${num(a.from)}–${num(a.to)} 秒`).join('、')}`)
-    if (tl.shots.length) lines.push(`分镜：${tl.shots.map(s => `${s.name}（镜头 ${s.camera}，${num(s.from)}–${num(s.to)} 秒）`).join('、')}`)
+    const shotCount = tl.shots.length === 1 ? msg`1 个分镜` : msg`${tl.shots.length} 个分镜`
+    const trackCount = tl.tracks.length === 1 ? msg`1 条轨道` : msg`${tl.tracks.length} 条轨道`
+    lines.push(msg`时间轴：时长 ${num(tl.duration)} 秒 · ${tl.fps} fps · ${shotCount} · ${trackCount}`)
+    for (const t of tl.tracks) if ('clips' in t) {
+      const clips = t.clips.map(a => msg`${a.clip}${a.clipFile ? msg`（来自 ${a.clipFile}）` : ''} ${num(a.from)}–${num(a.to)} 秒`)
+      lines.push(msg`  动作轨道 ${t.object}：${joinMessages(clips, msg`、`)}`)
+    }
+    if (tl.shots.length) {
+      const shots = tl.shots.map(s => msg`${s.name}（镜头 ${summaryPath(read, s.camera)}，${num(s.from)}–${num(s.to)} 秒）`)
+      lines.push(msg`分镜：${joinMessages(shots, msg`、`)}`)
+    }
   }
-  for (const n of componentNotices(read)) lines.push(`提醒：${n}`)
-  return lines.join('\n')
+  for (const n of read.componentNotices) lines.push(msg`提醒：${n}`)
+  return joinMessages(lines)
 }
+
+export function sceneSummaryText(name: string, read: ReadScene): string { return sceneSummary(name, read).source }
 
 /* ───────────── reading the library ───────────── */
 
@@ -419,7 +448,8 @@ export function sceneHandler(ctx: SceneHandlerContext): FormatHandler {
     },
     async summarize(asset) {
       const s = await loadScene(ctx, asset)
-      return { text: sceneSummaryText(asset.name, s.read) }
+      const textI18n = sceneSummary(asset.name, s.read)
+      return { text: textI18n.source, textI18n }
     },
     async renderInputs(asset): Promise<RenderInput[]> {
       const out: RenderInput[] = []

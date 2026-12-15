@@ -8,7 +8,9 @@
 import sharp from 'sharp'
 import { defineServerPlugin, type AssetFile, type FileRef, type FormatHandler, type ProbeResult, type ThumbnailSet } from '@bowerbird/plugin-sdk'
 import { AudioAnalyzer, toPeaksJson, type AnalysisResult } from './shared/analysis.js'
-import { audioBadge, channelsText, rateText, waveformSvg } from './shared/wave.js'
+import { joinMessages } from '@bowerbird/schema'
+import { audioBadge, rateText, waveformSvg } from './shared/wave.js'
+import { msg } from './summary.en.js'
 import { decodeFile, detectAudio, type StreamInfo } from './decode.js'
 
 export const FORMAT_ID = 'audio'
@@ -58,16 +60,18 @@ export function techOf({ info, result }: Analysed): ProbeResult['tech'] {
   return tech
 }
 
-export function summaryOf({ info, result }: Analysed): string {
-  const parts = [`音频 ${audioBadge(result.duration)}`, channelsText(info.channels), rateText(info.sampleRate)]
-  if (info.bitDepth) parts.push(`${info.bitDepth} 位`)
-  parts.push(info.codec)
-  parts.push(result.loudness !== null ? `响度 ${result.loudness} LUFS` : '响度低于门限')
-  if (result.peak !== null) parts.push(`峰值 ${result.peak} dBFS`)
-  let text = parts.join('，') + '。'
-  if (result.clips.length) text += `有 ${result.clips.length} 处削波。`
-  return text
+function audioSummary({ info, result }: Analysed) {
+  const duration = result.duration < 9.95 ? msg`${(Math.round(result.duration * 10) / 10).toFixed(1)} 秒` : audioBadge(result.duration)
+  const channels = info.channels === 1 ? msg`单声道` : info.channels === 2 ? msg`立体声` : msg`${info.channels} 声道`
+  const codec = info.bitDepth ? msg`${info.bitDepth} 位，${info.codec}` : info.codec
+  const loudness = result.loudness !== null ? msg`响度 ${result.loudness} LUFS` : msg`响度低于门限`
+  const peak = result.peak !== null ? msg`，峰值 ${result.peak} dBFS` : ''
+  const parts = [msg`音频 ${duration}，${channels}，${rateText(info.sampleRate)}，${codec}，${loudness}${peak}。`]
+  if (result.clips.length) parts.push(result.clips.length === 1 ? msg`有 1 处削波。` : msg`有 ${result.clips.length} 处削波。`)
+  return joinMessages(parts, '')
 }
+
+export function summaryOf(audio: Analysed): string { return audioSummary(audio).source }
 
 export const audioFormat: FormatHandler = {
   id: FORMAT_ID,
@@ -99,7 +103,8 @@ export const audioFormat: FormatHandler = {
   },
 
   async summarize(asset) {
-    return { text: summaryOf(await analysed(asset)) }
+    const textI18n = audioSummary(await analysed(asset))
+    return { text: textI18n.source, textI18n }
   }
 }
 

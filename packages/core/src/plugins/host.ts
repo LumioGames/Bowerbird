@@ -253,6 +253,7 @@ export function createPluginHostImpl(opts: PluginHostOptions & PluginHostExtraOp
       builtin: k.source === 'builtin',
       ...(k.source === 'builtin' && k.manifest?.defaultVersionStore ? { defaultVersionStore: true } : {}),
       ...(optionalBuiltin ? { optionalBuiltin: true } : {}),
+      ...(k.manifest?.experimental ? { experimental: true } : {}),
       ...(hasDiagnose ? { hasDiagnose: true } : {}),
       status,
       ...(reason ? { reason: formatMessage(decodeMessage(reason), locale) } : {}),

@@ -558,6 +558,7 @@ export const PluginInfo = z.object({
   builtin: z.boolean(),
   /** Shipped inside built-in plugins/ but toggleable per library (ADR-104). */
   optionalBuiltin: z.boolean().optional(),
+  experimental: z.boolean().optional(),
   defaultVersionStore: z.boolean().optional(),
   /** Plugin implements `diagnose()` for environment & connectivity checks (ADR-105). */
   hasDiagnose: z.boolean().optional(),

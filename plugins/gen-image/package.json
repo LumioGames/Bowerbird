@@ -26,6 +26,7 @@
     "description": "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Nano Banana 3 / Gemini、Diffusion）",
     "apiVersion": 1,
     "optionalBuiltin": true,
+    "experimental": true,
     "server": "./dist/server.js",
     "rateLimit": 30,
     "contributes": {

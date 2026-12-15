@@ -1,6 +1,6 @@
 # 插件开发
 
-Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统，这些能力都由插件提供。随内核发布的十个内置插件（图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；生图与贴图、Tripo3D 生成模型、建模三个可选，按资产库启用）和第三方插件用的是**同一套接口**，没有私有通道；它们的源码就是最好的参考（仓库里的 `plugins/`）。
+Bowerbird 的内核不认识任何文件格式、AI 服务或版本控制系统，这些能力都由插件提供。随内核发布的十一个内置插件（图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开；版本快照默认启用，可按库关闭；生图与贴图、Tripo3D 生成模型、建模三个试验插件按资产库启用）和第三方插件用的是**同一套接口**，没有私有通道；它们的源码就是最好的参考（仓库里的 `plugins/`）。
 
 本文说明一个插件长什么样、服务端与网页两部分怎么写、怎么构建和测试，以及插件在本机以什么权限运行。接口以 `@bowerbird/plugin-sdk` 导出的类型为准，设计说明见 `.spec/knowledge/features/plugin-system.md`。
 
@@ -64,8 +64,8 @@ npm install -D @bowerbird/plugin-build typescript
     },
     "requires": { "tools": [] }
   },
-  "dependencies": { "@bowerbird/plugin-sdk": "^0.1.0" },
-  "devDependencies": { "@bowerbird/plugin-build": "^0.1.0", "@bowerbird/schema": "^0.1.0", "typescript": "^5.9.0" }
+  "dependencies": { "@bowerbird/plugin-sdk": "^0.2.0" },
+  "devDependencies": { "@bowerbird/plugin-build": "^0.2.0", "@bowerbird/schema": "^0.2.0", "typescript": "^5.9.0" }
 }
 ```
 

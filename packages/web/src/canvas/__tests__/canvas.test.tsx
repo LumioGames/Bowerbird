@@ -1220,6 +1220,7 @@ describe('Settings · optionalBuiltin plugins & 4-step diagnostics', () => {
     displayName: 'Tripo3D MCP',
     builtin: true,
     optionalBuiltin: true,
+    experimental: true,
     hasDiagnose: true,
     status: 'enabled',
     contributes: ['creators'],
@@ -1257,6 +1258,8 @@ describe('Settings · optionalBuiltin plugins & 4-step diagnostics', () => {
 
     wrap(<SettingsPage />, '/libraries/lib1/settings/plugins')
     expect(await screen.findByText('可选内置')).toBeTruthy()
+    expect(screen.getByText('试验')).toBeTruthy()
+    expect(screen.getByText(/这是试验功能/)).toBeTruthy()
     expect(screen.getByRole('switch', { name: '启用 Tripo3D MCP' })).toBeTruthy()
 
     cleanup()

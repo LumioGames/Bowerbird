@@ -26,6 +26,7 @@
     "description": "模型源（*.model.ts）：一行一步的代码，只在浏览器的沙箱里运行，GLB 随源生成；编辑器、出图和给 Agent 的报告",
     "apiVersion": 1,
     "optionalBuiltin": true,
+    "experimental": true,
     "server": "./dist/server.js",
     "web": "./dist/web.js",
     "reads": {

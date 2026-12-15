@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Bowerbird web shell (React, Vite, shadcn/ui, Magic UI, Tailwind)",
   "license": "SEE LICENSE IN LICENSE",

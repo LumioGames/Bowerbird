@@ -136,8 +136,9 @@ export function PluginsSection({ lib, info, focus }: { lib: string; info: Librar
             <div key={p.id} ref={focused ? focusRef : undefined} className={cn('w2-pl', focused && 'w2-pl--focus')} data-plugin={p.id}>
               <span className="w2-pl__ic"><Icon name={pluginIcon(p)} /></span>
               <div className="w2-pl__m">
-                <b>{pluginText(p.id, p.displayName)}{p.builtin && <Tag small>{p.optionalBuiltin ? t('set.p.optionalBuiltin') : t('set.p.builtin')}</Tag>}</b>
+                <b>{pluginText(p.id, p.displayName)}{p.experimental && <Tag small>{t('common.experimental')}</Tag>}{p.builtin && <Tag small>{p.optionalBuiltin ? t('set.p.optionalBuiltin') : t('set.p.builtin')}</Tag>}</b>
                 <small className="w2-mono">{p.id}{p.version ? ` · ${p.version}` : p.required ? ` · ${p.required}` : ''}</small>
+                {p.experimental && <p className="w2-pl__why">{t('common.experimentalHint')}</p>}
                 {(p.formats.length > 0 || p.contributes.length > 0) && (
                   <div className="w2-pl__caps">{pluginTags(p).map(c => <span key={c}>{c}</span>)}</div>
                 )}

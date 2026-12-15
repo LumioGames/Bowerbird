@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/schema",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bowerbird data structures: .bmeta, library.json, query model, HTTP API requests/responses, events, plugin manifest",
   "license": "MIT",
   "repository": {

@@ -1,14 +1,14 @@
 import { decodeMessage, formatMessage, messageOf } from '@bowerbird/schema'
 import { LibraryPluginsImpl } from '../library-plugins.js'
 import fs from 'node:fs'
-import { LibraryJson, PluginManifest } from '@bowerbird/schema'
+import { LibraryJson, PluginInfo, PluginManifest } from '@bowerbird/schema'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createEventBus } from '../../events.js'
 import { silentLogger } from '../../log.js'
 import { createPluginHost } from '../index.js'
 import { createPluginHostImpl, type PluginHostImpl } from '../host.js'
-import { KERNEL_VERSION } from '../manifest.js'
+import { KERNEL_VERSION, readManifest } from '../manifest.js'
 import { fakeLibrary, fileRef, formatServer, libraryJson, machine, tmpDir, writePlugin } from './helpers.js'
 
 function majorMinor(v: string): string { return v.split('.').slice(0, 2).join('.') }
@@ -27,6 +27,25 @@ describe('PluginHost discovery and manifests', () => {
   function host(cfg = machine(), extra: Partial<Parameters<typeof createPluginHostImpl>[0]> = {}): PluginHostImpl {
     return createPluginHostImpl({ builtinDirs: [builtin], installDir, machineConfig: cfg.get, saveMachineConfig: cfg.save, log: silentLogger, events: createEventBus(), ...extra })
   }
+
+  it('loads API 1 plugins independently of the kernel and plugin package versions', async () => {
+    expect(KERNEL_VERSION).toBe('0.2.0')
+    const root = path.resolve(import.meta.dirname, '../../../../../')
+    for (const group of ['plugins', 'plugins-optional']) {
+      const dir = path.join(root, group)
+      for (const name of fs.readdirSync(dir)) {
+        if (!fs.existsSync(path.join(dir, name, 'package.json'))) continue
+        expect(readManifest(path.join(dir, name))).toMatchObject({ error: null, manifest: { apiVersion: 1 } })
+      }
+    }
+    const h = host(machine(), { builtinDirs: [path.join(root, 'plugins')] })
+    await h.discover()
+    const list = h.list().map(p => PluginInfo.parse(p))
+    expect(list).toHaveLength(11)
+    expect(list.filter(p => p.status === 'failed')).toEqual([])
+    expect(list.filter(p => p.experimental).map(p => p.id).sort()).toEqual(['bowerbird.gen-image', 'bowerbird.gen-model', 'bowerbird.modeling'])
+    expect(PluginManifest.safeParse({ id: 'test.fake', apiVersion: 1, displayName: 'Fake', experimental: 'yes' }).success).toBe(false)
+  })
 
   it('discovers built-in plugins, validates manifests and apiVersion', async () => {
     writePlugin(builtin, 'image', { id: 'bowerbird.image', displayName: '图片', manifest: { contributes: { formats: [{ id: 'image', displayName: '图片', extensions: ['.png'] }] } }, server: formatServer('image') })

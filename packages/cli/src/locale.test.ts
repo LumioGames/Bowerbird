@@ -37,7 +37,7 @@ it('shows --lang in the Chinese help tree and uses the system locale by default'
     cmd.commands.forEach(visit)
   }
   visit(program)
-  expect(hash.digest('hex')).toBe('1cd9734123bd60e181db0e518b5ca66c7181e95e60fca0b2f3ee3d81fe2c7627')
+  expect(hash.digest('hex')).toBe('00a1ce386f50e7749fc391f2ee1b5500ced9b93cb2355fd49eada7d3d17592cf')
   const help = (await bb(['--help'])).out
   expect(help).toContain('游戏资产管理器')
   expect(help).toContain('--lang <语言>')
@@ -67,6 +67,13 @@ it('reports unsupported languages and argument errors before opening a library',
   const r = await bb(['serve', '--port', 'bad', '--lang=en', '--json'])
   expect(r.err).toBe('')
   expect(JSON.parse(r.out)).toEqual({ error: { code: 'validation_failed', message: expect.stringContaining('Invalid port: bad'), details: { reason: 'commander.invalidArgument' } } })
+})
+
+it('labels experimental plugins in both list spellings', async () => {
+  const opts = io()
+  opts.locate = () => ({ pluginsDir: path.resolve(import.meta.dirname, '../../../plugins'), webDir: null })
+  expect((await bb(['plugins', '--lang', 'en'], opts)).out.match(/ \(Experimental\)/g)).toHaveLength(3)
+  expect((await bb(['plugin', 'list'], opts)).out.match(/（试验）/g)).toHaveLength(3)
 })
 
 it('localizes local success and kernel errors while keeping JSON fields and user data', async () => {

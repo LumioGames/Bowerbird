@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bowerbird kernel: library I/O, scanning and reconciliation, relations and integrity, pipeline, index and query, plugin host",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

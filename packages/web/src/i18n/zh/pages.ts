@@ -782,6 +782,8 @@ const zh: Record<string, string> = {
   'graph.legend.reference.offTip': '没有画参考。点一下，画出中心资产自己的参考',
   'graph.legend.hideTip': '点一下，不画这种关系',
   'graph.legend.showTip': '点一下，画出这种关系',
+  'common.experimental': '试验',
+  'common.experimentalHint': '这是试验功能，行为与数据格式可能在后续版本里调整。',
   'set.p.optionalBuiltin': '可选内置',
   'detail.createOnCanvas': '在画布里创作'
 }

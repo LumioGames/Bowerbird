@@ -175,3 +175,4 @@
 | [ADR-138](ADR-138-an-empty-scene-is-not-a-failed-render.md) | 空场景的缩略图画出空舞台、任务记为完成；有可画的物体却画成空的仍算失败（细化 ADR-087） | 生效（第 2 条被 ADR-139 取代） |
 | [ADR-139](ADR-139-a-scene-thumbnail-never-fails-for-being-empty.md) | 场景的缩略图不因为画面是空的而失败：出图是空的就画空舞台；读不出、模型找不到、图形上下文丢失仍算失败（取代 ADR-138 第 2 条） | 生效（提议） |
 | [ADR-140](ADR-140-finalize-only-replaces-what-the-node-made.md) | 定稿只替换这个节点自己做出来的资产、且须是同一种文件；下游不替使用者定稿；旧内容保不住时每次都问；版本快照自动清理时另留最早一版（收窄 ADR-134、补充 ADR-135） | 生效（提议） |
+| [ADR-141](ADR-141-plugins-may-be-marked-experimental.md) | 插件清单可以标 `experimental`，外壳在设置页、启用说明、画布与命令行标出「试验」；0.2.0 的生图、生成模型、建模三个可选内置插件带这个标记 | 生效（提议） |

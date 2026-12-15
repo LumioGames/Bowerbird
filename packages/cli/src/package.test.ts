@@ -17,6 +17,13 @@ const read = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'))
 
 describe('bowerbird package manifest', () => {
   const pkg = read(path.join(PKG, 'package.json'))
+  it('keeps the MCP registry entry and its npm package in sync with the published version', () => {
+    const server = read(path.join(REPO, 'server.json'))
+    expect(server.version).toBe(pkg.version)
+    expect(server.packages).toContainEqual(expect.objectContaining({
+      registryType: 'npm', identifier: pkg.name, version: pkg.version
+    }))
+  })
   it('is the public main package with bb and bowerbird commands', () => {
     expect(pkg.name).toBe('bowerbird')
     expect(pkg.private).not.toBe(true)
@@ -188,7 +195,7 @@ describe('prepack staging', () => {
     write('packages/server/dist/index.js', 'export const startServer = () => null\n')
     write('packages/mcp/package.json', { name: '@bowerbird/mcp', version: '0.3.0', exports: { '.': './dist/index.js' } })
     write('packages/mcp/dist/index.js', 'export const runMcpServer = () => null\n')
-    write('packages/pipeline-kit/package.json', { name: '@bowerbird/pipeline-kit', version: '0.1.0', exports: { '.': './dist/index.js' } })
+    write('packages/pipeline-kit/package.json', { name: '@bowerbird/pipeline-kit', version: '0.2.0', exports: { '.': './dist/index.js' } })
     write('packages/pipeline-kit/dist/index.js', 'export const SOLID_ALPHA = 250\n')
     write('packages/cli/package.json', { name: '@bowerbird/cli', version: '0.3.0', exports: { './main': './dist/main.js' } })
     if (opts.cliBuilt !== false) {

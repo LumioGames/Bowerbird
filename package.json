@@ -17,7 +17,7 @@
     "e2e": "node scripts/ensure-fixtures.mjs && playwright test -c e2e/playwright.config.ts",
     "fixtures": "node scripts/ensure-fixtures.mjs --force",
     "perf": "pnpm --filter @bowerbird/fixtures run perf",
-    "serve:xingluo": "node scripts/ensure-fixtures.mjs && node fixtures/scripts/copy-library.mjs .tmp/xingluo --rebase-trash --force && node packages/cli/dist/index.js serve .tmp/xingluo",
+    "serve:xingluo": "node scripts/ensure-fixtures.mjs && node fixtures/scripts/copy-library.mjs .tmp/xingluo --rebase-trash --demo --force && node packages/cli/dist/index.js serve .tmp/xingluo",
     "notices": "node scripts/third-party-notices.mjs",
     "test:bench": "vitest run --project bench --no-file-parallelism"
   },

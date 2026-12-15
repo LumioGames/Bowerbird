@@ -192,11 +192,11 @@
   },
   "dependencies": {
     "@bowerbird/plugin-sdk": "workspace:*",
+    "@bowerbird/schema": "workspace:*",
     "@bowerbird/three-kit": "workspace:*"
   },
   "devDependencies": {
     "@bowerbird/plugin-build": "workspace:*",
-    "@bowerbird/schema": "workspace:*",
     "@types/react": "19.3.2",
     "@types/three": "0.180.0",
     "react": "19.2.9",

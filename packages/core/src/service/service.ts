@@ -9,7 +9,7 @@ import fsSync from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
-  formatMessage, joinMessages, materializeMessage, messageOf, type Locale, type RenderResultFields,
+  formatMessage, joinMessages, localizeMessage, materializeMessage, messageOf, type Locale, type RenderResultFields,
   BUILTIN_IGNORES, BUILTIN_VIEWS, FOLDER_DEFAULT_ITEMS, FORMAT_VERSION, IGNORE_FILE, ISSUE_ACTIONS, SIDECAR_SUFFIX, SCANNER_ACTOR, UNNAMED_ACTOR, actorKind, baseOf, copyName, isMakingRelation,
   dirOf, effectiveReview, joinPath, nextFreeName, normalizeTag, serializeBmeta, splitName, versionNumberOf,
   type CleanDiscardedRequest, type CleanDiscardedResponse, type IssuesQuery, type IssuesResponse,
@@ -40,7 +40,8 @@ import { LocalLibraryFs } from '../library/fs.js'
 import { checkName, isSafeRelPath, isUnder, mimeOf, normRel } from '../library/paths.js'
 import { isLoopbackHost } from './net.js'
 import { LibraryCore, newBatchId, newId, nowIso } from '../model/core.js'
-import { copyAssetMeta, Scanner, type Scope } from '../scanner/index.js'
+import { Scanner, type Scope } from '../scanner/index.js'
+import { normalizeSummary, type PipelineImpl } from '../pipeline/pipeline.js'
 import { planDiscarded } from './discard.js'
 import { planExport } from './export.js'
 import { createHandle } from './handle.js'
@@ -625,7 +626,9 @@ export class LibraryServiceImpl implements LibraryService {
     return { ...req, filter: { ...req.filter, relation: { ...rel, to: r.id } } }
   }
 
-  async get(id: Guid, _ctx: CallContext): Promise<AssetDetail> { return this.detail(id) }
+  async get(id: Guid, _ctx: CallContext): Promise<AssetDetail> {
+    return this.detail(id)
+  }
 
   async precheck(folder: string, names: string[]): Promise<PrecheckResponse> {
     const f = normRel(folder)
@@ -1225,7 +1228,7 @@ export class LibraryServiceImpl implements LibraryService {
     }, ctx.locale, folder?.leaving)
     // Folder deletion is all-or-nothing on preflight. Internal users leave in the same batch.
     if (folder) {
-      if (reasons.length) throw this.cleanupError(reasons)
+      if (reasons.length) throw this.cleanupError(reasons, 'folder')
       if (moving.size !== req.ids?.length) throw new CoreError('conflict', msg`文件夹里的资产刚被别处改过，请再试一次`)
       const users = rewrites.filter(w => w.added.some(r => folder.leaving.has(r.to))).map(w => w.row.id)
       if (users.length && !req.force) throw new CoreError('referenced', msg`文件夹里的资产被外面 ${users.length} 个资产引用`, { referrers: users })
@@ -1253,10 +1256,15 @@ export class LibraryServiceImpl implements LibraryService {
     return { result, trashIds }
   }
 
-  private cleanupError(reasons: CleanDiscardedResponse['reasons']) {
+  private cleanupError(reasons: CleanDiscardedResponse['reasons'], scope: 'asset' | 'folder' = 'asset') {
     const first = reasons[0]!
     const referrers = [...new Set(reasons.flatMap(r => r.usedBy.map(u => u.id)))]
     const details = { referrers, reasons }
+    if (scope === 'folder') {
+      if (first.reason === 'cycle') return new CoreError('cycle', msg`清理 ${first.path} 时，改接 ${first.usedBy[0]!.path} 的来源会成环`, details)
+      if (first.reason === 'parked') return new CoreError('conflict', msg`${first.usedBy[0]!.path} 的文件不见了，无法更新它与 ${first.path} 的关系，请先在完整性里处理`, details)
+      return new CoreError('referenced', msg`文件夹里的资产被外面 ${referrers.length} 个资产引用`, details)
+    }
     if (first.reason === 'cycle') return new CoreError('cycle', msg`来源关系会成环`, details)
     if (first.reason === 'parked') return new CoreError('conflict', msg`${first.usedBy[0]!.path} 的文件不见了，先在完整性里处理`, details)
     return new CoreError('referenced', msg`该资产被 ${referrers.length} 个资产引用`, details)
@@ -1640,7 +1648,7 @@ export class LibraryServiceImpl implements LibraryService {
       const st = await this.fs.contentStat(target)
       const { meta: orig } = await this.freshRow(row)
       const at = nowIso()
-      const meta = copyAssetMeta(this.core, orig, { hash: orig.hash, size: st?.size ?? row.size, by, at })
+      const meta = this.core.copyMeta(orig, { hash: orig.hash, size: st?.size ?? row.size, by, at })
       if (orig.thumbnail) {
         // a manual thumbnail is part of what was copied
         try {
@@ -1829,22 +1837,26 @@ export class LibraryServiceImpl implements LibraryService {
 
   async summary(id: Guid, ctx?: CallContext): Promise<SummaryResponse> {
     const row = this.row404(id)
-    const pipe = this.pipeline as (Pipeline & { summaryText?: (id: Guid) => Promise<string | null>; summaryImage?: (id: Guid) => { variant: ThumbVariant; path: string } | null }) | null
+    const pipe: Partial<PipelineImpl> | null = this.pipeline
     let text = ''
-    try { text = (await pipe?.summaryText?.(id)) ?? '' } catch { text = '' }
+    try { text = (await pipe?.summaryText?.(id, ctx?.locale)) ?? '' } catch { text = '' }
     const format = row.format !== 'unknown' ? this._plugins?.format(row.format) : null
     if (!text && format?.handler?.summarize && !row.missing) {
       const af = await this.assetFile(id)
       if (af) {
-        try { text = (await this._plugins!.invoke(format.pluginId, 'summarize', () => format.handler!.summarize!(af))).text } catch (e) {
+        try {
+          const result = await this._plugins!.invoke(format.pluginId, 'summarize', () => format.handler!.summarize!(af))
+          const s = normalizeSummary(result, this.log, () => format.pluginId)
+          text = localizeMessage(s.textI18n ?? s.text, ctx?.locale)
+        } catch (e) {
           this.log.warn('summarize failed', { id, error: String(e) })
         }
       }
     }
     if (!text) {
       const tech = this.store.tech(id)
-      const facts = Object.entries(tech).slice(0, 12).map(([k, v]) => `${k}: ${v}`).join('，')
-      text = [row.name, facts].filter(Boolean).join('：')
+      const facts = Object.entries(tech).slice(0, 12).map(([k, v]) => `${k}: ${v}`)
+      text = facts.length ? formatMessage(msg`${row.name}：${joinMessages(facts, msg`，`)}`, ctx?.locale) : row.name
     }
     let image: string | null = null
     if (row.discarded) text = formatMessage(msg`已废弃 · ${text}`, ctx?.locale)

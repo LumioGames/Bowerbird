@@ -5,6 +5,8 @@
  * Uses only @bowerbird/plugin-sdk and @bowerbird/schema (engineering.md hard rule 2).
  */
 import { defineServerPlugin, type FileRef, type FormatHandler, type ProbeResult } from '@bowerbird/plugin-sdk'
+import { joinMessages, materializeMessage } from '@bowerbird/schema'
+import { msg } from './summary.en.js'
 import { formatDuration, probeFile, sniff, type VideoInfo } from './container/index.js'
 
 export const FORMAT_ID = 'video'
@@ -19,19 +21,20 @@ export function techOf(info: VideoInfo): ProbeResult['tech'] {
   return tech
 }
 
-function seconds(d: number): string {
-  return d < 60 ? `${(Math.round(d * 10) / 10).toString()} 秒` : formatDuration(d)
+function seconds(d: number) {
+  return d < 60 ? msg`${Math.round(d * 10) / 10} 秒` : formatDuration(d)
 }
 
-export function summaryOf(info: VideoInfo): string {
-  const parts: string[] = []
-  parts.push(info.duration !== null ? `视频 ${formatDuration(info.duration)}（${seconds(info.duration)}）` : '视频，时长未知')
-  if (info.width && info.height) parts.push(`${info.width}×${info.height}`)
-  if (info.frameRate !== null) parts.push(`${info.frameRate} fps`)
-  parts.push(info.codec ? `编码 ${info.codec}` : '编码未知')
-  parts.push(info.hasAudio ? '有声音' : '无声音')
-  return parts.join('，') + '。'
+function videoSummary(info: VideoInfo) {
+  const parts = [info.duration !== null ? msg`视频 ${formatDuration(info.duration)}（${seconds(info.duration)}）` : msg`视频，时长未知`]
+  if (info.width && info.height) parts.push(msg`${info.width}×${info.height}`)
+  if (info.frameRate !== null) parts.push(msg`${info.frameRate} fps`)
+  parts.push(info.codec ? msg`编码 ${info.codec}` : msg`编码未知`)
+  parts.push(info.hasAudio ? msg`有声音` : msg`无声音`)
+  return materializeMessage(msg`${joinMessages(parts, msg`，`)}。`)
 }
+
+export function summaryOf(info: VideoInfo): string { return videoSummary(info).source }
 
 export const videoFormat: FormatHandler = {
   id: FORMAT_ID,
@@ -51,7 +54,8 @@ export const videoFormat: FormatHandler = {
   },
 
   async summarize(asset) {
-    return { text: summaryOf(await probeFile(asset.absPath)) }
+    const textI18n = videoSummary(await probeFile(asset.absPath))
+    return { text: textI18n.source, textI18n }
   }
 }
 

@@ -23,13 +23,6 @@ import { isUnder, relOf } from '../library/paths.js'
 import { nowIso, type LibraryCore } from '../model/core.js'
 import { LibraryWatcher, type WatchMode, type WatchState } from './watch.js'
 
-// Explicit copies and duplicate identities discovered by a scan start with the same metadata.
-export function copyAssetMeta(core: LibraryCore, original: Bmeta, options: Parameters<LibraryCore['copyMeta']>[1]): Bmeta {
-  const copy = core.copyMeta(original, options)
-  delete copy.discarded
-  return copy
-}
-
 export interface Scope { folder: string; recursive: boolean }
 
 interface FileInfo { path: string; isDir: boolean; size: number; mtimeMs: number; birthtimeMs: number; hash: string; lfs?: LfsPointer }
@@ -1030,7 +1023,7 @@ export class Scanner {
     if (!again?.ok || again.meta.id !== expectId) return expectId // changed meanwhile: the next scan decides
     const meta = again.meta
     const at = nowIso()
-    const base = copyAssetMeta(core, meta, { hash: f.hash, size: f.size, by: SCANNER_ACTOR, at })
+    const base = core.copyMeta(meta, { hash: f.hash, size: f.size, by: SCANNER_ACTOR, at })
     // the pending decision lives in the copy's sidecar, so the issue survives an index rebuild (P2-6)
     const note: IdentityNote = { copiedFrom: meta.id, at, confirmed: false, reason, originalPath, copyPath: p }
     const copy: Bmeta = { ...base, fields: { ...(base.fields ?? {}), [IDENTITY_FIELD]: note as unknown as Record<string, unknown> } }

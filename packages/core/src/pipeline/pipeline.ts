@@ -13,15 +13,15 @@ import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { v7 as uuidv7 } from 'uuid'
 import {
-  encodeMessage, joinMessages, messageOf, messageSource, LocalizedMessage, type MessageTemplate,
+  encodeMessage, joinMessages, localizeMessage, messageOf, messageSource, LocalizedMessage, type Locale, type MessageTemplate,
   PIPELINE_STAGES, THUMB_VARIANTS, type AssetSummary, type CacheCleanResponse, type CacheResponse, type CandidateFileView,
   type CheckView, type CreateDelivery, type CreateRunRequest, type Guid, type JobCandidatesResponse, type JobInfo,
   type JobsResponse, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type ProvenanceInput,
   type RenderTask, type StageStats, type ThumbVariant
 } from '@bowerbird/schema'
-import type { Action, ActionReplacement, AssetFile, AssetInfo, CandidateFile, CreateRequest, JobContext, ProbeResult, RegisterRequest } from '@bowerbird/plugin-sdk'
+import type { Action, ActionReplacement, AssetFile, AssetInfo, CandidateFile, CreateRequest, JobContext, ProbeResult, RegisterRequest, SummaryText } from '@bowerbird/plugin-sdk'
 import {
-  CoreError, type CallContext, type CreatorEntry, type LoadedFormat, type Pipeline, type PipelineOptions, type StoredThumb
+  CoreError, type CallContext, type CoreLogger, type CreatorEntry, type LoadedFormat, type Pipeline, type PipelineOptions, type StoredThumb
 } from '../contracts.js'
 import { CacheStore, cacheKey, directCacheIo, extFor, renderInputsLine, type CacheIo, type KeyOwner, type ResolvedRenderInput } from './cache.js'
 import { Lock } from '../model/lock.js'
@@ -50,7 +50,7 @@ export interface PipelineExtraOptions {
 /** The pipeline plus what the library service needs beyond the frozen interface. */
 export interface PipelineImpl extends Pipeline {
   /** Server-made summary text (format plugin's summarize), if cached. */
-  summaryText(assetId: Guid): Promise<string | null>
+  summaryText(assetId: Guid, locale?: Locale): Promise<string | null>
   /**
    * The agent summary image (api-and-agent.md「Agent 摘要」, K9): the summary render (`turnaround`: the model's
    * four-angle sheet, the video's key-frame strip — both come from the format's renderSummary), else `thumb`.
@@ -72,6 +72,21 @@ const DAY = 86_400_000
 const MANUAL_GRACE_MS = 10 * 60_000
 const RATE_WINDOW_MS = 5 * 60_000
 const RENDER_PARTS: readonly ThumbVariant[] = ['thumb', 'poster', 'scrub', 'turnaround', 'preview']
+
+// Version only the text variant. Browser-rendered overview images keep their existing keys.
+const SUMMARY_TEXT = 'text.v2.json'
+
+/** A malformed optional translation must not hide the original text or leak extra plugin fields. */
+export function normalizeSummary({ text, textI18n }: SummaryText, log: CoreLogger, pluginId: () => string | null | undefined): SummaryText {
+  if (textI18n === undefined) return { text }
+  const parsed = LocalizedMessage.safeParse(textI18n)
+  if (parsed.success && parsed.data.source === text) return { text, textI18n: parsed.data }
+  // The schema checks individual texts with max() and the encoded record size with refine().
+  const reason = parsed.success ? 'source mismatch'
+    : parsed.error.issues.some(i => i.code === 'too_big' || i.code === 'custom') ? 'too long' : 'invalid shape'
+  log.warn('discarded summary textI18n', { plugin: pluginId() ?? 'unknown', reason })
+  return { text }
+}
 
 type Outcome =
   | { status: 'done' | 'skipped'; plugin?: string | null; refs?: string[] | null }
@@ -745,15 +760,17 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const refs = await deps.referencedHashes(assetId)
         const base = { hash: a.hash, refs, plugin: f.pluginId, version: f.pluginVersion, stage }
         if (f.handler?.summarize) {
-          const key = cacheKey({ ...base, variant: 'text' })
+          const key = cacheKey({ ...base, variant: SUMMARY_TEXT })
           if (!cache.onDisk('summary', key, 'json')) {
             const af = await file(assetId)
             if (!af) return { status: 'gone' }
             const h = f.handler
             gate(f.pluginId)
             const s = await plugins.invoke(f.pluginId, 'summarize', () => h.summarize!(af))
-            await cache.write(assetId, 'summary', 'text', key, 'json', new TextEncoder().encode(JSON.stringify({ text: s.text })))
-          } else cached(assetId, base, ['text'])
+            const summary = normalizeSummary(s, log, () => f.pluginId)
+            await cache.write(assetId, 'summary', SUMMARY_TEXT, key, 'json', new TextEncoder().encode(JSON.stringify(summary)))
+          } else cached(assetId, base, [SUMMARY_TEXT])
+          prep("DELETE FROM cache_files WHERE asset_id = ? AND stage = 'summary' AND variant = 'text'").run(assetId)
         }
         if (browser) {
           const ri = await renderInputsNow(a, f)
@@ -998,6 +1015,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         else if (current.get(id) !== p) add(r.asset_id, r.stage)
       }
     }
+    // A v1 text record stays readable until the new summary is ready, even on a same-version plugin upgrade.
+    const oldSummaries = prep(`SELECT c.asset_id, a.format FROM cache_files c JOIN assets a ON a.id = c.asset_id
+        WHERE c.stage = 'summary' AND c.variant = 'text' AND a.missing = 0`).all() as Array<{ asset_id: string; format: string }>
+    for (const r of oldSummaries) if (plugins.format(r.format)?.handler?.summarize) add(r.asset_id, 'summary', true)
     // Enrich / validate / index ran against another set of plugins than the enabled one (a search plugin upgraded,
     // added or removed — also while the server was down): redo that stage. Assets processed before without that
     // stage get it as well.
@@ -1061,7 +1082,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       }
       const line = lines.get(assetId)
       for (const v of THUMB_VARIANTS) { tryKey('thumbnail', v, line); tryKey('summary', v, line) }
-      tryKey('summary', 'text')
+      tryKey('summary', SUMMARY_TEXT)
       for (const v of derived.get(assetId) ?? []) tryKey('derive', v)
     }
     const rows = prep("SELECT id, hash, format, plugin, thumb_state, thumb_manual, aspect, badge, name, ext, missing, auxiliary FROM assets WHERE format != 'unknown'").all() as AssetRow[]
@@ -1997,10 +2018,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       return null
     },
 
-    async summaryText(assetId) {
-      const data = await cache.read(assetId, 'summary', 'text')
+    async summaryText(assetId, locale) {
+      const data = await cache.read(assetId, 'summary', SUMMARY_TEXT) ?? await cache.read(assetId, 'summary', 'text')
       if (!data) return null
-      try { return (JSON.parse(new TextDecoder().decode(data)) as { text?: string }).text ?? null } catch { return null }
+      try {
+        const value = JSON.parse(new TextDecoder().decode(data)) as SummaryText
+        if (typeof value?.text !== 'string') return null
+        const s = normalizeSummary(value, log, () => assetRow(assetId)?.plugin)
+        return localizeMessage(s.textI18n ?? s.text, locale)
+      } catch { return null }
     }
   }
 

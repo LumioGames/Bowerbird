@@ -111,6 +111,8 @@ describe('audioFormat', () => {
     const p = files.write('sfx.wav', makeWav({ samples: [sine(1000, 0.5, 0.8, 48000)], sampleRate: 48000, bitDepth: 24 }))
     const t = await audioFormat.summarize!(assetFileFor(p))
     expect(t.text).toMatch(/^音频 0\.8 秒，单声道，48 kHz，24 位，PCM，响度 -9(\.\d)? LUFS，峰值 -6(\.\d)? dBFS。$/)
+    expect(t.text).toBe('音频 0.8 秒，单声道，48 kHz，24 位，PCM，响度 -9 LUFS，峰值 -6 dBFS。')
+    expect(t.textI18n).toEqual({ source: t.text, translations: { en: 'The audio lasts 0.8 s. It is mono at 48 kHz (24-bit PCM). Loudness is -9 LUFS. The peak is -6 dBFS.' } })
   })
 })
 

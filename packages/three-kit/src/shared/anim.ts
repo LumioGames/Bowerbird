@@ -4,7 +4,7 @@
  * animation file with a model by file name. Used by the server part (match, probe, pairing) and the web part
  * (badge, frame numbers). Pure.
  */
-import { sanitizeGltf } from './gltf.js'
+import { sanitizeGltf } from './gltf-reader.js'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any

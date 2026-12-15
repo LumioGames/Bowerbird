@@ -19,10 +19,10 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
-    "@bowerbird/plugin-sdk": "workspace:*"
+    "@bowerbird/plugin-sdk": "workspace:*",
+    "@bowerbird/schema": "workspace:*"
   },
   "devDependencies": {
-    "@bowerbird/schema": "workspace:*",
     "@types/react": "19.3.2",
     "@types/three": "0.180.0",
     "react": "19.2.9",

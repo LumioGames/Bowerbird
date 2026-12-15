@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { Icon } from '../components/Icon'
-import { AssetThumb, DocCard } from '../components/AssetThumb'
+import { AssetThumb, DocCard, FilmstripThumb } from '../components/AssetThumb'
 import { IssueMark, ReviewMark, StageMark } from '../components/marks'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
@@ -11,7 +11,7 @@ import { fmtSize } from '../lib/format'
 import { createFileSource, PluginSlot, usePluginRegistry } from '../plugins/registry'
 import { browseContext, hasRuntime, rt } from '../shell/runtime'
 import { openAssetDetail } from '../detail/nav'
-import { findSummary } from '../flows/cache'
+import { findSummaries, findSummary } from '../flows/cache'
 import { badgeText } from '../plugins/text'
 
 export interface QuickLookPin {
@@ -646,6 +646,7 @@ function QuickLookBody({
   const detail = useQuery({ queryKey: qk.asset(lib, id), queryFn: () => api.assets.get(lib, id), enabled: !!lib })
   const reg = usePluginRegistry()
   const a = detail.data ?? summary
+  const strip = new Map((lib && ids.length > 1 ? findSummaries(rt().qc, lib, ids.slice(0, 24)) : []).map(item => [item.id, item]))
   const fv = a ? reg.formatView(a.format) : null
   const source = React.useMemo(() => (detail.data ? createFileSource(lib, detail.data) : null), [lib, detail.data])
   const [channel, setChannel] = React.useState<ChannelMode>('RGB')
@@ -707,7 +708,7 @@ function QuickLookBody({
               className={`size-10 shrink-0 overflow-hidden rounded border-2 bg-surface-well transition ${idx === activeIndex ? 'border-accent-fill' : 'border-transparent opacity-65 hover:opacity-100'}`}
               title={`#${idx + 1}`}
             >
-              <img src={api.assets.thumbnailUrl(lib, aid)} alt="" className="size-full object-cover" loading="lazy" />
+              <FilmstripThumb asset={aid === id ? a : strip.get(aid)} />
             </button>
           ))}
         </div>

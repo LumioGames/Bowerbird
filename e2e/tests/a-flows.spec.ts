@@ -65,7 +65,7 @@ test.describe('上传', () => {
     await expect(d.getByRole('button', { name: /^生产/ })).toHaveAttribute('aria-pressed', 'true')
     await d.getByRole('button', { name: '上传' }).click()
 
-    await expect(page.getByText('已上传 2 个文件')).toBeVisible({ timeout: 20_000 })
+    await expect(panel(page).getByText('已上传 2 个文件')).toBeVisible({ timeout: 20_000 })
     const a = await waitAsset(bb, 'props/chest/ref_lantern.png')
     expect(a.stage).toBe('production')
     // own uploads: no「新资产」pill

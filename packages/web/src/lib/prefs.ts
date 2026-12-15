@@ -33,14 +33,22 @@ function read(): Prefs {
   try { cache = { ...DEFAULT_PREFS, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Prefs>) } } catch { cache = { ...DEFAULT_PREFS } }
   return cache
 }
-export function getPrefs(): Prefs { return read() }
+// The toolbar can temporarily hide the inspector. Only explicit choices belong in storage.
+let autoClosed: Prefs | null = null
+export function getPrefs(): Prefs { return autoClosed ?? read() }
+export function setInspectorAutoClosed(closed: boolean): void {
+  if (closed === !!autoClosed || read().inspClosed) return
+  autoClosed = closed ? { ...read(), inspClosed: true } : null
+  listeners.forEach(l => l())
+}
 export function setPrefs(patch: Partial<Prefs>): void {
   cache = { ...read(), ...patch }
+  if (autoClosed) autoClosed = patch.inspClosed === undefined ? { ...cache, inspClosed: true } : null
   try { localStorage.setItem(KEY, JSON.stringify(cache)) } catch { /* private mode */ }
   listeners.forEach(l => l())
 }
 export function usePrefs(): Prefs {
-  return React.useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb) }, read, read)
+  return React.useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb) }, getPrefs, getPrefs)
 }
 /** Test helper: forget the cached copy. */
-export function resetPrefsCache(): void { cache = null }
+export function resetPrefsCache(): void { cache = null; autoClosed = null }

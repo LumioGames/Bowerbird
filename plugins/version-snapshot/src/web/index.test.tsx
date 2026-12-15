@@ -6,7 +6,7 @@ import plugin from './index'
 
 it('shows library usage, confirms cleanup and refreshes the figures without touching a different library', async () => {
   const json = vi.fn()
-    .mockResolvedValueOnce({ bytes: 2560, objects: 3, old: 1 })
+    .mockResolvedValueOnce({ bytes: 2560, objects: 3, old: 1, skipped: 2 })
     .mockResolvedValueOnce({ bytes: 512, objects: 2, old: 0 })
     .mockRejectedValueOnce(new Error('read failed'))
   const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
@@ -20,6 +20,7 @@ it('shows library usage, confirms cleanup and refreshes the figures without touc
     const [refresh, clean] = el.querySelectorAll('button')
     expect(json).toHaveBeenCalledWith('GET', '/plugins/bowerbird.version-snapshot/usage', expect.objectContaining({ query: { library: 'lib' } }))
     expect(el.textContent).toContain('占用 2.5 KiB，共 3 份不同的文件内容')
+    expect(el.textContent).toContain('已跳过 2 项无法读取的回收站记录')
     expect(clean!.textContent).toBe('清理旧版本…')
     await React.act(async () => clean!.click())
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ danger: true, body: expect.stringContaining('只保留最新的快照') }))

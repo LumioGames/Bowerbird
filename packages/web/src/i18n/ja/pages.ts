@@ -110,7 +110,8 @@ const ja: Record<string, string> = {
 
   /* versions */
   'ver.noPluginTitle': '変更だけを記録し、古いファイルは保存していません',
-  'ver.noPluginText': 'バージョンプラグインが無効です。設定でバージョンスナップショットを再び有効にするか、別のプラグインを選べます。',
+  'ver.noDefaultStore': 'バージョンプラグインが無効です。設定で選択できます。',
+  'ver.noPluginText': 'バージョンプラグインが無効です。設定で{name}を再び有効にするか、別のプラグインを選べます。',
   'ver.pluginSettings': 'プラグイン設定を開く',
   'ver.pickPlugin': 'バージョンプラグインを選択…',
   'ver.pickTitle': 'バージョンプラグインを選択',

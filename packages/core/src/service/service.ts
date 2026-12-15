@@ -167,6 +167,7 @@ export class LibraryServiceImpl implements LibraryService {
   private versionStoreId: string | null = null
   private readonly canvases: CanvasStore
   private readOnly = false
+  private indexReady = false
   private indexBuilding = false
   private firstOpenCache: { at: number; locale?: Locale; value: LibraryInfo['firstOpen'] } | null = null
   private trashTimer: NodeJS.Timeout | null = null
@@ -209,10 +210,13 @@ export class LibraryServiceImpl implements LibraryService {
       onScanned: ids => { this.core.lock.detached(() => { void this.pairPending(ids).catch(e => this.log.warn('slot pairing failed', { error: String(e) })) }) }
     })
     const self = this
+    const isIndexReady = () => this.indexReady && !this.indexBuilding && !this._registering
     const reader: LibraryReader = {
       id: o.id,
       get name() { return self.libName() },
       root: o.paths.root,
+      isIndexReady,
+      hasAssetOrTrash: id => isIndexReady() ? !!(this.store.row(id) || this.store.trashByAsset(id)) : null,
       get: async id => { const r = this.store.row(id); return r ? buildDetail(this.vd, r) : null },
       getByPath: async p => { const r = this.store.rowByPath(normRel(p)); return r ? buildDetail(this.vd, r) : null },
       search: async q => { const r = await this.requireQuery().search(q, { agent: false, scope: 'all' }); return { ...r, items: withOriginalPaths(this.store, r.items) } },
@@ -271,7 +275,10 @@ export class LibraryServiceImpl implements LibraryService {
         await query.clearProviders().catch(() => {})
       }
       // idle(): the index is built once the retry for files still being written has run too
-      this.startupScan = this.scanner.scan('full').then(() => this.scanner.idle()).catch(e => this.log.error('startup scan failed', { error: String(e) })).finally(() => { this.indexBuilding = false })
+      this.startupScan = this.scanner.scan('full').then(() => this.scanner.idle())
+        .then(() => { this.indexReady = this.scanner.progress.phase === 'done' })
+        .catch(e => this.log.error('startup scan failed', { error: String(e) }))
+        .finally(() => { this.indexBuilding = false })
       this.startBackground()
     }
     return this
@@ -1431,7 +1438,7 @@ export class LibraryServiceImpl implements LibraryService {
         await this._plugins!.invoke(vs.pluginId, 'versionStore.beforeOverwrite', () =>
           vs.store.beforeOverwrite!({ path: row.path, assetId: row.id, hash: freshMeta.hash }))
       } catch (e) {
-        throw new CoreError('conflict', `没能保存上一版，所以没有替换。请重试，或在设置里关闭版本快照。原因：${e instanceof Error ? e.message : String(e)}`)
+        throw new CoreError('conflict', msg`没能保存上一版，所以没有替换。请重试。原因：${messageOf(e)}`)
       }
     }
     if (file.kind === 'bytes') await this.fs.writeFile(row.path, file.data)
@@ -1811,7 +1818,12 @@ export class LibraryServiceImpl implements LibraryService {
       const restoredFrom = typeof (v as Record<string, unknown>).restoredFrom === 'number' ? (v as Record<string, unknown>).restoredFrom as number : undefined
       out.push({ ...v, n: i + 1, current: i === list.length - 1, hasContent, ...(restoredFrom ? { restoredFrom } : {}) })
     }
-    return { versions: out, store: vs ? { id: vs.pluginId, displayName: vs.displayName } : null }
+    return { versions: out, ...(!vs && this.defaultStoreInfo()), store: vs ? { id: vs.pluginId, displayName: vs.displayName } : null }
+  }
+
+  private defaultStoreInfo() {
+    const plugin = this.o.pluginHost.list(this.handle).find(p => p.builtin && p.defaultVersionStore)
+    return plugin ? { defaultStore: { id: plugin.id, displayName: plugin.displayName } } : {}
   }
 
   /**
@@ -1821,7 +1833,7 @@ export class LibraryServiceImpl implements LibraryService {
   async versionStoreInfo(): Promise<VersionStoreInfo> {
     const vs = this._plugins?.versionStore() ?? null
     const failed = vs ? this.committer.failure : null
-    if (!vs) return { store: null, unused: [], status: null, failed: null, canSync: false }
+    if (!vs) return { ...this.defaultStoreInfo(), store: null, unused: [], status: null, failed: null, canSync: false }
     let status: VersionStoreInfo['status'] = null
     let statusError: string | undefined
     try {

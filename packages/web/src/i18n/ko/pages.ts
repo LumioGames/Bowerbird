@@ -110,7 +110,8 @@ const ko: Record<string, string> = {
 
   /* versions */
   'ver.noPluginTitle': '변경 내역만 기록했고, 이전 파일은 저장하지 않았어요',
-  'ver.noPluginText': '사용 중인 버전 플러그인이 없습니다. 설정에서 버전 스냅샷을 다시 켜거나 다른 플러그인을 선택하세요.',
+  'ver.noDefaultStore': '사용 중인 버전 플러그인이 없습니다. 설정에서 선택하세요.',
+  'ver.noPluginText': '사용 중인 버전 플러그인이 없습니다. 설정에서 {name}을 다시 켜거나 다른 플러그인을 선택하세요.',
   'ver.pluginSettings': '플러그인 설정 열기',
   'ver.pickPlugin': '버전 플러그인 선택…',
   'ver.pickTitle': '버전 플러그인 선택',

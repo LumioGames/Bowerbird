@@ -4,7 +4,7 @@ import { SnapshotStore } from './store.js'
 const stores = new WeakMap<object, SnapshotStore>()
 const plugin: ServerPlugin = {
   activate(ctx) {
-    const store = new SnapshotStore(ctx.library, ctx.settings, (message, data) => ctx.log.warn(message, data))
+    const store = new SnapshotStore(ctx.library, ctx.settings, (message, data) => ctx.log.warn(message, data), ctx.dataDir)
     stores.set(ctx, store)
     ctx.register.versionStore(store)
     ctx.register.route({ method: 'GET', path: 'usage', handler: async () => ({ body: await store.usage() }) })

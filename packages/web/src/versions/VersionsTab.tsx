@@ -69,7 +69,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
   const [sel, setSel] = React.useState<number | null>(null)
   if (q.isPending) return <Skeleton rows={4} />
   if (q.isError) return <div className="w2-dcol"><Banner tone="danger" title={errText(q.error)} actions={<Btn size="sm" onClick={() => void q.refetch()}>{t('w2.common.retry')}</Btn>} /></div>
-  const { versions, store } = q.data
+  const { versions, store, defaultStore } = q.data
   const cur = versions.find(v => v.current) ?? versions[versions.length - 1]
   const picked = versions.find(v => v.n === sel) ?? cur
   const refresh = () => { inv.asset(asset.id); setSel(null) }
@@ -103,7 +103,7 @@ export function VersionsTab({ lib, asset }: { lib: string; asset: AssetDetail })
             <Btn size="sm" onClick={() => navigate(`/libraries/${encodeURIComponent(lib)}/settings/plugins`)}>{t('ver.pluginSettings')}</Btn>
             <Btn size="sm" icon="puzzle" data-onboard="ver.pick" onClick={() => void openVersionPluginPicker(refresh)}>{t('ver.pickPlugin')}</Btn>
           </>}>
-            {t('ver.noPluginText')}
+            {defaultStore ? t('ver.noPluginText', { name: pluginText(defaultStore.id, defaultStore.displayName) }) : t('ver.noDefaultStore')}
           </Banner>
         </div>
         <div className="w2-vt w2-vt--plain"><div className="w2-vt__list">{list.map(x => row(x, false))}</div></div>

@@ -25,7 +25,7 @@ const route = async (name: string) => {
 async function open(keep?: number) {
   await (store as SnapshotStore | undefined)?.stop()
   const { ctx, manifest } = await loadPluginForTest(plugin, {
-    dataDir: file('.data'), library: { root, search: async () => ({ items: [], total: 0, cursor: null }) }, settings: { keep, preSave: 'off' }
+    dataDir: file('.data'), library: { root, isIndexReady: () => true, search: async () => ({ items: [], total: 0, cursor: null }) }, settings: { keep, preSave: 'off' }
   })
   expect(manifest.contributes.versionStore).toEqual({ id: 'snapshot', displayName: '版本快照' })
   expect(ctx.registered.versionStores.map(s => s.id)).toEqual(['snapshot'])
@@ -134,7 +134,7 @@ describe('version snapshots', () => {
   })
 
   it('publishes neither a partial copy nor a partial index, and retries safely', async () => {
-    expect(await route('cleanup')).toEqual({ bytes: 0, objects: 0, old: 0 })
+    expect(await route('cleanup')).toEqual({ bytes: 0, objects: 0, old: 0, skipped: 0 })
     await open(1)
     const first = await write('a', 'old')
     vi.spyOn(fs, 'copyFile').mockImplementationOnce(async (_, to) => {
@@ -184,7 +184,7 @@ it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interrupti
   const reached = Promise.withResolvers<void>()
   const search = vi.fn(async ({ cursor }) => {
     if (cursor) { reached.resolve(); await wait.promise }
-    return { items: [{ path: paths[cursor ? 1 : 0], flags: [] }], cursor: cursor ? null : 'next' }
+    return { items: [{ path: paths[cursor ? 1 : 0], metaPath: 'x.bmeta', flags: [] }], cursor: cursor ? null : 'next' }
   })
   const reader = { root, search, getByPath: async (p: string) => ({ path: p, hash: sha('stale') }) } as unknown as LibraryReader
   const settings = { get: (k: string) => k === 'preSave' ? mode : undefined } as SettingsReader
@@ -212,6 +212,7 @@ it.each(['off', 'auto', 'on'])('pre-save %s with unsupported cloning, interrupti
   await s.init()
   await vi.waitFor(async () => expect(await s.has('second', sha('second'))).toBe(true))
   expect(await s.history('first')).toEqual([point])
+  expect(search.mock.calls.map(([q]) => q.cursor)).toEqual([null, 'next', 'next'])
   await s.stop()
 })
 
@@ -255,11 +256,179 @@ it('auto starts on a successful clone probe and skips an unreadable asset', asyn
   const warn = vi.fn()
   await fs.writeFile(file('good'), 'disk')
   const reader = { root, getByPath: async () => ({ id: 'ab123', hash: sha('stale'), flags: [] }),
-    search: async () => ({ items: ['bad', 'good'].map(path => ({ path, flags: [] })), cursor: null }) } as unknown as LibraryReader
+    search: async () => ({ items: ['bad', 'good'].map(path => ({ path, metaPath: path + '.bmeta', flags: [] })), cursor: null }) } as unknown as LibraryReader
   const s = new SnapshotStore(reader, { get: () => undefined } as SettingsReader, warn)
   vi.spyOn(fs, 'copyFile').mockResolvedValueOnce(undefined)
   await s.init()
   await vi.waitFor(async () => expect(await s.has('good', sha('disk'))).toBe(true))
   expect(warn).toHaveBeenCalledWith('snapshot skipped', expect.objectContaining({ path: 'bad' }))
   await s.stop()
+})
+
+it('protects an unreferenced object reused after history enumeration starts', async () => {
+  await open(1)
+  await write('a', 'candidate')
+  await write('a', 'current')
+  const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  const original = fs.opendir
+  vi.spyOn(fs, 'opendir').mockImplementation(async (...args) => {
+    if (String(args[0]).includes('/objects/')) { paused.resolve(); await resume.promise }
+    return original(...args)
+  })
+  const sweep = (store as SnapshotStore).sweep()
+  await paused.promise
+  const point = await write('b', 'candidate')
+  resume.resolve()
+  await sweep
+  expect(await read('b', point!.id)).toBe('candidate')
+})
+
+it('keeps every referenced object through 100 interleaved sweeps, commits and overwrites', async () => {
+  const reader = { root, isIndexReady: () => true, get: async () => ({}), getByPath: async (id: string) => ({ id }) } as unknown as LibraryReader
+  const s = new SnapshotStore(reader, { get: () => 'off' } as unknown as SettingsReader)
+  await s.init()
+  try {
+    for (let i = 0; i < 100; i++) {
+      await Promise.all([fs.writeFile(file('a'), String(i)), fs.writeFile(file('b'), String(i % 17))])
+      await Promise.all([s.sweep(), s.commit({ paths: ['a'] }, meta), s.beforeOverwrite({ path: 'b', assetId: 'b', hash: '' })])
+      for (const p of ['a', 'b']) {
+        const points = await s.history(p)
+        expect(points.length).toBe(Math.min(i + 1, 10))
+        await Promise.all(points.map(point => fs.access(path.join(dir, 'objects', point.hash.slice(7, 9), point.hash.slice(7)))))
+      }
+    }
+  } finally { await s.stop() }
+})
+
+it('requires two automatic observations and skips unavailable indexes, failed queries and mass disappearance', async () => {
+  let ready = false, fail = false
+  const reader = { root, isIndexReady: () => ready, getByPath: async () => {
+    if (fail) throw new Error('query failed')
+    return null
+  } } as unknown as LibraryReader
+  const warn = vi.fn()
+  const s = new SnapshotStore(reader, { get: () => 'off' } as unknown as SettingsReader, warn)
+  await s.init()
+  try {
+    await write('gone', 'old')
+    await write('gone', 'last')
+    await fs.unlink(file('gone'))
+    await s.sweep()
+    await s.sweep()
+    await s.cleanup()
+    expect(await store.history('gone')).toHaveLength(2)
+    ready = true
+    fail = true
+    await s.cleanup()
+    expect(await store.history('gone')).toHaveLength(2)
+    fail = false
+    await s.sweep()
+    expect(await store.history('gone')).toHaveLength(2)
+    await s.sweep()
+    expect(await store.history('gone')).toEqual([])
+    await expect(fs.access(blob('last'))).rejects.toMatchObject({ code: 'ENOENT' })
+    for (let i = 0; i < 21; i++) {
+      await write(String(i), 'shared')
+      await fs.unlink(file(String(i)))
+    }
+    await s.sweep()
+    await s.sweep()
+    expect(await store.history('20')).toHaveLength(1)
+    expect(warn).toHaveBeenCalledWith('too many missing snapshot histories', { missing: 21, total: 21 })
+  } finally { await s.stop() }
+})
+
+it('keeps recoverable archive hashes and skips unreadable trash and archive entries', async () => {
+  await write('a', 'history')
+  const id = sha('a').slice(7)
+  const dest = path.join(dir, 'history', id.slice(0, 2), id + '.json')
+  await fs.appendFile(dest, '{')
+  await write('a', 'replacement')
+  await fs.unlink(file('a'))
+  await fs.mkdir(file('.bowerbird/trash/t'), { recursive: true })
+  await fs.writeFile(file('.bowerbird/trash/t/info.json'), '{')
+  expect(await route('usage')).toMatchObject({ skipped: 1 })
+  expect(await route('cleanup')).toMatchObject({ skipped: 1 })
+  expect(await store.history('a')).toHaveLength(1)
+  expect(await fs.readFile(blob('history'), 'utf8')).toBe('history')
+  await fs.mkdir(path.dirname(blob('orphan')), { recursive: true })
+  await fs.writeFile(blob('orphan'), 'orphan')
+  const original = fs.readFile
+  vi.spyOn(fs, 'readFile').mockImplementation(async (...args) => {
+    if (String(args[0]).endsWith('.corrupt')) throw new Error('offline')
+    return original(...args)
+  })
+  await (store as SnapshotStore).sweep()
+  expect(await fs.readFile(blob('orphan'), 'utf8')).toBe('orphan')
+})
+
+it('persists pre-save completion locally, ignores unregistered files and invalidates on re-enable or empty storage', async () => {
+  let mode = 'on'
+  const search = vi.fn(async () => ({ items: [{ path: 'registered', metaPath: 'registered.bmeta', flags: [] },
+    { path: 'seen', flags: [] }], cursor: null }))
+  const reader = { root, search, getByPath: async () => null } as unknown as LibraryReader
+  const create = () => new SnapshotStore(reader, { get: () => mode } as unknown as SettingsReader, vi.fn(), file('.local'))
+  await fs.writeFile(file('registered'), 'ok')
+  await fs.writeFile(file('seen'), 'seen')
+  const s = create()
+  await s.init()
+  await vi.waitFor(async () => expect(JSON.parse(await fs.readFile(file('.local/pre-save.json'), 'utf8')).done).toBe(true))
+  await s.init()
+  await s['background']
+  await s.stop()
+  expect(await s.history('seen')).toEqual([])
+  const next = create()
+  await next.init()
+  await next['background']
+  await next.stop()
+  expect(search).toHaveBeenCalledTimes(1)
+  mode = 'off'
+  await next.init()
+  await next.stop()
+  mode = 'on'
+  await next.init()
+  await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(2))
+  await next.stop()
+  await fs.rm(dir, { recursive: true })
+  await next.init()
+  await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(3))
+  await next.stop()
+})
+
+it('stops a running traversal before the next history and never sweeps a partial reference set', async () => {
+  await write('a', 'first')
+  await write('b', 'second')
+  const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  const original = fs.readFile
+  let reads = 0
+  vi.spyOn(fs, 'readFile').mockImplementation(async (...args) => {
+    if (String(args[0]).endsWith('.json')) { reads++; paused.resolve(); await resume.promise }
+    return original(...args)
+  })
+  const s = store as SnapshotStore
+  const sweep = s.sweep()
+  await paused.promise
+  const stopped = s.stop()
+  resume.resolve()
+  await Promise.all([stopped, sweep])
+  expect(reads).toBe(1)
+  await Promise.all([fs.access(blob('first')), fs.access(blob('second'))])
+})
+
+it('delays automatic collection for five minutes and spaces runs an hour apart', async () => {
+  vi.useFakeTimers()
+  const s = new SnapshotStore({ root } as LibraryReader, { get: () => 'off' } as unknown as SettingsReader)
+  const sweep = vi.spyOn(s, 'sweep').mockResolvedValue(undefined)
+  try {
+    await s.init()
+    await vi.advanceTimersByTimeAsync(299_999)
+    expect(sweep).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sweep).toHaveBeenCalledTimes(1)
+    await s.init()
+    await vi.advanceTimersByTimeAsync(3_599_999)
+    expect(sweep).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sweep).toHaveBeenCalledTimes(2)
+  } finally { await s.stop(); vi.useRealTimers() }
 })

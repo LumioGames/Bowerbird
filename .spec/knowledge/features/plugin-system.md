@@ -496,8 +496,9 @@ export interface JobContext {
 - 需要使用者挑选时，`progress()` 带上 `action`，外壳在任务列表、顶栏后台处理与提示条上显示这个按钮，点了打开插件页面；挑中的由插件调用 `register` 登记。
 - 需要自己界面的创建方式（例如无限画布）用界面扩展点登记页面，页面里调用的是同一个发起接口。
 - 插件创作的文件也是普通资产。例如画布插件把画布存成库里的一个文件，并作为格式插件认领它：新建走登记，之后每次保存走替换内容的接口。替换内容后出处原样保留（ADR-074）。
-- **默认版本存储**（ADR-135）。可选内置版本插件在清单顶层声明 `optionalBuiltin: true`、`defaultVersionStore: true` 和 `contributes.versionStore`。只要库的 `disabledDefaultPlugins` 没列出它，且没有别的插件成功注册版本存储，就自动启用。外壳按 `PluginInfo.defaultVersionStore` 判断是否自动让位。
-- **覆盖保护**。内核在写锁内调用 `VersionStore.beforeOverwrite?(file: { path: string; assetId: Guid; hash: Hash }): Promise<void>`。传入的指纹可能滞后，插件按实际文件内容保存并登记历史，拒绝则取消覆盖。`VersionStoreStatus.protectsOverwrite?: boolean` 为真表示提供这种保证。提交部分失败时抛出带 `failedPaths: string[]` 的错误，内核只重交这些路径。详见 [版本管理](versioning.md)。
+- **默认版本存储**（ADR-135）。可选内置版本插件在清单顶层声明 `optionalBuiltin: true`、`defaultVersionStore: true` 和 `contributes.versionStore`。只要库的 `disabledDefaultPlugins` 没列出它，且没有别的插件成功注册版本存储，就自动启用。外壳按 `PluginInfo.defaultVersionStore` 判断是否自动让位。没有启用的存储时，版本列表与版本存储状态可通过 `defaultStore` 返回默认插件的标识和显示名，供外壳提示重新启用。
+- **读取器**。`LibraryReader.isIndexReady?(): boolean` 表示启动扫描已完成且索引可用。`hasAssetOrTrash?(id: Guid): boolean | null` 同时查库和回收站，无法确认时返回 `null`。索引重建或查询失败时不能据此删除历史。版本快照只预存查询结果有 `metaPath` 的资产，只有扫描记录的文件被外部改动前的内容找不回。占用统计和回收在后台遍历，启动五分钟后开始自动回收，之后每轮至少间隔一小时。连续两轮确认资产已彻底删除才自动移除历史。
+- **覆盖保护**。内核在写锁内调用 `VersionStore.beforeOverwrite?(file: { path: string; assetId: Guid; hash: Hash }): Promise<void>`。传入的指纹可能滞后，插件按实际文件内容保存并登记历史。文件已经不在时直接放行，仍在但读不出来时取消覆盖。`VersionStoreStatus.protectsOverwrite?: boolean` 为真表示提供这种保证。提交部分失败时抛出带 `failedPaths: string[]` 的错误，内核只重交这些路径。详见 [版本管理](versioning.md)。
 - **第二期扩展（ADR-104 ~ ADR-107）**：插件清单支持 `optionalBuiltin: true`（随主包分发但默认关闭、可按库启停，如 `bowerbird.gen-image`、`bowerbird.gen-model`、`bowerbird.modeling`）；`ServerPlugin` 支持可选 `diagnose()` 返回分步环境诊断；`Creator` 支持 `ioRoutes` 与 `getParams(query)` 动态参数 Schema（画布发生成请求时只带这份表单里声明的参数，ADR-112）；`CreateRequest` 支持 `delivery`（`auto` / `pick`）、`replaceAssetId` 与 `dryRun`；`JobContext` 支持 `stageCandidates`、`saveCheckpoint` 与 `replaceAsset`；详见 [`generation-pipelines.md`](generation-pipelines.md)。
 
 **访问控制**

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { formatMessage, messageOf } from '../../../../packages/schema/src/messages.js'
 import { createHub, type Hub, type LibraryService } from '@bowerbird/core'
 import { writePlugin } from '../../../../packages/core/src/plugins/__tests__/helpers.js'
 
@@ -97,7 +98,9 @@ it('chooses a different store without a conflict, leaves snapshots alone and per
   await svc.replaceContent(id, upload('fourth'), undefined, ctx)
   await hub.close()
   await open()
-  expect((await svc.versions(id)).store).toBeNull()
+  const disabled = { store: null, defaultStore: { id: snapshot, displayName: '版本快照' } }
+  expect(await svc.versions(id)).toMatchObject(disabled)
+  expect(await svc.versionStoreInfo()).toMatchObject(disabled)
   expect(await fs.readFile(index, 'utf8')).toBe(saved)
   await svc.setPluginEnabled!(snapshot, true, ctx)
   expect(await content(id, first.hash)).toBe('first')
@@ -189,4 +192,51 @@ it('with pre-save off a rescan records only the new external content', async () 
   const versions = (await svc.versions(id)).versions
   expect(versions.map(v => v.hasContent)).toEqual([false, true])
   expect(await content(id, versions[1]!.hash)).toBe('external')
+})
+
+it('restores and replaces missing files after a rescan, but refuses a directory', async () => {
+  await open()
+  const { id } = await register('first')
+  await svc.replaceContent(id, upload('second'), undefined, ctx)
+  const first = (await svc.versions(id)).versions[0]!
+  const dest = path.join(root, 'ui/boat.md')
+  await fs.unlink(dest)
+  await svc.rescan(undefined, ctx)
+  expect((await svc.get(id, ctx)).flags).toContain('missing')
+  await svc.restoreVersion(id, first.hash, ctx)
+  expect(await fs.readFile(dest, 'utf8')).toBe('first')
+  await fs.unlink(dest)
+  await svc.rescan(undefined, ctx)
+  await svc.replaceContent(id, upload('third'), undefined, ctx)
+  expect(await fs.readFile(dest, 'utf8')).toBe('third')
+  await svc.versions(id)
+  await fs.rename(path.dirname(dest), path.join(base, 'removed-parent'))
+  await svc.restoreVersion(id, first.hash, ctx)
+  expect(await fs.readFile(dest, 'utf8')).toBe('first')
+  await svc.versions(id)
+  await fs.unlink(dest)
+  await fs.mkdir(dest)
+  const failed = svc.replaceContent(id, upload('fourth'), undefined, ctx)
+  await expect(failed).rejects.toThrow(/没能保存上一版.*无法读取文件/)
+  await expect(failed.catch(e => formatMessage(messageOf(e), 'en'))).resolves.toMatch(/Could not save.*Cannot read file: ui\/boat.md/)
+  expect((await fs.stat(dest)).isDirectory()).toBe(true)
+})
+
+it('keeps trash across sweeps and reclaims a purged asset only on the second confirmation', async () => {
+  await open()
+  const { id } = await register('purge me')
+  const point = (await svc.versions(id)).versions[0]!
+  const s = svc.plugins().versionStore()!.store as import('../store.js').SnapshotStore
+  const history = path.join(root, '.bowerbird/versions/history', id.slice(0, 2), id + '.json')
+  const object = path.join(root, '.bowerbird/versions/objects', point.hash.slice(7, 9), point.hash.slice(7))
+  const { trashId } = await svc.trash(id, { force: false }, ctx)
+  await s.sweep()
+  await s.sweep()
+  expect(await fs.readFile(object, 'utf8')).toBe('purge me')
+  await svc.purge(trashId, ctx)
+  await s.sweep()
+  await fs.access(history)
+  await s.sweep()
+  await expect(fs.access(history)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(fs.access(object)).rejects.toMatchObject({ code: 'ENOENT' })
 })

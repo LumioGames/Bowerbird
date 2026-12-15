@@ -20,7 +20,7 @@ test.describe('版本页签 · 手动停用版本快照', () => {
     await expect(tab(page, /^版本/)).toHaveAttribute('aria-selected', 'true')
     const p = pane(page)
     await expect(p).toContainText('只记录了变化，没有保存旧文件')
-    await expect(p).toContainText('Bowerbird 本身不保存旧版本的内容。装一个版本插件，就能预览、对比和恢复。')
+    await expect(p).toContainText('当前没有启用版本插件。可在插件设置中重新开启版本快照，或选择其他版本插件。')
     const rows = p.locator('.w2-vtr')
     await expect(rows).toHaveCount(2)
     // newest first, current one tagged, v1 at the bottom; size on every row

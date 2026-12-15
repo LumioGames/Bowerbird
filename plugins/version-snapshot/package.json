@@ -106,9 +106,11 @@
     },
     "defaultVersionStore": true
   },
+  "dependencies": {
+    "@bowerbird/plugin-sdk": "workspace:*"
+  },
   "devDependencies": {
     "@bowerbird/plugin-build": "workspace:*",
-    "@bowerbird/plugin-sdk": "workspace:*",
     "@types/react": "19.3.2",
     "react": "19.2.9",
     "react-dom": "19.2.9"

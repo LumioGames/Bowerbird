@@ -104,7 +104,8 @@ const en: Record<string, string> = {
   'rev.rejectedToast': '{name} rejected',
 
   'ver.noPluginTitle': 'Changes are recorded, old files are not kept',
-  'ver.noPluginText': 'No version plugin is active. Re-enable version snapshots in plugin settings or choose another version plugin.',
+  'ver.noDefaultStore': 'No version plugin is active. Choose one in plugin settings.',
+  'ver.noPluginText': 'No version plugin is active. Re-enable {name} in plugin settings or choose another version plugin.',
   'ver.pluginSettings': 'Open plugin settings',
   'ver.pickPlugin': 'Choose a version plugin…',
   'ver.pickTitle': 'Choose a version plugin',

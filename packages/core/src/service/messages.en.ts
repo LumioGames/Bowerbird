@@ -1,6 +1,7 @@
 import { createMessageTag } from '@bowerbird/schema'
 
 export const en = {
+  '没能保存上一版，所以没有替换。请重试。原因：{0}': 'Could not save the previous version, so the file was left unchanged. Please try again. Reason: {0}',
   '参考素材': 'Reference',
   '生产物料': 'Production',
   '运行时物料': 'Runtime',

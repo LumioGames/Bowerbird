@@ -3,8 +3,11 @@ import { constants, createReadStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { LocalizedError, jobMessage } from '@bowerbird/plugin-sdk'
 import type { ChangeSet, CommitMeta, LibraryReader, SettingsReader, VersionPoint, VersionStore } from '@bowerbird/plugin-sdk'
 
+const failure = (zh: string, en: string) => new LocalizedError(jobMessage(zh, { en }))
+type Progress = { mode: string; cursor: string | null; done: boolean }
 type Point = VersionPoint & { hash: string }
 type FileHistory = { path: string; assetId?: string; version: 1; points: Point[] }
 const HASH = /^sha256:[a-f0-9]{64}$/
@@ -26,7 +29,7 @@ async function stat(file: string) {
 async function directory(dir: string) {
   const s = await stat(dir)
   if (!s) await fs.mkdir(dir, { recursive: true })
-  else if (!s.isDirectory()) throw new Error(`快照目录不可用：${dir}`)
+  else if (!s.isDirectory()) throw failure(`快照目录不可用：${dir}`, `Snapshot directory unavailable: ${dir}`)
 }
 
 async function fingerprint(file: string) {
@@ -37,7 +40,7 @@ async function fingerprint(file: string) {
 
 function key(p: string, id?: string) {
   if (!id) return createHash('sha256').update(p).digest('hex')
-  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('资产标识无效')
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw failure('资产标识无效', 'Invalid asset ID')
   return id
 }
 
@@ -53,10 +56,15 @@ export class SnapshotStore implements VersionStore {
   private writing = Promise.resolve()
   private generation = 0
   private background = Promise.resolve()
+  private progress?: Progress
+  private stopped = false
+  private collecting?: { hashes: Set<string>; changed: Set<string> }
+  private maintenance = Promise.resolve()
   private sweepTimer?: NodeJS.Timeout
 
   constructor(private readonly library: LibraryReader, private readonly settings: SettingsReader,
-    private readonly warn: (message: string, details: Record<string, unknown>) => void = console.warn) {
+    private readonly warn: (message: string, details: Record<string, unknown>) => void = console.warn,
+    private readonly dataDir?: string) {
     this.dir = path.join(library.root, '.bowerbird', 'versions')
   }
 
@@ -83,6 +91,7 @@ export class SnapshotStore implements VersionStore {
 
   async init() {
     const generation = ++this.generation
+    this.stopped = false
     await this.serialize(async () => {
       for (const d of [path.dirname(this.dir), this.dir, this.objects, this.histories]) await directory(d)
       if (!this.ready) {
@@ -90,34 +99,62 @@ export class SnapshotStore implements VersionStore {
       }
       this.ready = true
     })
+    this.scheduleSweep(5 * 60_000)
     const mode = this.settings.get<string>('preSave') ?? 'auto'
     this.background = this.background.then(async () => {
-      if (mode === 'off' || generation !== this.generation) return
-      if (mode === 'on' || await this.supportsClone()) await this.preSave(generation)
+      const marker = this.dataDir && path.join(this.dataDir, 'pre-save.json')
+      if (!this.progress && marker) {
+        try { this.progress = JSON.parse(await fs.readFile(marker, 'utf8')) } catch { /* rebuildable */ }
+      }
+      const checkpoint = async (cursor: string | null, done: boolean) => {
+        this.progress = { mode, cursor, done }
+        if (marker) {
+          await fs.mkdir(this.dataDir!, { recursive: true })
+          await fs.writeFile(marker, JSON.stringify(this.progress))
+        }
+      }
+      if (mode === 'off') return checkpoint(null, false)
+      if (generation !== this.generation) return
+      let cursor: string | null = null
+      if (this.progress?.mode === mode && await this.nonempty(this.histories) && await this.nonempty(this.objects)) {
+        if (this.progress.done) return
+        cursor = this.progress.cursor
+      }
+      if (mode === 'auto' && !await this.supportsClone()) return
+      while (this.library.isIndexReady?.() === false) {
+        if (generation !== this.generation) return
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      do {
+        if (generation !== this.generation) return
+        const page = await this.library.search({ limit: 100, cursor, filter: { includeAuxiliary: true } })
+        for (const a of page.items) {
+          if (generation !== this.generation) return
+          if (!a.metaPath || a.bundle || a.flags.includes('missing')) continue
+          try {
+            await this.save(a.path, this.point('开始保存版本'), undefined, generation)
+          } catch (error) { this.warn('snapshot skipped', { path: a.path, error: String(error) }) }
+        }
+        if (generation !== this.generation) return
+        cursor = page.cursor
+        await checkpoint(cursor, !cursor)
+      } while (cursor)
     }).catch(error => this.warn('snapshot scan failed', { error: String(error) }))
+  }
+
+  private async nonempty(dir: string) {
+    for await (const _ of this.files(dir)) return true
+    return false
   }
 
   async stop() {
     ++this.generation
-    await this.background
-    await this.writing
+    this.stopped = true
     clearTimeout(this.sweepTimer)
-  }
-
-  private async preSave(generation: number) {
-    let cursor: string | null = null
-    do {
-      if (generation !== this.generation) return
-      const page = await this.library.search({ limit: 100, cursor, filter: { includeAuxiliary: true } })
-      for (const a of page.items) {
-        if (generation !== this.generation) return
-        if (a.bundle || a.flags.includes('missing')) continue
-        try {
-          await this.save(a.path, this.point('开始保存版本'), undefined, generation)
-        } catch (error) { this.warn('snapshot skipped', { path: a.path, error: String(error) }) }
-      }
-      cursor = page.cursor
-    } while (cursor && generation === this.generation)
+    this.sweepTimer = undefined
+    await this.background
+    await this.maintenance
+    await this.writing
   }
 
   async status() { return { ready: this.ready, protectsOverwrite: this.ready, dirty: false } }
@@ -126,7 +163,7 @@ export class SnapshotStore implements VersionStore {
   private get histories() { return path.join(this.dir, 'history') }
 
   private object(hash: string) {
-    if (!HASH.test(hash)) throw new Error('快照指纹无效')
+    if (!HASH.test(hash)) throw failure('快照指纹无效', 'Invalid snapshot hash')
     return path.join(this.objects, hash.slice(7, 9), hash.slice(7))
   }
 
@@ -135,12 +172,12 @@ export class SnapshotStore implements VersionStore {
     return path.join(this.histories, k.slice(0, 2), k + '.json')
   }
 
-  private async load(dest: string): Promise<FileHistory | null> {
+  private async load(dest: string, scan?: Set<string>): Promise<FileHistory | null> {
     const shard = await stat(path.dirname(dest))
-    if (shard && !shard.isDirectory()) throw new Error(`快照目录不可用：${path.dirname(dest)}`)
+    if (shard && !shard.isDirectory()) throw failure(`快照目录不可用：${path.dirname(dest)}`, `Snapshot directory unavailable: ${path.dirname(dest)}`)
     const s = await stat(dest)
     if (!s) return null
-    if (!s.isFile()) throw new Error(`快照历史不可用：${dest}`)
+    if (!s.isFile()) throw failure(`快照历史不可用：${dest}`, `Snapshot history unavailable: ${dest}`)
     const text = await fs.readFile(dest, 'utf8')
     try {
       const h: FileHistory = JSON.parse(text)
@@ -148,7 +185,12 @@ export class SnapshotStore implements VersionStore {
         Array.isArray(h.points) && h.points.length && h.points.every(p => HASH.test(p.hash) &&
           [p.id, p.at, p.actor, p.message].every(v => typeof v === 'string'))) return h
     } catch { /* malformed JSON or fields */ }
+    if (scan) {
+      this.retainArchive(text, scan)
+      return null
+    }
     if (!this.ready) return null
+    if (this.collecting) this.retainArchive(text, this.collecting.hashes)
     await fs.rename(dest, dest + '.' + randomUUID() + '.corrupt')
     this.warn('corrupt snapshot history', { path: dest })
     return null
@@ -169,7 +211,8 @@ export class SnapshotStore implements VersionStore {
     for (const part of p.split('/')) {
       file = path.join(file, part)
       const s = await stat(file)
-      if (!s || s.isSymbolicLink()) return null
+      if (!s) return undefined
+      if (s.isSymbolicLink()) return null
       if (!s.isDirectory()) return s.isFile() && file === path.join(this.library.root, p) ? file : null
     }
     return null
@@ -186,7 +229,7 @@ export class SnapshotStore implements VersionStore {
 
   beforeOverwrite(file: { path: string; assetId: string; hash: string }) {
     return this.serialize(async () => {
-      if (!this.ready) throw new Error('快照存储尚未就绪')
+      if (!this.ready) throw failure('快照存储尚未就绪', 'Snapshot storage is not ready')
       await this.save(file.path, this.point('替换前保存'), file.assetId)
     })
   }
@@ -202,18 +245,23 @@ export class SnapshotStore implements VersionStore {
       } catch (error) { failures.set(p, error) }
     }
     if (failures.size) {
-      const message = [...failures].map(([p, e]) => `${p}: ${String(e)}`).join('\n')
-      throw Object.assign(new Error(message), { failedPaths: [...failures.keys()] })
+      const message = (en: boolean) => [...failures].map(([p, e]) => {
+        const reason = e instanceof LocalizedError ? (en && e.errorI18n.translations.en || e.message) : String(e)
+        return `${p}: ${reason}`
+      }).join('\n')
+      throw Object.assign(failure(message(false), message(true)), { failedPaths: [...failures.keys()] })
     }
     return added ? point : null
   }
 
   // Foreground callers already own the queue. Background copies only join it for publication.
   private async save(p: string, point: VersionPoint, requiredId?: string, generation?: number) {
+    // Only an absent path component is safe to skip. Directories, symlinks and read failures still block.
     const source = await this.source(p)
+    if (requiredId && source === undefined) return false
     if (!source) {
       const indexed = !requiredId && assetPath(p) ? await this.library.getByPath(p) : null
-      if (requiredId || (indexed && !indexed.bundle && !indexed.flags.includes('missing'))) throw new Error(`无法读取文件：${p}`)
+      if (requiredId || (indexed && !indexed.bundle && !indexed.flags.includes('missing'))) throw failure(`无法读取文件：${p}`, `Cannot read file: ${p}`)
       return false
     }
     const asset = requiredId ? null : await this.library.getByPath(p)
@@ -221,45 +269,51 @@ export class SnapshotStore implements VersionStore {
     const assetId = requiredId ?? asset?.id
     const dest = this.location(p, assetId)
     const before = await fs.stat(source)
-    // A completed history is the checkpoint. Only the background pass can skip fingerprinting.
-    if (generation !== undefined && asset?.hash && HASH.test(asset.hash)) {
-      const previous = await this.serialize(() => this.load(dest))
-      if (previous?.points[0]?.hash === asset.hash && previous.points.length <= this.keep &&
-        previous.path === p && (await stat(this.object(asset.hash)))?.size === before.size) return false
+    // Overwrite protection always verifies the bytes on disk, even with a current index.
+    if (asset?.hash && HASH.test(asset.hash)) {
+      const previous = generation === undefined ? await this.load(dest) : await this.serialize(() => this.load(dest))
+      if (previous?.points[0]?.hash === asset.hash && previous.path === p) {
+        const existing = await stat(this.object(asset.hash))
+        if (existing?.isFile() && existing.size === before.size) {
+          this.collecting?.hashes.add(asset.hash)
+          this.collecting?.changed.add(dest)
+          return false
+        }
+      }
     }
     const hash = await fingerprint(source)
+    // A background save can discover an orphan before it joins the publication queue.
+    this.collecting?.hashes.add(hash)
     const object = this.object(hash)
     const temp = this.temp()
     let copied = false
     try {
       const shard = await stat(path.dirname(object))
-      if (shard && !shard.isDirectory()) throw new Error(`快照目录不可用：${path.dirname(object)}`)
+      if (shard && !shard.isDirectory()) throw failure(`快照目录不可用：${path.dirname(object)}`, `Snapshot directory unavailable: ${path.dirname(object)}`)
       const existing = await stat(object)
       // Verify even same-size objects before discarding the only working copy.
       if (!existing?.isFile() || existing.size !== before.size || (requiredId && await fingerprint(object) !== hash)) {
         copied = true
         await fs.copyFile(source, temp, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
-        if (await fingerprint(temp) !== hash) throw new Error('保存快照时文件内容发生了变化，请重试')
+        if (await fingerprint(temp) !== hash) throw failure('保存快照时文件内容发生了变化，请重试', 'The file changed while saving a snapshot. Please try again.')
         await syncFile(temp)
       }
       const finish = async () => {
         if (generation !== undefined && generation !== this.generation) return false
         const now = await fs.stat(source)
         if (before.ino !== now.ino || before.ctimeMs !== now.ctimeMs || before.size !== now.size)
-          throw new Error('保存快照时文件内容发生了变化，请重试')
+          throw failure('保存快照时文件内容发生了变化，请重试', 'The file changed while saving a snapshot. Please try again.')
         if (copied) await this.publish(temp, object)
         else if (generation !== undefined && !(await stat(object))?.isFile()) return false
+        this.collecting?.hashes.add(hash)
+        this.collecting?.changed.add(dest)
         const history = await this.load(dest) ?? { version: 1, path: p, assetId, points: [] }
         const added = history.points[0]?.hash !== hash
-        if (!added && history.path === p) {
-          if (history.points.length > this.keep) this.scheduleSweep()
-          return false
-        }
+        if (!added && history.path === p) return false
         history.path = p
         if (added) history.points.unshift({ ...point, hash })
-        const dropped = history.points.splice(this.keep)
+        history.points.splice(this.keep)
         await this.writeHistory(dest, history)
-        if (dropped.length) this.scheduleSweep()
         return added
       }
       return generation === undefined ? await finish() : await this.serialize(finish)
@@ -284,32 +338,38 @@ export class SnapshotStore implements VersionStore {
 
   async read(p: string, id: string) {
     const point = (await this.points(p)).find(point => point.id === id)
-    if (!point) throw new Error('没有这一版的快照')
+    if (!point) throw failure('没有这一版的快照', 'No snapshot for this version')
     const file = await fs.open(this.object(point.hash), constants.O_RDONLY | constants.O_NOFOLLOW)
     const stream = Readable.toWeb(file.createReadStream()) as ReadableStream<Uint8Array>
     const hash = createHash('sha256')
     return stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk) },
       flush() {
-        if ('sha256:' + hash.digest('hex') !== point.hash) throw new Error('快照内容与指纹不符')
+        if ('sha256:' + hash.digest('hex') !== point.hash) throw failure('快照内容与指纹不符', 'Snapshot content does not match its hash')
       }
     }))
   }
 
-  private scheduleSweep() {
-    if (this.sweepTimer) return
+  private missing = new Set<string>()
+
+  private scheduleSweep(delay: number) {
+    if (this.sweepTimer || this.stopped) return
     this.sweepTimer = setTimeout(() => {
-      this.sweepTimer = undefined
-      void this.serialize(() => this.scan('sweep')).catch(error => this.warn('snapshot sweep failed', { error: String(error) }))
-    }, 60_000)
+      void this.sweep().catch(error => this.warn('snapshot sweep failed', { error: String(error) })).finally(() => {
+        this.sweepTimer = undefined
+        this.scheduleSweep(3_600_000)
+      })
+    }, delay)
     this.sweepTimer.unref()
   }
 
   private async *files(dir: string) {
     for (const shard of await fs.readdir(dir, { withFileTypes: true })) {
+      if (this.stopped) return
       if (!shard.isDirectory() || !/^[a-zA-Z0-9_-]{1,2}$/.test(shard.name)) continue
       const sub = path.join(dir, shard.name)
-      for (const e of await fs.readdir(sub, { withFileTypes: true })) {
+      for await (const e of await fs.opendir(sub)) {
+        if (this.stopped) return
         if (e.isFile() && e.name.startsWith(shard.name)) yield path.join(sub, e.name)
       }
     }
@@ -318,61 +378,154 @@ export class SnapshotStore implements VersionStore {
   private async trash() {
     const dir = path.join(this.dir, '../trash')
     const ids = new Set<string>()
+    let skipped = 0
     if (await stat(dir)) for (const e of await fs.readdir(dir, { withFileTypes: true })) {
+      if (this.stopped) break
       if (!e.isDirectory()) continue
-      const info = JSON.parse(await fs.readFile(path.join(dir, e.name, 'info.json'), 'utf8'))
-      ids.add(info.assetId)
-      ids.add(info.originalPath)
+      try {
+        const info = JSON.parse(await fs.readFile(path.join(dir, e.name, 'info.json'), 'utf8'))
+        if (!info.assetId && !info.originalPath) { skipped++; continue }
+        ids.add(info.assetId)
+        ids.add(info.originalPath)
+      } catch { skipped++ }
     }
-    return ids
+    return { ids, skipped }
   }
 
-  // Never remove an object until every history has been accounted for under the same writer lock.
-  private async scan(mode: 'usage' | 'sweep' | 'cleanup') {
-    const heads = new Set<string>(), retained = new Set<string>()
-    const trash = mode === 'sweep' ? null : await this.trash()
+  private retainArchive(text: string, hashes: Set<string>) {
+    for (const [hash] of text.matchAll(/[a-f0-9]{64}/gi)) hashes.add('sha256:' + hash.toLowerCase())
+  }
+
+  private async absent(h: FileHistory, trash: Set<string>) {
+    if (trash.has(h.assetId ?? h.path)) return false
+    if (h.assetId && this.library.hasAssetOrTrash) {
+      const present = this.library.hasAssetOrTrash(h.assetId)
+      if (present == null) throw failure('资产索引尚未就绪', 'The asset index is not ready')
+      return !present
+    }
+    if (h.assetId) return await this.library.get(h.assetId) === null
+    return await this.library.getByPath(h.path) === null && await this.source(h.path) === undefined
+  }
+
+  // A read-only estimate. Concurrent publication or removal can change the totals.
+  async usage() {
+    const heads = new Set<string>()
+    const { ids, skipped } = await this.trash()
     let bytes = 0, objects = 0, old = 0, canTrim = false
     for await (const dest of this.files(this.histories)) {
+      bytes += (await stat(dest))?.size ?? 0
       if (!dest.endsWith('.json')) continue
-      const h = await this.load(dest)
+      const h = await this.load(dest, heads).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
       if (!h) continue
-      if (trash && !trash.has(h.assetId ?? h.path)) {
-        const live = h.assetId ? await this.library.get(h.assetId) : await this.source(h.path)
-        if (!live) {
-          if (mode === 'cleanup') {
-            await fs.unlink(dest)
-            continue
-          }
-          old++ // even a deleted asset with a single point can be cleaned
-        }
-      }
-      const limit = mode === 'cleanup' ? 1 : this.keep
-      if (mode !== 'usage' && h.points.length > limit) {
-        h.points.length = limit
-        await this.writeHistory(dest, h)
-      }
       if (h.points.length > 1) canTrim = true
       heads.add(h.points[0]!.hash)
-      for (const point of h.points) retained.add(point.hash)
-      bytes += (await fs.stat(dest)).size
+      if (!skipped && this.library.isIndexReady?.() && await this.absent(h, ids).catch(() => false)) old++
     }
     for await (const dest of this.files(this.objects)) {
       const name = path.basename(dest)
       if (!OBJECT.test(name)) continue
-      const hash = 'sha256:' + name
-      if (mode !== 'usage' && !retained.has(hash)) { await fs.unlink(dest); continue }
-      bytes += (await fs.stat(dest)).size
+      bytes += (await stat(dest))?.size ?? 0
       objects++
-      if (!heads.has(hash)) old++
+      if (!heads.has('sha256:' + name)) old++
     }
-    return { bytes, objects, old: old || Number(canTrim) }
+    return { bytes, objects, old: old || Number(canTrim), skipped }
   }
 
-  usage() { return this.serialize(() => this.scan('usage')) }
-  cleanup() {
-    return this.serialize(async () => {
-      if (!this.ready) throw new Error('快照存储尚未就绪')
-      return this.scan('cleanup')
+  // Only collectors exclude each other. Install the write barrier after any in-flight publication.
+  sweep(manual = false) {
+    const run = this.maintenance.then(async () => {
+      if (this.stopped) return
+      const guard = { hashes: new Set<string>(), changed: new Set<string>() }
+      await this.serialize(async () => { this.collecting = guard })
+      try { await this.collect(manual, guard) } finally { this.collecting = undefined }
     })
+    this.maintenance = run.catch(() => {})
+    return run
+  }
+
+  private async collect(manual: boolean, guard: { hashes: Set<string>; changed: Set<string> }) {
+    const { ids, skipped } = await this.trash()
+    const retained = guard.hashes
+    const missing = new Set<string>(), pending = new Set<string>()
+    const limit = manual ? 1 : this.keep
+    let total = 0, safe = this.library.isIndexReady?.() === true
+    // Defer all history changes until every lookup has succeeded.
+    for await (const dest of this.files(this.histories)) {
+      if (dest.endsWith('.corrupt')) {
+        try { this.retainArchive(await fs.readFile(dest, 'utf8'), retained) }
+        catch (error) { this.warn('snapshot archive unavailable', { dest, error: String(error) }); return }
+        continue
+      }
+      if (!dest.endsWith('.json')) continue
+      const h = await this.load(dest, retained)
+      if (!h) continue
+      total++
+      if (safe && !skipped) {
+        try {
+          if (!this.library.isIndexReady?.()) safe = false
+          else if (await this.absent(h, ids)) missing.add(dest)
+        } catch (error) {
+          safe = false
+          this.warn('snapshot lookup failed', { error: String(error) })
+        }
+      }
+      if (h.points.length > limit || missing.has(dest)) pending.add(dest)
+      else for (const point of h.points) retained.add(point.hash)
+    }
+    if (this.stopped) return
+    if (!safe || !this.library.isIndexReady?.()) {
+      if (!manual) this.missing.clear()
+      return
+    }
+    if (!manual && missing.size > 20 && missing.size * 2 > total) {
+      this.missing.clear()
+      this.warn('too many missing snapshot histories', { missing: missing.size, total })
+      return
+    }
+    const previous = this.missing
+    if (!manual) this.missing = missing
+    // Re-read only candidates outside the queue. A concurrent writer owns the newer history.
+    for (const dest of pending) {
+      if (this.stopped) return
+      const h = await this.load(dest, retained)
+      if (!h) continue
+      const remove = missing.has(dest) && (manual || previous.has(dest))
+      if (remove || h.points.length > limit) {
+        await this.serialize(async () => {
+          if (this.stopped || guard.changed.has(dest)) return
+          if (remove && this.library.isIndexReady?.()) {
+            await fs.unlink(dest)
+            h.points.length = 0
+          } else if (h.points.length > limit && this.library.isIndexReady?.()) {
+            h.points.length = limit
+            await this.writeHistory(dest, h)
+          }
+        })
+      }
+      for (const point of h.points) retained.add(point.hash)
+    }
+    const batch: string[] = []
+    const flush = () => this.serialize(async () => {
+      for (const dest of batch.splice(0)) {
+        if (this.stopped) return
+        if (!retained.has('sha256:' + path.basename(dest))) await fs.unlink(dest)
+      }
+    })
+    for await (const dest of this.files(this.objects)) {
+      const name = path.basename(dest)
+      if (!OBJECT.test(name) || retained.has('sha256:' + name)) continue
+      batch.push(dest)
+      if (batch.length === 16) await flush()
+    }
+    if (batch.length) await flush()
+  }
+
+  async cleanup() {
+    if (!this.ready) throw failure('快照存储尚未就绪', 'Snapshot storage is not ready')
+    await this.sweep(true)
+    return this.usage()
   }
 }

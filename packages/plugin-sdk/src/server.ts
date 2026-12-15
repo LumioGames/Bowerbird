@@ -26,6 +26,10 @@ export interface LibraryReader {
   readonly name: string
   /** Absolute root folder (read-only use: reading files). */
   readonly root: string
+  /** False until the startup scan has completed. Absence is inconclusive while rebuilding. */
+  isIndexReady?(): boolean
+  /** Includes trash entries. Null means the index cannot establish membership yet. */
+  hasAssetOrTrash?(id: Guid): boolean | null
   get(id: Guid): Promise<AssetDetail | null>
   getByPath(path: string): Promise<AssetDetail | null>
   search(query: Query): Promise<SearchResponse>

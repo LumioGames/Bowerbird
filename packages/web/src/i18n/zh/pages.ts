@@ -110,7 +110,8 @@ const zh: Record<string, string> = {
 
   /* versions */
   'ver.noPluginTitle': '只记录了变化，没有保存旧文件',
-  'ver.noPluginText': '当前没有启用版本插件。可在插件设置中重新开启版本快照，或选择其他版本插件。',
+  'ver.noDefaultStore': '当前没有启用版本插件。可在插件设置中选择版本插件。',
+  'ver.noPluginText': '当前没有启用版本插件。可在插件设置中重新开启{name}，或选择其他版本插件。',
   'ver.pluginSettings': '前往插件设置',
   'ver.pickPlugin': '选择版本插件…',
   'ver.pickTitle': '选择版本插件',

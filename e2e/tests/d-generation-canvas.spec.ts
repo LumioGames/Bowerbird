@@ -135,9 +135,10 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
   })
 
   test('enables generation plugins, configures the gateway, generates and picks candidates, then returns from a canvas node to the original Relations tab', async ({ page }) => {
-    // 1. Verify optional built-ins start disabled (zero Phase 1 regression)
-    const initialInfo = await bb.api.libraries.get(bb.lib)
-    expect(initialInfo.hasCreators).toBe(false)
+    // The built-in scene creator has no I/O routes. Only routed creators enable 新建画布.
+    const initial = await bb.api.creators.list(bb.lib)
+    expect(initial.creators.map(c => c.pluginId)).toContain('bowerbird.scene')
+    expect(initial.creators.some(c => !!c.ioRoutes?.length)).toBe(false)
 
     // 2. Open Settings -> Plugins in browser and enable `bowerbird.gen-image`
     await page.goto(`${bb.url}/libraries/${encodeURIComponent(bb.lib)}/settings/plugins`)

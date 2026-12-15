@@ -1,9 +1,10 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import type { AssetDetail, AssetSummary, Provenance } from '@bowerbird/schema'
+import type { AssetDetail, AssetSummary, CreatorInfo, Provenance } from '@bowerbird/schema'
 import { cn } from '@bowerbird/plugin-sdk/web'
-import { t } from '../lib/i18n'
+import { t, useLocale } from '../lib/i18n'
+import { textOf } from '../plugins/text'
 import { Icon } from '../components/Icon'
 import { AssetThumb } from '../components/AssetThumb'
 import { IssueMark, ReviewMark, StageMark } from '../components/marks'
@@ -11,9 +12,9 @@ import { AssetContextMenu } from '../overlays/asset-actions'
 import { openQuickLook } from '../overlays/quicklook'
 import { Btn, Grow, Num, Skeleton } from '../pages/shared/ui'
 import { PointMenu, type MenuEntry } from '../pages/shared/menu'
-import { dayTime } from '../pages/shared/text'
+import { dayTime, who } from '../pages/shared/text'
 import { overlayOpen, typing } from '../pages/shared/bridge'
-import { useLineage } from '../pages/shared/queries'
+import { useLineage, usePlugins } from '../pages/shared/queries'
 import { comparePath } from '../detail/banners'
 import {
   buildGraph, chainTypes, cyclePath, DEFAULT_GRAPH_TYPES, fitView, mergeLineage, methodLabel, minZoom, nextReference, readingOrder, ZOOM_MAX, ZOOM_THUMBS,
@@ -49,11 +50,17 @@ export function resetGraphTypes(): void { chosenTypes = DEFAULT_GRAPH_TYPES }
  * references, the default) → followed like sources → off.「适应」shrinks until the whole graph is in view, the zoom
  * controls reach as far, and below 40 % a node is only its picture.
  */
-export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: string; asset: AssetDetail; onOpenAsset(id: string): void; focusRel?: FocusRel | null }) {
+export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: { lib: string; asset: AssetDetail; creators?: readonly CreatorInfo[]; onOpenAsset(id: string): void; focusRel?: FocusRel | null }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [opts, setOpts] = React.useState<GraphOpts>({ down: 2, open: {} })
-  const [types, setTypesState] = React.useState<GraphTypes>(chosenTypes)
+  const [types, setTypesState] = React.useState<GraphTypes>(() => {
+    // Reveal a linked relation even when its type was hidden, without changing the saved legend.
+    if (!focusRel) return chosenTypes
+    const { type } = focusRel
+    if (type === 'reference') return { ...chosenTypes, reference: chosenTypes.reference === 'off' ? 'near' : chosenTypes.reference }
+    return { ...chosenTypes, [type === 'source' || type === 'belongs' ? type : 'uses']: true }
+  })
   const setTypes = (next: GraphTypes) => { chosenTypes = next; setTypesState(next) }
   /* what each asset was made from (ADR-073, ADR-083): the chains of the followed types — sources to the top by default,
      references too once switched on — and, while references stay at one level, the centre's own references asked for
@@ -71,10 +78,18 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
   const failed = (chained && (upChain.isError || downChain.isError)) || (near && (upNear.isError || downNear.isError))
   const refetch = () => { for (const q of [upChain, downChain, upNear, downNear]) void q.refetch() }
 
+  const locale = useLocale()
+  // The manifest translations may arrive after the creator list. Creator IDs use <plugin>:<creator>,
+  // provenance methods use <plugin>/<creator>.
+  const plugins = usePlugins().data?.plugins
+  const methodNames = React.useMemo(() => {
+    const byId = new Map(plugins?.map(p => [p.id, p]))
+    return new Map((creators ?? []).map(c => [c.id.replace(':', '/'), textOf(byId.get(c.pluginId), c.displayName, locale)]))
+  }, [creators, plugins, locale])
   const G: Graph | null = React.useMemo(() => {
     if (!up || !down) return null
-    return buildGraph({ center: asset, up, down, relations: asset.relations, provenance: asset.provenance }, { ...opts, types }, t)
-  }, [asset, up, down, opts, types])
+    return buildGraph({ center: asset, methodNames, up, down, relations: asset.relations, provenance: asset.provenance }, { ...opts, types }, t)
+  }, [asset, up, down, opts, types, methodNames])
 
   const names = React.useMemo(() => {
     const m = new Map<string, string>()
@@ -97,31 +112,51 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
   const fitted = React.useRef<string | null>(null)
   const pan = React.useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null)
 
-  /* opening: centred when it fits at a readable scale, else 55 % with the centre asset in view;「适应」(`whole`):
-     shrunk until the whole graph is inside (ADR-083) */
-  const viewSize = (withPanel = !!panel) => { const el = viewRef.current; return el ? { W: el.clientWidth - (withPanel ? 300 : 0), H: el.clientHeight } : { W: 0, H: 0 } }
+  /* The shell inspector already reduces the view's width. Only the graph's own panel overlays it. */
+  const viewSize = React.useCallback(() => {
+    const el = viewRef.current
+    return el ? { W: el.clientWidth - (panel ? 300 : 0), H: el.clientHeight } : { W: 0, H: 0 }
+  }, [panel])
   const fit = React.useCallback((animate: boolean, whole = false) => {
     if (!G) return
     const { W, H } = viewSize()
     if (W <= 0 || H <= 0) return
     setAnim(animate); setView(fitView(G.bounds, W, H, G.nodes.get(asset.id)!.x, whole))
-  }, [G, asset.id, panel]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [G, asset.id, viewSize])
   /** How far out the zoom controls go on this graph: 35 %, or as far as the whole graph needs. */
   const zoomFloor = () => { const { W, H } = viewSize(); return G ? minZoom(G.bounds, W, H) : 0.35 }
 
-  /* fit when the graph opens, and again while parts of it are still arriving (downstream after upstream) — until the
-     person pans or zooms */
+  /* Opening and node changes use the readable scale until a manual pan or zoom. The inspector column
+     can still be animating when we switch from the canvas, so wait for a stable visible area. */
   const userMoved = React.useRef(false)
+  React.useLayoutEffect(() => { userMoved.current = false; fitted.current = null }, [asset.id])
   React.useLayoutEffect(() => {
-    if (!G) return
-    const key = `${asset.id}|${G.order.join(',')}`
+    const el = viewRef.current
+    if (!G || !el || userMoved.current) return
+    const key = JSON.stringify([asset.id, G.order])
     if (fitted.current === key) return
-    const sameAsset = fitted.current?.startsWith(`${asset.id}|`)
-    if (sameAsset && userMoved.current) return
-    if (!sameAsset) userMoved.current = false
-    fitted.current = key
-    fit(false)
-  }, [G, asset.id, fit])
+    let frame = 0
+    const measure = () => {
+      cancelAnimationFrame(frame)
+      const { W, H } = viewSize()
+      if (W <= 0 || H <= 0) return
+      // Let the browser start any grid transition before testing for a stable size.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          const current = viewSize()
+          if (W !== current.W || H !== current.H) { measure(); return }
+          observer?.disconnect()
+          if (userMoved.current) return
+          fit(false)
+          fitted.current = key
+        })
+      })
+    }
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+    observer?.observe(el)
+    measure()
+    return () => { observer?.disconnect(); cancelAnimationFrame(frame) }
+  }, [G, asset.id, fit, viewSize])
   React.useEffect(() => { setPanel(null); setSel([]); setOpts({ down: 2, open: {} }) }, [asset.id])
 
   /* opened for one relation (重新指定… on the integrity page): show its panel */
@@ -293,7 +328,7 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
       return (
         <div key={n.key} {...common} {...keys(n, () => openPanel({ rec: n.rec!, of: n.recOf! }))} aria-label={t('rec.title')} className={cn('w2-gn w2-gn--rec', hl.has(n.key) && 'w2-gn--hl')} style={pos} title={t('rec.title')} onClick={() => openPanel({ rec: n.rec!, of: n.recOf! })}>
           <Icon name={n.rec!.method === 'ai-generate' ? 'sparkles' : 'activity'} />
-          <div><b>{methodLabel(n.rec!.method, t)}</b><small>{n.rec!.by}</small></div>
+          <div><b>{methodLabel(n.rec!.method, t, methodNames)}</b><small>{who(n.rec!.by)}</small></div>
         </div>
       )
     }
@@ -310,7 +345,7 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
       const items = n.items!
       const pend = items.filter(x => x.review === 'pending').length
       const iss = items.filter(x => x.issueLevel)
-      const title = `${n.members ? t('graph.membersShort') : n.rec ? methodLabel(n.rec.method, t) : t('w2.rel.type.source')} · ${items.length}`
+      const title = `${n.members ? t('graph.membersShort') : n.rec ? methodLabel(n.rec.method, t, methodNames) : t('w2.rel.type.source')} · ${items.length}`
       const toggle = () => setOpts(o => ({ ...o, open: { ...o.open, [n.gkey!]: !o.open[n.gkey!] } }))
       if (n.kind === 'group') {
         return (
@@ -321,7 +356,7 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
               {pend > 0 && <span className="w2-corner w2-corner--br"><ReviewMark review="pending" size="sm" /><Num>{pend}</Num></span>}
             </div>
             <div className="w2-gn__name">{title}</div>
-            <div className="w2-gn__sub">{n.rec ? n.rec.by : t('rel.designObject')}</div>
+            <div className="w2-gn__sub">{n.rec ? who(n.rec.by) : t('rel.designObject')}</div>
           </div>
         )
       }
@@ -330,7 +365,7 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
         <div key={n.key} {...common} className={cn('w2-gn w2-gn--frame', hl.has(n.key) && 'w2-gn--hl')} style={pos}>
           <div className="w2-gn__fhead">
             <Icon name={n.members ? 'layers' : 'activity'} size={12} /><b>{title}</b>
-            {n.rec && n.recOf && <button type="button" className="w2-gn__frec" onClick={() => openPanel({ rec: n.rec!, of: n.recOf! })}>{n.rec.by}</button>}
+            {n.rec && n.recOf && <button type="button" className="w2-gn__frec" onClick={() => openPanel({ rec: n.rec!, of: n.recOf! })}>{who(n.rec.by)}</button>}
             <Btn size="sm" variant="ghost" iconOnly icon="minus" aria-label={t('graph.collapse')} title={t('graph.collapse')} onClick={toggle} />
           </div>
           <div className="w2-gn__grid">
@@ -465,8 +500,8 @@ export function RelationGraph({ lib, asset, onOpenAsset, focusRel }: { lib: stri
           <aside className="w2-rg__panel" aria-label={t('graph.panel')}>
             <Btn size="sm" variant="ghost" iconOnly icon="x" className="w2-rg-p__x" aria-label={t('w2.common.close')} onClick={() => setPanel(null)} />
             {'rec' in panel
-              ? <><h5><Icon name={panel.rec.method === 'ai-generate' ? 'sparkles' : 'activity'} />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={panel.rec} of={panel.of} names={names} onOpen={onOpenAsset} /></>
-              : (() => { const e = G.edges.find(x => x.key === panel.edge); return e ? <EdgePanel key={e.key} lib={lib} edge={e} names={names} onOpen={onOpenAsset} onClose={() => setPanel(null)} /> : null })()}
+              ? <><h5><Icon name={panel.rec.method === 'ai-generate' ? 'sparkles' : 'activity'} />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={panel.rec} of={panel.of} names={names} methodNames={methodNames} onOpen={onOpenAsset} /></>
+              : (() => { const e = G.edges.find(x => x.key === panel.edge); return e ? <EdgePanel key={e.key} lib={lib} edge={e} names={names} methodNames={methodNames} onOpen={onOpenAsset} onClose={() => setPanel(null)} /> : null })()}
           </aside>
         )}
         {menu && <PointMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}

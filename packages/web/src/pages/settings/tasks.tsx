@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import type { JobInfo } from '@bowerbird/schema'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { IssuesQuery, JobInfo } from '@bowerbird/schema'
 import { api } from '../../lib/api'
 import { t } from '../../lib/i18n'
 import { qk } from '../../lib/keys'
@@ -8,13 +8,27 @@ import { Icon } from '../../components/Icon'
 import { toast } from '../../overlays/toast'
 import { Btn, Grow, Num, Progress, Skeleton, Tag } from '../shared/ui'
 import { ago, errText, fmtInt } from '../shared/text'
-import { useJobs } from '../shared/queries'
+import { useJobs, usePlugins } from '../shared/queries'
+import { useLibrary } from '../../lib/library'
 import { pluginText } from '../../plugins/text'
 import { Card, Heading, Row } from './parts'
 
-/** A failed job whose reason names a plugin this machine lacks gets「去安装」instead of a retry. */
-export function needsPlugin(j: Pick<JobInfo, 'error' | 'retryable'>): boolean {
-  return j.retryable === false && /插件|plugin/i.test(j.error ?? '')
+const missingPlugins: IssuesQuery = { type: ['plugin-missing'] }
+
+/** A candidate can be picked more than once, and several picks can replace the same asset.
+ * After the first pick only the candidates themselves tell us how many are left. */
+function CandidateState({ lib, job }: { lib: string; job: JobInfo }) {
+  const total = job.candidateCount ?? 0
+  const hasPicks = job.outputs.length > 0
+  const pending = useQuery({
+    queryKey: [...qk.jobCandidates(lib, job.id), job.updatedAt],
+    queryFn: () => api.jobs.candidates(lib, job.id),
+    enabled: hasPicks,
+    select: result => result.candidates.filter(c => !c.pickedAssetId).length
+  })
+  const remaining = hasPicks ? pending.data : total
+  if (remaining == null) return t('set.t.generated')
+  return remaining ? t('set.t.awaitingPick', { n: remaining }) : t('set.t.done')
 }
 
 function jobState(j: JobInfo): string {
@@ -22,6 +36,7 @@ function jobState(j: JobInfo): string {
   if (j.status === 'queued') return t('set.t.queued')
   if (j.status === 'failed') return pluginText(j.pluginId, j.error) ?? t('set.t.failed')
   if (j.status === 'cancelled') return t('set.t.cancelled')
+  if (j.status === 'done' && (j.delivery === 'pick' || j.candidateCount != null)) return t('set.t.done')
   return pluginText(j.pluginId, j.message) ?? t('set.t.done')
 }
 
@@ -34,6 +49,13 @@ export function TasksSection({ lib }: { lib: string }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const q = useJobs(lib)
+  const plugins = usePlugins()
+  const library = useLibrary()
+  const missing = useQuery({
+    queryKey: qk.issues(lib, missingPlugins),
+    queryFn: () => api.issues.list(lib, missingPlugins),
+    enabled: q.data?.failed.some(f => f.assetId) ?? false
+  })
   const refresh = () => void qc.invalidateQueries({ queryKey: qk.jobs(lib) })
   const run = async (f: () => Promise<unknown>, msg?: string) => { try { await f(); refresh(); if (msg) toast({ kind: 'success', title: msg }) } catch (e) { toast({ kind: 'error', title: errText(e) }) } }
   if (q.isPending) return <><Heading title={t('set.tasks')} sub={t('set.tasks.sub')} /><Skeleton rows={4} /></>
@@ -41,7 +63,25 @@ export function TasksSection({ lib }: { lib: string }) {
   const j = q.data
   const stages = j.stages.filter(s => !s.idle)
   const scan = j.scan
-  const retryable = j.failed.filter(f => f.retryable !== false)
+  const installed = plugins.data
+    ? new Map(plugins.data.plugins.map(p => [p.id, p.status !== 'missing']))
+    : new Map(library.data?.requiredPlugins.map(p => [p.id, p.installed]))
+  const missingByAsset = new Map<string, string>()
+  for (const issue of missing.data?.issues ?? []) {
+    if (issue.type === 'plugin-missing' && issue.assetId && typeof issue.details.plugin === 'string') {
+      missingByAsset.set(issue.assetId, issue.details.plugin)
+    }
+  }
+  const failures = j.failed.map(job => {
+    const issuePlugin = job.assetId ? missingByAsset.get(job.assetId) : undefined
+    const id = job.pluginId ?? issuePlugin
+    const present = id ? installed.get(id) : undefined
+    // Absence from a loaded list also covers uninstalled creators no longer required by the library.
+    const absent = present === false || (present == null && (plugins.isSuccess || id === issuePlugin))
+    const install = id && absent ? id : null
+    return { job, install, retry: !install && job.retryable !== false }
+  })
+  const retryable = failures.filter(f => f.retry)
   const openAction = (job: JobInfo) => {
     if (!job.action || !job.pluginId) return
     const qs = new URLSearchParams(job.action.params ?? {}).toString()
@@ -56,7 +96,7 @@ export function TasksSection({ lib }: { lib: string }) {
           {j.creates.map(c => (
             <div key={c.id} className="w2-tk__f" data-job={c.id}>
               <span className="w2-thumb"><Icon name="sparkles" /></span>
-              <span className="w2-tk__jm"><b>{pluginText(c.pluginId, c.creatorName) ?? c.creator ?? c.id}</b><small>{c.pluginId ?? ''} · {jobState(c)}</small></span>
+              <span className="w2-tk__jm"><b>{pluginText(c.pluginId, c.creatorName) ?? c.creator ?? c.id}</b><small>{c.pluginId ?? ''} · {c.status === 'waiting-pick' ? <CandidateState lib={lib} job={c} /> : jobState(c)}</small></span>
               {c.status === 'running' && c.progress != null && <Progress value={c.progress} style={{ width: 140 }} />}
               {c.action && <Btn size="sm" variant="primary" onClick={() => openAction(c)}>{pluginText(c.pluginId, c.action.label)}</Btn>}
               {(c.status === 'running' || c.status === 'queued') && <Btn size="sm" onClick={() => void run(() => api.jobs.cancel(lib, c.id), t('set.t.cancelledToast', { name: pluginText(c.pluginId, c.creatorName) ?? c.id }))}>{t('w2.common.cancel')}</Btn>}
@@ -102,15 +142,15 @@ export function TasksSection({ lib }: { lib: string }) {
           {retryable.length > 0 && <Btn size="sm" onClick={() => void run(() => api.jobs.retry(lib, { failed: true }), t('set.t.retriedAll', { n: retryable.length }))}>{t('set.t.retryAll')}</Btn>}
         </div>
         {j.failed.length
-          ? j.failed.map(f => (
+          ? failures.map(({ job: f, install, retry }) => (
               <div key={f.id} className="w2-tk__f" data-failed={f.id}>
                 <b>{f.assetName ?? pluginText(f.pluginId, f.creatorName) ?? f.id}</b>
                 {f.stage && <Tag small>{t(`stage.${f.stage}`)}</Tag>}
                 <small>{f.pluginId ? pluginText(f.pluginId, f.error) : f.error}</small>
                 <Grow />
-                {f.retryable !== false
+                {retry
                   ? <Btn size="sm" onClick={() => void run(() => api.jobs.retry(lib, { jobIds: [f.id] }), t('set.t.retried', { name: f.assetName ?? f.id }))}>{t('w2.common.retry')}</Btn>
-                  : needsPlugin(f) ? <Btn size="sm" onClick={() => navigate(`/libraries/${encodeURIComponent(lib)}/settings/plugins`)}>{t('viewer.plugin.install')}</Btn> : null}
+                  : install ? <Btn size="sm" onClick={() => navigate(`/libraries/${encodeURIComponent(lib)}/settings/plugins?focus=${encodeURIComponent(install)}`)}>{t('viewer.plugin.install')}</Btn> : null}
               </div>
             ))
           : <p className="w2-st__none">{t('set.t.noFailed')}</p>}

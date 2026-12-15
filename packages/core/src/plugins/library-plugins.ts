@@ -337,7 +337,12 @@ export class LibraryPluginsImpl implements LibraryPlugins, LibraryPluginsExtras 
       pluginName: e.pluginName,
       displayName: e.creator.displayName,
       params: e.creator.params ?? {},
-      inputs: (e.creator.inputs ?? []).map(i => ({ role: i.role, required: i.required, ...(i.formats ? { formats: i.formats } : {}), ...(i.views ? { views: true } : {}) })),
+      inputs: (e.creator.inputs ?? []).map(i => ({
+        role: i.role, required: i.required,
+        ...(i.displayName !== undefined ? { displayName: i.displayName } : {}),
+        ...(i.formats ? { formats: i.formats } : {}),
+        ...(i.views ? { views: true } : {})
+      })),
       ...(e.creator.page ? { page: e.creator.page } : {}),
       ...(e.creator.ioRoutes?.length ? { ioRoutes: e.creator.ioRoutes } : {}),
       ...(typeof e.creator.getParams === 'function' ? { dynamicParams: true } : {})

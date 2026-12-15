@@ -32,11 +32,11 @@ export function thumbKind(a: AssetSummary): ThumbKind {
 
 function ext(name: string): string { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i) : '' }
 
-function Placeholder({ icon, text, tone, children }: { icon: string; text?: React.ReactNode; tone?: 'danger'; children?: React.ReactNode }) {
+function Placeholder({ icon, text, children }: { icon: string; text?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="grid justify-items-center gap-1.5 p-2 text-center text-[11px] leading-[14px] text-ink-3">
       <Icon name={icon} size={20} />
-      {text != null && <span className={cn('max-w-full overflow-hidden text-ellipsis', tone === 'danger' && 'text-danger-ink')}>{text}</span>}
+      {text != null && <span className="max-w-full overflow-hidden text-ellipsis">{text}</span>}
       {children}
     </div>
   )
@@ -57,6 +57,7 @@ export function AssetThumb({ asset: a, size, fit = 'contain', className, arrive 
   const progress = useProgress(a.id)
   const [broken, setBroken] = React.useState(false)
   React.useEffect(() => setBroken(false), [a.thumbnail])
+  const failure = kind === 'failed' ? t('cell.failed') : undefined
   let inner: React.ReactNode
   switch (kind) {
     case 'ready':
@@ -74,7 +75,15 @@ export function AssetThumb({ asset: a, size, fit = 'contain', className, arrive 
       )
       break
     case 'render': inner = <Placeholder icon="circle-dashed" text={rendering ? t('cell.rendering') : t('cell.waiting')} />; break
-    case 'failed': inner = <Placeholder icon={kindIcon(a.format)} text={t('cell.failed')} tone="danger" />; break
+    case 'failed':
+      // Rows and pickers size the cell through its parent. Both dimensions must accommodate the label.
+      inner = (
+        <div className="grid w-full justify-items-center gap-1.5 text-danger-ink">
+          <Icon name={kindIcon(a.format)} className="[@container_(min-width:56px)_and_(min-height:56px)]:size-5" />
+          <span className="hidden max-w-full truncate text-[11px] leading-[14px] [@container_(min-width:56px)_and_(min-height:56px)]:block">{failure}</span>
+        </div>
+      )
+      break
     case 'unknown': inner = <Placeholder icon="file" text={<span className="font-mono">{ext(a.name)}</span>} />; break
     case 'plugin': inner = <Placeholder icon="puzzle" text={t('cell.needs', { name: pluginText(a.missingPlugin?.id, a.missingPlugin?.displayName ?? a.missingPlugin?.id ?? '') })} />; break
     case 'doc': inner = <DocCard title={a.cellText?.title ?? a.name} excerpt={a.cellText?.excerpt} />; break
@@ -83,7 +92,10 @@ export function AssetThumb({ asset: a, size, fit = 'contain', className, arrive 
   return (
     <div
       data-thumb={kind}
-      className={cn('relative grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden bg-surface-well text-ink-3', size == null && 'size-full', className)}
+      title={failure}
+      role={failure ? 'img' : undefined}
+      aria-label={failure}
+      className={cn('relative grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden bg-surface-well text-ink-3', size == null && 'size-full', failure && '[container-type:size]', className)}
       style={size != null ? { width: size, height: size } : undefined}
     >
       {inner}

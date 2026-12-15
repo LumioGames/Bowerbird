@@ -1,8 +1,11 @@
 import type { ReviewStatus, Stage } from '@bowerbird/schema'
-import { t } from './i18n'
+import { getLocale, t } from './i18n'
 
 /** Display helpers shared by the shell. Numbers ≥ 4 digits get thousands separators (design-system README「文案」). */
 export function fmtInt(n: number): string { return n.toLocaleString('en-US') }
+export function fmtNewAssets(n: number): string {
+  return t(new Intl.PluralRules(getLocale()).select(n) === 'one' ? 'grid.newAsset' : 'grid.newAssets', { n })
+}
 export function fmtSize(b: number): string {
   if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB'
   if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB'

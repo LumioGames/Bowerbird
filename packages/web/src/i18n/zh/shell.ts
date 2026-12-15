@@ -316,6 +316,7 @@ const zh: Record<string, string> = {
   'fp.saveSmart': '保存为智能文件夹',
 
   /* grid */
+  'grid.newAsset': '有 {n} 个新资产 · 显示',
   'grid.newAssets': '有 {n} 个新资产 · 显示',
   'grid.label': '资产',
   'cell.processing': '正在处理',

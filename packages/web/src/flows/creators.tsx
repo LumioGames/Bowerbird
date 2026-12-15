@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo } from '@bowerbird/schema'
+import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput } from '@bowerbird/schema'
 import { Button, Input, Switch, Textarea, ToggleGroup, ToggleGroupItem } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
@@ -10,7 +10,7 @@ import { pickAsset } from '../shell/picker'
 import { Icon } from '../components/Icon'
 import { AssetThumb } from '../components/AssetThumb'
 import { libPath, rt } from '../shell/runtime'
-import { enumLabel, pluginSchema, pluginText } from '../plugins/text'
+import { creatorInputName, enumLabel, pluginSchema, pluginText } from '../plugins/text'
 
 /**
  * Creation ways from creator plugins (ADR-016): the shell draws the form each one declares — inputs by role
@@ -20,15 +20,17 @@ import { enumLabel, pluginSchema, pluginText } from '../plugins/text'
  */
 export type Schema = { type?: string; title?: string; description?: string; enum?: unknown[]; enumNames?: string[]; 'x-enumNames'?: string[]; default?: unknown; format?: string; maxLength?: number; minimum?: number; maximum?: number; properties?: Record<string, Schema>; required?: string[]; 'x-placeholder'?: string; 'x-widget'?: 'textarea' | 'segmented' | string }
 
-/**
- * A creation way fits the selection when it has required inputs and the one selected asset fills all of them: the
- * format matches, and an input that needs a turnaround sheet (`views`) gets an asset with a view grid.
- */
-export function creatorFits(c: CreatorInfo, sel: readonly AssetSummary[]): boolean {
-  const req = c.inputs.filter(i => i.required)
-  if (!req.length || sel.length !== 1) return false
+/** Offer and prefill the same single slot, preferring the first compatible required input. */
+export function creatorInputFor(c: CreatorInfo, sel: readonly AssetSummary[]): CreatorInput | undefined {
+  if (sel.length !== 1) return
   const a = sel[0]!
-  return req.every(i => (!i.formats?.length || i.formats.includes(a.format)) && (!i.views || a.hasViews === true)) && !a.flags.includes('missing')
+  if (a.flags.includes('missing')) return
+  const matches = c.inputs.filter(i => (!i.formats?.length || i.formats.includes(a.format)) && (!i.views || a.hasViews))
+  return matches.find(i => i.required) ?? matches[0]
+}
+
+export function creatorFits(c: CreatorInfo, sel: readonly AssetSummary[]): boolean {
+  return !!creatorInputFor(c, sel)
 }
 
 export async function startCreator(c: CreatorInfo, preselected: readonly AssetSummary[] = []): Promise<void> {
@@ -50,12 +52,10 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
   // the plugin's names, form and input roles in the shell's language (its manifest translations)
   const schema = React.useMemo(() => pluginSchema(c.pluginId, c.params as Schema), [c])
   const name = pluginText(c.pluginId, c.displayName)
-  const role = (r: string) => pluginText(c.pluginId, r)
   const [vals, setVals] = React.useState<Record<string, unknown>>(() => defaults(schema))
   const [ins, setIns] = React.useState<Record<string, AssetSummary>>(() => {
-    const o: Record<string, AssetSummary> = {}
-    for (const inp of c.inputs) { const hit = preselected.find(a => (!inp.formats?.length || inp.formats.includes(a.format)) && (!inp.views || a.hasViews === true)); if (hit) o[inp.role] = hit }
-    return o
+    const input = creatorInputFor(c, preselected)
+    return input ? { [input.role]: preselected[0]! } : {}
   })
   const [invalid, setInvalid] = React.useState<string | null>(null)
   const firstIn = Object.values(ins)[0]
@@ -63,7 +63,7 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
 
   const start = async () => {
     const miss = c.inputs.find(i => i.required && !ins[i.role])
-    if (miss) { toast({ title: t('cr.needInput', { role: role(miss.role) }) }); return }
+    if (miss) { toast({ title: t('cr.needInput', { role: creatorInputName(c.pluginId, miss) }) }); return }
     const need = missingRequired(schema, vals)
     if (need) { setInvalid(need); return }
     try {
@@ -87,9 +87,10 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
           <div className="mb-1 grid gap-0.5 rounded-md bg-surface-well p-1">
             {c.inputs.map(inp => {
               const a = ins[inp.role]
+              const label = creatorInputName(c.pluginId, inp)
               return (
                 <div key={inp.role} className="grid min-h-10 grid-cols-[88px_minmax(0,1fr)] items-center gap-2 px-2">
-                  <span className="grid text-[12px] font-semibold text-ink-2">{role(inp.role)}{!inp.required && <small className="font-normal text-ink-3">{t('common.optional')}</small>}</span>
+                  <span className="grid text-[12px] font-semibold text-ink-2">{label}{!inp.required && <small className="font-normal text-ink-3">{t('common.optional')}</small>}</span>
                   {a ? (
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="size-8 shrink-0 overflow-hidden rounded-sm"><AssetThumb asset={a} fit="cover" /></span>
@@ -98,7 +99,7 @@ function CreatorForm({ creator: c, preselected, onClose }: { creator: CreatorInf
                     </span>
                   ) : (
                     <Button size="sm" className="justify-self-start" onClick={async () => {
-                      const picked = await pickAsset({ title: t('cr.pickRole', { role: role(inp.role) }), formats: inp.formats, views: inp.views })
+                      const picked = await pickAsset({ title: t('cr.pickRole', { role: label }), formats: inp.formats, views: inp.views })
                       if (picked) setIns(s => ({ ...s, [inp.role]: picked }))
                     }}><Icon name="plus" size={12} />{t('cr.pick')}</Button>
                   )}
@@ -136,7 +137,7 @@ function ParamFields({ schema, vals, setVals, invalid, setInvalid }: {
         const Row = isTextual(s) ? 'label' : 'div'
         return (
           <Row key={k} className="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-2 has-[textarea]:items-start">
-            <span className="text-[12px] font-semibold text-ink-2 [label:has(textarea)_&]:pt-1.5">{s.title ?? k}</span>
+            <span title={s.description} className="text-[12px] font-semibold text-ink-2 [label:has(textarea)_&]:pt-1.5">{s.title ?? k}</span>
             <ParamField name={k} schema={s} value={vals[k]} invalid={invalid === k} required={required.has(k)}
               onChange={v => { setVals(o => ({ ...o, [k]: v })); if (invalid === k) setInvalid(null) }} />
           </Row>
@@ -232,8 +233,9 @@ function ParamField({ name, schema: s, value, onChange, invalid, required }: { n
     return <Input className="max-w-[140px]" inputMode="numeric" value={value == null ? '' : String(value)} placeholder={s['x-placeholder'] ?? ''} data-invalid={invalid || undefined} aria-label={s.title ?? name}
       onChange={e => { const v = e.target.value.trim(); onChange(v === '' ? undefined : Number.isNaN(Number(v)) ? v : Number(v)) }} />
   }
+  const placeholder = [required && t('common.required'), s['x-placeholder']].filter(Boolean).join(' · ')
   if (widget === 'textarea' || s.format === 'textarea') {
-    return <Textarea rows={3} value={value == null ? '' : String(value)} placeholder={required ? t('common.required') : s['x-placeholder'] ?? ''} data-invalid={invalid || undefined} aria-label={s.title ?? name} onChange={e => onChange(e.target.value)} />
+    return <Textarea rows={3} value={value == null ? '' : String(value)} placeholder={placeholder} data-invalid={invalid || undefined} aria-label={s.title ?? name} onChange={e => onChange(e.target.value)} />
   }
-  return <Input value={value == null ? '' : String(value)} placeholder={required ? t('common.required') : s['x-placeholder'] ?? ''} data-invalid={invalid || undefined} aria-label={s.title ?? name} onChange={e => onChange(e.target.value)} />
+  return <Input value={value == null ? '' : String(value)} placeholder={placeholder} data-invalid={invalid || undefined} aria-label={s.title ?? name} onChange={e => onChange(e.target.value)} />
 }

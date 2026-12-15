@@ -32,7 +32,7 @@ export function AssetRow({ a, onOpen }: { a: AssetSummary; onOpen(id: string): v
  * How asset `of` was made: its provenance, its inputs (its source / reference relations with their roles) and, when
  * it came out of a run with other outputs, the whole batch (found by search, `filter.batch`).
  */
-export function ProvenanceBody({ lib, rec, of, names, onOpen }: { lib: string; rec: Provenance; of: string; names: Map<string, string>; onOpen(id: string): void }) {
+export function ProvenanceBody({ lib, rec, of, names, methodNames, onOpen }: { lib: string; rec: Provenance; of: string; names: Map<string, string>; methodNames: ReadonlyMap<string, string>; onOpen(id: string): void }) {
   const owner = useAsset(lib, of)
   const batch = useSearch(lib, { filter: { batch: rec.batch, includeAuxiliary: true }, limit: 200 }, !!rec.batch)
   const outputs = rec.batch ? batch.data?.items ?? [] : []
@@ -41,7 +41,7 @@ export function ProvenanceBody({ lib, rec, of, names, onOpen }: { lib: string; r
   return (
     <>
       <KV rows={[
-        [t('w2.rec.method'), methodLabel(rec.method, t)],
+        [t('w2.rec.method'), methodLabel(rec.method, t, methodNames)],
         [t('w2.rec.tool'), rec.tool || '—'],
         rec.plugin ? [t('w2.rec.plugin'), <Mono>{rec.plugin}</Mono>] : null,
         [t('w2.rec.by'), <Mono>{who(rec.by)}</Mono>],
@@ -77,15 +77,15 @@ export function matchRelation(list: RelationView[] | undefined, rel: RelRef): Re
   return list?.find(r => r.type === rel.type && r.to === rel.to && (r.slot ?? '') === (rel.slot ?? ''))
 }
 
-export function EdgePanel({ lib, edge, names, onOpen, onClose }: { lib: string; edge: GEdge; names: Map<string, string>; onOpen(id: string): void; onClose(): void }) {
+export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose }: { lib: string; edge: GEdge; names: Map<string, string>; methodNames: ReadonlyMap<string, string>; onOpen(id: string): void; onClose(): void }) {
   const qc = useQueryClient()
   const rel = edge.rel
   const fromQ = useAsset(lib, rel?.from)
   const rv = rel ? matchRelation(fromQ.data?.relations.outgoing, rel) : undefined
   const toQ = useAsset(lib, rel && !edge.broken && rel.type === 'source' ? rel.to : null)
 
-  if (edge.recNode && edge.recOf) return <><h5><Icon name={edge.recNode.method === 'ai-generate' ? 'sparkles' : 'activity'} />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={edge.recNode} of={edge.recOf} names={names} onOpen={onOpen} /></>
-  if (edge.group && edge.rec && edge.recOf) return <><h5><Icon name="activity" />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={edge.rec} of={edge.recOf} names={names} onOpen={onOpen} /></>
+  if (edge.recNode && edge.recOf) return <><h5><Icon name={edge.recNode.method === 'ai-generate' ? 'sparkles' : 'activity'} />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={edge.recNode} of={edge.recOf} names={names} methodNames={methodNames} onOpen={onOpen} /></>
+  if (edge.group && edge.rec && edge.recOf) return <><h5><Icon name="activity" />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={edge.rec} of={edge.recOf} names={names} methodNames={methodNames} onOpen={onOpen} /></>
   if (edge.group) return <><h5><Icon name="layers" />{t('graph.members', { n: edge.items?.length ?? 0 })}</h5>{edge.items?.map(a => <AssetRow key={a.id} a={a} onOpen={onOpen} />)}</>
   if (!rel) return null
 
@@ -127,7 +127,7 @@ export function EdgePanel({ lib, edge, names, onOpen, onClose }: { lib: string; 
         {rv?.stale && fromQ.data && <div className="mb-3"><StaleBanner lib={lib} asset={fromQ.data} /></div>}
         <KV rows={[[t('rel.then'), vLabel(thenN)], [t('rel.now'), vLabel(nowN)]]} />
       </>}
-      {rec && <><div className="w2-rg-p__lab w2-rg-p__lab--sec">{t('rec.title')}</div><ProvenanceBody lib={lib} rec={rec} of={rel.from} names={names} onOpen={onOpen} /></>}
+      {rec && <><div className="w2-rg-p__lab w2-rg-p__lab--sec">{t('rec.title')}</div><ProvenanceBody lib={lib} rec={rec} of={rel.from} names={names} methodNames={methodNames} onOpen={onOpen} /></>}
       {rel.note && rel.type !== 'uses' && <KV rows={[[t('w2.rel.note'), rel.note]]} />}
       <div className="w2-rg-p__foot">
         <Btn size="sm" icon="arrow-up-down" onClick={swap}>{t('rel.swap')}</Btn>

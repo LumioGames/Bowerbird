@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
+import type { Locale } from '@bowerbird/schema'
+import { en } from './capability-text.en.js'
 import {
   BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
   type ApiClient, type ApplyItem, type ApplyResponse, type AssetDetail, type FolderDefaultsRequest, type LibraryInfo, type ProvenanceInput,
@@ -36,6 +38,7 @@ export interface ArgSpec {
   flag?: string
   /** Validation of a JSON value (MCP input schema; command line parses JSON first). */
   schema?: z.ZodTypeAny
+  itemDescription?: string
   /** Offered on one side only (e.g. reading a manifest file is a command-line convenience). */
   only?: 'cli' | 'mcp'
   /** 每一项是 名=值；命令行上逗号后面跟着 名= 才算下一项，所以值里可以有逗号 */
@@ -43,6 +46,7 @@ export interface ArgSpec {
 }
 
 export interface CapContext {
+  locale?: Locale
   client: ApiClient
   /** Library id (the given one, the server's default, or the only one). */
   library(): Promise<string>
@@ -1052,6 +1056,36 @@ export const CAPABILITIES: Capability[] = [
 
 export function capability(name: string): Capability | undefined { return CAPABILITIES.find(c => c.name === name) }
 
+// Rebuild only the schema containers. Keep checks, enum values and optionality intact.
+function describeFields(schema: z.ZodTypeAny, path: string, args: Record<string, string>): z.ZodTypeAny {
+  const child = (s: z.ZodTypeAny, key: string) => describeFields(s, key, args).describe(args[key]!)
+  if (schema instanceof z.ZodOptional) return describeFields(schema.unwrap() as z.ZodTypeAny, path, args).optional()
+  if (schema instanceof z.ZodNullable) return describeFields(schema.unwrap() as z.ZodTypeAny, path, args).nullable()
+  if (schema instanceof z.ZodArray) return schema.clone({ ...schema.def, element: child(schema.element as z.ZodTypeAny, path + '[]') })
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(Object.keys(schema.shape).map(k => [k, child(schema.shape[k], path + '.' + k)]))
+    return schema.clone({ ...schema.def, shape })
+  }
+  if (schema instanceof z.ZodRecord && schema.valueType instanceof z.ZodObject) {
+    return schema.clone({ ...schema.def, valueType: child(schema.valueType, path + '.*') })
+  }
+  return schema
+}
+
+/** Localize a table entry for CLI help or MCP registration without changing the shared table. */
+export function localizeCapability(cap: Capability, locale: Locale): Capability {
+  if (locale === 'zh-CN') return cap
+  const { title, summary, args } = en[cap.name]!
+  return {
+    ...cap, title, summary,
+    args: cap.args.map(a => ({
+      ...a, description: args[a.name]!,
+      ...(a.kind === 'strings' ? { itemDescription: args[a.name + '[]'] } : {}),
+      ...(a.schema ? { schema: describeFields(a.schema, a.name, args) } : {})
+    }))
+  }
+}
+
 /** MCP input schema of a capability (its arguments, minus the command-line-only ones). */
 export function inputSchema(cap: Capability): Record<string, z.ZodTypeAny> {
   const out: Record<string, z.ZodTypeAny> = {}
@@ -1060,7 +1094,11 @@ export function inputSchema(cap: Capability): Record<string, z.ZodTypeAny> {
     let t: z.ZodTypeAny
     switch (a.kind) {
       case 'string': t = z.string(); break
-      case 'strings': t = a.choices ? z.array(z.enum(a.choices as [string, ...string[]])) : z.array(z.string()); break
+      case 'strings': {
+        const item = a.choices ? z.enum(a.choices as [string, ...string[]]) : z.string()
+        t = z.array(a.itemDescription ? item.describe(a.itemDescription) : item)
+        break
+      }
       case 'number': t = z.number().int(); break
       case 'boolean': t = z.boolean(); break
       case 'enum': t = z.enum(a.choices as [string, ...string[]]); break

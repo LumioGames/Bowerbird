@@ -463,7 +463,7 @@ export function CreationCanvas({
     selectNewNode(newNode)
   }, [lib, vp, mutateBranch, finalized, selectNewNode])
 
-  const fitNodes = React.useCallback((nodes: CanvasNode[]) => {
+  const fitNodes = React.useCallback((nodes: CanvasNode[], maxScale = 1.15) => {
     const el = stageRef.current
     if (!el || !nodes.length) { setVp({ x: 32, y: 28, scale: 1 }); return }
     const r = el.getBoundingClientRect()
@@ -478,14 +478,31 @@ export function CreationCanvas({
     }
     const bw = Math.max(200, maxX - minX)
     const bh = Math.max(160, maxY - minY)
-    const scale = Math.min(1.15, (r.width - pad * 2) / bw, (r.height - pad * 2) / bh)
+    const scale = Math.min(maxScale, (r.width - pad * 2) / bw, (r.height - pad * 2) / bh)
     const x = (r.width - bw * scale) / 2 - minX * scale
     const y = (r.height - bh * scale) / 2 - minY * scale
     setVp({ x, y, scale })
   }, [])
   React.useLayoutEffect(() => {
-    // The stage excludes the rail and inspector. Fit the loaded branch once, including seeded inputs.
-    if (hydrated) fitNodes(nodes)
+    const stage = stageRef.current
+    if (!hydrated || !stage) return
+    // The shell's browse inspector can still be collapsing when the draft loads.
+    // Follow the stage width until the user takes control of the viewport.
+    const fit = () => fitNodes(nodes, 1)
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(stage)
+    const stop = () => {
+      observer.disconnect()
+      window.removeEventListener('pointerdown', stop, true)
+      window.removeEventListener('wheel', stop, true)
+      window.removeEventListener('keydown', stop, true)
+    }
+    window.addEventListener('pointerdown', stop, true)
+    window.addEventListener('wheel', stop, true)
+    window.addEventListener('keydown', stop, true)
+    return stop
   }, [hydrated, fitNodes])
 
   const fitView = React.useCallback(() => fitNodes(nodes), [nodes, fitNodes])

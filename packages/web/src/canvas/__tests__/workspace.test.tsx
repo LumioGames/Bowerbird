@@ -30,7 +30,7 @@ const model: CreatorInfo = {
   inputs: [{ role: 'picture', formats: ['image'], required: true }],
   ioRoutes: [{ id: 'image', accepts: [{ kind: 'image' }], produces: 'model', modeLabel: 'Model' }]
 }
-const image: CreatorInfo = { ...model, id: 'p:image', displayName: '生成图片', ioRoutes: [{ id: 'image', accepts: [], produces: 'image', modeLabel: 'Image' }] }
+const image: CreatorInfo = { ...model, id: 'p:image', displayName: '生成图片', ioRoutes: [{ id: 'image', accepts: [{ kind: 'image' }], produces: 'image', modeLabel: 'Image' }] }
 const block: CreatorInfo = { ...model, id: 'p:block', displayName: '起粗模', inputs: [], ioRoutes: [] }
 const creators = [image, model, block]
 const info = libraryInfo({ hasCreators: true })
@@ -46,6 +46,7 @@ function Shell() {
     <Sidebar lib="lib1" info={info} onFolderInfo={() => {}} />
     {location.pathname.includes('/canvas/') ? <CanvasPage /> : <>
       <NewButton lib="lib1" hasCreators creators={creators} folder="props" folded={false} />
+      <button onClick={() => runAssetAction('creator:p:image', [source], creators)}>derive image</button>
       <button onClick={() => runAssetAction('creator:p:model', [source], creators)}>derive</button>
       <button onClick={() => navigate('/libraries/lib1?folder=elsewhere')}>leave</button>
       <button onClick={() => navigate(-1)}>return</button>
@@ -182,6 +183,41 @@ describe('canvas workspace (ADR-133)', () => {
     const edge = active.edges.find(e => e.to === 'new')!
     expect(edge.from).not.toBe(original.nodes[0]!.id)
     expect(active.nodes.find(n => n.id === edge.from)?.assetId).toBe(source.id)
+  })
+
+  it.each(['derive image', 'direct'])('centers the full graph at the largest fitting scale on %s entry', async via => {
+    let width = via === 'direct' ? 866 : 546
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(278, 44, width, 800))
+    let resize = () => {}
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(el: Element) {
+        if (el.classList.contains('bb-cv-stage')) resize = this.callback
+      }
+      disconnect() {}
+    })
+    try {
+      mount(via === 'direct' ? path : browse)
+      if (via !== 'direct') fireEvent.click(screen.getByText(via))
+      await screen.findByTestId('canvas-inspector')
+      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-node-id]'), n => n.style)
+      expect(cards).toHaveLength(via === 'direct' ? 2 : 3)
+      // The browse inspector collapses after the first layout.
+      width = 866
+      act(() => resize())
+      const world = document.querySelector<HTMLElement>('.bb-cv-world')!
+      const [, x, y, scale] = world.style.transform.match(/translate\((.+)px, (.+)px\) scale\((.+)\)/)!.map(Number)
+      const left = Math.min(...cards.map(c => parseFloat(c.left)))
+      const right = Math.max(...cards.map(c => parseFloat(c.left) + parseFloat(c.width)))
+      const top = Math.min(...cards.map(c => parseFloat(c.top)))
+      const bottom = Math.max(...cards.map(c => parseFloat(c.top) + parseFloat(c.height)))
+      expect(Math.abs(2 * x! + (left + right) * scale! - width)).toBeLessThan(3)
+      expect(Math.abs(2 * y! + (top + bottom) * scale! - 800)).toBeLessThan(3)
+      expect(scale).toBeCloseTo(Math.min(1, (width - 128) / (right - left), (800 - 128) / (bottom - top)), 6)
+    } finally {
+      rect.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('derives from the selected asset, preserving the saved nodes and wiring the compatible input role', async () => {

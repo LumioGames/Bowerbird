@@ -192,7 +192,9 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
 
     // 6. Generate 4 candidates on the blank image node (delivery: pick)
     await insp.getByLabel('生成提示词').fill('风格化奇幻橡木宝箱概念设定图，中性灰底')
+    const submitted = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/runs'))
     await insp.getByLabel('生成提示词').press('Control+Enter')
+    expect((await submitted).postDataJSON().params).toEqual({ prompt: '风格化奇幻橡木宝箱概念设定图，中性灰底', size: '1024x1024' })
 
     // Wait for real job to reach waiting-pick and populate candidates
     await expect(page.getByText('候选 #1')).toBeVisible({ timeout: 20_000 })
@@ -276,7 +278,10 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await expect(edge).toHaveCount(0)
     await page.keyboard.press('Control+z')
     await expect(edge).toHaveCount(1)
+    const upstreamAsset = (await bb.api.search(bb.lib, {})).items[0]!
+    expect((await bb.api.assets.get(bb.lib, upstreamAsset.id)).versions).toHaveLength(1)
     await sourceNode.getByRole('button', { name: '定稿候选 #1' }).click()
+    await expect(sourceNode.getByText('曾是 v1')).toBeVisible()
 
     await expect.poll(async () => (await bb.api.assets.get(bb.lib, (await bb.api.search(bb.lib, {})).items[0]!.id)).versions.length).toBe(2)
     // 8. Verify newly picked asset is registered in the library with provenance, and can be opened on its own canvas

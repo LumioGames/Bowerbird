@@ -85,7 +85,14 @@ describe('stored task messages (ADR-136)', () => {
     'keeps plain progress and dry-run JSON byte for byte (%s)', async message => {
       const { pipe, db, updates } = open(creator(async (_req, job) => { job.progress(1, message) }))
       pipe.start()
-      const { id } = await pipe.startCreate('paint', { params: {}, inputs: [], dryRun: message.startsWith('{') }, ctx)
+      const result = await pipe.startCreate('paint', { params: {}, inputs: [], dryRun: message.startsWith('{') }, ctx)
+      if (message.startsWith('{')) {
+        expect(result.message).toBe(message)
+        expect(result).not.toHaveProperty('id')
+        expect(db.prepare("SELECT id FROM jobs WHERE kind = 'create'").all()).toHaveLength(0)
+        return
+      }
+      const { id } = result
       await pipe.idle()
       expect(db.prepare('SELECT message FROM jobs WHERE id = ?').pluck().get(id)).toBe(message)
       expect(pipe.job(id)?.message).toBe(message)

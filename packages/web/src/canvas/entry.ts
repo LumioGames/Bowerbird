@@ -1,7 +1,7 @@
 import { toAssetSummary, type AssetDetail } from '@bowerbird/schema'
 import type { CanvasSeed } from './navigation'
 import {
-  assetMedia, blankNode, currentCandidate, kindFromFormat, defaultNodeSize, uid,
+  assetMedia, blankNode, kindFromFormat, defaultNodeSize, uid,
   type CanvasBoardState, type CanvasNode
 } from './types'
 
@@ -12,8 +12,8 @@ export function seedBoard(lib: string, board: CanvasBoardState, seed: CanvasSeed
   if (!asset) return { ...board, nodes: [node], edges: [] }
 
   const nodes = [...board.nodes]
-  // A center currently previewing a candidate would submit that candidate. Connect the actual menu asset.
-  let source = nodes.find(n => n.assetId === asset.id && !currentCandidate(n))
+  // Connected inputs use the asset even while its node previews another candidate.
+  let source = nodes.find(n => n.assetId === asset.id)
   if (!source) {
     const kind = kindFromFormat(asset.format)
     source = {

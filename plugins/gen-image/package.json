@@ -134,6 +134,7 @@
         "数量 (n)": "Count (n)",
         "尺寸": "Size",
         "负向提示词": "Negative prompt",
+        "留空时每次随机生成 Seed": "Leave blank for a random seed on each run.",
         "模糊, 水印, 透视畸变": "blur, watermark, perspective distortion",
         "重绘幅度 (Denoise)": "Denoise strength",
         "画幅 (aspect_ratio)": "Aspect ratio",

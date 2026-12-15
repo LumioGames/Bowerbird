@@ -271,7 +271,7 @@ describe('canvas workspace (ADR-133)', () => {
     const next = seedBoard('lib1', draft, { nodeId: 'new', creatorId: model.id, output: 'model', role: 'picture' }, source)
     expect(draft).toEqual(before)
     const edge = next.edges.find(e => e.to === 'new')!
-    expect(edge.from).not.toBe(draft.nodes[0]!.id)
+    expect(edge.from).toBe(draft.nodes[0]!.id)
     expect(next.nodes.find(n => n.id === edge.from)?.assetId).toBe(source.id)
   })
 

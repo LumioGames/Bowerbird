@@ -1,5 +1,14 @@
 export default {
-  // Canvas and branches
+  // Canvas
+  'canvas.unsupportedKind': '不明なファイル形式のため生成できません',
+  'canvas.currentVersion': '現在 v{n}',
+  'canvas.oldVersion': '以前の v{n}',
+  'canvas.discardBadge': '破棄済み',
+  'canvas.newInstead': '新しいアセットとして登録',
+  'canvas.trashed': 'このノードのアセットはゴミ箱にあります',
+  'canvas.chooseFirst': '先に「{name}」で候補を選んで確定してください',
+  'canvas.autoPick': '「{name}」の候補 #{n} を自動確定しました',
+  'canvas.usingCurrent': '「{name}」の現在の内容（v{n}）を使用します。この回には未確定の候補があります',
   'canvas.rename': '名前を変更',
   'canvas.remove': '削除',
   'canvas.deleteBoard': 'キャンバスを削除',

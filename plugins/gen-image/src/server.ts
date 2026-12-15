@@ -225,7 +225,7 @@ export default defineServerPlugin({
         return buildDynamicImageSchema(query, readProfiles(ctx), ctx.settings.get<string>('defaultModel') ?? 'gpt-image-2.6-sunburst')
       },
       async run(request, job) {
-        const p = (request.params ?? {}) as GenParams
+        const p = { ...(request.params ?? {}) } as GenParams
         const profiles = readProfiles(ctx)
         const defaultModel = ctx.settings.get<string>('defaultModel') ?? 'gpt-image-2.6-sunburst'
         const defaultProfileId = ctx.settings.get<string>('defaultProfileId') ?? 'openai-images'
@@ -261,6 +261,11 @@ export default defineServerPlugin({
         const isGem = !isDiff && isGeminiModel(model, profile)
         // Only this model goes through the Interactions API; the other Gemini models keep generateContent / predict.
         const isNb3 = isGem && isNanoBanana3(model)
+        if (!isGem && p.complexity === undefined) {
+          const { schema } = buildDynamicImageSchema({ modelId: model, inputKinds: inputs.map(() => 'image'), inputCount: inputs.length }, profiles, defaultModel)
+          const fields = schema.properties as Record<string, { default?: GenParams['complexity'] }>
+          p.complexity = fields.complexity?.default
+        }
         const locking = Boolean(p.maskPngBase64 || p.markupPngBase64) && p.compositeOutsideMask !== false
         const format = locking || isGem ? 'png' : p.outputFormat ?? 'png'
         const background = p.background ?? preset?.defaultBackground
@@ -286,7 +291,7 @@ export default defineServerPlugin({
           if (!original || (isGem && !isNb3) || (mask && markup)) throw new LocalizedError(materializeMessage(msg`编辑需要一张底图和一个受支持的 PNG 图层`))
           baseSize = await validateEditLayer(original, editLayer.bytes)
         }
-        const count = Number(p.n ?? DEFAULT_COUNT)
+        const count = Number(p.n ?? (job.delivery === 'pick' && !job.replaceAssetId ? DEFAULT_COUNT : 1))
         if (!Number.isInteger(count) || count < 1 || count > 4) throw new LocalizedError(materializeMessage(msg`候选数量必须为 1 到 4 的整数`))
         if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new LocalizedError(materializeMessage(msg`替换资产时只能生成一个输出`))
         if (isGem && !isNb3 && !isGatewayUrl(profile.baseUrl.trim())) throw new LocalizedError(invalidGatewayUrl)

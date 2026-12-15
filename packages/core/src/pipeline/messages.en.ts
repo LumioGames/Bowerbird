@@ -10,6 +10,8 @@ export const en = {
   '候选文件不存在：{0}': 'Candidate file {0} was not found.',
   '候选文件必须位于插件临时目录内': 'Candidate files must be inside the plugin’s temporary folder.',
   '候选必须是普通文件': 'The candidate must be a regular file.',
+  '候选 {0}/{1} 已定稿为资产 {2}': 'Finalized candidate {0}/{1} as asset {2}.',
+  '候选 {0} 是资产 {1} 的 v{2}，现在是 v{3}，候选文件已清理；请在画布上把它再定稿一次，或者直接用该资产': 'Candidate {0} was v{2} of asset {1}, now v{3}. Its file has been cleared. Finalize it again on the canvas or use the asset directly.',
   '会先把候选 {0}/{1} 定稿': 'Candidate {0}/{1} will be finalized first.',
   '预演不能写入产出': 'A preview cannot write outputs.',
   '临时候选已清理': 'Temporary candidates have been cleaned up.',

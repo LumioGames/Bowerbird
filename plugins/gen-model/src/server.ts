@@ -230,7 +230,7 @@ export default defineServerPlugin({
         const retopo = p.retopo ?? ctx.settings.get<boolean>('retopo') ?? true
         const pbrBake = p.pbrBake ?? ctx.settings.get<boolean>('pbrBake') ?? true
         const autoRig = p.autoRig ?? ctx.settings.get<boolean>('autoRig') ?? false
-        const count = Number(p.n ?? DEFAULT_COUNT)
+        const count = Number(p.n ?? (job.delivery === 'pick' && !job.replaceAssetId ? DEFAULT_COUNT : 1))
         if (!Number.isInteger(count) || count < 1 || count > 2) throw new LocalizedError(materializeMessage(msg`模型候选数量必须为 1 或 2`))
         if (retopo && (!['quad', 'tri'].includes(topology) || !Number.isInteger(maxTriangles) || maxTriangles < 500 || maxTriangles > 50000)) {
           throw new LocalizedError(materializeMessage(msg`请检查拓扑和面数上限`))

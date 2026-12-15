@@ -110,6 +110,19 @@ function candidateInput(ctx: TestContext, name: string, bytes: Buffer, mime = 'i
 }
 
 describe('gemini-nano-banana-3 · form and routing', () => {
+  it.each([
+    ['auto', undefined, 1], ['pick', 'asset', 1], ['pick', undefined, 4]
+  ] as const)('defaults to the right number of calls for %s, target %s', async (delivery, replaceAssetId, count) => {
+    const ctx = await activate()
+    let preview = ''
+    await ctx.registered.creators[0]!.run({ params: { prompt: 'oak' }, actor: 'agent:test', inputs: [], dryRun: true, delivery }, {
+      id: 'preview', delivery, replaceAssetId, signal: new AbortController().signal,
+      progress(_, value) { preview = messageSource(value ?? '') },
+      async register() { throw new Error('unexpected registration') }
+    })
+    expect(JSON.parse(preview).preview.calls).toBe(count)
+  })
+
   it('is offered by default and gets its own form: 14 aspect ratios, size tiers, thinking level, mask edit', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image' })
     await plugin.activate(ctx)
@@ -246,8 +259,8 @@ describe('gemini-nano-banana-3 · request', () => {
       { id: 'google', name: 'Google', protocol: 'google-gemini', baseUrl: BASE, apiKey: KEY, models: [MODEL, 'gemini-2.5-flash-image'] },
       { id: 'openai', name: 'OpenAI', protocol: 'openai-images', baseUrl: 'https://api.openai.example/v1', apiKey: 'sk-test', models: ['gpt-image-2.6-flare'] }
     ] })
-    await run(ctx, { params: { n: 1, model: 'gemini-2.5-flash-image', prompt: 'x', aspect: 'auto' } })
-    expect(sent).toHaveLength(1)
+    await run(ctx, { params: { model: 'gemini-2.5-flash-image', prompt: 'x', aspect: 'auto' } })
+    expect(sent).toHaveLength(4)
     expect(sent[0]!.url.href).toBe(`${BASE}/models/gemini-2.5-flash-image:generateContent`)
     expect(sent[0]!.headers.has('api-revision')).toBe(false)
     expect(sent[0]!.body.generationConfig.imageConfig.aspectRatio).toBe('1:1')
@@ -436,9 +449,9 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     // createSolidPng writes four channels: an alpha channel that is 255 throughout
     const base = candidateInput(ctx, 'padded.png', await createSolidPng(32, 32, { r: 255, g: 255, b: 255, alpha: 1 }))
     expect(base.candidate.path && fs.readFileSync(base.candidate.path)[25]).toBe(6)
-    const { candidates } = await run(ctx, { params: { n: 1, model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base] })
-    expect(sent).toHaveLength(1)
-    expect(candidates).toHaveLength(1)
+    const { candidates } = await run(ctx, { params: { model: MODEL, prompt: 'x', maskPngBase64: MASK_B64 }, sourceInputs: [base] })
+    expect(sent).toHaveLength(4)
+    expect(candidates).toHaveLength(4)
   })
 
   it('sends no background next to a mask and says the result will not be transparent', async () => {
@@ -498,7 +511,7 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
       { status: 400, headers: { 'x-request-id': 'req_abc' } }
     ))
     const ctx = await activate()
-    const failure = await run(ctx, { params: { n: 1, model: MODEL, prompt: 'x' } }).catch(e => e as Error)
+    const failure = await run(ctx, { params: { model: MODEL, prompt: 'x' } }).catch(e => e as Error)
     expect(failure).toBeInstanceOf(LocalizedError)
     const translated = (failure as LocalizedError).errorI18n.translations.en!
     expect(translated).toContain('req_abc')
@@ -510,7 +523,7 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
     expect(text).toContain('invalid_request: response_format.image_size must be one of 1K, 2K, 4K, 8K')
     expect(text).not.toContain(KEY)
     expect(text).toContain('[redacted]')
-    expect(sent).toHaveLength(1)
+    expect(sent).toHaveLength(4)
   })
 
   it('discards long unexpected replies on both success and failure', async () => {

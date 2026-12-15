@@ -1,5 +1,14 @@
 export default {
-  // Canvas and branches
+  // Canvas
+  'canvas.unsupportedKind': '无法识别这个文件的格式，不能生成',
+  'canvas.currentVersion': '当前 v{n}',
+  'canvas.oldVersion': '曾是 v{n}',
+  'canvas.discardBadge': '已废弃',
+  'canvas.newInstead': '改为登记新资产',
+  'canvas.trashed': '这个节点的资产在回收站里',
+  'canvas.chooseFirst': '先在「{name}」上选一张定稿',
+  'canvas.autoPick': '已自动定稿「{name}」的第 {n} 张候选',
+  'canvas.usingCurrent': '用的是「{name}」现在的内容（v{n}）。这一批里有没定稿的候选',
   'canvas.rename': '重命名',
   'canvas.remove': '删除',
   'canvas.deleteBoard': '删除画布',

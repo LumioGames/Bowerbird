@@ -1,5 +1,14 @@
 export default {
-  // Canvas and branches
+  // Canvas
+  'canvas.unsupportedKind': 'Generation is unavailable for this unrecognized file format.',
+  'canvas.currentVersion': 'Current v{n}',
+  'canvas.oldVersion': 'Previously v{n}',
+  'canvas.discardBadge': 'Discarded',
+  'canvas.newInstead': 'Register as a new asset',
+  'canvas.trashed': 'This node’s asset is in the trash.',
+  'canvas.chooseFirst': 'Choose a candidate to finalize on {name} first.',
+  'canvas.autoPick': 'Automatically finalized candidate #{n} on {name}.',
+  'canvas.usingCurrent': 'Using the current content of {name} (v{n}). This batch has unfinalized candidates.',
   'canvas.rename': 'Rename',
   'canvas.remove': 'Delete',
   'canvas.deleteBoard': 'Delete canvas',

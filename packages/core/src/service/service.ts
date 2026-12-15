@@ -716,7 +716,23 @@ export class LibraryServiceImpl implements LibraryService {
     await this.committer.settled()
     return this.write('asset.content', call, { id, plugin: ctx.pluginId }, async () => {
       const src = fromFileInput(file, name)
-      await this.doReplaceContent(this.row404(id), src, fields.provenance?.note, this.actor(call))
+      const row = this.row404(id)
+      const candidateName = file.kind === 'path' ? path.basename(file.path) : file.name
+      const ext = path.extname(candidateName).toLowerCase()
+      const targetExt = path.extname(row.path).toLowerCase()
+      const size = file.kind === 'path' ? (await fsp.stat(file.path)).size : file.data.length
+      const head = Buffer.alloc(Math.min(size, 65536))
+      if (file.kind === 'path') {
+        const fd = await fsp.open(file.path, 'r')
+        try { await fd.read(head, 0, head.length, 0) } finally { await fd.close() }
+      } else head.set(file.data.subarray(0, head.length))
+      const format = (await this._plugins?.identify({ absPath: file.kind === 'path' ? file.path : '', name: candidateName,
+        path: candidateName, ext, head, size, bundle: false }))?.format ?? 'unknown'
+      if (format === 'unknown' || format !== row.format || ext !== targetExt) {
+        throw new CoreError('validation_failed', msg`候选是 ${format} 格式（${ext}），这个资产是 ${row.format} 格式（${targetExt}），不会覆盖`, { reason: 'candidate-format' })
+      }
+      const provenance: (ProvenanceInput & { noteI18n?: LocalizedMessage }) | undefined = fields.provenance
+      await this.doReplaceContent(row, src, provenance?.noteI18n ?? provenance?.note, this.actor(call))
       const item = this.itemOf(fields)
       if (Object.keys(item).length) {
         await this.applyOne({ ...item, id }, call, { dryRun: false, plugin: `${ctx.pluginId}@${ctx.pluginVersion}` })
@@ -4028,7 +4044,7 @@ export function relKey(r: { type: string; to: string; slot?: string }): string {
  * The provenance a wanted state asks for (ADR-070): `by` / `at` are stamped now; a batch id not said again is kept;
  * the plugin that made the asset stays as long as the method does.
  */
-export function provenanceOf(input: ProvenanceInput, before: Provenance | undefined, by: string, plugin?: string): Provenance {
+export function provenanceOf(input: ProvenanceInput & { noteI18n?: LocalizedMessage }, before: Provenance | undefined, by: string, plugin?: string): Provenance {
   const keepPlugin = plugin ?? (before?.plugin && before.method === input.method ? before.plugin : undefined)
   const batch = input.batch ?? before?.batch
   return {
@@ -4039,7 +4055,8 @@ export function provenanceOf(input: ProvenanceInput, before: Provenance | undefi
     ...(input.params && Object.keys(input.params).length ? { params: input.params } : {}),
     ...(batch ? { batch } : {}),
     by, at: nowIso(),
-    ...(input.note ? { note: input.note } : {})
+    ...(input.note ? { note: input.note } : {}),
+    ...(input.noteI18n ? { noteI18n: input.noteI18n } : {})
   }
 }
 

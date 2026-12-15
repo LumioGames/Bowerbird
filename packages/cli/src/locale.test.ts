@@ -37,7 +37,7 @@ it('shows --lang in the Chinese help tree and uses the system locale by default'
     cmd.commands.forEach(visit)
   }
   visit(program)
-  expect(hash.digest('hex')).toBe('ab53af144b12bda4e18d4cb18b4cb140e986d913010c0389e8f77d9cc04ad49d')
+  expect(hash.digest('hex')).toBe('1cd9734123bd60e181db0e518b5ca66c7181e95e60fca0b2f3ee3d81fe2c7627')
   const help = (await bb(['--help'])).out
   expect(help).toContain('游戏资产管理器')
   expect(help).toContain('--lang <语言>')

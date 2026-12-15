@@ -267,6 +267,13 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     const assetName = r.asset_id ? (prep('SELECT name FROM assets WHERE id = ?').pluck().get(r.asset_id) as string | undefined) ?? null : null
     const name = creatorName(r)
     const job = toJobInfo(r, { assetName, creatorName: name && typeof name === 'object' ? name.source : name })
+    if (r.kind === 'create' && r.params_json) {
+      try {
+        const { canvasId, nodeId } = JSON.parse(r.params_json) as CreateParams
+        const picked = parseCandidates(r).find(c => c.pickedAssetId)
+        if (canvasId && nodeId && picked) Object.assign(job, { canvasId, nodeId, pickedAssetId: picked.pickedAssetId })
+      } catch { /* legacy job */ }
+    }
     return name && typeof name === 'object' ? Object.assign(job, { creatorNameI18n: name }) : job
   }
 
@@ -1153,13 +1160,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  type CreateParams = CreateRunRequest & { locale?: Locale }
+  type CreateParams = CreateRunRequest & { locale?: Locale; finalized?: LocalizedMessage }
   const picks = new Lock()
   const picking = new Set<string>()
 
   interface StoredCandidate extends CandidateFile {
     size?: number
     pickedAssetId?: Guid
+    pickedHash?: string
+    pickedVersion?: number
   }
 
   function pluginTmpRoot(pluginId: string): string {
@@ -1205,10 +1214,16 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   }
 
   function pruneCandidates() {
+    const protectedJobs = new Set<string>()
+    for (const row of prep("SELECT params_json FROM jobs WHERE kind = 'create' AND status IN ('queued','running','waiting-pick','failed') AND params_json LIKE '%candidateRef%'").all() as JobRow[]) {
+      try {
+        for (const input of JSON.parse(row.params_json!).inputs) if (input.candidateRef) protectedJobs.add(input.candidateRef.jobId)
+      } catch { /* unreadable legacy request */ }
+    }
     const cutoff = new Date(Date.now() - 7 * DAY).toISOString()
     const rows = prep("SELECT * FROM jobs WHERE kind = 'create' AND candidates_json IS NOT NULL").all() as JobRow[]
     for (const r of rows) {
-      if (!r.plugin || picking.has(r.id)) continue
+      if (!r.plugin || picking.has(r.id) || protectedJobs.has(r.id)) continue
       const items = parseCandidates(r)
       const expired = r.updated_at < cutoff
       if (expired) cleanupCandidateFiles(r.plugin, items)
@@ -1235,7 +1250,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
    * same batch id in its provenance, and the run's inputs as source relations (ADR-070).
    */
   function registrar(jobId: string, owner: { pluginId: string; pluginVersion: string }, actor: string, signal: AbortSignal,
-    run: { provenance?: ProvenanceInput; inputs?: () => Promise<Array<{ id: Guid; role: string }>> } = {}): {
+    run: { versions?: ReturnType<typeof inputVersions>; provenance?: ProvenanceInput; inputs?: () => Promise<Array<{ id: Guid; role: string }>> } = {}): {
       register: (output: RegisterRequest) => Promise<AssetInfo>
       replaceAsset: (assetId: Guid, output: RegisterRequest) => Promise<AssetInfo>
     } {
@@ -1248,10 +1263,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       update(jobId, { outputs_json: JSON.stringify(outs) })
       emitJob(jobId)
     }
+    function withVersions(output: RegisterRequest) {
+      const provenance = output.provenance ?? run.provenance
+      if (!run.versions?.length || !provenance) return output
+      return { ...output, provenance: { ...provenance, params: { ...provenance.params, inputVersions: run.versions } } }
+    }
     const register = (output: RegisterRequest) => {
       const next = chain.then(async () => {
         if (signal.aborted) throw new CoreError('conflict', msg`任务已取消`)
-        const res = await deps.register(output, {
+        const res = await deps.register(withVersions(output), {
           actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
           ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
         })
@@ -1265,7 +1285,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const next = chain.then(async () => {
         if (signal.aborted) throw new CoreError('conflict', msg`任务已取消`)
         if (!deps.replaceAsset) throw new CoreError('unsupported', msg`当前内核版本不支持替换已有资产`)
-        const res = await deps.replaceAsset(assetId, output, {
+        const res = await deps.replaceAsset(assetId, withVersions(output), {
           actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
           ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
         })
@@ -1293,7 +1313,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
     const reg = registrar(jobId, entry, actor, ctl.signal, {
       provenance: defaultProvenance(entry, request),
-      inputs: async () => assetSources(p.inputs)
+      versions: inputVersions(p.inputs ?? []), inputs: async () => assetSources(p.inputs)
     })
     const ctx: JobContext = {
       id: jobId,
@@ -1306,7 +1326,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const v = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
         update(jobId, {
           progress: v,
-          ...(message !== undefined ? { message: message == null ? null : encodeMessage(pluginMessage(message)) } : {}),
+          ...(message !== undefined ? { message: p.finalized
+            ? encodeMessage(joinMessages([p.finalized, message == null ? '' : pluginMessage(message)].filter(Boolean)))
+            : message == null ? null : encodeMessage(pluginMessage(message)) } : {}),
           ...(action !== undefined ? { action_json: action ? JSON.stringify(action) : null } : {})
         })
         emitJob(jobId)
@@ -1805,37 +1827,26 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const given = req.inputs ?? []
       const refs = given.flatMap(i => 'candidateRef' in i ? [i.candidateRef] : [])
       if (refs.length && !entry.creator.acceptsCandidates) throw new CoreError('validation_failed', msg`此创建方式需要先将候选入库`)
-      if (refs.length && req.dryRun) {
-        // Preview in memory. No job row, candidate changes, checkpoints or output registrations.
-        const notices: TaskMessage[] = []
-        const preview = given.map(input => {
-          if ('id' in input) return input
-          const { jobId, cid } = input.candidateRef
-          const row = getJob(jobId)
-          const picked = row && parseCandidates(row).find(c => c.cid === cid)?.pickedAssetId
-          if (picked) return { role: input.role, id: picked }
-          if (row && row.status !== 'waiting-pick') throw new CoreError('conflict', msg`该任务当前不处于等待挑选状态`)
-          notices.push(msg`会先把候选 ${jobId}/${cid} 定稿`)
-          return input
-        })
-        const resolved = resolveInputs(entry, preview)
+      const notices: TaskMessage[] = []
+      const sources = refs.length ? await picks.run(() => finalizeInputs(entry, given, ctx, notices, req.dryRun)) : given
+      const inputs = resolveInputs(entry, sources)
+      if (req.dryRun) {
         const id = uuidv7()
         const at = now()
         let detail: TaskMessage = ''
         const refuse = async (): Promise<never> => { throw new CoreError('conflict', msg`预演不能写入产出`) }
         await plugins.invoke(entry.pluginId, `create:${entry.creator.id}`, () => entry.creator.run({
-          ...req, ...resolved, actor: ctx.actor
+          ...req, ...inputs, actor: ctx.actor
         }, {
-          id, signal: new AbortController().signal, delivery: req.delivery ?? 'auto', checkpoint: null,
+          id, signal: new AbortController().signal, delivery: req.delivery ?? 'auto', replaceAssetId: req.replaceAssetId, checkpoint: null,
           progress(_, message) { if (message != null) detail = pluginMessage(message) },
           register: refuse, replaceAsset: refuse, stageCandidates: refuse, saveCheckpoint: refuse
         }))
-        const messageI18n = joinMessages([...notices, detail])
-        return { id, kind: 'create', creator: creatorId, status: 'done', attempts: 0, outputs: [], createdAt: at,
-          updatedAt: at, progress: 1, message: messageSource(messageI18n), messageI18n }
+        const messageI18n = joinMessages([...notices, detail].filter(Boolean))
+        // The create endpoint also returns synchronous previews. Only persisted jobs have an id.
+        return { kind: 'create', creator: creatorId, status: 'done', attempts: 0, outputs: [] as Guid[], createdAt: at,
+          updatedAt: at, progress: 1, message: messageSource(messageI18n), messageI18n } as JobInfo
       }
-      const sources = refs.length ? await picks.run(() => finalizeInputs(given, ctx)) : given
-      const inputs = resolveInputs(entry, sources)
       const id = uuidv7()
       const at = now()
       const delivery: CreateDelivery = req.delivery ?? 'auto'
@@ -1843,10 +1854,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         ...(ctx.locale ? { locale: ctx.locale } : {}),
         params: req.params ?? null,
         inputs: sources,
+        ...(notices.length ? { finalized: joinMessages(notices) } : {}),
         ...(req.folder !== undefined ? { folder: req.folder } : {}),
         delivery,
         ...(req.replaceAssetId ? { replaceAssetId: req.replaceAssetId } : {}),
-        ...(req.dryRun ? { dryRun: true } : {}),
         ...(req.canvasId ? { canvasId: req.canvasId } : {}),
         ...(req.nodeId ? { nodeId: req.nodeId } : {})
       }
@@ -1855,6 +1866,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         .run(id, `${entry.pluginId}:${entry.creator.id}`, entry.pluginId, PRIORITY.visible, JSON.stringify(storedParams), delivery, req.replaceAssetId ?? null, ctx.actor, at, at)
       bump({ kind: 'create', stage: null, status: 'running', asset_id: null }, 1)
       log.info('write', { op: 'create.start', job: id, creator: creatorId, delivery, by: ctx.actor })
+      if (storedParams.finalized) update(id, { message: encodeMessage(storedParams.finalized) })
       launchCreate(id, entry, storedParams, inputs, ctx.actor, null)
       emitJob(id)
       return info(getJob(id)!)
@@ -1871,7 +1883,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         kind: c.kind,
         ...(c.size !== undefined ? { size: c.size } : {}),
         ...(c.meta ? { meta: c.meta } : {}),
-        ...(c.pickedAssetId ? { pickedAssetId: c.pickedAssetId } : {})
+        ...(c.pickedAssetId ? { pickedAssetId: c.pickedAssetId, pickedVersion: c.pickedVersion, current: c.pickedHash != null && c.pickedHash === assetRow(c.pickedAssetId)?.hash } : {})
       }))
       return { jobId: r.id, status: r.status, candidates: cands }
     },
@@ -2076,22 +2088,63 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
   }
 
-  // Legacy jobs may still contain unresolved references. Picking their output never registers ancestors.
-  function assetSources(inputs: CreateParams['inputs']) {
-    return inputs.flatMap(input => 'id' in input ? [input] : [])
+  function versionInfo(id: Guid) {
+    const row = prep('SELECT hash, meta_json FROM assets WHERE id = ?').get(id) as { hash: string; meta_json: string } | undefined
+    if (!row) throw new CoreError('not_found', msg`已选用的资产已被移除`)
+    const versions: Array<{ hash: string }> = JSON.parse(row.meta_json).versions ?? []
+    return { hash: row.hash, versions }
   }
 
-  async function finalizeInputs(inputs: CreateParams['inputs'], ctx: CallContext) {
-    const sources: Array<{ id: Guid; role: string }> = []
+  // Historical inputs keep a file reference for the creator and a stable source for registration.
+  function assetSources(inputs: CreateParams['inputs']) {
+    return inputs.flatMap(i => 'id' in i ? [i] : 'sourceId' in i
+      ? [{ id: i.sourceId as Guid, role: i.role }] : [])
+  }
+
+  function inputVersions(inputs: CreateParams['inputs']) {
+    return inputs.flatMap(i => 'sourceVersion' in i && 'sourceId' in i ? [{ role: i.role, id: i.sourceId, version: i.sourceVersion }] : [])
+  }
+
+  async function finalizeInputs(entry: CreatorEntry | null, inputs: CreateParams['inputs'], ctx: CallContext,
+    notices: TaskMessage[] = [], preview = false) {
+    const sources: CreateParams['inputs'] = []
     for (const input of inputs) {
-      if ('id' in input) sources.push(input)
-      else {
-        const { jobId, cid } = input.candidateRef
-        const result = await pickStored(jobId, { cids: [cid], discardOthers: false }, ctx, true)
-        sources.push({ role: input.role, id: result.assets[0]!.id })
+      if ('id' in input) { sources.push(input); continue }
+      const { jobId, cid } = input.candidateRef
+      const row = getJob(jobId)
+      const c = row && parseCandidates(row).find(item => item.cid === cid)
+      if (!c?.pickedAssetId) {
+        if (row && row.status !== 'waiting-pick') throw new CoreError('conflict', msg`该任务当前不处于等待挑选状态`)
+        pipeline.candidateFile!(jobId, cid)
+        sources.push({ role: input.role, candidateRef: input.candidateRef })
+        continue
       }
+      const id = c.pickedAssetId
+      const current = versionInfo(id)
+      const exists = fs.existsSync(c.tempPath)
+      const hash = exists ? await hashFile(pipeline.candidateFile!(jobId, cid).absPath) : c.pickedHash
+      if (hash === current.hash) { sources.push({ role: input.role, id }); continue }
+      const version = c.pickedVersion ?? current.versions.findLastIndex(v => v.hash === hash) + 1
+      if (!exists) throw new CoreError('not_found', msg`候选 ${cid} 是资产 ${id} 的 v${version || '?'}，现在是 v${current.versions.length}，候选文件已清理；请在画布上把它再定稿一次，或者直接用该资产`)
+      sources.push(Object.assign({ role: input.role, candidateRef: input.candidateRef }, { sourceId: id, sourceVersion: version }))
+    }
+    if (entry) resolveInputs(entry, sources)
+    for (const [index, input] of sources.entries()) {
+      if ('id' in input || 'sourceId' in input) continue
+      const { jobId, cid } = input.candidateRef
+      if (preview) { notices.push(msg`会先把候选 ${jobId}/${cid} 定稿`); continue }
+      const result = await pickStored(jobId, { cids: [cid], discardOthers: false }, ctx, true)
+      const id = result.assets[0]!.id
+      sources[index] = { role: input.role, id }
+      notices.push(msg`候选 ${jobId}/${cid} 已定稿为资产 ${id}`)
     }
     return sources
+  }
+
+  async function upgradeInputs(r: JobRow, entry: CreatorEntry | null, p: CreateParams, ctx: CallContext) {
+    if (!p.inputs?.some(i => 'candidateRef' in i && !('sourceId' in i))) return
+    p.inputs = await finalizeInputs(entry, p.inputs, ctx)
+    update(r.id, { params_json: JSON.stringify(p) })
   }
 
   async function pickStored(jobId: string, req: PickCandidatesRequest, ctx: CallContext, asSource = false): Promise<PickCandidatesResponse> {
@@ -2118,19 +2171,22 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         if (!hit.pickedAssetId || (replaceTarget && replaceTarget !== hit.pickedAssetId)) safeCandidatePath(pluginId, hit.tempPath)
         return hit
       })
+      await upgradeInputs(r, entry, p, ctx)
       const discarded = req.discardOthers ? stored.filter(c => !chosen.includes(c)) : []
       const reg = registrar(jobId, { pluginId, pluginVersion }, ctx.actor, new AbortController().signal, {
         provenance: entry ? defaultProvenance(entry, { params: p.params, inputs: [], actor: ctx.actor }) : { method: r.creator ?? `${pluginId}/pick` },
-        inputs: async () => assetSources(p.inputs ?? [])
+        versions: inputVersions(p.inputs ?? []), inputs: async () => assetSources(p.inputs ?? [])
       })
       const assets: AssetSummary[] = []
       for (const c of chosen) {
-        if (c.pickedAssetId && (!replaceTarget || replaceTarget === c.pickedAssetId)) {
+        if (c.pickedAssetId && (!replaceTarget || (replaceTarget === c.pickedAssetId &&
+          (fs.existsSync(c.tempPath) ? await hashFile(safeCandidatePath(pluginId, c.tempPath)) : c.pickedHash) === assetRow(replaceTarget)?.hash))) {
           const existing = query.summaries([c.pickedAssetId])[0]
           if (!existing) throw new CoreError('not_found', msg`已选用的资产已被移除`)
           assets.push(existing)
           continue
         }
+        const pickedHash = await hashFile(safeCandidatePath(pluginId, c.tempPath))
         const defaults = c.registerDefaults ?? {}
         const folder = req.folder ?? defaults.folder ?? p.folder
         const name = req.cids.length === 1 && req.name ? req.name : defaults.name ?? path.basename(c.tempPath)
@@ -2140,19 +2196,23 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const prompt = (p.params as { prompt?: unknown } | null)?.prompt
         const chars = Array.from((typeof prompt === 'string' ? prompt : base.prompt ?? '').trim())
         const excerpt = chars.slice(0, 80).join('') + (chars.length > 80 ? '…' : '')
-        const note = replaceTarget
-          ? [entry?.creator.displayName ?? base.method, excerpt, req.note].filter(Boolean).join(' · ')
-          : req.note
+        const noteI18n = replaceTarget
+          ? joinMessages([creatorName(r) ?? base.method, excerpt, req.note ?? ''].filter(Boolean), ' · ')
+          : undefined
+        const note = noteI18n?.source ?? req.note
+        const provenance = note ? { ...base, note, noteI18n } : base
         const outReq: RegisterRequest = {
           ...defaults,
           ...(folder !== undefined ? { folder } : {}),
           name,
-          provenance: note ? { ...base, note } : base,
+          provenance,
           file: { kind: 'path', path: c.tempPath, name }
         }
         delete outReq.stage
         const infoAsset = replaceTarget ? await reg.replaceAsset(replaceTarget, outReq) : await reg.register(outReq)
         c.pickedAssetId = infoAsset.id
+        c.pickedHash = pickedHash
+        if (assetRow(infoAsset.id)) c.pickedVersion = versionInfo(infoAsset.id).versions.length
         update(jobId, { candidates_json: JSON.stringify(stored) })
         assets.push(infoAsset)
       }
@@ -2198,6 +2258,18 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return inputs.length === given.length ? { inputs } : { inputs, sourceInputs }
   }
 
+  function restartCreate(r: JobRow, entry: CreatorEntry, p: CreateParams, cp: Record<string, unknown> | null) {
+    const actor = r.by ?? 'user:unnamed'
+    track(picks.run(async () => {
+      if (getJob(r.id)?.status !== 'running') return
+      await upgradeInputs(r, entry, p, { actor, isLocal: true })
+      if (getJob(r.id)?.status === 'running') launchCreate(r.id, entry, p, resolveInputs(entry, p.inputs ?? []), actor, cp)
+    }).catch(e => {
+      update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) })
+      emitJob(r.id)
+    }))
+  }
+
   function resumeCheckpointedCreate(r: JobRow): void {
     const cp = parseCheckpoint(r)
     const entry = r.creator ? resolveCreator(r.creator) : null
@@ -2208,12 +2280,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
     let p: CreateParams
     try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
-    let inputs: ReturnType<typeof resolveInputs>
-    try { inputs = resolveInputs(entry, p.inputs ?? []) }
-    catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
     update(r.id, { status: 'running', error: null, ...runReasonFields(r) })
     log.info('resuming checkpointed create job after restart', { job: r.id, creator: r.creator })
-    launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed', cp)
+    restartCreate(r, entry, p, cp)
     emitJob(r.id)
   }
 
@@ -2227,12 +2296,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
     let p: CreateParams
     try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
-    let inputs: ReturnType<typeof resolveInputs>
-    try { inputs = resolveInputs(entry, p.inputs ?? []) }
-    catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
     const cp = parseCheckpoint(r)
     update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, ...runReasonFields(r), progress: 0, message: null, action_json: null })
-    launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed', cp)
+    restartCreate(r, entry, p, cp)
     emitJob(r.id)
   }
 

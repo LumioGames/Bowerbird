@@ -45,7 +45,7 @@ import {
   creatorSchemaQuery,
   defaultNodeSize,
   formParams,
-  formDefaults,
+  canReplace, copyNode, versionLabel,
   formQueryFor,
   kindFromFormat,
   nodeCreator,
@@ -183,6 +183,31 @@ export function CreationCanvas({
 
   const loadTiming = React.useRef<{ start: number; request: number; response: number; found: boolean } | null>(null)
 
+  const reconcile = React.useCallback(async (node: CanvasNode, jobs: JobInfo[]) => {
+    const binding = jobs.find(j => j.canvasId === workspaceId && j.nodeId === node.id && j.pickedAssetId)
+    let id = binding?.pickedAssetId
+    const rounds = await Promise.all((node.rounds ?? []).map(async round => {
+      if (!round.jobId) return round
+      let list
+      try { list = (await api.jobs.candidates(lib, round.jobId))?.candidates }
+      catch (error) {
+        if ((error as { status?: number }).status === 404) return round
+        throw error
+      }
+      if (!list) return round
+      return { ...round, candidates: round.candidates.map(c => {
+        const match = list.find(x => x.cid === c.id)
+        if (!match?.pickedAssetId) return c
+        id ??= match.pickedAssetId
+        return { ...c, pickedAssetId: match.pickedAssetId, pickedVersion: match.pickedVersion ?? c.pickedVersion,
+          picked: match.current ?? c.picked, url: match.current === false ? api.jobs.candidateUrl(lib, c.jobId, c.id) : c.url }
+      }) }
+    }))
+    const synced = node.rounds ? { ...node, rounds } : node
+    if (!id || (node.isCenter && node.assetId !== id)) return synced
+    return { ...synced, assetId: id, finalizedHere: true, format: node.format ?? node.kind }
+  }, [lib, workspaceId])
+
   // Load saved workspace draft on mount / workspace change
   React.useEffect(() => {
     let cancelled = false
@@ -211,6 +236,7 @@ export function CreationCanvas({
             nodes: graph.nodes, edges: graph.edges
           }
           // Older drafts stored the display kind only, which was "image" even for unknown formats.
+          const jobs = (await api.jobs.overview(lib))?.creates ?? []
           const known = new Map(initialBoard.nodes.map(n => [n.assetId, n]))
           const relations = new Map(initialBoard.edges.map(e => [e.id, e]))
           loaded = {
@@ -221,15 +247,17 @@ export function CreationCanvas({
               return relation ? { ...e, relType: relation.relType, role: relation.role } : e
             }),
             nodes: await Promise.all(loaded.nodes.map(async n => {
+              n = await reconcile(n, jobs).catch(() => n)
               const id = n.assetId
-              if (!id || n.format || currentCandidate(n)) return n
+              if (id && n.format) n = { ...n, kind: kindFromFormat(n.format), discarded: known.get(id)?.discarded ?? n.discarded }
+              if (!id || n.format) return n
               const assetNode = known.get(id)
               if (assetNode) {
                 const { format, assetName, hasViews, imageUrl } = assetNode
-                return { ...n, format, assetName, hasViews, imageUrl }
+                return { ...n, kind: kindFromFormat(format), format, assetName, hasViews, imageUrl }
               }
               const detail = await qc.query({ queryKey: qk.asset(lib, id), queryFn: () => api.assets.get(lib, id) }).catch(() => null)
-              return detail ? { ...n, ...assetMedia(lib, toAssetSummary(detail)) } : { ...n, format: 'unknown' }
+              return detail ? { ...n, kind: kindFromFormat(detail.format), ...assetMedia(lib, toAssetSummary(detail)) } : { ...n, kind: 'unknown' as const, format: 'unknown' }
             }))
           }
         }
@@ -248,7 +276,7 @@ export function CreationCanvas({
       }
     })()
     return () => { cancelled = true }
-  }, [lib, workspaceId, initialBoard, loadAttempt, qc, seed])
+  }, [lib, workspaceId, initialBoard, loadAttempt, qc, seed, reconcile])
 
   // Debounced auto-save draft to ~/.bowerbird/libraries/<lib>/canvases/<workspaceId>.json
   React.useEffect(() => {
@@ -348,18 +376,9 @@ export function CreationCanvas({
   const duplicateNode = React.useCallback((id: string) => {
     const src = nodes.find(n => n.id === id)
     if (!src) return
-    const copy: CanvasNode = {
-      ...src,
-      id: uid(src.kind),
-      title: t('canvas.copyName', { name: src.title }),
-      x: src.x + 36,
-      y: src.y + 36,
-      isCenter: false,
-      submittedInputKey: undefined,
-      jobId: undefined,
-      jobStatus: undefined
-    }
-    commitBoard(b => ({ ...b, nodes: [...b.nodes, copy] }), true)
+    const copy = copyNode(src)
+    commitBoard(b => ({ ...b, nodes: [...b.nodes, copy],
+      edges: src.assetId ? [...b.edges, { id: uid('edge'), from: src.id, to: copy.id, relType: 'source' }] : b.edges }), true)
     selectNewNode(copy)
   }, [nodes, commitBoard, selectNewNode])
 
@@ -526,7 +545,7 @@ export function CreationCanvas({
       try {
         const { asset } = await api.assets.register(lib, { folder, name: file.name, onConflict: 'keep-both' }, file)
         if (!asset) continue
-        const kind = model ? 'model' : 'image'
+        const kind = kindFromFormat(asset.format)
         added.push({ id: uid(kind), kind, title: asset.name, ...assetMedia(lib, toAssetSummary(asset)),
           x: x + added.length * 36, y: y + added.length * 36, ...defaultNodeSize(kind) })
       } catch (err) { toastError(err) }
@@ -559,7 +578,7 @@ export function CreationCanvas({
         url: api.jobs.candidateUrl(lib, jobId, c.cid),
         meta: c.meta,
         pickedAssetId: c.pickedAssetId, size: c.size,
-        picked: Boolean(c.pickedAssetId)
+        pickedVersion: c.pickedVersion, picked: c.current ?? Boolean(c.pickedAssetId)
       }))
       commitBoard(b => ({
         ...b,
@@ -633,21 +652,25 @@ export function CreationCanvas({
     return () => { stopped = true; unsub(); clearInterval(interval) }
   }, [runningJobs, lib, hydrateJobCandidates, commitBoard])
 
-  const confirmed = React.useRef(new Set<string>())
+  const [recovery, setRecovery] = React.useState<{ node: CanvasNode; cid: string; reason: string; trashId?: string }>()
   const picking = React.useRef(new Set<string>())
-  const pickCandidate = React.useCallback(async (node: CanvasNode, candidateId: string) => {
+  const pickCandidate = React.useCallback(async (node: CanvasNode, candidateId: string, asNew = false, automatic = false) => {
     const activeRound = currentRound(node)
     const cand = activeRound?.candidates.find(c => c.id === candidateId)
     if (!cand || picking.current.has(node.id)) return
-    const replaceAssetId = node.assetId
-    const key = JSON.stringify([lib, workspaceId, node.id])
-    picking.current.add(node.id)
+    let replaceAssetId: string | undefined
+    const pickingId = node.id
+    picking.current.add(pickingId)
     try {
-      if (replaceAssetId && !confirmed.current.has(key)) {
+      node = await reconcile(node, (await api.jobs.overview(lib)).creates)
+      updateNode(node.id, node)
+      if (automatic && node.assetId) return node.assetId
+      if (!asNew && currentRound(node)?.candidates.find(c => c.id === candidateId)?.picked) return node.assetId
+      replaceAssetId = !asNew && canReplace(node, cand.kind) ? node.assetId : undefined
+      if (replaceAssetId) {
         const store = await versionStoreApi.get(lib)
         if (!store.status?.protectsOverwrite) {
           if (!await confirm({ title: t('canvas.overwriteWarning'), confirmLabel: t('ql.pick'), danger: true })) return
-          confirmed.current.add(key)
         }
       }
       const res = await api.jobs.pick(lib, cand.jobId, {
@@ -656,6 +679,21 @@ export function CreationCanvas({
         discardOthers: false
       })
       const createdId = res.assets[0]?.id ?? replaceAssetId
+      const original = node
+      const fork = !replaceAssetId && node.assetId && createdId !== node.assetId
+      if (fork) {
+        node = { ...copyNode(original, kindFromFormat(res.assets[0]?.format)), rounds: activeRound ? [activeRound] : [] }
+        if (!recovery?.trashId && createdId) {
+          await api.relations.add(lib, createdId, { type: 'source', to: original.assetId! }).catch(toastError)
+        }
+        commitBoard(b => ({ ...b, nodes: [...b.nodes.map(n => n.id === original.id
+          ? { ...n, rounds: n.rounds?.filter(r => r.jobId !== cand.jobId), activeRoundIndex: undefined,
+              jobId: undefined, jobStatus: undefined, imageUrl: api.assets.thumbnailUrl(lib, original.assetId!) }
+          : n), node], edges: [...b.edges,
+          { id: uid('edge'), from: original.id, to: node.id, relType: 'source' }] }), false)
+        selectNewNode(node)
+      }
+      setRecovery(undefined)
       const history = createdId && replaceAssetId
         ? await api.assets.versions(lib, createdId).catch(() => null)
         : null
@@ -667,7 +705,7 @@ export function CreationCanvas({
           if (n.id !== node.id) return n
           return {
             ...n,
-            assetId: createdId ?? n.assetId,
+            assetId: createdId ?? n.assetId, finalizedHere: true,
             format: res.assets[0]?.format ?? n.format,
             assetName: res.assets[0]?.name ?? n.assetName,
             hasViews: res.assets[0]?.hasViews ?? n.hasViews,
@@ -685,7 +723,7 @@ export function CreationCanvas({
                 }
                 if (!createdId || x.pickedAssetId !== createdId || !x.pickedVersion) return x
                 const previous = history?.versions[x.pickedVersion - 1]
-                return { ...x, url: previous?.hasContent
+                return { ...x, picked: previous?.current ?? false, url: previous?.hasContent
                   ? api.assets.versionFileUrl(lib, createdId, previous.hash)
                   : api.jobs.candidateUrl(lib, x.jobId, x.id) }
               })
@@ -696,14 +734,20 @@ export function CreationCanvas({
       void qc.invalidateQueries({ queryKey: ['lib', lib] })
       toast({
         kind: 'success',
-        title: replaceAssetId ? t('canvas.replacedHistory') : t('canvas.addedLineage'),
+        title: automatic ? t('canvas.autoPick', { name: node.title, n: activeRound!.candidates.indexOf(cand) + 1 })
+          : replaceAssetId ? t('canvas.replacedHistory') : t('canvas.addedLineage'),
         ...(createdId && !replaceAssetId ? { action: { label: t('canvas.open'), onClick: () => openCanvas(navigate, lib, { workspaceId: `asset-${createdId}` }) } } : {})
       })
       return createdId
     } catch (e) {
-      toast({ kind: 'error', title: errorText(e) })
-    } finally { picking.current.delete(node.id) }
-  }, [lib, workspaceId, commitBoard, qc, navigate])
+      const error = e as { status?: number; details?: { reason?: string } }
+      const trash = replaceAssetId && error.status === 404
+        ? (await api.trash.list(lib).catch(() => null))?.items.find(item => item.assetId === replaceAssetId) : undefined
+      if (trash || error.details?.reason === 'candidate-format') {
+        setRecovery({ node, cid: candidateId, reason: trash ? t('canvas.trashed') : errorText(e), trashId: trash?.id })
+      } else toast({ kind: 'error', title: errorText(e) })
+    } finally { picking.current.delete(pickingId) }
+  }, [lib, commitBoard, qc, navigate, reconcile, selectNewNode, updateNode, recovery])
 
   // Run generation for a canvas node
   const runGenerate = React.useCallback(async (node: CanvasNode, dynSchema: DynamicParamSchema, overrideEdit?: LocalEditResult, editCandidate?: CanvasCandidate) => {
@@ -725,21 +769,47 @@ export function CreationCanvas({
       ? [{ source: node, role: 'base', candidate: editCandidate ?? currentCandidate(node) }]
       : upNodes.filter(u => u.source.kind !== 'prompt').map(({ source, input }) =>
           ({ source, role: input?.role ?? 'reference', candidate: currentCandidate(source) }))
+    const missing = files.find(f => !f.source.assetId && !f.candidate)
+    if (missing) {
+      toast({ kind: 'error', title: t('canvas.chooseFirst', { name: missing.source.title }) })
+      return
+    }
+    const output = creator.ioRoutes?.[0]?.produces
+    const derive = node.assetId && !canReplace(node, output)
+    if (derive && !files.some(f => f.source.id === node.id)) {
+      toast({ kind: 'error', title: t('canvas.unsupportedKind') })
+      return
+    }
     submitting.current.add(node.id)
     const finalizedInputs = new Map<string, string>()
     for (const { source, role, candidate } of files) {
       let id = source.assetId
-      if (candidate && !candidate.picked && !candidate.pickedAssetId) {
-        id = finalizedInputs.get(source.id) ?? await pickCandidate(source, candidate.id)
+      // A selected historical version is itself a finalized input. Pending previews never replace a wired asset.
+      if (id && candidate?.pickedAssetId === id && !candidate.picked && (overrideEdit || currentRound(source)?.activeCandidateId === candidate.id)) {
+        inputs.push({ role, candidateRef: { jobId: candidate.jobId, cid: candidate.id } })
+        continue
+      }
+      if (id && !overrideEdit && source.id !== node.id && currentRound(source)?.candidates.some(c => !c.pickedAssetId)) {
+        const history = await api.assets.versions(lib, id).catch(() => null)
+        toast({ title: t('canvas.usingCurrent', { name: source.title, n: history?.versions.length ?? '?' }) })
+      }
+      if (!id && candidate) {
+        id = finalizedInputs.get(source.id) ?? await pickCandidate(source, candidate.id, false, true)
         if (!id) { submitting.current.delete(node.id); return }
         finalizedInputs.set(source.id, id)
-      } else if (candidate?.pickedAssetId) id = candidate.pickedAssetId
-      if (!id) {
-        toast({ kind: 'error', title: t('canvas.missingInput', { name: source.title }) })
-        submitting.current.delete(node.id)
-        return
       }
-      inputs.push({ role, id })
+      if (id) inputs.push({ role, id })
+    }
+    if (derive) {
+      const src = node
+      submitting.current.delete(src.id)
+      node = copyNode(src, kindFromFormat(output ?? src.kind))
+      submitting.current.add(node.id)
+      commitBoard(b => ({ ...b, nodes: [...b.nodes, node], edges: [...b.edges,
+        ...upNodes.map(u => ({ ...u.edge, id: uid('edge'), to: node.id })),
+        ...(overrideEdit && !upNodes.some(u => u.source.id === src.id)
+          ? [{ id: uid('edge'), from: src.id, to: node.id, relType: 'source' }] : [])] }), true)
+      selectNewNode(node)
     }
 
     if (!finalPrompt && !inputs.length) {
@@ -774,7 +844,6 @@ export function CreationCanvas({
       const form = await qc.query(formRequest)
         .catch(() => qc.getQueryData<DynamicParamSchema>(formRequest.queryKey) ?? null)
       const params: Record<string, unknown> = {
-        ...formDefaults(form),
         ...formParams(node.params, form),
         prompt: finalPrompt
       }
@@ -813,7 +882,7 @@ export function CreationCanvas({
       const translated = pluginText(creator.pluginId, message)
       toastError(translated === message ? e : new Error(translated))
     } finally { submitting.current.delete(node.id) }
-  }, [edges, nodes, creators, lib, folder, qc, updateNode, hydrateJobCandidates, workspaceId, revealNode, pickCandidate])
+  }, [edges, nodes, creators, lib, folder, qc, updateNode, hydrateJobCandidates, workspaceId, revealNode, pickCandidate, commitBoard, selectNewNode])
 
   const openLocalEditor = React.useCallback((node: CanvasNode, mode: DynamicParamSchema['editMaskMode'], candidate = currentCandidate(node)) => {
     const imageUrl = candidate?.url ?? (node.assetId ? api.assets.fileUrl(lib, node.assetId) : node.imageUrl)
@@ -837,15 +906,15 @@ export function CreationCanvas({
         id: c.id,
         title: t('canvas.candidateTitle', { name: node.title, round: activeRound.label, n: idx + 1 }),
         url: c.url,
-        kind: node.kind === 'prompt' ? 'doc' : node.kind,
+        kind: node.kind === 'prompt' || node.kind === 'unknown' ? 'doc' : node.kind,
         mime: c.mime, fileName: c.fileName,
         meta: {
           ...c.meta,
           ...(Array.isArray(c.meta?.warnings) ? { warnings: c.meta.warnings.map(w => typeof w === 'string' ? pluginText(pluginId, w, locale) : w) } : {}),
           ...(c.size !== undefined ? { size: c.size } : {})
         },
-        badge: c.pickedVersion ? `v${c.pickedVersion}` : activeRound.model,
-        picked: activeRound.pickedCandidateId === c.id || c.picked,
+        badge: versionLabel(c) ?? activeRound.model,
+        picked: c.picked,
         pins: c.pins ?? [],
         onPick: c.picked ? undefined : () => void pickCandidate(node, c.id),
         onLocalEdit: node.kind === 'image' && editMode !== 'none' ? () => openLocalEditor(node, editMode, c) : undefined,
@@ -871,7 +940,8 @@ export function CreationCanvas({
         }) }), false)
       }
       const index = startIdx ?? Math.max(0, activeRound.candidates.indexOf(currentCandidate(node)!))
-      activate(index)
+      // Opening the viewer with Space does not select its default slide.
+      if (startIdx !== undefined) activate(index)
       openQuickLook({ ids: [], index, candidates: items, onIndexChange: activate })
       return
     }
@@ -1240,7 +1310,7 @@ export function CreationCanvas({
             {nodes.map(node => {
               const selected = selectedId === node.id
               const activeRound = currentRound(node)
-              const candidate = currentCandidate(node)
+              const candidate = currentCandidate(node) ?? activeRound?.candidates[0]
               const creator = nodeCreator(node, creators)
               const pluginId = creator?.pluginId ?? node.creatorId?.split(':')[0]
               const inputNames = creator?.inputs.filter(i => i.displayName).map(i => creatorInputName(creator.pluginId, i, locale)).join(' · ')
@@ -1323,7 +1393,8 @@ export function CreationCanvas({
                     <Icon name={node.kind === 'prompt' ? 'type' : kindIcon(node.format ?? node.kind)} size={12} />
                     <span className="min-w-0 flex-1 truncate font-medium text-ink-1">{node.title}</span>
                     {node.isCenter && <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[9px] text-accent-ink">{t('canvas.current')}</span>}
-                    {candidate && !candidate.picked && activeRound?.pickedCandidateId !== candidate.id && !isRunning && (
+                    {node.discarded && <span>{t('canvas.discardBadge')}</span>}
+                    {candidate && !candidate.picked && !isRunning && (
                       <button type="button"
                         className="inline-flex shrink-0 items-center gap-1 rounded bg-accent-fill px-1.5 py-0.5 text-[11px] font-medium text-accent-on"
                         onPointerDown={e => e.stopPropagation()}
@@ -1366,7 +1437,7 @@ export function CreationCanvas({
                     ) : candidates.length > 1 ? (
                       <div className={`grid size-full grid-cols-2 gap-1 bg-surface-well p-1 ${candidates.length > 2 ? 'grid-rows-2' : 'grid-rows-1'}`}>
                         {candidates.slice(0, 4).map((cand, idx) => {
-                          const picked = activeRound?.pickedCandidateId === cand.id || cand.picked
+                          const picked = cand.picked
                           return (
                             <div key={cand.id} className="bb-cv-candidate" data-active={cand.id === candidate?.id || undefined}>
                             <button
@@ -1378,7 +1449,7 @@ export function CreationCanvas({
                               {node.kind === 'image'
                                 ? <img src={cand.url} alt={pluginText(activeRound?.pluginId ?? pluginId, cand.name)} className="size-full object-cover" draggable={false} />
                                 : <span className="grid size-full place-items-center bg-surface-panel font-mono text-[11px] text-ink-2">#{idx + 1}</span>}
-                              <span className="bb-cv-candidate-index">{cand.pickedVersion ? `v${cand.pickedVersion}` : `#${idx + 1}`}</span>
+                              <span className="bb-cv-candidate-index">{versionLabel(cand) ?? `#${idx + 1}`}</span>
                             </button>
                             <button type="button" className="bb-cv-candidate-pick" data-picked={picked || undefined}
                               aria-label={t('canvas.pickCandidate', { n: idx + 1 })} disabled={picked}
@@ -1538,6 +1609,13 @@ export function CreationCanvas({
         </div>
       </div>
 
+      {recovery && <div role="alert" className="absolute bottom-12 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-surface-panel p-3 text-sm shadow">
+        {recovery.reason}
+        {recovery.trashId && <button type="button" onClick={() => void api.trash.restore(lib, recovery.trashId!, false)
+          .then(() => { setRecovery(undefined); void qc.invalidateQueries({ queryKey: ['lib', lib] }) }).catch(toastError)}>{t('trash.restore')}</button>}
+        <button type="button" onClick={() => void pickCandidate(recovery.node, recovery.cid, true)}>{t('canvas.newInstead')}</button>
+        <button type="button" onClick={() => setRecovery(undefined)}>×</button>
+      </div>}
       {/* Interactive Local Edit Modal */}
       {localEditState && (
         <LocalEditModal

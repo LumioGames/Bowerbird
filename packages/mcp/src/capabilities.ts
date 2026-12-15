@@ -1047,7 +1047,8 @@ export const CAPABILITIES: Capability[] = [
         ...(replaceAssetId ? { replaceAssetId } : {}),
         ...(dryRun ? { dryRun: true } : {})
       })
-      const shouldWait = a.wait === true || dryRun || ctx.temporaryService
+      if (dryRun) return { text: formatMessage(job.messageI18n ?? job.message ?? '', ctx.locale), data: job }
+      const shouldWait = a.wait === true || ctx.temporaryService
       if (shouldWait) {
         const deadline = Date.now() + 6 * 60_000
         while ((job.status === 'queued' || job.status === 'running') && Date.now() < deadline) {

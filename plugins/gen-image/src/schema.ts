@@ -118,7 +118,7 @@ export function buildDynamicImageSchema(
     properties.seed = {
       type: 'integer',
       title: 'Seed',
-      default: 61904
+      description: '留空时每次随机生成 Seed'
     }
     properties.denoise = {
       type: 'number',

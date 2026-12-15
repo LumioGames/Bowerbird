@@ -1,5 +1,14 @@
 export default {
-  // Canvas and branches
+  // Canvas
+  'canvas.unsupportedKind': '알 수 없는 파일 형식이라 생성할 수 없습니다',
+  'canvas.currentVersion': '현재 v{n}',
+  'canvas.oldVersion': '이전 v{n}',
+  'canvas.discardBadge': '폐기됨',
+  'canvas.newInstead': '새 에셋으로 등록',
+  'canvas.trashed': '이 노드의 에셋이 휴지통에 있습니다',
+  'canvas.chooseFirst': '먼저 {name}에서 후보를 골라 확정하세요',
+  'canvas.autoPick': '{name}의 후보 #{n}을 자동으로 확정했습니다',
+  'canvas.usingCurrent': '{name}의 현재 내용(v{n})을 사용합니다. 이 묶음에 미확정 후보가 있습니다',
   'canvas.rename': '이름 바꾸기',
   'canvas.remove': '삭제',
   'canvas.deleteBoard': '캔버스 삭제',

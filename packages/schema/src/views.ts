@@ -357,6 +357,9 @@ export type JobAction = z.infer<typeof JobAction>
 export const JobInfo = z.object({
   id: z.string(),
   kind: z.enum(['process', 'create', 'render', 'action']),
+  canvasId: z.string().optional(),
+  nodeId: z.string().optional(),
+  pickedAssetId: Guid.optional(),
   /** Action jobs: the action id (`pluginId:actionId`) and the selection it ran on. */
   actionId: z.string().optional(),
   stage: PipelineStage.optional(),
@@ -468,6 +471,8 @@ export const CandidateFileView = z.object({
   kind: MediaKind,
   size: z.number().int().optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
+  pickedVersion: z.number().optional(),
+  current: z.boolean().optional(),
   pickedAssetId: Guid.optional()
 })
 export type CandidateFileView = z.infer<typeof CandidateFileView>

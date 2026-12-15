@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { qk } from '../lib/keys'
 
-export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc'
+export type CanvasNodeKind = 'prompt' | 'image' | 'model' | 'video' | 'audio' | 'doc' | 'unknown'
 
 export interface CanvasCandidate {
   id: string
@@ -50,6 +50,8 @@ export interface CanvasNode {
   h: number
   /** Formal library asset ID once persisted / picked. Absent on Day-0 blank nodes or prompts. */
   assetId?: string
+  finalizedHere?: boolean
+  discarded?: boolean
   /** Keep the library's format and filename separate from the editable node title and coarse canvas kind. */
   format?: string
   assetName?: string
@@ -104,9 +106,23 @@ export function currentRound(node: CanvasNode) {
   return node.rounds?.[Math.min(node.activeRoundIndex ?? last, last)]
 }
 
+export function canReplace(node: CanvasNode, output?: string) {
+  return Boolean(node.assetId && (node.finalizedHere || node.isCenter) &&
+    (node.format ?? node.kind) === (output ?? node.kind) && node.kind !== 'unknown')
+}
+
+export function copyNode(src: CanvasNode, kind = src.kind): CanvasNode {
+  return { ...blankNode(kind, src.x + src.w + 70, src.y), title: t('canvas.copyName', { name: src.title }),
+    creatorId: src.creatorId, prompt: src.prompt, params: src.params }
+}
+
+export function versionLabel(c: CanvasCandidate) {
+  return c.pickedVersion ? t(c.picked ? 'canvas.currentVersion' : 'canvas.oldVersion', { n: c.pickedVersion }) : undefined
+}
+
 export function currentCandidate(node: CanvasNode) {
   const round = currentRound(node)
-  return round?.candidates.find(c => c.id === (round.activeCandidateId ?? round.pickedCandidateId)) ?? round?.candidates[0]
+  return round?.candidates.find(c => c.id === (round.activeCandidateId ?? round.pickedCandidateId))
 }
 
 interface ConnectedInput {
@@ -117,6 +133,7 @@ interface ConnectedInput {
 }
 
 export function nodeCreator(node: Pick<CanvasNode, 'kind' | 'creatorId'>, creators: CreatorInfo[]) {
+  if (node.kind === 'unknown') return undefined
   if (node.creatorId) return creators.find(c => c.id === node.creatorId)
   return creators.find(c => c.ioRoutes?.some(route => route.produces === node.kind))
 }
@@ -127,7 +144,9 @@ export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], ed
   const creatorId = creator?.id ?? node?.creatorId ?? ''
   const inputs: ConnectedInput[] = []
   if (!node || !creator) return { creatorId, creator, inputs }
-  for (const edge of edges) {
+  const derive = node.assetId && !canReplace(node, creator.ioRoutes?.[0]?.produces)
+  const links: CanvasEdge[] = derive ? [{ id: 'self', from: node.id, to: node.id, relType: 'source' }, ...edges] : edges
+  for (const edge of links) {
     if (edge.to !== node.id) continue
     const source = nodes.find(n => n.id === edge.from)
     if (!source) continue
@@ -137,7 +156,7 @@ export function connectedInputs(node: CanvasNode | null, nodes: CanvasNode[], ed
       continue
     }
     const candidate = currentCandidate(source)
-    const isAsset = source.assetId && !candidate
+    const isAsset = source.assetId
     const format = isAsset ? source.format : candidate?.kind ?? source.kind
     if (!format) continue
     const views = isAsset ? source.hasViews : Boolean(source.params?.grid)
@@ -182,12 +201,6 @@ const CANVAS_PARAM_KEYS = new Set(['model', 'grid'])
  */
 export function formParams(params: Record<string, unknown> | undefined, form: DynamicParamSchema | null | undefined): Record<string, unknown> {
   return Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => CANVAS_PARAM_KEYS.has(key) || formDeclares(form, key)))
-}
-
-export function formDefaults(form: DynamicParamSchema | null) {
-  const fields = form?.schema.properties as Record<string, { default?: unknown }> | undefined
-  return Object.fromEntries(Object.entries(fields ?? {}).flatMap(([key, field]) =>
-    field?.default === undefined ? [] : [[key, field.default]]))
 }
 
 /** Whether `key` is one of the form's fields. Without a server form, or one that declares no fields, everything counts. */
@@ -273,19 +286,20 @@ export function kindFromFormat(format: string | null | undefined): CanvasNodeKin
   if (format === 'video') return 'video'
   if (format === 'audio') return 'audio'
   if (format === 'doc') return 'doc'
-  return 'image'
+  return format === 'image' ? 'image' : 'unknown'
 }
 
 export function assetMedia(lib: string, asset: AssetSummary) {
   const missing = !asset.thumbnail && (asset.thumbState === 'none' || asset.thumbState === 'failed')
   return {
-    assetId: asset.id, assetName: asset.name, format: asset.format, hasViews: asset.hasViews, badge: asset.badge ?? undefined,
+    assetId: asset.id, discarded: Boolean(asset.discarded), assetName: asset.name, format: asset.format, hasViews: asset.hasViews, badge: asset.badge ?? undefined,
     imageUrl: missing ? undefined : api.assets.thumbnailUrl(lib, asset.id)
   }
 }
 
 export function blankNode(kind: CanvasNodeKind, x: number, y: number): CanvasNode {
   const titleMap: Record<CanvasNodeKind, string> = {
+    unknown: t('canvas.unsupportedKind'),
     prompt: t('rel.prompt'),
     image: t('canvas.blankImage'),
     model: t('canvas.blankModel'),
@@ -383,7 +397,7 @@ export function buildBoardFromLineage(lib: string, asset: AssetDetail, lin?: Lin
   for (const r of [...asset.relations.outgoing, ...asset.relations.incoming]) {
     if (r.target) summaries.set(r.target.id, r.target)
   }
-  for (const [id, summary] of summaries) if (summary.discarded) summaries.delete(id)
+  for (const [id, summary] of summaries) if (id !== asset.id && summary.discarded) summaries.delete(id)
   const nodes: CanvasNode[] = [...summaries.values()].map(s => {
     const kind = kindFromFormat(s.format)
     return {

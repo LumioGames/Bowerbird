@@ -15,6 +15,7 @@ import { qk } from '../lib/keys'
 import { onLibraryEvent } from '../lib/events'
 import { isTypingTarget, overlayOpen } from '../lib/shortcuts'
 import { t, useLocale } from '../lib/i18n'
+import { isRouted } from '../flows/creators'
 import { slotLabel } from '../graph/actions'
 import { badgeText, creatorInputName, pluginText } from '../plugins/text'
 import { usePluginRegistry } from '../plugins/registry'
@@ -120,7 +121,7 @@ export function CreationCanvas({
     queryFn: () => api.creators.list(lib),
     enabled: !!lib
   })
-  const creators: CreatorInfo[] = React.useMemo(() => creatorsQ.data?.creators.filter(c => c.ioRoutes?.length) ?? [], [creatorsQ.data])
+  const creators: CreatorInfo[] = React.useMemo(() => creatorsQ.data?.creators.filter(isRouted) ?? [], [creatorsQ.data])
 
   const [initialBoard] = React.useState<CanvasBoardState>(() => {
     if (asset) return buildBoardFromLineage(lib, asset, lineage)
@@ -1545,6 +1546,7 @@ export function CreationCanvas({
             nodes={nodes}
             edges={edges}
             creators={creators}
+            noCreators={creatorsQ.isSuccess && !creators.length}
             running={Boolean(selectedNode && (selectedNode.jobStatus === 'running' || selectedNode.jobStatus === 'queued'))}
             onUpdateNode={(id, patch) => updateNode(id, patch, false)}
             onDeleteNode={deleteNode}

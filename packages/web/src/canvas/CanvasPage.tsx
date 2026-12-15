@@ -47,7 +47,7 @@ function Workspace({ lib, workspaceId }: { lib: string; workspaceId: string }) {
       <CreationCanvas lib={lib} workspaceId={workspaceId} asset={asset.data} lineage={lineage.data}
         folder={asset.data ? folderOf(asset.data.path) : params.get('folder') ?? ''}
         seed={entry?.seed} onBack={back}
-        onOpenAsset={id => openAssetDetail(navigate, lib, id, { from: location.pathname + location.search, fromLabel: t('side.canvases') })} />
+        onOpenAsset={id => openAssetDetail(navigate, lib, id, { from: location.pathname + location.search })} />
     </div>
   )
 }

@@ -131,6 +131,8 @@ export default {
   'canvas.promptConnection': 'Drag from the + port on the right to an image or 3D node to include this prompt in its generation request.',
   'canvas.engine': 'Generator',
   'canvas.engineName': '{plugin} · {creator}',
+  'canvas.noCreators': 'No generation tools are available in this library.',
+  'canvas.enablePlugin': 'Enable a plugin in Settings',
   'canvas.configureGateway': 'Configure gateway',
   'canvas.references': 'Reference images ({count})',
   'canvas.weights': 'Adjust weights',

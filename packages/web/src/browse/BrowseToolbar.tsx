@@ -22,7 +22,7 @@ import { pluginText } from '../plugins/text'
 import { libPath } from '../shell/runtime'
 import { pickAndUpload } from '../flows/upload'
 import { openCanvas } from '../canvas/navigation'
-import { isRouted, startCreator } from '../flows/creators'
+import { startCreator, useCreatorMenu } from '../flows/creators'
 import { noteOwnScan } from '../shell/scan-findings'
 import { SearchBox, type SearchPatch } from './SearchBox'
 import type { BrowseState } from './query'
@@ -74,7 +74,7 @@ export function BrowseToolbar(p: {
   const { canBack, canForward } = useHistoryButtons()
   const hasText = !!p.state.text.trim()
   const pendingView = p.state.loc.type === 'view' && p.state.loc.id === 'pending'
-  const creators = useQuery({ queryKey: qk.creators(p.lib), queryFn: () => api.creators.list(p.lib), enabled: !!p.info?.hasCreators, staleTime: 60_000 })
+  const menu = useCreatorMenu(p.lib, !!p.info?.hasCreators)
 
   const sortEntries: MenuEntry[] = SORTS.map(k => ({
     id: k,
@@ -88,7 +88,7 @@ export function BrowseToolbar(p: {
   /* out of room (a narrow window, a longer language): the search box shrinks first (flex), then step by step the sort
      and the buttons with words fold into their icons, the size slider into a button, the search box may get narrower,
      and last the path's middle levels give way (the current level keeps its full name) */
-  const fit = useFit<HTMLDivElement>(FOLD.path, el => cut(el), [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, creators.data?.creators.length ?? 0])
+  const fit = useFit<HTMLDivElement>(FOLD.path, el => cut(el), [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, menu.creators.length])
   const fold = (step: number) => fit.level >= step
   const sortLabel = t('sort.' + p.sort.sort)
 
@@ -140,7 +140,7 @@ export function BrowseToolbar(p: {
         }}><Icon name="badge-check" /><Words folded={fold(FOLD.words)}>{t('bar.review')}</Words></Button>
       )}
       {reg.ui.toolbarItems.map(it => <PluginToolbarItem key={it.pluginId + it.id} item={it} />)}
-      <NewButton lib={p.lib} hasCreators={!!p.info?.hasCreators} creators={creators.data?.creators ?? []} folder={p.currentFolder} folded={fold(FOLD.words)} />
+      <NewButton lib={p.lib} {...menu} folder={p.currentFolder} folded={fold(FOLD.words)} />
       <ToolbarButton icon="refresh-cw" label={t('bar.rescan')} onClick={async () => { try { noteOwnScan(); await api.libraries.rescan(p.lib); toast({ title: t('bar.rescanStarted') }) } catch (e) { toastError(e) } }} />
       <JobsButton lib={p.lib} />
       <ToolbarButton icon="panel-right" label={t('bar.inspector')} shortcut={kbd('mod+I')} pressed={!prefs.inspClosed} onClick={() => setPrefs({ inspClosed: !prefs.inspClosed })} />
@@ -177,15 +177,14 @@ function Words({ folded, children }: { folded: boolean; children: string }) {
 }
 
 /** 上传, or with creator plugins the 新建 menu:「上传文件…」,「新建画布」, then each plugin's creation ways (ADR-016 / ADR-108). */
-export function NewButton({ lib, hasCreators, creators, folder, folded }: { lib: string; hasCreators: boolean; creators: CreatorInfo[]; folder: string | null; folded: boolean }) {
+export function NewButton({ lib, canCreateCanvas, creators, folder, folded }: { lib: string; canCreateCanvas: boolean; creators: CreatorInfo[]; folder: string | null; folded: boolean }) {
   const navigate = useNavigate()
-  if (!hasCreators || !creators.length) return <Button variant="primary" size={folded ? 'icon' : 'default'} title={folded ? t('bar.upload') : undefined} onClick={() => pickAndUpload(folder)}><Icon name="upload" /><Words folded={folded}>{t('bar.upload')}</Words></Button>
+  if (!creators.length) return <Button variant="primary" size={folded ? 'icon' : 'default'} title={folded ? t('bar.upload') : undefined} onClick={() => pickAndUpload(folder)}><Icon name="upload" /><Words folded={folded}>{t('bar.upload')}</Words></Button>
   const byPlugin = new Map<string, CreatorInfo[]>()
   for (const c of creators) byPlugin.set(c.pluginName, [...(byPlugin.get(c.pluginName) ?? []), c])
-  const hasCanvasCreator = creators.some(isRouted)
   const entries: MenuEntry[] = [
     { id: 'upload', icon: 'upload', label: t('bar.uploadFiles'), onSelect: () => pickAndUpload(folder) },
-    ...(hasCanvasCreator ? [{ id: 'new-canvas', icon: 'waypoints', label: t('bar.newCanvas'), onSelect: () => openCanvas(navigate, lib, { folder }) }] : [])
+    ...(canCreateCanvas ? [{ id: 'new-canvas', icon: 'waypoints', label: t('bar.newCanvas'), onSelect: () => openCanvas(navigate, lib, { folder }) }] : [])
   ]
   for (const [plugin, list] of byPlugin) entries.push('sep', { header: pluginText(list[0]!.pluginId, plugin) }, ...list.map(c => ({ id: c.id, icon: 'sparkles', label: `${pluginText(c.pluginId, c.displayName)}…`, onSelect: () => void startCreator(c) })))
   return (

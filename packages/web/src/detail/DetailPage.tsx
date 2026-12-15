@@ -98,8 +98,7 @@ export function DetailPage() {
   const focusRel: FocusRel | null = to ? { type: params.get('relType') ?? 'uses', to, slot: params.get('relSlot') ?? undefined } : null
   const tabs = asset ? tabsFor(asset, pluginTabs) : []
   const wanted = params.get('tab') ?? (focusRel ? 'rel' : null)
-  const preferred = pluginTabs.find(p => 'default' in p && p.default === true)
-  const tab = tabs.find(x => x.id === wanted)?.id ?? (preferred ? `plug:${preferred.pluginId}:${preferred.id}` : tabs[0]?.id ?? 'view')
+  const tab = tabs.find(x => x.id === wanted)?.id ?? tabs[0]?.id ?? 'view'
   const launch = asset && hasCreators && creators.data?.creators.some(c => isRouted(c) && creatorFits(c, [asset]))
     ? () => openCanvas(navigate, lib, { workspaceId: `asset-${asset.id}` })
     : undefined
@@ -127,7 +126,7 @@ export function DetailPage() {
   }
   const go = (to: string, nextTab?: string) => stepTo(navigate, lib, { id, tab, name: q.data?.name, state }, to, nextTab ?? tab)
   const back = (k?: number) => { if (!trail.length) return close(); navigate(backDelta(trail, k)) }
-  const close = () => navigate(closeTarget(lib, state).to)
+  const close = () => state.canvasDelta ? navigate(state.canvasDelta) : navigate(closeTarget(lib, state).to)
   const list = getDetailList()
   const pos = list.indexOf(id)
   const step = (d: number) => {

@@ -50,7 +50,7 @@ export function resetGraphTypes(): void { chosenTypes = DEFAULT_GRAPH_TYPES }
  * references, the default) → followed like sources → off.「适应」shrinks until the whole graph is in view, the zoom
  * controls reach as far, and below 40 % a node is only its picture.
  */
-export function RelationGraph({ lib, asset, creators, onOpenAsset, onCreateOnCanvas, focusRel }: { lib: string; asset: AssetDetail; creators?: readonly CreatorInfo[]; onOpenAsset(id: string): void; onCreateOnCanvas?(): void; focusRel?: FocusRel | null }) {
+export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: { lib: string; asset: AssetDetail; creators?: readonly CreatorInfo[]; onOpenAsset(id: string): void; focusRel?: FocusRel | null }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [opts, setOpts] = React.useState<GraphOpts>({ down: 2, open: {} })
@@ -438,7 +438,6 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, onCreateOnCan
         {/* No version timeline and no「v1 时的关系」banner: the lineage endpoint has no version parameter and phase one
             has no version plugin, so there are no past relations to show (ADR-024). They come back only when both exist. */}
         <Grow />
-        {onCreateOnCanvas && <Btn size="sm" icon="waypoints" onClick={onCreateOnCanvas}>{t('detail.createOnCanvas')}</Btn>}
         <Btn size="sm" icon="link" onClick={() => void openRelationDialog(lib, asset, { existing, sourceEdges, names: Object.fromEntries(names) })}>{t('graph.newRelation')}</Btn>
       </div>
       <div ref={viewRef} className={cn('w2-rg__view', pan.current?.moved && 'panning')} data-panel={panel ? '' : undefined} tabIndex={-1}

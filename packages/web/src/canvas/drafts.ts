@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { BowerbirdApiError } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
 import { qk } from '../lib/keys'
@@ -52,11 +53,13 @@ export async function deleteDraft(qc: QueryClient, lib: string, draft: Draft) {
   await enqueueDraftWrite(key, async () => {
     try {
       await api.canvases.remove(lib, draft.id)
-      void qc.invalidateQueries({ queryKey: qk.canvases(lib) })
-      openDrafts.get(key)?.removed()
     } catch (error) {
-      openDrafts.get(key)?.deleting(false)
-      throw error
+      if (!(error instanceof BowerbirdApiError && error.status === 404)) {
+        openDrafts.get(key)?.deleting(false)
+        throw error
+      }
     }
+    void qc.invalidateQueries({ queryKey: qk.canvases(lib) })
+    openDrafts.get(key)?.removed()
   })
 }

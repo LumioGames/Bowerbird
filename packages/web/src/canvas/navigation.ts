@@ -1,5 +1,6 @@
 import type { CreatorInfo } from '@bowerbird/schema'
 import type { NavigateFunction } from 'react-router'
+import { t } from '../lib/i18n'
 import { libPath } from '../shell/runtime'
 import { uid } from './types'
 
@@ -13,6 +14,11 @@ export interface CanvasSeed {
 export interface CanvasLocation {
   back: boolean
   seed?: CanvasSeed
+}
+
+/** Node buttons and Quick Look both push a detail entry over the canvas, whose history state retains its origin. */
+export function canvasDetailOrigin(lib: string, from?: string) {
+  if (from?.startsWith(libPath(lib, '/canvas/'))) return { fromLabel: t('side.canvases'), canvasDelta: -1 }
 }
 
 export function openCanvas(navigate: NavigateFunction, lib: string, options: {

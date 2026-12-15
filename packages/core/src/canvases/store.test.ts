@@ -69,6 +69,15 @@ describe('machine-local canvas drafts', () => {
     expect(fs.readFileSync(path.join(dir, 'a__b.json'), 'utf8')).toBe('{')
   })
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('skips unreadable drafts only when listing', async () => {
+    await store.put('good', { id: 'good', versions: [] })
+    await store.put('private', { id: 'private', versions: [] })
+    fs.chmodSync(path.join(dir, 'private.json'), 0o000)
+    await expect(store.get('private')).rejects.toMatchObject({ code: 'EACCES' })
+    expect((await store.list()).map(row => row.id)).toEqual(['good'])
+    await expect(store.delete('private')).rejects.toMatchObject({ code: 'EACCES' })
+  })
+
   it('rejects a symlinked draft directory for both operations', async () => {
     fs.symlinkSync(home, dir, 'dir')
     await expect(store.list()).rejects.toMatchObject({ code: 'validation_failed', messageTemplate: expect.anything() })

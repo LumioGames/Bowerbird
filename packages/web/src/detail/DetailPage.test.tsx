@@ -296,7 +296,7 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     expect(loc()).toBe(`/libraries/lib1/canvas/asset-${A.id}`)
   })
 
-  it('hides both entries for a routed creator that only accepts images', async () => {
+  it('hides the header entry for a routed creator that only accepts images', async () => {
     fakeApi.libraries.get.mockResolvedValue(libraryInfo({ hasCreators: true }))
     fakeApi.creators.list.mockResolvedValue({ creators: [{ ...routed, inputs: [{ role: 'image', formats: ['image'] }] }] })
     open('?tab=rel')
@@ -332,18 +332,11 @@ describe('no made-up history (P1-6)', () => {
 
 describe('detail page: plugin tabs run in their own slot (P1-1)', () => {
   const Boom = (): React.ReactElement => { throw new Error('渲染崩了') }
-  const reg = (tabs: Array<{ id: string; title: string; default?: boolean; appliesTo?(a: unknown): boolean; Component: React.ComponentType<{ asset: never }> }>): PluginRegistry => ({
+  const reg = (tabs: Array<{ id: string; title: string; appliesTo?(a: unknown): boolean; Component: React.ComponentType<{ asset: never }> }>): PluginRegistry => ({
     plugins: [], ready: true, formatView: () => null,
     ui: { inspectorSections: [], detailTabs: tabs.map(x => ({ pluginId: 'community.forge', ...x })) as never, toolbarItems: [], sidebarSections: [], pages: [], settingsPages: [] }
   })
   const withReg = (r: PluginRegistry) => [{ path: '/libraries/:lib/asset/:id', element: <PluginRegistryContext.Provider value={r}><DetailPage /></PluginRegistryContext.Provider> }]
-
-  it.each([['', '格式总览'], ['?tab=view', '查看'], ['?tab=rel', '关系']])('a format default yields to the URL %s', async (search, tab) => {
-    const registry = reg([{ id: 'overview', title: '格式总览', default: true, Component: () => <p>overview panel</p> }])
-    renderRoutes(withReg(registry), [{ pathname: `/libraries/lib1/asset/${A.id}`, search }])
-    expect((await screen.findByRole('tab', { name: tab })).getAttribute('aria-selected')).toBe('true')
-    if (!search) expect(screen.getByText('overview panel')).toBeTruthy()
-  })
 
   it('a plugin tab that throws shows the plugin, the reason,「下载原文件」and「重试」; the page bar and other tabs stay', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})

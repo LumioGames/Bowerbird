@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput, type JobInfo } from '@bowerbird/schema'
 import { Button, Input, Switch, Textarea, ToggleGroup, ToggleGroupItem } from '@bowerbird/plugin-sdk/web'
 import { useLocation, useNavigate } from 'react-router'
@@ -38,6 +39,13 @@ export function creatorFits(c: CreatorInfo, sel: readonly AssetSummary[]): boole
 }
 
 export function isRouted(c: CreatorInfo): boolean { return !!c.ioRoutes?.length }
+
+/** Both the sidebar and New menu follow the current library, even while disabled plugins are still cached. */
+export function useCreatorMenu(lib: string, enabled: boolean) {
+  const query = useQuery({ queryKey: qk.creators(lib), queryFn: () => api.creators.list(lib), enabled, staleTime: 60_000 })
+  const creators = enabled ? query.data?.creators ?? [] : []
+  return { creators, canCreateCanvas: creators.some(isRouted) }
+}
 
 export async function startCreator(c: CreatorInfo, preselected: readonly AssetSummary[] = []): Promise<void> {
   const { go, lib, navigate, currentFolder } = rt()

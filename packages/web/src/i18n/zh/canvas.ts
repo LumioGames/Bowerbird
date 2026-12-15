@@ -131,6 +131,8 @@ export default {
   'canvas.promptConnection': '拖出右侧 + 端口连接到图片或 3D 节点，该提示词将自动汇入下游生成请求。',
   'canvas.engine': '生成引擎',
   'canvas.engineName': '{plugin} · {creator}',
+  'canvas.noCreators': '这个资产库没有可用的生成方式。',
+  'canvas.enablePlugin': '去设置启用插件',
   'canvas.configureGateway': '配置网关',
   'canvas.references': '已连接参考图（{count}）',
   'canvas.weights': '权重控制',

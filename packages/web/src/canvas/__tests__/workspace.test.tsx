@@ -3,19 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
-import type { CreatorInfo } from '@bowerbird/schema'
+import { BowerbirdApiError, type CreatorInfo } from '@bowerbird/schema'
 import { detail, fakeApi, gid, libraryInfo, lineage, resetFakeApi } from '../../pages/shared/test/fake'
 import { renderRoutes } from '../../pages/shared/test/harness'
 import { CanvasPage } from '../CanvasPage'
+import { DetailPage } from '../../detail/DetailPage'
 import { buildBlankBoard, buildBoardFromLineage } from '../types'
 import { seedBoard } from '../entry'
 import { Sidebar } from '../../shell/Sidebar'
 import { setRuntime } from '../../shell/runtime'
 import { NewButton } from '../../browse/BrowseToolbar'
 import { runAssetAction } from '../../overlays/asset-actions'
-import { toast } from '../../overlays/toast'
+import { toast, toastError } from '../../overlays/toast'
 import { emitLibraryEvent } from '../../lib/events'
-import { useDialogCreatorResults } from '../../flows/creators'
+import { qk } from '../../lib/keys'
+import { useCreatorMenu, useDialogCreatorResults } from '../../flows/creators'
 
 vi.mock('../../lib/api', async () => ({ api: (await import('../../pages/shared/test/fake')).fakeApi }))
 vi.mock('../../overlays/toast', () => ({ toast: vi.fn(), toastError: vi.fn() }))
@@ -41,11 +43,12 @@ function Shell() {
   const location = useLocation()
   const qc = useQueryClient()
   const trackCreator = useDialogCreatorResults('lib1')
+  const menu = useCreatorMenu('lib1', info.hasCreators)
   setRuntime({ lib: 'lib1', info, qc, navigate, go: navigate, currentFolder: () => 'props', trackCreator })
   return <>
     <Sidebar lib="lib1" info={info} onFolderInfo={() => {}} />
     {location.pathname.includes('/canvas/') ? <CanvasPage /> : <>
-      <NewButton lib="lib1" hasCreators creators={creators} folder="props" folded={false} />
+      <NewButton lib="lib1" {...menu} folder="props" folded={false} />
       <button onClick={() => runAssetAction('creator:p:image', [source], creators)}>derive image</button>
       <button onClick={() => runAssetAction('creator:p:model', [source], creators)}>derive</button>
       <button onClick={() => navigate('/libraries/lib1?folder=elsewhere')}>leave</button>
@@ -72,6 +75,80 @@ beforeEach(() => {
 afterEach(() => { cleanup(); setRuntime(null) })
 
 describe('canvas workspace (ADR-133)', () => {
+  it('hides the canvas section and its hint anchor when the library only has unrouted creators', async () => {
+    fakeApi.creators.list.mockResolvedValue({ creators: [block] })
+    const { qc } = mount()
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    expect(screen.queryByRole('tree', { name: '画布' })).toBeNull()
+    expect(document.querySelector('[data-onboard="side.canvases"]')).toBeNull()
+    fireEvent.keyDown(await screen.findByRole('button', { name: '新建' }), { key: 'Enter' })
+    await screen.findByRole('menuitem', { name: '起粗模…' })
+    expect(screen.queryByRole('menuitem', { name: '新建画布' })).toBeNull()
+  })
+
+  it('keeps saved drafts accessible without creators and links from the inspector to plugin settings', async () => {
+    const draft = { id: workspaceId, ...buildBlankBoard(), title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }
+    fakeApi.creators.list.mockResolvedValue({ creators: [] })
+    fakeApi.canvases.list.mockResolvedValue({ canvases: [draft] })
+    fakeApi.canvases.get.mockResolvedValue({ workspace: draft })
+    const view = renderRoutes([{ path: '/libraries/:lib', element: <Sidebar lib="lib1" info={libraryInfo()} onFolderInfo={() => {}} /> }], [browse])
+    // A just-disabled plugin can still be in the query cache.
+    view.qc.setQueryData(qk.creators('lib1'), { creators })
+    await screen.findByRole('treeitem', { name: /Saved/ })
+    expect(fakeApi.creators.list).not.toHaveBeenCalled()
+    expect(screen.queryByRole('treeitem', { name: '新建画布' })).toBeNull()
+    expect(document.querySelector('[data-onboard="side.canvases"]')).toBeNull()
+    view.unmount()
+    mount(path)
+    expect((await screen.findByLabelText('画布名称') as HTMLInputElement).value).toBe('Saved')
+    const panel = within(await screen.findByTestId('canvas-inspector'))
+    await panel.findByText('这个资产库没有可用的生成方式。')
+    fireEvent.click(panel.getByRole('link', { name: '去设置启用插件' }))
+    expect(loc()).toBe('/libraries/lib1/settings/plugins')
+  })
+
+  it('keeps a draft after a server error, then hides the section if its last row was already deleted', async () => {
+    const draft = { id: workspaceId, title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }
+    const failed = new BowerbirdApiError(500, 'internal', 'Failed')
+    fakeApi.creators.list.mockResolvedValue({ creators: [block] })
+    fakeApi.canvases.list.mockResolvedValueOnce({ canvases: [draft] })
+    fakeApi.canvases.remove.mockRejectedValueOnce(failed).mockRejectedValueOnce(new BowerbirdApiError(404, 'not_found', 'Gone'))
+    mount()
+    const remove = async () => {
+      fireEvent.keyDown(await screen.findByRole('treeitem', { name: /Saved/ }), { key: 'Delete' })
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '删除画布' }))
+    }
+    await remove()
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(failed))
+    await remove()
+    await waitFor(() => expect(screen.queryByRole('tree', { name: '画布' })).toBeNull())
+    expect(toastError).toHaveBeenCalledTimes(1)
+    expect(fakeApi.canvases.list).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['back', 'escape', 'crumb'])('returns from a node via %s to the canvas, then to the original Relations tab', async via => {
+    const origin = `/libraries/lib1/asset/${source.id}?tab=rel`
+    fakeApi.libraries.get.mockResolvedValue(info)
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [] })
+    fakeApi.assets.get.mockImplementation(async (_lib, id) => id === upstream.id ? upstream : source)
+    renderRoutes([
+      { path: '/libraries/:lib/asset/:id', element: <DetailPage /> },
+      { path: '/libraries/:lib/canvas/:workspaceId', element: <CanvasPage /> }
+    ], [origin])
+    fireEvent.click(await screen.findByRole('button', { name: '在画布里创作' }))
+    fireEvent.click(await screen.findByTitle('进入该资产详情'))
+    expect(loc()).toBe(`/libraries/lib1/asset/${upstream.id}`)
+    const crumb = await screen.findByRole('button', { name: '画布' })
+    if (via === 'crumb') fireEvent.click(crumb)
+    else if (via === 'escape') fireEvent.keyDown(window, { key: 'Escape' })
+    else fireEvent.click(screen.getByRole('button', { name: '返回' }))
+    const canvas = await screen.findByTestId('creation-canvas')
+    expect(loc()).toBe(path)
+    fireEvent.click(within(canvas).getByRole('button', { name: '返回' }))
+    expect(loc()).toBe(origin)
+    expect((await screen.findByRole('tab', { name: /^关系/ })).getAttribute('aria-selected')).toBe('true')
+  })
+
   it('builds the first asset canvas from both directions of lineage and does not save it on visit', async () => {
     const view = mount(path)
     await screen.findByTestId('creation-canvas')
@@ -97,13 +174,16 @@ describe('canvas workspace (ADR-133)', () => {
     expect(loc()).toBe(browse)
   })
 
-  it.each(['keyboard', 'toolbar', 'menu'])('keeps an open draft in sync through rename and delete via %s', async via => {
+  it.each(['keyboard', 'toolbar', 'menu', 'already deleted'])('keeps an open draft in sync through rename and delete via %s', async via => {
     const draft = { id: workspaceId, ...buildBlankBoard('concept-to-3d'), title: 'Saved', updatedAt: '2026-10-01T00:00:00Z' }
     let saved = true
     fakeApi.canvases.get.mockResolvedValue({ workspace: draft })
     fakeApi.canvases.list.mockImplementation(async () => ({ canvases: saved ? [{ id: draft.id, title: draft.title, updatedAt: draft.updatedAt }] : [] }))
     fakeApi.canvases.put.mockImplementation(async (_lib, _id, ws) => { draft.title = ws.title; return { workspace: ws } })
-    fakeApi.canvases.remove.mockImplementation(async () => { saved = false })
+    fakeApi.canvases.remove.mockImplementation(async () => {
+      saved = false
+      if (via === 'already deleted') throw new BowerbirdApiError(404, 'not_found', 'Gone')
+    })
     mount()
     fireEvent.click(await screen.findByRole('treeitem', { name: /Saved/ }))
     const title = await screen.findByLabelText('画布名称') as HTMLInputElement
@@ -126,6 +206,7 @@ describe('canvas workspace (ADR-133)', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '删除画布' }))
     await waitFor(() => expect(loc()).toBe(browse))
     expect(fakeApi.canvases.remove).toHaveBeenCalledWith('lib1', workspaceId)
+    expect(toastError).not.toHaveBeenCalled()
     expect(fakeApi.canvases.put).toHaveBeenCalledTimes(1)
     const tree = screen.getByRole('tree', { name: '画布' })
     await waitFor(() => expect(within(tree).getAllByRole('treeitem').map(x => x.textContent)).toEqual(['新建画布']))
@@ -133,7 +214,7 @@ describe('canvas workspace (ADR-133)', () => {
 
   it('New opens one empty node with the chosen creator, the inspector and the original folder', async () => {
     mount()
-    fireEvent.keyDown(screen.getByRole('button', { name: '新建' }), { key: 'Enter' })
+    fireEvent.keyDown(await screen.findByRole('button', { name: '新建' }), { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: '生成模型…' }))
     await screen.findByTestId('canvas-inspector')
     expect(loc()).toMatch(/^\/libraries\/lib1\/canvas\/ws-.*\?folder=props$/)
@@ -262,7 +343,7 @@ describe('unrouted dialog job results', () => {
     fakeApi.creators.run.mockResolvedValue({ id: 'job', status: 'queued', outputs: [] })
     fakeApi.jobs.get.mockResolvedValue({ id: 'job', status: outputs ? 'done' : 'running', outputs: outputs ?? [] })
     mount()
-    fireEvent.keyDown(screen.getByRole('button', { name: '新建' }), { key: 'Enter' })
+    fireEvent.keyDown(await screen.findByRole('button', { name: '新建' }), { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: '起粗模…' }))
     const form = await screen.findByRole('dialog', { name: '起粗模' })
     fireEvent.click(within(form).getByRole('button', { name: '开始' }))

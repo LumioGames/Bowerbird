@@ -131,6 +131,8 @@ export default {
   'canvas.promptConnection': '右の ＋ ポートから画像や 3D ノードにドラッグして接続すると、生成時にこのプロンプトが自動で加わります。',
   'canvas.engine': '生成エンジン',
   'canvas.engineName': '{plugin} · {creator}',
+  'canvas.noCreators': 'このライブラリで利用できる生成方法はありません。',
+  'canvas.enablePlugin': '設定でプラグインを有効にする',
   'canvas.configureGateway': 'ゲートウェイを設定',
   'canvas.references': '接続した参考画像（{count} 枚）',
   'canvas.weights': '重みを調整',

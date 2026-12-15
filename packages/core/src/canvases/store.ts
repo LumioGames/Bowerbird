@@ -75,7 +75,10 @@ export class CanvasStore {
     for (const entry of await fsp.readdir(this.dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
       const file = path.join(this.dir, entry.name)
-      const found = await readDraft(file, true)
+      const found = await readDraft(file, true).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'EACCES' || error.code === 'EPERM') return null
+        throw error
+      })
       if (!found || !validId(found.draft.id)) continue
       const { id, title, updatedAt } = found.draft
       const files = filesOf(this.dir, id)

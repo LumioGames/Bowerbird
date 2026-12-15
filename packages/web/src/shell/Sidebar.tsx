@@ -20,6 +20,7 @@ import { usePluginRegistry, PluginSlot } from '../plugins/registry'
 import { bundleFolder, deleteSmart, newFolder, renameFolder, renameSmart, saveSmart, scanFolder, trashFolder, updateSmart } from '../flows/folders'
 import { revealLibrary, switchLibraryDialog } from '../flows/library'
 import { moveAssets } from '../flows/actions'
+import { useCreatorMenu } from '../flows/creators'
 import { hasConditions, paramsFromState, smartQueryOf, stateFromParams, stateFromSmart, chipsOf } from '../browse/query'
 import { libPath } from './runtime'
 import { DRAG_TYPE } from './drag'
@@ -57,6 +58,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
   const folders = useQuery({ queryKey: qk.folders(lib), queryFn: () => api.folders.tree(lib) })
   const qc = useQueryClient()
   const canvases = useQuery({ queryKey: qk.canvases(lib), queryFn: () => api.canvases.list(lib) })
+  const { canCreateCanvas } = useCreatorMenu(lib, !!info?.hasCreators)
   const showCanvas = (workspaceId?: string) => {
     if (workspaceId && loc.pathname === libPath(lib, `/canvas/${encodeURIComponent(workspaceId)}`)) return
     const replaceCanvas = page === 'canvas' ? (loc.state as CanvasLocation | null) ?? { back: false } : undefined
@@ -190,9 +192,10 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
               count={counts ? fmtInt(v.id === 'issues' ? info!.stats.issueAssets : counts[v.id]) : undefined} selected={curView === v.id} onClick={() => openView(v.id)} data-view={v.id} />
           ))}
         </div>
+        {(canCreateCanvas || !!canvases.data?.canvases.length) && <>
           <SectionLabel><span title={t('side.canvasesHint')}>{t('side.canvases')}</span></SectionLabel>
           <div role="tree" aria-label={t('side.canvases')} {...canvasKeys}>
-            <Row icon="plus" label={t('bar.newCanvas')} data-onboard={onBrowse ? 'side.canvases' : undefined} onClick={() => showCanvas()} />
+            {canCreateCanvas && <Row icon="plus" label={t('bar.newCanvas')} data-onboard={onBrowse ? 'side.canvases' : undefined} onClick={() => showCanvas()} />}
             {canvases.data?.canvases.map(c => (
               <ContextMenu key={c.id} modal={false}>
                 <ContextMenuTrigger asChild>
@@ -213,6 +216,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
             ))}
             {canvases.isError && <Row icon="refresh-cw" label={t('common.retry')} onClick={() => void canvases.refetch()} />}
           </div>
+        </>}
           <SectionLabel action={
             <Button variant="ghost" size="icon-sm" aria-label={t('side.saveSmart')} title={t('side.saveSmart')}
               onClick={() => { if (!curState || !hasCond) { toast({ title: t('smart.needCond') }); return } void saveSmart(smartQueryOf(curState, smart.find(s => s.name === curSmart)), suggestedName, smart) }}>

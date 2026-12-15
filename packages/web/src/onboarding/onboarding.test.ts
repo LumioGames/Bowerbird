@@ -160,8 +160,8 @@ describe('onboarding text', () => {
     expect(ONBOARDING_COPY.length).toBeGreaterThan(200)
     expect(ONBOARDING_COPY).not.toContain('## 创建插件')
     for (const k of keys.filter(k => k !== 'ob.tour.count')) {
-      const copy = (k === 'ob.tour.views.text' || k.startsWith('ob.page.canvas')) ? WORKSPACE_COPY : ONBOARDING_COPY
-      expect(copy, k).toContain(DICTS['zh-CN'][k]!)
+      expect(ONBOARDING_COPY, k).toContain(DICTS['zh-CN'][k]!)
+      if (k === 'ob.tour.views.text' || k.startsWith('ob.page.canvas')) expect(WORKSPACE_COPY, k).toContain(DICTS['zh-CN'][k]!)
     }
   })
 

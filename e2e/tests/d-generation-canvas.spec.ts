@@ -9,6 +9,7 @@ import http from 'node:http'
 import zlib from 'node:zlib'
 import { test, expect } from '../helpers/test'
 import { freePort, startBowerbird, type Bowerbird } from '../helpers/server'
+import { openBrowse, sidebar } from '../helpers/a-app'
 
 /** Build a valid 32×32 solid RGBA PNG buffer with zero external dependencies. */
 function makePng(r: number, g: number, b: number, a = 255, w = 32, h = 32): Buffer {
@@ -96,6 +97,29 @@ async function startFakeOpenAi(): Promise<FakeOpenAi> {
   }
 }
 
+test.describe('画布入口提示', () => {
+  test.use({ hints: true })
+
+  test('启用生成插件后，导览结束时提示左栏的「新建画布」', async ({ page }) => {
+    const bb = await startBowerbird()
+    try {
+      await bb.api.plugins.enable('bowerbird.gen-image', bb.lib)
+      await openBrowse(page, bb)
+      const create = sidebar(page).getByRole('tree', { name: '画布' }).getByRole('treeitem', { name: '新建画布' })
+      await expect(create).toHaveAttribute('data-onboard', 'side.canvases')
+      const bubble = page.locator('[data-onboard-bubble]')
+      await bubble.getByRole('button', { name: '跳过' }).click()
+      await expect(bubble).toHaveAttribute('aria-label', '画布')
+      await expect(bubble).toContainText('从这里新建画布。改动过的画布会保存在本机，随时可以回来继续。')
+      await create.click()
+      await expect(page.getByTestId('creation-canvas')).toBeVisible()
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('bowerbird.onboarding')!).seen)).toContain('page:side.canvases')
+    } finally {
+      await bb.stop()
+    }
+  })
+})
+
 test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creation Canvas', () => {
   let bb: Bowerbird
   let openai: FakeOpenAi
@@ -110,7 +134,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await openai?.close()
   })
 
-  test('enables optional built-in plugins, configures gateway securely, generates on Day-0 canvas, inspects in Quick Look, picks into library, and opens the asset workspace from the relation graph', async ({ page }) => {
+  test('enables generation plugins, configures the gateway, generates and picks candidates, then returns from a canvas node to the original Relations tab', async ({ page }) => {
     // 1. Verify optional built-ins start disabled (zero Phase 1 regression)
     const initialInfo = await bb.api.libraries.get(bb.lib)
     expect(initialInfo.hasCreators).toBe(false)
@@ -269,32 +293,46 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     }, makePng(13, 29, 42).toString('base64'))
     await expect(page.getByRole('button', { name: 'imported-concept.png 输出端口' })).toHaveCount(1)
     await expect.poll(async () => (await bb.api.search(bb.lib, {})).total).toBe(2)
+    const imported = (await bb.api.search(bb.lib, {})).items.find(a => a.name === 'imported-concept.png')!
+    await bb.api.relations.add(bb.lib, createdId, { type: 'source', to: imported.id })
 
     // ADR-133: View is the default and Relations always contains the graph.
     const assetUrl = `${bb.url}/libraries/${encodeURIComponent(bb.lib)}/asset/${encodeURIComponent(createdId)}`
     await page.goto(assetUrl)
     await expect(page.getByRole('tab', { name: '查看', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('button', { name: '在画布里创作' })).toBeVisible()
+    const detailBar = page.locator('.w2-dbar')
+    const launch = detailBar.getByRole('button', { name: '在画布里创作', exact: true })
+    await expect(launch).toBeVisible()
     await page.getByRole('tab', { name: /^关系/ }).click()
     await expect(page).toHaveURL(assetUrl + '?tab=rel')
     await expect(page.locator('.w2-rg__view')).toBeVisible()
-    await page.locator('.w2-rg__bar').getByRole('button', { name: '在画布里创作' }).click()
-    await expect(page).toHaveURL(`${bb.url}/libraries/${encodeURIComponent(bb.lib)}/canvas/asset-${createdId}`)
+    await launch.click()
+    const canvasUrl = `${bb.url}/libraries/${encodeURIComponent(bb.lib)}/canvas/asset-${createdId}`
+    await expect(page).toHaveURL(canvasUrl)
     await expect(page.getByTestId('creation-canvas')).toBeVisible()
-    // Provenance prompt node + center asset node both restored!
-    expect(await page.locator('[data-node-id]').count()).toBeGreaterThanOrEqual(2)
+    await expect(page.locator(`[data-node-id="prompt:${createdId}"]`)).toBeVisible()
+    await expect(page.locator(`[data-node-id="asset:${createdId}"]`)).toBeVisible()
 
     await expect(shellInspector).toHaveCount(0)
 
     // Test Local Edit modal opens with gpt-image-2.6 markup mode + default outside-mask lock
-    await page.getByRole('button', { name: '局部编辑' }).click()
+    await insp.getByRole('button', { name: '局部编辑', exact: true }).click()
     await expect(page.getByTestId('local-edit-modal')).toBeVisible()
     await expect(page.getByTestId('local-edit-modal')).toContainText('markup')
     await expect(page.getByRole('switch', { name: '锁定遮罩外原图' })).toHaveAttribute('aria-checked', 'true')
     await page.getByRole('button', { name: '取消' }).click()
 
+    // Open a different asset from its node. Both in-page Back buttons must preserve the original tab.
+    const upstream = page.locator(`[data-node-id="asset:${imported.id}"]`)
+    await upstream.click()
+    await upstream.getByTitle('进入该资产详情', { exact: true }).click()
+    await expect(page).toHaveURL(`${bb.url}/libraries/${encodeURIComponent(bb.lib)}/asset/${imported.id}`)
+    await expect(detailBar.getByRole('button', { name: '画布', exact: true })).toBeVisible()
+    await detailBar.getByRole('button', { name: '返回', exact: true }).click()
+    await expect(page).toHaveURL(canvasUrl)
     await page.getByTestId('creation-canvas').getByRole('button', { name: '返回', exact: true }).click()
     await expect(page).toHaveURL(assetUrl + '?tab=rel')
+    await expect(page.getByRole('tab', { name: /^关系/ })).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('.w2-rg__view')).toBeVisible()
     await expect(page.getByTestId('creation-canvas')).toHaveCount(0)
     await expect(shellInspector).toBeVisible()

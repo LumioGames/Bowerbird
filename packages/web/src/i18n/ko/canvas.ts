@@ -131,6 +131,8 @@ export default {
   'canvas.promptConnection': '오른쪽 + 포트에서 이미지나 3D 노드로 드래그해 연결하면 생성 요청에 이 프롬프트가 자동으로 포함돼요.',
   'canvas.engine': '생성 엔진',
   'canvas.engineName': '{plugin} · {creator}',
+  'canvas.noCreators': '이 라이브러리에서 사용할 수 있는 생성 도구가 없어요.',
+  'canvas.enablePlugin': '설정에서 플러그인 활성화',
   'canvas.configureGateway': '게이트웨이 설정',
   'canvas.references': '연결된 참고 이미지({count}장)',
   'canvas.weights': '가중치 조정',

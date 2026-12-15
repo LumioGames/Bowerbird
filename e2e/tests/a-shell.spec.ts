@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { startBowerbird, type Bowerbird } from '../helpers/a-server'
 import {
-  alert, assetByPath, cell, contextMenu, dialog, folderRow, grid, inspector, libUrl, menuItem, MOD, openBrowse, sidebar, smartRow, toast, toolbar, viewRow, waitScanned
+  alert, assetByPath, cell, contextMenu, dialog, folderRow, grid, inspector, libUrl, menuItem, MOD, openBrowse, openNewMenu, sidebar, smartRow, toast, toolbar, viewRow, waitScanned
 } from '../helpers/a-app'
 
 let bb: Bowerbird
@@ -277,7 +277,11 @@ test.describe('顶栏', () => {
     await expect(page.locator('[data-filter-panel]')).toHaveCount(0)
 
     await expect(bar.getByRole('button', { name: '开始校验' })).toHaveCount(0)
-    await expect(bar.getByRole('button', { name: '上传' })).toBeVisible()
+    const create = await openNewMenu(page)
+    await expect(create.getByRole('menuitem')).toHaveText(['上传文件…', '新建场景…'])
+    await expect(bar.getByRole('button', { name: '上传', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(create).toBeHidden()
 
     await bar.getByRole('button', { name: '检查器' }).click()
     await expect(inspector(page)).toBeHidden()

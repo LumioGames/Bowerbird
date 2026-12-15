@@ -29,7 +29,7 @@
   App.pageKey = function (e) { return cur && cur.ctl.key ? cur.ctl.key(e) : false; };
   /* Esc: a page may use it first (cancel a comment), otherwise it closes the page */
   App.pageEsc = function () { if (cur && cur.ctl.esc && cur.ctl.esc()) return true; App.closePage(); if (S.loc.type === 'view' && (S.loc.id === 'issues' || S.loc.id === 'trash')) App.go({ type: 'view', id: 'all' }); return true; };
-  /* the side bar's 有问题 and 回收站 are pages; going anywhere else leaves them */
+  /* the side bar's 完整性 and 回收站 are pages; going anywhere else leaves them */
   App.routePage = function (loc) {
     if (loc.type === 'view' && loc.id === 'issues') return App.openPage('integrity');
     if (loc.type === 'view' && loc.id === 'trash') return App.openPage('trash');
@@ -255,7 +255,7 @@
                   actionsFor(x).map(function (q) { return '<button class="bb-btn bb-btn--sm" data-it="' + q[0] + '"' + (q[2] ? ' disabled title="回收站里没有它"' : '') + '>' + esc(q[1]) + '</button>'; }).join('') + '</div></div>';
               }).join('') + '</div>';
           }).join('') + '</section>';
-        }).join('') : empty('shield-check', '资产库没有问题', '扫描会随时发现新问题，并显示在这里和左栏的「有问题」里。')) + '</div>';
+        }).join('') : empty('shield-check', '资产库没有问题', '扫描会随时发现新问题，并显示在这里和左栏的「完整性」里。')) + '</div>';
       var sg = $('[data-lv]', root); if (sg) { sg.setAttribute('data-wired', ''); B.segmented(sg, function (v) { lv = v; draw(); }); }
     }
     root.onclick = function (e) {

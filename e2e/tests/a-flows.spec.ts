@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { REPO, startBowerbird, type Bowerbird } from '../helpers/a-server'
-import { alert, assetByPath, cell, contextMenu, dialog, grid, menuItem, MOD, openBrowse, toast, toolbar, waitAsset } from '../helpers/a-app'
+import { alert, assetByPath, cell, contextMenu, dialog, grid, menuItem, MOD, openBrowse, openUpload, toast, waitAsset } from '../helpers/a-app'
 
 let bb: Bowerbird
 test.beforeEach(async () => { bb = await startBowerbird({ library: 'xingluo' }) })
@@ -18,9 +18,8 @@ const file = (rel: string, name = path.basename(rel)) => ({ name, mimeType: /\.p
 const panel = (page: Page) => page.locator('div.fixed').filter({ has: page.locator('header') }).filter({ hasText: /正在上传|已上传|没有传完/ })
 
 async function upload(page: Page, files: ReturnType<typeof file>[]) {
-  const chooser = page.waitForEvent('filechooser')
-  await toolbar(page).getByRole('button', { name: '上传' }).click()
-  await (await chooser).setFiles(files)
+  const chooser = await openUpload(page)
+  await chooser.setFiles(files)
 }
 
 /** Drop a folder from the desktop: a DataTransfer whose entries walk like the browser's (webkitGetAsEntry). */

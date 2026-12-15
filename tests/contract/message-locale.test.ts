@@ -320,8 +320,7 @@ async function upgrade(name: string, data: string, status: string) {
   return { id, en: await get(route, 'en') as JobInfo, zh: await get(route, 'zh-CN') as JobInfo }
 }
 
-// plugins/scene/src/server/upgrade.ts builds both the exception and the write
-// report with upgradeMessage (Chinese only). Keep setup outside it.fails.
+// Keep setup outside it.fails.
 describe('scene action records', () => {
   let notes: string[]
   let failed: Awaited<ReturnType<typeof upgrade>>, written: typeof failed
@@ -340,8 +339,8 @@ describe('scene action records', () => {
   })
   // upgradeAction also writes its own Chinese version note (not a user-entered note).
   it.fails('scene version note', () => pair('upgrade version note', notes[0]!, notes[1]!))
-  it.fails('scene action failure', () => failure('upgrade error', failed.en, failed.zh))
-  it.fails('scene action write report', () => {
+  it('scene action failure', () => failure('upgrade error', failed.en, failed.zh))
+  it('scene action write report', () => {
     const { en, zh } = written
     pair('upgrade report', localizeMessage(en.messageI18n ?? en.message!, 'en'), localizeMessage(zh.messageI18n ?? zh.message!, 'zh-CN'))
   })

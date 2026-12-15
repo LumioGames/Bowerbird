@@ -8,7 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Command, CommanderError, InvalidArgumentError, Option } from 'commander'
-import { BowerbirdApiError, DEFAULT_HOST, DEFAULT_PORT, LOCALE_IDS, formatMessage, messageOf, type Locale, type MessageTemplate, type PluginInfo } from '@bowerbird/schema'
+import { BowerbirdApiError, DEFAULT_HOST, DEFAULT_PORT, LOCALE_IDS, localizeText, formatMessage, messageOf, type Locale, type MessageTemplate, type PluginInfo } from '@bowerbird/schema'
 import type { Hub, HubOptions } from '@bowerbird/core'
 import type { RunningServer, ServerOptions } from '@bowerbird/server'
 import {
@@ -229,13 +229,13 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
 
   const plugin = program.command('plugin').description(t(msg`插件管理（直接操作这台电脑上安装的插件）`))
   const pluginLine = (p: PluginInfo) =>
-    `${p.id} ${p.version ?? '-'} ${p.status} ${p.source} ${p.displayName}${p.experimental ? (locale.startsWith('zh') ? '（试验）' : ' (Experimental)') : ''}`
+    `${p.id} ${p.version ?? '-'} ${p.status} ${p.source} ${localizeText(p.displayName, locale, p.l10n, p.sourceLocale)}${p.experimental ? t(msg`（试验）`) : ''}`
   const restartNote = t(msg`正在运行的服务重启后生效。`)
   const listPlugins = async (_o: unknown, cmd: Command) => {
     const hub = await hubFor()
     try {
       await hub.plugins.discover()
-      const list = hub.plugins.list()
+      const list = hub.plugins.list(undefined, locale)
       print(cmd, list, () => list.map(pluginLine).join('\n') || t(msg`没有插件`))
     } finally { await hub.close() }
   }

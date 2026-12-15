@@ -605,7 +605,9 @@ describe('CreationCanvas & DynamicInspector', () => {
       { id: 'two', jobId: 'job', name: 'Variant', mime: 'image/png', url: '/candidate/two' }
     ] }]
     fakeApi.canvases.get.mockResolvedValue({ workspace: { id: 'ws-test', ...board } })
-    fakeApi.jobs.pick.mockResolvedValueOnce(recorded.replaced).mockResolvedValueOnce(recorded.again)
+    fakeApi.jobs.pick.mockResolvedValueOnce({
+      ...recorded.replaced, assets: recorded.replaced.assets.map(a => ({ ...a, discarded: true }))
+    }).mockResolvedValueOnce(recorded.again)
     wrap(<CreationCanvas lib="lib1" workspaceId="ws-test" />)
     await screen.findByTestId('creation-canvas')
     const pick = within(document.querySelector<HTMLElement>('[data-node-id]')!).getByRole('button', { name: '定稿' })
@@ -615,6 +617,10 @@ describe('CreationCanvas & DynamicInspector', () => {
     }))
     expect(ask).toHaveBeenCalledTimes(protectsOverwrite ? 0 : 1)
     expect((await screen.findAllByText('当前 v2')).length).toBeGreaterThan(0)
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: '这个资产已废弃，新版本也不会出现在浏览里。',
+      action: { label: '取消废弃', onClick: expect.any(Function) }
+    }))
     fakeApi.assets.versions.mockResolvedValue(recorded.history)
     fireEvent.click(screen.getByRole('button', { name: '定稿候选 #2' }))
     await screen.findAllByText('当前 v3')

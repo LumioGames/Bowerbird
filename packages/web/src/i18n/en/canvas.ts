@@ -117,6 +117,7 @@ export default {
   'canvas.done': 'Completed',
   'canvas.replaced': 'Finalized as a new version',
   'canvas.added': 'Finalized',
+  'canvas.discardedVersion': 'This asset is discarded. The new version will also be hidden from Browse.',
   'canvas.replacedHistory': 'Finalized as a new version',
   'canvas.addedLineage': 'Finalized and recorded the source',
   'canvas.rounds': 'Generation rounds',

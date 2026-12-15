@@ -104,6 +104,9 @@ export class SnapshotStore implements VersionStore {
     this.stopped = false
     await this.serialize(async () => {
       for (const d of [path.dirname(this.dir), this.dir, this.objects, this.histories]) await directory(d)
+      await fs.writeFile(path.join(this.dir, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      })
       if (!this.ready) {
         for (const e of await fs.readdir(this.dir)) if (TEMP.test(e)) await fs.rm(path.join(this.dir, e), { force: true })
       }

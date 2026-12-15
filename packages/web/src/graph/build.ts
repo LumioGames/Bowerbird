@@ -51,7 +51,7 @@ export function mergeLineage(a?: LineagePart | null, b?: LineagePart | null): Li
 }
 
 /** The relation an edge stands for, in storage terms: `from` depends on `to`. */
-export interface RelRef { type: string; from: string; to: string; slot?: string; note?: string; role?: string }
+export interface RelRef { type: string; from: string; to: string; slot?: string; note?: string; noteI18n?: RelationView['noteI18n']; role?: string }
 
 /** Relation types that say what an asset was made from: laid out as the production chain (ADR-073). */
 export const isUpstreamType = (type: string): boolean => type === 'source' || type === 'reference'
@@ -155,7 +155,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
     seenE.add(key)
     edges.push({ ...e, key, d: '', mx: 0, my: 0, y1: 0, y2: 0, spine: false })
   }
-  const relOf = (e: LineageEdge): RelRef => ({ type: e.type, from: e.from, to: e.to, slot: e.slot, note: e.note, role: e.role })
+  const relOf = (e: LineageEdge): RelRef => ({ type: e.type, from: e.from, to: e.to, slot: e.slot, note: e.note, noteI18n: e.noteI18n, role: e.role })
 
   add({ key: centerId, kind: 'asset', asset: input.center, col: 0, lane: 'main', center: true })
 
@@ -218,7 +218,7 @@ export function buildGraph(input: GraphInput, opts: GraphOpts, tr: Tr): Graph {
   descend(centerId, 0, 0)
 
   /* around the centre: what it uses (left), what uses it (right), its design object (above) */
-  const rv = (r: RelationView): RelRef => ({ type: r.type, from: r.from, to: r.to, slot: r.slot, note: r.note, role: r.role })
+  const rv = (r: RelationView): RelRef => ({ type: r.type, from: r.from, to: r.to, slot: r.slot, note: r.note, noteI18n: r.noteI18n, role: r.role })
   for (const r of input.relations.outgoing) {
     if (isUpstreamType(r.type)) continue
     if (r.type === 'belongs' ? !types.belongs : !types.uses) continue

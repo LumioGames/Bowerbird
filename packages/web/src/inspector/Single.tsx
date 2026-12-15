@@ -314,8 +314,9 @@ function RelSub({ lib, asset: a, r, out }: { lib: string; asset: AssetDetail; r:
   if (making) {
     const prov = out ? a.provenance : other.data?.provenance
     const role = r.role ? ` · ${r.role}` : ''
-    if (prov) return <>{methodName(prov.method)} · {fmtActor(prov.by)}{role}</>
-    return !out && other.isPending ? null : <>{r.role || t(`rel.type.${r.type}`)}</>
+    const note = r.note ? ` · ${storedMessage(r, 'note')}` : ''
+    if (prov) return <>{methodName(prov.method)} · {fmtActor(prov.by)}{role}{note}</>
+    return !out && other.isPending ? null : <>{r.role || t(`rel.type.${r.type}`)}{note}</>
   }
   if (r.type === 'uses') return <>{r.note || t('rel.type.uses')}{r.slot ? ` · ${r.slot}` : ''}</>
   if (r.type === 'belongs') return <>{t(out ? 'rel.designObject' : 'rel.belongsIn')}</>

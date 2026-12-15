@@ -1,10 +1,10 @@
 /** Read models built from the index (AssetDetail, RelationView, Issue). */
 import {
-  versionNumberOf, type AssetDetail, type AssetSummary, type Bmeta, type CheckView, type Guid, type Issue, type IssueType,
+  LocalizedMessage, versionNumberOf, type AssetDetail, type AssetSummary, type Bmeta, type CheckView, type Guid, type Issue, type IssueType,
   type JobStatus, type PipelineStage, type RelationView
 } from '@bowerbird/schema'
 import type { QueryEngine } from '../contracts.js'
-import { rowToSummary, type AssetRow, type IndexStore, type IssueRow } from '../index/store.js'
+import { rowToSummary, type AssetRow, type IndexStore, type IssueRow, type RelationRow } from '../index/store.js'
 import type { LocalLibraryFs } from '../library/fs.js'
 import { jobFailure } from '../pipeline/jobs.js'
 
@@ -86,6 +86,21 @@ export function bundleEntryOf(meta: Bmeta, files: Array<{ path: string }>): stri
     ?? lower.find(p => /\.html?$/i.test(p)) ?? lower[0] ?? null
 }
 
+function relationNote(r: { note?: string; noteI18n?: unknown }) {
+  const noteI18n = r.noteI18n ? LocalizedMessage.safeParse(r.noteI18n).data : undefined
+  return noteI18n && noteI18n.source === r.note ? { note: r.note, noteI18n } : r.note ? { note: r.note } : {}
+}
+
+// The relation index stores plain notes. Only annotated sources need their companion from the indexed sidecar.
+export function indexedNote(store: IndexStore, r: RelationRow) {
+  if (!r.note) return {}
+  if (r.type === 'source') {
+    const source = store.metaOf(r.from_id)?.relations?.find(x => x.type === r.type && x.to === r.to_id && (x.slot ?? '') === r.slot)
+    if (source?.note === r.note) return relationNote(source)
+  }
+  return { note: r.note }
+}
+
 /** Full detail of one asset. */
 export async function buildDetail(d: ViewDeps, row: AssetRow): Promise<AssetDetail> {
   const { store } = d
@@ -111,7 +126,7 @@ export async function buildDetail(d: ViewDeps, row: AssetRow): Promise<AssetDeta
     const n = nameOf(r.to)
     const view: RelationView = {
       type: r.type, from: id, to: r.to, target, targetName: n.name, targetInTrash: n.inTrash,
-      ...(r.slot ? { slot: r.slot } : {}), ...(r.note ? { note: r.note } : {}), ...(r.toHash ? { toHash: r.toHash } : {}),
+      ...(r.slot ? { slot: r.slot } : {}), ...relationNote(r), ...(r.toHash ? { toHash: r.toHash } : {}),
       ...(r.role ? { role: r.role } : {}),
       broken: st ? !!st.broken : !target, stale: st ? !!st.stale : false
     }
@@ -129,7 +144,7 @@ export async function buildDetail(d: ViewDeps, row: AssetRow): Promise<AssetDeta
     const n = nameOf(r.from_id)
     return {
       type: r.type, from: r.from_id, to: id, target: sums.get(r.from_id) ?? null, targetName: n.name, targetInTrash: n.inTrash,
-      ...(r.slot ? { slot: r.slot } : {}), ...(r.note ? { note: r.note } : {}), ...(r.to_hash ? { toHash: r.to_hash } : {}),
+      ...(r.slot ? { slot: r.slot } : {}), ...indexedNote(store, r), ...(r.to_hash ? { toHash: r.to_hash } : {}),
       ...(r.role ? { role: r.role } : {}), broken: false, stale: !!r.stale
     }
   })

@@ -165,6 +165,7 @@ export const RelationView = z.object({
   targetInTrash: z.boolean(),
   slot: z.string().optional(),
   note: z.string().optional(),
+  noteI18n: LocalizedMessage.optional(),
   toHash: Hash.optional(),
   role: z.string().optional(),
   broken: z.boolean(),
@@ -253,6 +254,7 @@ export const LineageEdge = z.object({
   to: Guid,
   slot: z.string().optional(),
   note: z.string().optional(),
+  noteI18n: LocalizedMessage.optional(),
   broken: z.boolean(),
   stale: z.boolean(),
   role: z.string().optional()

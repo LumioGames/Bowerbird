@@ -321,7 +321,7 @@ function Toolbar() { const m = useMessages(messages); return <button>{m('play')}
 const reason = () => translate(messages, pageLocale(), 'frameOf', { i: 1, n: 9 })                  // 组件外：外壳设在 <html lang> 上的页面语言
 ```
 
-外壳直接调用、拿不到上下文的函数（`compareModes` 的 `reason`、`renderThumbnail` 的报错、`techLabels`）用 `pageLocale()`；切换语言时外壳会重新挂载页面，`techLabels` 写成 getter 就能每次取到当前语言。占位符写成 `{name}`。内置插件的写法见各自的 `src/web/i18n.ts`。
+外壳直接调用、拿不到上下文的函数（`compareModes` 的 `reason`、`renderThumbnail` 的报错、`techLabels`）用 `pageLocale()`；切换语言时外壳会重新挂载页面，`techLabels` 写成 getter 就能每次取到当前语言。占位符写成 `{name}`。英文译文用 `{n|单数|复数}` 区分单复数。例如 `{n} {n|file|files}` 在 `n` 为 1 时显示 `1 file`，其余数量用复数，包括 `0 files`。内置插件的写法见各自的 `src/web/i18n.ts`。
 
 **2. 交给外壳显示的名字与表单**：清单里的 `displayName`、`description`、格式名、设置项的 `title` / `description` / `enumNames`（下拉选项的显示名，与 `enum` 一一对应）/ `x-placeholder`、关系类型名，`activate()` 里登记的创建方式名、动作名、它们的参数表单与输入角色，网页部分插槽的 `title`，以及任务进度的消息与后续按钮——这些由外壳显示，插件在清单里给出译文 `l10n`：语言 → 原文 → 译文。
 

@@ -12,10 +12,8 @@ const entry = fs.existsSync(stagedMain) ? stagedMain : here('../../cli/dist/main
 const pluginsDir = fs.existsSync(here('../plugins')) ? here('../plugins') : undefined
 const webDir = fs.existsSync(here('../web/index.html')) ? here('../web') : undefined
 
-import(pathToFileURL(entry).href).then(({ main }) => main(process.argv.slice(2), { pluginsDir, webDir })).then(
+const { main, reportFailure } = await import(pathToFileURL(entry).href)
+main(process.argv.slice(2), { pluginsDir, webDir }).then(
   code => { if (code) process.exitCode = code },
-  e => {
-    process.stderr.write(`错误：${e?.message ?? e}\n`)
-    process.exitCode = 1
-  }
+  reportFailure
 )

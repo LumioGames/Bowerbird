@@ -49,10 +49,19 @@ describe('tags page: groups', () => {
     expect(vi.mocked(toast).mock.calls[0]![0].title).toBe('「岩石」移到了未分组')
   })
 
+  it('includes discarded assets in the rename confirmation', async () => {
+    fakeApi.tags.list.mockResolvedValue({ tags: [tag({ name: '动画', count: 0, discardedCount: 3 })], groups: [] })
+    renderRoutes(page, ['/libraries/lib1/tags'])
+    fireEvent.keyDown(await screen.findByLabelText('动画 的更多操作'), { key: 'Enter' })
+    fireEvent.click(await screen.findByText('改名…'))
+    expect(await screen.findByText('会更新用到它的 3 个资产。')).toBeTruthy()
+  })
+
   it('surfaces suspected duplicate tag pairs and merges the less-used tag into the popular one (ADR-103)', async () => {
-    setConfirmImpl(async () => true)
+    const ask = vi.fn(async () => true)
+    setConfirmImpl(ask)
     fakeApi.tags.list.mockResolvedValue({
-      tags: [tag({ name: '3D设定图', count: 14 }), tag({ name: '3D 设定图', count: 2 }), tag({ name: '揭晓鱼卡', count: 8 }), tag({ name: '揭晓与鱼卡', count: 1 })],
+      tags: [tag({ name: '3D设定图', count: 14 }), tag({ name: '3D 设定图', count: 2, discardedCount: 3 }), tag({ name: '揭晓鱼卡', count: 8 }), tag({ name: '揭晓与鱼卡', count: 1 })],
       groups: []
     })
     fakeApi.tags.patch.mockResolvedValue({ affected: 2 })
@@ -67,6 +76,7 @@ describe('tags page: groups', () => {
     const btn = dup.querySelector('button')!
     fireEvent.click(btn)
     await waitFor(() => expect(fakeApi.tags.patch).toHaveBeenCalledWith('lib1', { merge: { from: '3D 设定图', into: '3D设定图' } }))
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('5 个资产') }))
   })
 
   it('supports merging into tags beyond the 30-tag submenu cap via a searchable picker (ADR-103)', async () => {

@@ -50,7 +50,7 @@ import { createHandle } from './handle.js'
 import { similarTags, similarity, tagFieldHint } from './similar.js'
 import { VersionCommitter } from './versions.js'
 import { setDefaultEnabled } from '../plugins/default-version-store.js'
-import { buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
+import { indexedNote, buildDetail, bundleEntryOf, issueView, summaries, summaryOf, withOriginalPaths, type ViewDeps } from './views.js'
 import { CanvasStore } from '../canvases/store.js'
 
 const DAY = 86_400_000
@@ -1255,7 +1255,7 @@ export class LibraryServiceImpl implements LibraryService {
         if (e instanceof CoreError && e.code === 'cycle') return true
         throw e
       }
-    }, ctx.locale, folder?.leaving)
+    }, folder?.leaving)
     // Folder deletion is all-or-nothing on preflight. Internal users leave in the same batch.
     if (folder) {
       if (reasons.length) throw this.cleanupError(reasons, 'folder')
@@ -1930,7 +1930,7 @@ export class LibraryServiceImpl implements LibraryService {
             if (!types.includes(r.type)) continue
             const key = `${r.from_id}\u0000${r.type}\u0000${r.to_id}\u0000${r.slot}`
             if (!edges.has(key)) edges.set(key, {
-              type: r.type, from: r.from_id, to: r.to_id, ...(r.slot ? { slot: r.slot } : {}), ...(r.note ? { note: r.note } : {}),
+              type: r.type, from: r.from_id, to: r.to_id, ...(r.slot ? { slot: r.slot } : {}), ...indexedNote(this.store, r),
               broken: !!r.broken || !this.store.row(r.to_id), stale: !!r.stale, ...(r.role ? { role: r.role } : {})
             })
             const other = up ? r.to_id : r.from_id

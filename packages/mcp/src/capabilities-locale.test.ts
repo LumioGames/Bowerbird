@@ -104,13 +104,18 @@ it('bb_get requests an English summary and uses the text returned by the summary
   const seen: string[] = []
   const server = createMcpServer({ baseUrl, library: id, locale: 'en', fetch: async (url, init) => {
     seen.push(new Headers(init?.headers).get('Accept-Language')!)
-    return Response.json(String(url).endsWith('/summary') ? { text: en, image: null } : asset)
+    return Response.json(String(url).endsWith('/summary') ? { text: en, image: null } : {
+      ...asset, provenance: { method: 'manual', by: 'user:test', at: '2026-01-01T00:00:00Z',
+        note: '新版本', noteI18n: { source: '新版本', translations: { en: 'New version' } } }
+    })
   } })
   const client = new Client({ name: 'test', version: '1' })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await Promise.all([server.connect(a), client.connect(b)])
   try {
     const result = await client.callTool({ name: 'bb_get', arguments: { ref: id } })
+    expect(JSON.stringify(result.content)).toContain('New version')
+    expect(JSON.stringify(result.content)).not.toContain('新版本')
     expect(seen).toEqual(['en', 'en'])
     expect(result.content).toMatchObject([{ type: 'text', text: expect.stringContaining(`Summary: ${en}`) }])
   } finally { await client.close() }

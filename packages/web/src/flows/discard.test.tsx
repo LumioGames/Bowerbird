@@ -70,6 +70,7 @@ it('evicts cleaned rows before refetching active queries and keeps skipped selec
   renderRoutes([{ path: '/', element: <div /> }], ['/'])
   act(() => { void cleanDiscarded(ids) })
   await screen.findByText(/移入回收站 2 个/)
+  expect(screen.getByText(/回收站保留 7 天。恢复资产时，已改接的来源和已去掉的参考不会还原/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
   await waitFor(() => expect(selected.result.current).toEqual(['c']))
   expect(getInspectorTarget()).toMatchObject({ ids: ['c'] })

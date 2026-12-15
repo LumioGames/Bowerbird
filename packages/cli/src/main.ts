@@ -2,14 +2,23 @@
  * Library entry of the CLI: `main(argv, overrides)` wires the real kernel, server and MCP server.
  * The published `bowerbird` package calls this with its own plugin and web directories (see docs/usage.md).
  */
+import { formatMessage, messageOf, type Locale } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
 import { createHub } from '@bowerbird/core'
 import { startServer } from '@bowerbird/server'
-import { runMcpServer } from '@bowerbird/mcp'
+import { resolveLocale, runMcpServer } from '@bowerbird/mcp'
 import { holdOpen } from './hold-open.js'
 import { run, buildProgram, type CliIO } from './program.js'
 import { locateAssets, bowerbirdHome, type Located } from './locate.js'
 
 export { run, buildProgram, locateAssets, bowerbirdHome, type CliIO, type Located }
+
+export function reportFailure(e: unknown) {
+  let locale: Locale = 'en'
+  try { locale = resolveLocale() } catch { /* invalid language is reported by run */ }
+  process.stderr.write(formatMessage(msg`错误：${messageOf(e)}\n`, locale))
+  process.exitCode = 1
+}
 
 export async function main(argv: string[] = process.argv.slice(2), overrides: Partial<CliIO> & { pluginsDir?: string; webDir?: string } = {}): Promise<number> {
   const { pluginsDir, webDir, ...rest } = overrides

@@ -30,6 +30,7 @@ const en: Record<string, string> = {
   'discard.parked': 'Downstream asset is parked',
   'discard.other': 'Cannot clean up safely',
   'discard.force': 'Include assets still in use',
+  'discard.restoreWarning': 'Trash keeps assets for {days} {days|day|days}. Restoring them will not undo source changes or bring back removed references.',
   'discard.warning': 'Selecting this breaks links still in use or impossible to reroute.',
   'discard.trash': 'Open Trash',
 

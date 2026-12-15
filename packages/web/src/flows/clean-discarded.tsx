@@ -53,6 +53,7 @@ function CleanDialog({ lib, ids, close, execute }: {
     primary={{ label: t('act.trash'), danger: true, disabled: !preview?.trashed, onClick: () => { close(); void execute(force) } }}>
     <div className="grid gap-3">
       <p aria-live="polite">{preview ? totals(preview) : error || t('common.loading')}</p>
+      <p>{t('discard.restoreWarning', { days: rt().info?.settings?.trashDays ?? 7 })}</p>
       {error && <button type="button" onClick={retry}>{t('common.retry')}</button>}
       {preview?.reasons.map(r => (
         <div key={r.id} className="break-all">

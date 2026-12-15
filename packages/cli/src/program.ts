@@ -51,7 +51,7 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
   program
     .name('bb')
     .description(t(msg`Bowerbird 游戏资产管理器的命令行`))
-    .version('0.1.0', '-v, --version')
+    .version('0.2.0', '-v, --version')
     .option('--json', t(msg`以 JSON 输出`))
     .option('--server <url>', t(msg`服务地址（默认 BOWERBIRD_URL 或 http://127.0.0.1:7420）`))
     .option('--library <id>', t(msg`资产库标识（默认是服务的默认资产库）`))
@@ -228,17 +228,19 @@ export function buildProgram(io: CliIO, state: { exitCode: number } = { exitCode
   /* ───────────── plugins (local, no server needed) ───────────── */
 
   const plugin = program.command('plugin').description(t(msg`插件管理（直接操作这台电脑上安装的插件）`))
-  const pluginLine = (p: { id: string; version: string | null; status: string; source: string; displayName: string }) =>
-    `${p.id} ${p.version ?? '-'} ${p.status} ${p.source} ${p.displayName}`
+  const pluginLine = (p: PluginInfo) =>
+    `${p.id} ${p.version ?? '-'} ${p.status} ${p.source} ${p.displayName}${p.experimental ? (locale.startsWith('zh') ? '（试验）' : ' (Experimental)') : ''}`
   const restartNote = t(msg`正在运行的服务重启后生效。`)
-  plugin.command('list').description(t(msg`已安装的插件`)).action(async (_o: unknown, cmd: Command) => {
+  const listPlugins = async (_o: unknown, cmd: Command) => {
     const hub = await hubFor()
     try {
       await hub.plugins.discover()
       const list = hub.plugins.list()
       print(cmd, list, () => list.map(pluginLine).join('\n') || t(msg`没有插件`))
     } finally { await hub.close() }
-  })
+  }
+  plugin.command('list').description(t(msg`已安装的插件`)).action(listPlugins)
+  program.command('plugins').description(t(msg`已安装的插件`)).action(listPlugins)
   plugin.command('add').description(t(msg`安装插件：npm 包名或本机路径（只安装来源可信的插件）`)).argument('<spec>')
     .action(async (spec: string, _o: unknown, cmd: Command) => {
       const hub = await hubFor()

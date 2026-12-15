@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/plugin-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bowerbird plugin interfaces, shared UI components and theme, and test kit (the build helper is @bowerbird/plugin-build)",
   "license": "MIT",
   "repository": {

@@ -11,7 +11,7 @@
   - 内核不认识任何文件格式、AI 服务或版本控制系统，这些能力一律做成插件。
   - 磁盘上的资产库文件夹是唯一真值，索引与缓存都可重建。
   - 内核不做登录、账号与权限。
-- **当前阶段**：第一期已实现。交互原型在 `design/prototype/`，代码在 `packages/`（内核、服务、外壳、命令行、MCP、插件开发包与构建工具、共用数据结构、主包，以及打进插件的 `pipeline-kit`、`three-kit`、`modeling-kernel`）与 `plugins/`（十一个内置插件）。图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开。版本快照默认启用，可按库关闭，自动让位给其他版本插件（ADR-135）。生图与贴图、Tripo3D 生成模型、建模三个按库开启。另有 `plugins-optional/`（Git LFS 与 Lore 两个版本插件，不随主包），样例资产库由 `fixtures/scripts/` 生成（不进仓库）。实现中补的决定见 ADR-027 至 ADR-056（提议）与 ADR-057（仓库定名，Accepted）。仓库：`github.com/LumioGames/Bowerbird`。
+- **当前阶段**：0.2.0 发版准备中，画布、生成与建模标为试验。交互原型在 `design/prototype/`，代码在 `packages/`（内核、服务、外壳、命令行、MCP、插件开发包与构建工具、共用数据结构、主包，以及打进插件的 `pipeline-kit`、`three-kit`、`modeling-kernel`）与 `plugins/`（十一个内置插件）。图片、视频、音频、3D 模型、3D 场景、文档、关键词搜索七个常开。版本快照默认启用，可按库关闭，自动让位给其他版本插件（ADR-135）。生图与贴图、Tripo3D 生成模型、建模三个按库开启。另有 `plugins-optional/`（Git LFS 与 Lore 两个版本插件，不随主包），样例资产库由 `fixtures/scripts/` 生成（不进仓库）。实现中补的决定见 ADR-027 至 ADR-056（提议）与 ADR-057（仓库定名，Accepted）。仓库：`github.com/LumioGames/Bowerbird`。
 - **入口**：从 [`knowledge/features/overview.md`](knowledge/features/overview.md) 读起。
 
 ## Workflow 指针

@@ -782,6 +782,8 @@ const ko: Record<string, string> = {
   'graph.legend.reference.offTip': '참고를 그리지 않아요. 누르면 중심 에셋의 참고를 그려요',
   'graph.legend.hideTip': '누르면 이 관계를 그리지 않아요',
   'graph.legend.showTip': '누르면 이 관계를 그려요',
+  'common.experimental': '실험적',
+  'common.experimentalHint': '실험적 기능입니다. 이후 버전에서 동작과 데이터 형식이 변경될 수 있습니다.',
   'set.p.optionalBuiltin': '선택 기본 내장',
   'detail.createOnCanvas': '캔버스에서 만들기'
 }

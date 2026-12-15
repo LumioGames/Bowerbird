@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/modeling-kernel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The modeling plugin's kernel: what a model source calls (bowerbird:modeling), running one, and the shapes it hands back; no runtime dependencies, bundled into the plugin's sandbox worker at build time",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,

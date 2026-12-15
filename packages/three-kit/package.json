@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/three-kit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared 3D code of the built-in model and scene plugins (loading, materials, bounds, orbit, stage, clips, LookDev, preview look, viewer engine and UI, thumbnails, renders); bundled into each plugin at build time",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,

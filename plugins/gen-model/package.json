@@ -26,6 +26,7 @@
     "description": "通过本机/远程 Tripo3D MCP 或 REST 接口从提示词、单图或 2×2 四视图生成 PBR 游戏低模（支持 Quad 重拓扑、2K PBR 与断点续传）",
     "apiVersion": 1,
     "optionalBuiltin": true,
+    "experimental": true,
     "server": "./dist/server.js",
     "rateLimit": 12,
     "contributes": {

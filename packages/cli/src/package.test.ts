@@ -188,7 +188,7 @@ describe('prepack staging', () => {
     write('packages/server/dist/index.js', 'export const startServer = () => null\n')
     write('packages/mcp/package.json', { name: '@bowerbird/mcp', version: '0.3.0', exports: { '.': './dist/index.js' } })
     write('packages/mcp/dist/index.js', 'export const runMcpServer = () => null\n')
-    write('packages/pipeline-kit/package.json', { name: '@bowerbird/pipeline-kit', version: '0.1.0', exports: { '.': './dist/index.js' } })
+    write('packages/pipeline-kit/package.json', { name: '@bowerbird/pipeline-kit', version: '0.2.0', exports: { '.': './dist/index.js' } })
     write('packages/pipeline-kit/dist/index.js', 'export const SOLID_ALPHA = 250\n')
     write('packages/cli/package.json', { name: '@bowerbird/cli', version: '0.3.0', exports: { './main': './dist/main.js' } })
     if (opts.cliBuilt !== false) {

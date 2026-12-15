@@ -1,6 +1,6 @@
 {
   "name": "@bowerbird/plugin-build",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "bowerbird-plugin-build: builds a Bowerbird plugin's web part (esbuild + Tailwind against the shared theme). A devDependency for plugin authors; not needed to run Bowerbird.",
   "license": "MIT",
   "repository": {

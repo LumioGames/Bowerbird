@@ -96,6 +96,13 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 | Documents | Markdown, HTML, TXT, JSON, and shader / config text files (GLSL, HLSL, YAML, TOML, CSV, XML, …); web prototypes run in a sandbox |
 | Compare | Any two assets or two versions; side by side, swipe, overlay, difference, with a field-by-field info table |
 
+### Creation and cleanup
+
+- **Canvas and generation (Experimental)**. Start with a blank canvas or an existing asset. Connect nodes to generate images, textures and 3D models. Finalize a candidate and save further iterations as versions. Drafts stay on this machine.
+- **Modeling (Experimental)**. Edit model source in the browser, preview it and build a GLB. Select one or more models and choose **Add to scene…** to place them in an existing scene.
+- **Discard**. Hide unwanted assets from everyday browsing and search. Restore them from the Discarded view or move them to the trash.
+- **Version snapshots**. File contents are saved by default for preview, comparison and restoration.
+
 ### Relations and lineage
 
 | Feature | Details |
@@ -116,6 +123,8 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 
 ### For agents
 
+Use `bb --lang en search hero` for English results or `bb mcp --lang en` for English MCP tools.
+
 | Feature | Details |
 |---------|---------|
 | HTTP API | `/api/v1`, multiple libraries, one error model; SSE event stream for changes |
@@ -127,7 +136,7 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 
 ### Plugins
 
-The kernel knows no file format, AI service or version-control system; all of those are plugins. The ten built-in plugins (image, video, audio, 3D model, 3D scene, document and keyword search always on; image and texture generation, Tripo3D model generation and modeling optional, enabled per library) use the same API as third-party ones, across twelve extension points: formats, viewers, compare views, thumbnails, enrichers, validators, search, creators, actions, version stores, access control and UI slots. See [plugin development](docs/plugin-development.md).
+The kernel knows no file format, AI service or version-control system; all of those are plugins. The eleven built-in plugins (image, video, audio, 3D model, 3D scene, document and keyword search always on, version snapshots on by default, and experimental image and texture generation, Tripo3D model generation and modeling optional, enabled per library) use the same API as third-party ones, across twelve extension points: formats, viewers, compare views, thumbnails, enrichers, validators, search, creators, actions, version stores, access control and UI slots. See [plugin development](docs/plugin-development.md).
 
 ## Deployment
 
@@ -141,10 +150,10 @@ The kernel knows no file format, AI service or version-control system; all of th
 
 ## Known limitations
 
-- Without a version-store plugin, overwriting a file loses the old content; the kernel keeps only the version record. The Git LFS and Lore version plugins are optional: install and enable one separately (see "版本插件：Git LFS" and "版本插件：Lore" in the [usage guide](docs/usage.md)); when one only reads an existing repository or workspace, content that was never committed is lost just the same.
+- Snapshots use space on the library drive. The first overwrite by an external editor can lose the original if it was never saved. Git LFS and Lore require separate installation. In read-only mode they can only retrieve committed content.
 - Video playback depends on the browser: formats such as ProRes show "this browser can't play this video".
-- OBJ, `.hdr` and other formats have no plugin in phase one; they show as unknown formats but can still be registered, tagged and related.
-- The UI is in Simplified Chinese, English, Japanese and Korean; the asset summaries written for agents and the CLI and MCP output are Chinese only for now.
+- OBJ, `.hdr` and other formats have no built-in plugin; they show as unknown formats but can still be registered, tagged and related.
+- The UI supports Simplified Chinese, English, Japanese and Korean. Agent summaries, CLI output and MCP messages are available in Chinese and English. Japanese and Korean use English for these messages.
 - Fully tested only in Chromium-based browsers; 3D preview needs WebGL 2.
 
 ## Development
@@ -167,7 +176,7 @@ pnpm serve:xingluo                        # generate a copy of the sample librar
 | `packages/cli`, `packages/mcp` | `bb` CLI, the capability table shared by the CLI and MCP, MCP server |
 | `packages/plugin-sdk`, `packages/plugin-build` | Plugin SDK and plugin build tool |
 | `packages/bowerbird` | The npm package users install, with the built-in plugins and the built web shell |
-| `plugins/` | The ten built-in plugins; image and texture generation, Tripo3D model generation and modeling are optional |
+| `plugins/` | The eleven built-in plugins, including version snapshots and three opt-in experimental plugins |
 | `fixtures/` | Generators for the sample libraries, 100k-asset generator, test-only plugin |
 | `design/` | Interactive prototype and design system |
 | `.spec/` | Feature design docs and decision records (ADRs) |

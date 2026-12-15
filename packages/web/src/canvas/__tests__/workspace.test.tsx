@@ -246,9 +246,11 @@ describe('canvas workspace (ADR-133)', () => {
   it('lists the first edit immediately and restores the original folder when reopened from the sidebar', async () => {
     mount()
     const create = await screen.findByRole('treeitem', { name: '新建画布' })
+    expect(screen.getByText('试验')).toBeTruthy()
     expect(create.getAttribute('data-onboard')).toBe('side.canvases')
     fireEvent.click(create)
     const title = await screen.findByLabelText('画布名称')
+    expect(title.parentElement?.textContent).toContain('试验')
     fireEvent.change(title, { target: { value: 'Prop concepts' } })
     fireEvent.click(screen.getByRole('button', { name: '返回' }))
     const row = await screen.findByRole('treeitem', { name: /Prop concepts/ })

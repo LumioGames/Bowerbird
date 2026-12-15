@@ -782,6 +782,8 @@ const ja: Record<string, string> = {
   'graph.legend.reference.offTip': '参考は描いていません。押すと中心のアセット自身の参考を描きます',
   'graph.legend.hideTip': '押すとこの関係を描きません',
   'graph.legend.showTip': '押すとこの関係を描きます',
+  'common.experimental': '試験的',
+  'common.experimentalHint': 'これは試験的な機能です。今後のバージョンで動作やデータ形式が変わる可能性があります。',
   'set.p.optionalBuiltin': 'オプション内蔵',
   'detail.createOnCanvas': 'キャンバスで作成'
 }

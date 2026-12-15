@@ -1,3 +1,4 @@
+import { Tag } from '../pages/shared/ui'
 import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from 'react-router'
@@ -194,7 +195,7 @@ export function Sidebar({ lib, info, onFolderInfo }: { lib: string; info: Librar
           ))}
         </div>
         {(canCreateCanvas || canvases.isError || !!canvases.data?.canvases.length) && <>
-          <SectionLabel><span title={t('side.canvasesHint')}>{t('side.canvases')}</span></SectionLabel>
+          <SectionLabel><span title={t('side.canvasesHint')}>{t('side.canvases')}</span> <Tag small>{t('common.experimental')}</Tag></SectionLabel>
           <div role="tree" aria-label={t('side.canvases')} {...canvasKeys}>
             {canCreateCanvas && <Row icon="plus" label={t('bar.newCanvas')} data-onboard={onBrowse ? 'side.canvases' : undefined} onClick={() => showCanvas()} />}
             {canvases.data?.canvases.map(c => (

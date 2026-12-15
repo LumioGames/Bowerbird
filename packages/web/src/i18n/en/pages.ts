@@ -768,6 +768,8 @@ const en: Record<string, string> = {
   'graph.legend.reference.offTip': 'References are hidden. Click to draw the centre asset\'s own references',
   'graph.legend.hideTip': 'Click to hide this relation type',
   'graph.legend.showTip': 'Click to draw this relation type',
+  'common.experimental': 'Experimental',
+  'common.experimentalHint': 'This feature is experimental. Its behavior and data formats may change in future versions.',
   'set.p.optionalBuiltin': 'Optional built-in',
   'detail.createOnCanvas': 'Create on canvas'
 }

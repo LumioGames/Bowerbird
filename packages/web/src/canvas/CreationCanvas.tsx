@@ -4,6 +4,7 @@
  * Zero mock data: runs real `api.creators.run` (delivery: 'pick'), fetches `api.jobs.candidates`, picks via
  * `api.jobs.pick`, opens Global `Space` Quick Look, and persists local workspace drafts via `api.canvases.put`.
  */
+import { Tag } from '../pages/shared/ui'
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -1134,6 +1135,7 @@ export function CreationCanvas({
           value={board.title}
           onChange={e => setBoard(prev => ({ ...prev, title: e.target.value }))}
         />
+        <Tag small>{t('common.experimental')}</Tag>
 
         <span className="flex-1" />
 

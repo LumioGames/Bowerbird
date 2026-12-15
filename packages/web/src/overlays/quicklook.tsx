@@ -1,6 +1,7 @@
 import { setDiscarded } from '../flows/discard'
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { toAssetSummary } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { Icon } from '../components/Icon'
 import { AssetThumb, DocCard, FilmstripThumb } from '../components/AssetThumb'
@@ -719,7 +720,7 @@ function QuickLookBody({
               className={`size-10 shrink-0 overflow-hidden rounded border-2 bg-surface-well transition ${idx === activeIndex ? 'border-accent-fill' : 'border-transparent opacity-65 hover:opacity-100'}`}
               title={`#${idx + 1}`}
             >
-              <FilmstripThumb asset={aid === id ? a : strip.get(aid)} />
+              <FilmstripThumb asset={aid === id ? (a ? toAssetSummary(a) : undefined) : strip.get(aid)} />
             </button>
           ))}
         </div>

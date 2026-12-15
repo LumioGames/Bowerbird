@@ -261,6 +261,9 @@ const DISCARDED_ROLE: Matcher[] = ['treeitem "废弃 #"']
 const DISCARD_MENU: Matcher[] = ['标为废弃']
 const DISCARD_MENU_ROLE: Matcher[] = ['menuitem "标为废弃"']
 const DISCARD_LEGEND: Matcher[] = ['废弃', '折叠']
+/** ADR-137: the scene plugin's action on models,「放进场景…」, with its plugin's name beside it; drawn after the prototype. */
+const PLACE_IN_SCENE: Matcher[] = [/^放进场景…/, '#D 场景']
+const PLACE_IN_SCENE_ROLE: Matcher[] = [/^menuitem "放进场景…/]
 
 const KNOWN: Record<string, Known> = {
   browse: { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
@@ -292,7 +295,7 @@ const KNOWN: Record<string, Known> = {
   settings: { onlyApp: ['关键词搜索', '版本快照', 'community.spine · 未安装', '#D 场景'], onlyProto: ['Lore 版本存储', 'Spine 动画 · 未安装'], rolesOnlyApp: [...NAMED_ROLES], rolesOnlyProto: [...NAMED_ROLES] },
   // the prototype's tag page has its own made-up set (with typos to merge: 宝相, 道具s)
   tags: { onlyApp: ['材质', '场景', '地图', '动画', '动图', '规范', '界面', '特效', '提灯', '武器', '效果图', '序列帧', '岩石', '音乐', '原型稿', 'HDRI', '商人', '暖光'], onlyProto: ['宝相', '道具s', '金属', '发光'] },
-  'context-menu': { onlyApp: [...DISCARDED_VIEW, ...DISCARD_MENU, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...DISCARD_MENU_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
+  'context-menu': { onlyApp: [...DISCARDED_VIEW, ...DISCARD_MENU, ...PLACE_IN_SCENE, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...DISCARD_MENU_ROLE, ...PLACE_IN_SCENE_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
   'delete-confirm': { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...DATA, ...RENDERING, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...DATA, ...RENDERING, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, /^alertdialog "把 chest\.glb 移入回收站？"$/, /^treeitem "chest_icon\.png /], rolesOnlyProto: [...BEHIND_MODAL] }
 }
 

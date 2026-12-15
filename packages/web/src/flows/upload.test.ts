@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { File as NodeFile } from 'node:buffer'
 import { webcrypto } from 'node:crypto'
 import { QueryClient } from '@tanstack/react-query'
+import { toAssetSummary } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { detail, gid } from '../pages/shared/test/fake'
 import { act, fireEvent, render, renderHook } from '@testing-library/react'
@@ -69,8 +70,9 @@ it('sends the current language on XHR upload and retry and localizes failures', 
 
 it('compares bytes, not the displayed size, for library and in-batch conflicts', async () => {
   const file = (data: string) => new NodeFile([data], 'a.txt') as unknown as File
-  const existing = detail({ id: gid(1), name: 'a.txt', size: 3, hash: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' })
-  const get = vi.spyOn(api.assets, 'get').mockResolvedValue({ ...existing, discarded: null })
+  const stored = detail({ id: gid(1), name: 'a.txt', size: 3, hash: 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' })
+  const existing = toAssetSummary(stored)
+  const get = vi.spyOn(api.assets, 'get').mockResolvedValue({ ...stored, discarded: null })
   vi.stubGlobal('crypto', webcrypto)
   try {
     expect(await sameContent('L', file('ab'), existing)).toBe(false)

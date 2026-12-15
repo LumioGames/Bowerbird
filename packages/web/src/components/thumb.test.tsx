@@ -50,7 +50,7 @@ describe('browse toolbar with the sidebar expanded', () => {
         <ShellHostsContext.Provider value={{ toolbar, page: null }}>
           <BrowseToolbar lib="L" info={undefined} state={EMPTY_STATE} crumbs={[{ label: '星落镇' }, { label: folder }]}
             sort={{ sort: 'modified', order: 'desc' }} filterOpen={false} onFilterOpen={vi.fn()} onSort={vi.fn()}
-            onSearch={vi.fn()} source={{}} searchRef={null} currentFolder={folder}
+            onSearch={vi.fn()} source={{}} searchRef={null} currentFolder={folder} selected={[]}
             finished={{ on: false, applies: true, userStage: false, onToggle: vi.fn() }} />
           <div ref={setToolbar} />
         </ShellHostsContext.Provider>

@@ -1,11 +1,11 @@
 import { Link } from 'react-router'
 import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '../../lib/api'
+import { api, serverMessage } from '../../lib/api'
 import { t } from '../../lib/i18n'
+import { storedMessage, storeName } from '../../lib/stored-message'
 import { COMMIT_FAILED_ISSUE, versionStoreApi } from '../../lib/version-store'
 import { toast } from '../../overlays/toast'
-import { pluginText } from '../../plugins/text'
 import { Btn, Skeleton, Tag } from '../shared/ui'
 import { at, errText } from '../shared/text'
 import { Card } from './parts'
@@ -41,7 +41,7 @@ export function VersionStoreCard({ lib, pluginId }: { lib: string; pluginId: str
     setBusy('retry')
     try {
       const r = await api.issues.resolve(lib, COMMIT_FAILED_ISSUE, { action: 'retry' })
-      if (r?.failed?.length) toast({ kind: 'error', title: r.failed[0]!.message })
+      if (r?.failed?.length) toast({ kind: 'error', title: serverMessage(r.failed[0]!) })
       else toast({ kind: 'success', title: t('iss.done.commitRetry') })
     } catch (e) { toast({ kind: 'error', title: errText(e) }) }
     finally { setBusy(null); refresh() }
@@ -49,6 +49,8 @@ export function VersionStoreCard({ lib, pluginId }: { lib: string; pluginId: str
 
   const info = q.data
   const mine = !!info?.store && info.store.id === pluginId
+  const message = storedMessage(info?.status, 'message', info?.store?.id)
+  const statusError = storedMessage(info, 'statusError', info?.store?.id)
   return (
     <Card>
       <div className="flex items-center justify-between gap-2 pb-2" data-testid="version-store">
@@ -64,21 +66,21 @@ export function VersionStoreCard({ lib, pluginId }: { lib: string; pluginId: str
       {q.isPending ? <Skeleton rows={2} />
         : q.isError ? <p className="m-0 text-[12px] text-danger-ink" role="alert">{t('set.vs.statusError', { error: errText(q.error) })}</p>
           : !info!.store ? <p className="m-0 text-[12px] text-ink-2">{t('set.vs.none')} <Link to={`/libraries/${encodeURIComponent(lib)}/settings/plugins`}>{t('ver.pluginSettings')}</Link></p>
-            : !mine ? <p className="m-0 text-[12px] text-ink-2" data-level="warning">{t('set.vs.notUsed', { used: pluginText(info!.store.id, info!.store.displayName) })}</p>
+            : !mine ? <p className="m-0 text-[12px] text-ink-2" data-level="warning">{t('set.vs.notUsed', { used: storeName(info!.store) })}</p>
               : (
                 <div className="grid gap-1.5 text-[12px]">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <b className="text-ink-1">{t('set.vs.using', { name: pluginText(info!.store.id, info!.store.displayName) })}</b>
+                    <b className="text-ink-1">{t('set.vs.using', { name: storeName(info!.store) })}</b>
                     {info!.status && !info!.status.ready && <Tag small>{t('set.vs.notReady')}</Tag>}
                     {info!.status && <Tag small>{t(info!.status.dirty ? 'set.vs.dirty' : 'set.vs.clean')}</Tag>}
                     {info!.status?.remoteReachable === false && <Tag small>{t('set.vs.offline')}</Tag>}
                   </div>
-                  {info!.status?.message && <p className="m-0 text-ink-2">{info!.status.message}</p>}
-                  {info!.statusError && <p className="m-0 text-danger-ink" role="alert">{t('set.vs.statusError', { error: info!.statusError })}</p>}
+                  {message && <p className="m-0 text-ink-2">{message}</p>}
+                  {statusError && <p className="m-0 text-danger-ink" role="alert">{t('set.vs.statusError', { error: statusError })}</p>}
                   {info!.unused.length > 0 && <p className="m-0 text-ink-3">{t('set.vs.unused', { names: info!.unused.join('、') })}</p>}
                   {info!.failed && (
                     <div className="flex flex-wrap items-center gap-2" data-level="warning" role="status">
-                      <span className="text-danger-ink">{t('set.vs.failed', { at: at(info!.failed.at), error: info!.failed.error, n: info!.failed.paths })}</span>
+                      <span className="text-danger-ink">{t('set.vs.failed', { at: at(info!.failed.at), error: storedMessage(info!.failed, 'error', pluginId), n: info!.failed.paths })}</span>
                       <Btn size="sm" disabled={busy !== null} onClick={() => void retry()}>{t('set.vs.retry')}</Btn>
                     </div>
                   )}

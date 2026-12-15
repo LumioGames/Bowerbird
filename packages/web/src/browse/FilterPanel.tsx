@@ -97,7 +97,7 @@ export function FilterPanel(p: FilterPanelProps) {
       <div><H>{t('fp.format')}</H><div className="flex flex-wrap gap-1">{formats.map(x => <FilterChip key={x.id} {...tri('format', x.id)} count={count(p.facets?.format, x.id)}><Icon name={kindIcon(x.id)} size={12} />{formatName(x)}</FilterChip>)}</div></div>
       <div><H>{t('fp.review')}</H><div className="flex gap-1">{REVIEW_STATUSES.map(r => <FilterChip key={r} {...tri('review', r)} count={count(p.facets?.review, r)}><ReviewMark review={r} label /></FilterChip>)}</div></div>
       <div><H>{t('fp.issue')}</H><div className="flex gap-1">
-        {/* 有问题: asked for (hasIssues true), left out (false: only assets without problems), or neither */}
+        {/* 有完整性问题: asked for (hasIssues true), left out (false: only assets without problems), or neither */}
         <FilterChip pressed={f.hasIssues === true} excluded={f.hasIssues === false}
           onClick={e => set({ ...f, hasIssues: e.altKey ? (f.hasIssues === false ? undefined : false) : f.hasIssues === undefined ? true : undefined })}><Icon name="triangle-alert" size={12} />{t('fp.hasIssue')}</FilterChip>
         <FilterChip {...tri('issue', 'stale-upstream')}><Icon name="git-pull-request-arrow" size={12} />{t('fp.stale')}</FilterChip>

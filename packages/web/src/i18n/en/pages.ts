@@ -284,7 +284,7 @@ const en: Record<string, string> = {
   'rec.outputs': 'Outputs · {n}',
 
   'ov.count': '{n} assets',
-  'ov.issues': '{n} with problems',
+  'ov.issues': 'Integrity issues: {n}',
   'ov.sizeTip': 'Target size: width × height × depth, written at the top of this document',
   'ov.group.art': 'Concepts & turnarounds',
   'ov.group.model': 'Models',

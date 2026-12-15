@@ -5,6 +5,7 @@ import type { FormatView, WebPlugin } from '@bowerbird/plugin-sdk/web'
 import { badgeText, checkText, creatorInputName, enumLabel, formatName, pluginSchema, pluginText, setPluginTexts } from './text'
 import { mergeRegistry, type LoadedWebPlugin } from './registry'
 import { setLocale } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 
 const info = (id: string, o: Partial<PluginInfo> = {}): PluginInfo => ({
   id, packageName: id, version: '1.0.0', displayName: id, builtin: false, status: 'enabled', contributes: [], formats: [], hasWeb: true,
@@ -23,6 +24,17 @@ const english = info('studio.spine', { displayName: 'Spine', sourceLocale: 'en',
 afterEach(() => { setPluginTexts([]); setLocale('zh-CN') })
 
 describe('plugin text', () => {
+  it('prefers a saved translation, falls back on malformed fields, and never translates user notes', () => {
+    setPluginTexts([forge])
+    setLocale('ja')
+    const old = { pluginId: forge.id, message: '生成中 42%', note: '提示词' }
+    expect(storedMessage(old, 'note')).toBe('提示词')
+    expect(storedMessage({ ...old, messageI18n: { source: 'bad' } }, 'message')).toBe('Generating 42%')
+    const messageI18n = { source: old.message, translations: { en: '42% complete' } }
+    expect(storedMessage({ ...old, messageI18n }, 'message')).toBe('42% complete')
+    expect(storedMessage({ message: 'legacy' }, 'message')).toBe('legacy')
+    expect(storedMessage(undefined, 'error')).toBeUndefined()
+  })
   it('uses input display names with or without manifest translations and falls back to the role', () => {
     const input = { role: 'input', required: false, displayName: '输入图' }
     setPluginTexts([info('forge', { l10n: { en: { 输入图: 'Input image' } } })])

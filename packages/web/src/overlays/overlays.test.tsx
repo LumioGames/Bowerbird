@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, render } from '@testing-library/react'
+import { toast as sonner } from 'sonner'
+import { setLocale, t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import type { ActionInfo, AssetSummary, CreatorInfo } from '@bowerbird/schema'
 import { assetMenuEntries } from './asset-actions'
 import { actionsFor } from '../flows/creators'
 import { setApiFetch } from '../lib/api'
 import { tidy, type MenuEntry } from './menu'
-import { planToast, TOAST_MS, UNDO_TOAST_MS } from './toast'
+import { planToast, toast, TOAST_MS, UNDO_TOAST_MS } from './toast'
 import { clearUndo, pushUndo, undoDepth, undoLast } from '../lib/undo'
 
 const asset = (o: Partial<AssetSummary> = {}): AssetSummary => ({
@@ -141,6 +145,21 @@ describe('menu separators', () => {
 
 describe('toasts (ADR-021)', () => {
   afterEach(() => clearUndo())
+  it('keeps a visible job failure and its action in the current language', () => {
+    const job = { error: '任务失败', errorI18n: { source: '任务失败', translations: { en: 'Task failed' } } }
+    const show = vi.spyOn(sonner, 'error').mockReturnValue('test')
+    try {
+      toast({ kind: 'error', title: () => storedMessage(job, 'error'), action: { label: () => t('common.view'), onClick: vi.fn() } })
+      const [title, options] = show.mock.calls[0]!
+      const action = options!.action as { label: React.ReactNode }
+      const view = render(<>{title as React.ReactNode}{action.label}</>)
+      expect(view.container.textContent).toBe('任务失败查看')
+      act(() => setLocale('en'))
+      expect(view.container.textContent).toBe('Task failedView')
+      view.unmount()
+    } finally { show.mockRestore(); setLocale('zh-CN') }
+  })
+
   it('a plain toast fades after a few seconds; one with 撤销 stays longer', () => {
     expect(planToast({ title: 'x' }, () => {}).duration).toBe(TOAST_MS)
     expect(planToast({ title: 'x', undo: () => {} }, () => {}).duration).toBe(UNDO_TOAST_MS)

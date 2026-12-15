@@ -292,7 +292,7 @@ const zh: Record<string, string> = {
 
   /* design object overview */
   'ov.count': '{n} 个资产',
-  'ov.issues': '有问题 {n}',
+  'ov.issues': '完整性问题 {n}',
   'ov.sizeTip': '目标尺寸：宽 × 高 × 深，写在这份文档的开头',
   'ov.group.art': '原画与四视图',
   'ov.group.model': '模型',

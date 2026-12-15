@@ -1,7 +1,7 @@
 import type { AssetSummary, Issue, IssueLevel, IssueType } from '@bowerbird/schema'
 import { t } from '../../lib/i18n'
+import { storedMessage } from '../../lib/stored-message'
 import { baseName, day, fmtSize } from '../shared/text'
-import { pluginText } from '../../plugins/text'
 
 /**
  * The integrity page's model (pages.md 完整性, copy.md 完整性): levels 错误 / 警告 / 提示 (ADR-035), the type names
@@ -89,7 +89,7 @@ export function levelCounts(issues: Issue[]): Record<IssueLevel, number> {
   return c
 }
 
-/** Distinct assets (or stray files) with a problem — the same count as the side bar's「有问题」(E-09). */
+/** Distinct assets (or stray files) with a problem — the same count as the side bar's「完整性」(E-09). */
 export function assetCount(issues: Issue[]): number {
   return new Set(issues.map(i => i.assetId ?? `path:${i.path ?? i.id}`)).size
 }
@@ -100,7 +100,8 @@ const VERB: Record<string, string> = { source: 'w2.rel.type.source', uses: 'w2.r
 /** The name shown on the row; a library-wide problem of the version store is named by the store. */
 export function issueName(i: Issue, assets: Record<string, AssetSummary>): string {
   const a = i.assetId ? assets[i.assetId] : undefined
-  if (!a && i.type === 'version-commit-failed') return str(i.details.store) || str(i.details.plugin) || t('iss.type.version-commit-failed')
+  if (!a && i.type === 'version-commit-failed') return storedMessage(i.details, 'store') || str(i.details.plugin) || t('iss.type.version-commit-failed')
+  if (!a && i.details.kind === 'version-store-conflict') return t('set.vs.title')
   return a?.name ?? baseName(i.path ?? (str(i.details.name) || i.id))
 }
 
@@ -155,8 +156,11 @@ export function issueText(i: Issue, assets: Record<string, AssetSummary>, inTras
     }
     case 'stale-upstream': return t('iss.text.stale', { name: otherName(i, assets), a: str(d.fromVersion) || '?', b: str(d.toVersion) || '?' })
     case 'orphan-sidecar': return t('iss.text.orphan', { name: baseName((i.path ?? '').replace(/\.bmeta$/, '')) })
-    case 'pipeline-failed': return t('iss.text.failed', { stage: d.stage ? t(`stage.${str(d.stage)}`) : t('iss.text.process'), error: str(d.error) })
-    case 'plugin-missing': return t('iss.text.plugin', { plugin: pluginText(str(d.plugin), str(d.displayName) || str(d.plugin)), id: [str(d.plugin), str(d.range)].filter(Boolean).join(' ') })
+    case 'pipeline-failed': return t('iss.text.failed', { stage: d.stage ? t(`stage.${str(d.stage)}`) : t('iss.text.process'), error: storedMessage(d, 'error', a?.plugin) ?? '' })
+    case 'plugin-missing': {
+      if (d.kind === 'version-store-conflict') return storedMessage(d, 'message') ?? t('set.vs.title')
+      return t('iss.text.plugin', { plugin: storedMessage(d, 'displayName') || str(d.plugin), id: [str(d.plugin), str(d.range)].filter(Boolean).join(' ') })
+    }
     case 'thumbnail-stale': return t('iss.text.thumb', { a: day(str(d.thumbAt) || null), b: day(str(d.contentAt) || null) })
     /* the other file by its path when the two share a name (ui/hud/panel_bg.png = ui/shop/panel_bg.png; pages.js) */
     case 'duplicate-content': {
@@ -164,6 +168,6 @@ export function issueText(i: Issue, assets: Record<string, AssetSummary>, inTras
       return t('iss.text.dup', { name: other === self && str(d.otherPath) ? str(d.otherPath) : other })
     }
     case 'version-commit-failed':
-      return t('iss.text.commitFailed', { store: str(d.store) || str(d.plugin), error: str(d.error), n: String(Number(d.paths) || 0) })
+      return t('iss.text.commitFailed', { store: storedMessage(d, 'store') || str(d.plugin), error: storedMessage(d, 'error') ?? '', n: String(Number(d.paths) || 0) })
   }
 }

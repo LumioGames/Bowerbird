@@ -4,6 +4,7 @@ import type { AssetDetail } from '@bowerbird/schema'
 import { ShellContext, type ViewerMode, type ViewParams } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { usePluginRegistry, createFileSource } from '../plugins/registry'
 import { EmptyState } from '../components/EmptyState'
 import { AssetThumb } from '../components/AssetThumb'
@@ -103,7 +104,7 @@ export function ViewerProblemView({ lib, asset, problem }: { lib: string; asset:
     }
     return (
       <div className="flex h-full items-center justify-center">
-        <EmptyState icon="triangle-alert" title={st?.error ?? t('viewer.failed.title')} body={st ? t(`stage.${st.stage}`) : ''}
+        <EmptyState icon="triangle-alert" title={storedMessage(st, 'error', asset.plugin) ?? t('viewer.failed.title')} body={st ? t(`stage.${st.stage}`) : ''}
           action={<><Btn variant="primary" icon="refresh-cw" onClick={retry}>{t('w2.common.retry')}</Btn>{dl}</>} />
       </div>
     )

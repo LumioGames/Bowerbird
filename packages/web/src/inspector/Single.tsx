@@ -9,6 +9,7 @@ import { IssueMark, ReviewMark, StageMark } from '../components/marks'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { getLocale, t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { fmtActor, fmtDateTime, fmtRelative, fmtSize } from '../lib/format'
 import { kbd } from '../lib/platform'
 import { paramsText } from '../lib/params'
@@ -87,9 +88,9 @@ export function SingleInspector({ asset: a }: { asset: AssetDetail }) {
       {a.provenance && <ProvenanceSection asset={a} />}
       {a.versions.length > 0 && (
         <Section title={t('insp.versions')} count={a.versions.length} defaultCollapsed id="insp.versions">
-          {a.versions.map((v, i) => ({ v, n: i + 1 })).reverse().map(({ v, n }) => (
+          {a.versions.map((v, i) => ({ v, n: i + 1, note: storedMessage(v, 'note') })).reverse().map(({ v, n, note }) => (
             <div key={v.hash + n} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 py-1 text-[12px] text-ink-2">
-              <b className="truncate font-normal text-ink-1">v{n}{v.note ? ` · ${v.note}` : ''}</b>
+              <b className="truncate font-normal text-ink-1">v{n}{note ? ` · ${note}` : ''}</b>
               <span>{fmtSize(v.size)}</span>
               <span className="col-span-2">{fmtDateTime(v.at)} · <span className="font-mono text-[11px]">{fmtActor(v.by)}</span></span>
             </div>

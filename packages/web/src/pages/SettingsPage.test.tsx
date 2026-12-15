@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ConfirmOptions } from '@bowerbird/plugin-sdk/web'
 import type { PluginInfo } from '@bowerbird/schema'
 
-vi.mock('../lib/api', async () => ({ api: (await import('./shared/test/fake')).fakeApi }))
+vi.mock('../lib/api', async original => ({ ...await original<typeof import('../lib/api')>(), api: (await import('./shared/test/fake')).fakeApi }))
 vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
 vi.mock('../components/PageFrame', async () => await import('./shared/test/components'))
 vi.mock('../components/Banner', async () => await import('./shared/test/components'))
@@ -16,6 +16,7 @@ import { renderRoutes } from './shared/test/harness'
 import { fakeApi, libraryInfo, resetFakeApi } from './shared/test/fake'
 import { toast } from '../overlays/toast'
 import { setLocale } from '../lib/i18n'
+import { BowerbirdApiError, setApiFetch } from '../lib/api'
 import { setPluginTexts } from '../plugins/text'
 import { schemaProps, validateProp } from './settings/plugins'
 
@@ -40,7 +41,7 @@ beforeEach(() => {
     plugin({ id: 'community.psd', packageName: '@community/psd', displayName: 'PSD 分层', builtin: false, status: 'failed', reason: '这个插件需要更新版本的 Bowerbird（2.x），现在是 1.4', source: 'npm' })
   ] })
 })
-afterEach(() => { cleanup(); resetFakeApi(); vi.mocked(toast).mockReset(); setPluginTexts([]); setLocale('zh-CN') })
+afterEach(() => { cleanup(); resetFakeApi(); setApiFetch(null); vi.mocked(toast).mockReset(); setPluginTexts([]); setLocale('zh-CN') })
 
 describe('settings · this machine', () => {
   it('opening to the local network asks first and is a danger action; cancelling changes nothing', async () => {
@@ -100,6 +101,41 @@ describe('settings · library', () => {
 })
 
 describe('settings · plugins', () => {
+  it('reads the original settings save error again when the interface language changes', async () => {
+    fakeApi.plugins.putLibrarySettings.mockRejectedValueOnce(new BowerbirdApiError(409, 'conflict', '上限は変更できません', undefined, 'ja'))
+    setLocale('ja')
+    renderRoutes(page, ['/libraries/lib1/settings/community.forge'])
+    const quota = await screen.findByLabelText('本月额度')
+    fireEvent.change(quota, { target: { value: '5' } })
+    fireEvent.blur(quota)
+    await screen.findByText('保存できませんでした：上限は変更できません')
+    act(() => setLocale('zh-CN'))
+    expect(screen.getByText('没有保存：和现有的内容冲突')).toBeTruthy()
+    expect(fakeApi.plugins.putLibrarySettings).toHaveBeenCalledOnce()
+  })
+
+  it('shows API envelope errors and plugin messages from the gateway controls in the UI language', async () => {
+    const p = plugin({ id: 'test.gateway', settings: { type: 'object', properties: {
+      profiles: { type: 'array', scope: 'machine', items: { type: 'object', properties: {} } }
+    } } })
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [p] })
+    fakeApi.plugins.machineSettings.mockResolvedValue({ values: { profiles: [
+      { id: 'test', name: 'Test', protocol: 'openai-images', models: [], baseUrl: '' }
+    ] } })
+    setApiFetch(async input => String(input).endsWith('/test-profile')
+      ? Response.json({ error: { code: 'conflict', message: 'Gateway is disabled' } }, { status: 409, headers: { 'Content-Language': 'en' } })
+      : Response.json({ ok: false, message: '网关拒绝访问', messageI18n: { source: '网关拒绝访问', translations: { en: 'Access denied' } } }))
+    renderRoutes(page, ['/libraries/lib1/settings/test.gateway'])
+    const testButton = await screen.findByRole('button', { name: '测试连通' })
+    act(() => setLocale('ja'))
+    fireEvent.click(testButton)
+    await screen.findByText('✕ Gateway is disabled')
+    act(() => setLocale('zh-CN'))
+    fireEvent.click(screen.getByRole('button', { name: '拉取模型清单' }))
+    await screen.findByText('✕ 网关拒绝访问')
+    act(() => setLocale('ko'))
+    expect(screen.getByText('✕ Access denied')).toBeTruthy()
+  })
   it('labels extension points and lists each shared file extension once', async () => {
     const extensions = ['.glb', '.gltf', '.fbx']
     fakeApi.plugins.list.mockResolvedValue({ plugins: [
@@ -251,6 +287,46 @@ describe('settings · plugins', () => {
     expect([...select.options].map(o => o.textContent)).toEqual(['内置工作室', '预览设定'])
   })
 
+  it('renders cached job messages and plugin names in the current language, with legacy plugin text as fallback', async () => {
+    const pluginId = 'test.paint'
+    const plugins = [plugin({ id: pluginId, displayName: '画笔', l10n: { en: { 画笔: 'Paint', 绘制中: 'Legacy progress', 已保存: 'Saved' } } })]
+    setPluginTexts(plugins)
+    fakeApi.plugins.list.mockResolvedValue({ plugins })
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false },
+      creates: [
+        { id: 'one', pluginId, status: 'running', creatorName: '绘制', creatorNameI18n: { source: '绘制', translations: { en: 'Draw' } },
+          message: '绘制中', messageI18n: { source: '绘制中', translations: { en: 'Drawing' } } },
+        { id: 'two', pluginId, status: 'done', message: '已保存' }
+      ],
+      failed: [{ id: 'bad', pluginId, error: '失败原因', errorI18n: { source: '失败原因', translations: { en: 'Failed to draw', ko: '그리기 실패' } } }]
+    })
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    await screen.findByText('画笔 · 绘制中')
+    act(() => setLocale('ja'))
+    expect(screen.getByText('Draw')).toBeTruthy()
+    expect(screen.getByText('Paint · Drawing')).toBeTruthy()
+    expect(screen.getByText('Paint · Saved')).toBeTruthy()
+    expect(screen.getByText('Failed to draw')).toBeTruthy()
+    act(() => setLocale('ko'))
+    expect(screen.getByText('그리기 실패')).toBeTruthy()
+    expect(fakeApi.jobs.overview).toHaveBeenCalledOnce()
+  })
+
+  it('only infers a missing plugin from the installed list for jobs without a failure reason', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [] })
+    fakeApi.jobs.overview.mockResolvedValue({
+      stages: [], waitingRender: 0, scan: { running: false }, creates: [],
+      failed: [
+        { id: 'missing', pluginId: 'a', failureReason: 'plugin-missing', error: 'Unavailable' },
+        { id: 'other', pluginId: 'b', failureReason: 'timeout', error: '创建插件已不可用', retryable: true }
+      ]
+    })
+    renderRoutes(page, ['/libraries/lib1/settings/tasks'])
+    expect((await screen.findByRole('button', { name: '去安装' })).closest('[data-failed]')?.getAttribute('data-failed')).toBe('missing')
+    expect(screen.getByRole('button', { name: '重试' }).closest('[data-failed]')?.getAttribute('data-failed')).toBe('other')
+  })
+
   it('任务 counts unpicked candidates even when several picks replaced the same asset', async () => {
     const job = { kind: 'create', status: 'waiting-pick', delivery: 'pick', outputs: ['a'], candidateCount: 1, message: '已生成 1 张候选，待画布挑选' }
     fakeApi.jobs.overview.mockResolvedValue({
@@ -376,6 +452,22 @@ describe('settings · version plugins', () => {
     status: { ready: true, dirty: true, remoteReachable: false, message: '托管工作区：每次改动提交一次，不自动推送。' },
     failed: { at: '2026-12-10T22:52:28.000Z', error: 'lore commit 失败（80）：Address not found', paths: 3 }, canSync: true
   }
+
+  it('reads the store name, status and failure from the same cached record after a locale change', async () => {
+    fakeApi.plugins.list.mockResolvedValue({ plugins: [lore] })
+    fakeApi.json.mockResolvedValue({
+      ...info, store: { ...info.store, displayNameI18n: { source: 'Lore', translations: { en: 'Local history' } } },
+      status: { ...info.status, messageI18n: { source: info.status.message, translations: { en: 'Managed workspace' } } },
+      failed: { ...info.failed, errorI18n: { source: info.failed.error, translations: { en: 'No remote address' } } }
+    })
+    renderRoutes(page, ['/libraries/lib1/settings/bowerbird.version-lore'])
+    await screen.findByText('在用：Lore')
+    act(() => setLocale('en'))
+    expect(screen.getByText(/Local history/)).toBeTruthy()
+    expect(screen.getByText('Managed workspace')).toBeTruthy()
+    expect(screen.getByText(/No remote address/)).toBeTruthy()
+    expect(fakeApi.json).toHaveBeenCalledOnce()
+  })
 
   it('a version plugin\'s page shows the store: in use, changes not saved, the last failed commit with 再试一次, 同步 and its result', async () => {
     fakeApi.plugins.list.mockResolvedValue({ plugins: [lore] })

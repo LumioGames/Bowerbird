@@ -14,6 +14,7 @@ import { useShellHosts } from '../components/hosts'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { getLocale, t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { kbd } from '../lib/platform'
 import { setInspectorAutoClosed, setPrefs, usePrefs } from '../lib/prefs'
 import { setProgressMap } from '../lib/live'
@@ -258,7 +259,7 @@ function JobsButton({ lib }: { lib: string }) {
   const busy = (d?.busy ?? 0) + waiting
   const creates = (d?.creates ?? []).filter(j => j.status === 'running' || j.status === 'queued' || !!j.action)
   const processing = d?.processing ?? []
-  const cancel = async (j: JobInfo) => { try { await api.jobs.cancel(lib, j.id); toast({ title: t('jobs.cancelled', { name: pluginText(j.pluginId, j.creatorName) ?? '' }) }); void jobs.refetch() } catch (e) { toastError(e) } }
+  const cancel = async (j: JobInfo) => { try { await api.jobs.cancel(lib, j.id); toast({ title: t('jobs.cancelled', { name: storedMessage(j, 'creatorName') ?? '' }) }); void jobs.refetch() } catch (e) { toastError(e) } }
   const follow = (j: JobInfo) => { if (!j.action || !j.pluginId) return; const qs = new URLSearchParams(j.action.params ?? {}).toString(); navigate(libPath(lib, `/plugins/${encodeURIComponent(j.pluginId)}/${encodeURIComponent(j.action.page)}${qs ? '?' + qs : ''}`)) }
   return (
     <Popover>
@@ -276,8 +277,8 @@ function JobsButton({ lib }: { lib: string }) {
         <div className="max-h-[320px] overflow-auto">
           {creates.map(j => (
             <div key={j.id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0.5 py-1 text-[12px] text-ink-2">
-              <b className="truncate font-normal text-ink-1">{pluginText(j.pluginId, j.creatorName) ?? j.creator ?? j.actionId}</b>
-              <span className="truncate">{pluginText(j.pluginId, j.message) ?? t('jobs.queued')}</span>
+              <b className="truncate font-normal text-ink-1">{storedMessage(j, 'creatorName') ?? j.creator ?? j.actionId}</b>
+              <span className="truncate">{storedMessage(j, 'message') ?? t('jobs.queued')}</span>
               {j.action
                 ? <Button size="sm" variant="primary" onClick={() => follow(j)}>{pluginText(j.pluginId, j.action.label)}</Button>
                 : <Button size="sm" variant="ghost" onClick={() => void cancel(j)}>{t('jobs.cancel')}</Button>}
@@ -287,7 +288,7 @@ function JobsButton({ lib }: { lib: string }) {
           {processing.slice(0, 30).map(j => (
             <div key={j.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-0.5 py-1 text-[12px] text-ink-2">
               <b className="truncate font-normal text-ink-1">{j.assetName ?? j.assetId}</b>
-              <span>{j.message ?? (j.stage ? t('stagejob.' + j.stage) : t('jobs.processing'))}</span>
+              <span>{storedMessage(j, 'message') ?? (j.stage ? t('stagejob.' + j.stage) : t('jobs.processing'))}</span>
               <Progress className="col-span-2" value={(j.progress ?? 0.4) * 100} />
             </div>
           ))}

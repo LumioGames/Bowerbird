@@ -3,8 +3,9 @@ import * as React from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AssetSummary, Issue, IssueLevel, IssueType } from '@bowerbird/schema'
-import { api } from '../lib/api'
+import { api, serverMessage } from '../lib/api'
 import { t, useLocale } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { useLibrary, useLibraryId } from '../lib/library'
 import { Icon } from '../components/Icon'
 import { PageFrame } from '../components/PageFrame'
@@ -73,7 +74,7 @@ export function IssuesPage() {
   const resolve = async (i: Issue, action: string, params?: Record<string, unknown>, msg?: string) => {
     try {
       const r = await api.issues.resolve(lib, i.id, { action, params })
-      if (r.failed.length) { toast({ kind: 'error', title: r.failed[0]!.message }); return }
+      if (r.failed.length) { toast({ kind: 'error', title: serverMessage(r.failed[0]!) }); return }
       refresh()
       if (msg) toast({ kind: 'success', title: msg })
     } catch (e) { toast({ kind: 'error', title: errText(e) }) }
@@ -182,7 +183,7 @@ export function IssuesPage() {
             <pre className="w2-prompt">{[
               `${t('iss.log.stage')}  ${i.details.stage ? t(`stage.${String(i.details.stage)}`) : '—'}`,
               `${t('iss.log.plugin')}  ${String(i.details.plugin ?? '—')}`,
-              `${t('iss.log.error')}  ${String(i.details.error ?? '—')}`,
+              `${t('iss.log.error')}  ${storedMessage(i.details, 'error', asset?.plugin) ?? '—'}`,
               `${t('iss.log.at')}  ${at(i.foundAt)}`
             ].join('\n')}</pre>
           </DialogFrame>
@@ -217,7 +218,7 @@ export function IssuesPage() {
     try {
       const r = await api.issues.resolveMany(lib, { action: a, type, ...(includeDiscarded && { includeDiscarded }), ids: list.map(i => i.id) })
       refresh()
-      toast({ kind: r.failed.length ? 'warning' : 'success', title: t('iss.batch.done', { n: r.resolved.length }), description: r.failed.length ? r.failed.map(f => f.message).join('；') : undefined })
+      toast({ kind: r.failed.length ? 'warning' : 'success', title: t('iss.batch.done', { n: r.resolved.length }), description: r.failed.length ? r.failed.map(serverMessage).join('\n') : undefined })
     } catch (e) { toast({ kind: 'error', title: errText(e) }) }
   }
 
@@ -227,7 +228,10 @@ export function IssuesPage() {
     if ((a === 'relink' || a === 'remove-relation') && !i.relation) return '—'
     return null
   }
-  const label = (i: Issue, a: RowAction) => a === 'restore-target' ? t('iss.act.restore-target-named', { name: otherName(i, assets) }) : t(`iss.act.${a}`)
+  const label = (i: Issue, a: RowAction) => {
+    if (a === 'install' && i.details.kind === 'version-store-conflict') return t('ver.pluginSettings')
+    return a === 'restore-target' ? t('iss.act.restore-target-named', { name: otherName(i, assets) }) : t(`iss.act.${a}`)
+  }
 
   return (
     <PageFrame

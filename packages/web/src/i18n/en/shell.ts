@@ -91,7 +91,7 @@ const en: Record<string, string> = {
   'stagejob.identify': 'Identify', 'stagejob.probe': 'Read info', 'stagejob.derive': 'Derive', 'stagejob.thumbnail': 'Thumbnail', 'stagejob.summary': 'Summary image',
   'stagejob.enrich': 'AI enrich', 'stagejob.validate': 'Check', 'stagejob.index': 'Index',
 
-  'ac.hint': '↑↓ choose · Tab or ↵ insert', 'ac.is.issue': 'has issues', 'ac.is.stale': 'upstream updated', 'ac.is.missing': 'file missing',
+  'ac.hint': '↑↓ choose · Tab or ↵ insert', 'ac.is.issue': 'has integrity issues', 'ac.is.stale': 'upstream updated', 'ac.is.missing': 'file missing',
   'ac.review.pending': 'to review', 'ac.review.approved': 'approved', 'ac.review.rejected': 'sent back', 'ac.review.exempt': 'no review',
   'ac.when.today': 'Today', 'ac.when.week': 'This week', 'ac.when.month': 'This month', 'ac.by.agent': 'all agents', 'ac.by.user': 'all people',
   'ac.tris.lt': 'under 5,000 triangles', 'ac.tris.gte': 'at least 10,000 triangles', 'ac.px.gte': 'at least 1024 px', 'ac.px.lte': 'at most 256 px',
@@ -99,7 +99,7 @@ const en: Record<string, string> = {
   'method.ai-generate': 'AI generated', 'method.manual': 'Manual', 'method.slice': 'Sliced', 'method.render': 'Rendered', 'method.export': 'Exported',
   'method.convert': 'Converted', 'method.copy': 'Copied', 'method.other': 'Other',
 
-  'fp.stage': 'Stage', 'fp.format': 'Format', 'fp.review': 'Review', 'fp.issue': 'Issues', 'fp.hasIssue': 'Has issues', 'fp.stale': 'Upstream updated',
+  'fp.stage': 'Stage', 'fp.format': 'Format', 'fp.review': 'Review', 'fp.issue': 'Issues', 'fp.hasIssue': 'Has integrity issues', 'fp.stale': 'Upstream updated',
   'fp.missing': 'File missing', 'fp.belongs': 'Belongs to', 'fp.method': 'Made by', 'fp.modified': 'Modified', 'fp.created': 'Created', 'fp.tags': 'With tags',
   'fp.tagsAll': 'All', 'fp.tagsAny': 'Any', 'fp.ntags': 'Without tags', 'fp.tagInput': 'Type, then Enter', 'fp.tris': 'Triangles', 'fp.dur': 'Duration',
   'fp.width': 'Width', 'fp.height': 'Height', 'fp.min': 'min', 'fp.max': 'max', 'fp.sec': 's', 'fp.human': 'Human tags only',
@@ -181,7 +181,7 @@ const en: Record<string, string> = {
   'insp.outOfView': 'No longer in this view', 'insp.outOfViewN': '{n} no longer in this view', 'insp.selectedN': '{n} selected', 'insp.addToAll': 'Add to all',
   'insp.addTagAll': 'Add a tag to all selected assets', 'insp.tagAdded': 'Tagged {n} assets “{tag}”', 'insp.tagRemoved': 'Removed “{tag}” from {n} assets',
   'insp.changeIcon': 'Change icon', 'insp.labelPh': 'Display name', 'insp.notePh': 'Note', 'insp.overview': 'Overview', 'insp.assets': 'Assets', 'insp.assetsValue': '{n}',
-  'insp.lastModified': 'Last modified', 'insp.pending': 'To review', 'insp.issues': 'Issues', 'insp.defaults': 'Defaults for new assets', 'insp.exempt': 'No review',
+  'insp.lastModified': 'Last modified', 'insp.pending': 'To review', 'insp.issues': 'Integrity issues', 'insp.defaults': 'Defaults for new assets', 'insp.exempt': 'No review',
   'insp.defTagPh': 'Add', 'insp.reviewSet': '{name} set to {status}', 'insp.pluginBy': '{plugin}',
 
   'fix.stale.title': 'Upstream updated, to recheck', 'fix.stale.text': '{name} v{from} → v{to}', 'fix.ack': 'Mark as rechecked', 'fix.acked': 'Rechecked against {name}',
@@ -217,6 +217,11 @@ const en: Record<string, string> = {
   'up.doneSkipped': 'Uploaded {n} files and skipped {k} with duplicate names',
   'up.doneToSkipped': 'Uploaded {n} files to {dest} and skipped {k} with duplicate names', 'err.generic': 'Not done: {message}', 'err.network': 'Cannot reach the Bowerbird service', 'err.notLocal': 'Only on the computer running Bowerbird',
   'page.back': 'Back', 'page.error': 'Could not load', 'page.retry': 'Retry', 'plugin.missingPage': 'This page is gone',
+  'page.notFound': 'Page not found',
+  'page.backToLibrary': 'Back to library',
+  'page.crashed': 'Something went wrong on this page',
+  'page.reload': 'Reload',
+  'page.errorDetails': 'Error details',
   'plugin.missingPageText': 'The plugin providing it may be disabled or removed.', 'render.noPlugin': 'No plugin can render this format in the browser',
   'scan.gone': 'A scan found {name} is gone', 'scan.done': 'Scan finished', 'scan.added': '{n} new', 'scan.issues': '{n} problems found', 'scan.unchanged': 'Scan finished, nothing changed', 'scan.goneN': 'A scan found {n} files are gone',
   'err.code.not_found': 'Not found', 'err.code.not_local': 'This only works on the computer running Bowerbird',

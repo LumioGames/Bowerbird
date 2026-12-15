@@ -121,6 +121,31 @@ job.progress(0.5, jobMessage(`已处理 ${n} 项`, { en: `Processed ${n} items` 
 if (failed) throw new LocalizedError(jobMessage('读取失败', { en: 'Read failed' }))
 ```
 
+服务端也可用中文模板配英文词典。每份词典单独一个文件，导出 `en` 和绑定后的 `msg`。使用处按名字从该文件引入 `msg`。仓库的 `tests/contract/message-dictionaries.test.ts` 检查内置插件的缺词、过期键、占位符集合和直接从 schema 引入的裸标签。
+
+```ts
+// messages.ts
+import { createMessageTag } from '@bowerbird/schema'
+export const en = { '已处理 {0} 项': 'Processed {0} items', '读取失败：{0}': 'Read failed: {0}' }
+export const msg = createMessageTag(en)
+```
+
+```ts
+// server.ts
+import { materializeMessage } from '@bowerbird/schema'
+import { LocalizedError } from '@bowerbird/plugin-sdk'
+import { msg } from './messages.js'
+
+job.progress(v, materializeMessage(msg`已处理 ${n} 项`))
+if (failed) throw new LocalizedError(materializeMessage(msg`读取失败：${path}`))
+```
+
+插值从 `{0}` 起编号，英文可以调序。只有插值的 `` msg`${x}` `` 的键是 `{0}`。静态文字里的每个 `{` 在词典两侧写作 `{{`，例如字面量 `{0}` 写作 `{{0}`。数组先用 schema 的 `joinMessages(items, separator)` 拼好再插入，默认用换行分隔。
+
+嵌套模板只要有一层缺英文，整句就用中文。日、韩请求回落到英文模板时，内层成品消息也按英文选取。成品消息没有可用译文就用原文，外部字符串和普通错误也原样保留，都不会让整句切换语言。
+
+`LocalizedMessage` 严格校验，只接受 `source`、可选的 `sourceLocale` 和 `translations`，语言限 `zh-CN`、`en`、`ja`、`ko`。单句最多 16,384 个 UTF-16 码元，含前缀的编码记录最多 65,536 个。多余字段、未知语言或超限都会使整条多语言消息无效。渲染结果、任务信息和问题详情接收时会忽略无效的可选多语言字段，保留原字符串。
+
 网页端从 `@bowerbird/plugin-sdk/web` 引入 `localizedMessage`。它使用插件的 `defineMessages` 词典，一次生成所有界面语言的句子，无须读取或切换渲染页面的语言。渲染失败时，插件把整条消息挂在错误的 `errorI18n` 上，另用 `retryable` 说明重试是否有用。
 
 ```ts

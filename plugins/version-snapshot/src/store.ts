@@ -10,7 +10,6 @@ import type { CleanupReason, CleanupResult, Usage } from './shared/cleanup.js'
 
 const failure = (zh: string, en: string) => new LocalizedError(jobMessage(zh, { en }))
 const OBJECT_GRACE_MS = 86_400_000
-type Progress = { mode: string; cursor: string | null; done: boolean; completedAt?: string }
 type Collection = { hashes: Set<string>; changed: Set<string>; released: Set<string> }
 type Point = VersionPoint & { hash: string }
 type FileHistory = { path: string; assetId?: string; version: 1; points: Point[] }
@@ -60,6 +59,7 @@ export class SnapshotStore implements VersionStore {
   private indexAvailable = false
   private writing = Promise.resolve()
   private generation = 0
+  private preSaveComplete = false
   private background = Promise.resolve()
   private stopped = false
   private collecting?: Collection
@@ -99,7 +99,7 @@ export class SnapshotStore implements VersionStore {
   }
 
   async init(_library?: LibraryInfoLite, indexReady?: Promise<void>) {
-    const generation = ++this.generation
+    const generation = this.generation
     if (this.stopped) this.nextSweepAt = 0
     this.stopped = false
     await this.serialize(async () => {
@@ -107,11 +107,14 @@ export class SnapshotStore implements VersionStore {
       if (!this.ready) {
         for (const e of await fs.readdir(this.dir)) if (TEMP.test(e)) await fs.rm(path.join(this.dir, e), { force: true })
       }
+      if (this.dataDir) {
+        await fs.rm(path.join(this.dataDir, 'pre-save.json'), { force: true })
+          .catch(error => this.warn('snapshot legacy marker removal failed', { error: String(error) }))
+      }
       this.ready = true
     })
     this.scheduleSweep(5 * 60_000)
     // Never hold up init or deactivation on a failed/stopped scan. A later full scan can still succeed.
-    this.indexAvailable = false
     const start = () => {
       if (generation !== this.generation) return
       this.indexAvailable = true
@@ -123,16 +126,10 @@ export class SnapshotStore implements VersionStore {
   }
 
   private async preSave(generation: number) {
+    // Queued init calls share this activation. Only a finished traversal suppresses future passes.
+    if (generation !== this.generation || this.preSaveComplete) return
     const mode = this.settings.get<string>('preSave') ?? 'auto'
-    const marker = this.dataDir && path.join(this.dataDir, 'pre-save.json')
-    const checkpoint = async (progress: Progress) => {
-      if (marker) {
-        await fs.mkdir(this.dataDir!, { recursive: true })
-        await fs.writeFile(marker, JSON.stringify(progress))
-      }
-    }
-    if (generation !== this.generation) return
-    if (mode === 'off') return checkpoint({ mode, cursor: null, done: false })
+    if (mode === 'off') return
     if (mode === 'auto' && !await this.supportsClone()) return
     // Both dates and a saved cursor can skip assets synced while the plugin was stopped.
     let cursor: string | null = null
@@ -160,11 +157,13 @@ export class SnapshotStore implements VersionStore {
       }
       if (generation !== this.generation) return
       cursor = page.cursor
-      await checkpoint({ mode, cursor, done: !cursor, completedAt: cursor ? undefined : new Date().toISOString() })
     } while (cursor)
+    this.preSaveComplete = true
   }
 
   async stop() {
+    this.preSaveComplete = false
+    this.indexAvailable = false
     ++this.generation
     this.stopped = true
     clearTimeout(this.sweepTimer)

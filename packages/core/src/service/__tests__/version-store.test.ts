@@ -187,7 +187,7 @@ describe('permanent deletion notifications', () => {
     expect(forget).not.toHaveBeenCalled()
   })
 
-  it('ignores a loose sidecar when purging the last asset record with the same GUID', async () => {
+  it('keeps history while a matching sidecar remains and never notifies on sidecar purge', async () => {
     const forget = vi.fn(async (_ids: string[]) => {})
     const t = await lib({ plugins: { versionStore: { ...fakeVersionStore(''), forget, commit: async () => null } } })
     const id = await up(t, 'a.md', 'one')
@@ -198,7 +198,9 @@ describe('permanent deletion notifications', () => {
     const loose = await t.svc.untrack(id, ctx)
     await t.svc.purge(trashId, ctx)
     expect(t.svc.store.trashRow(loose.trashId!)?.asset_id).toBe(id)
-    expect(forget).toHaveBeenCalledExactlyOnceWith([id])
+    expect(forget).not.toHaveBeenCalled()
+    await t.svc.purge(loose.trashId!, ctx)
+    expect(forget).not.toHaveBeenCalled()
   })
 
   it('notifies the completed part of a batch even when the next purge fails', async () => {

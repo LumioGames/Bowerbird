@@ -241,7 +241,7 @@ async function twoVersions(name: string, folder?: string) {
   return { id, history, name, old: first!.hash, current: current!.hash }
 }
 
-async function trashTwice() {
+async function restoreBackupAfterTrash() {
   vi.useFakeTimers({ toFake: ['Date'] })
   await open()
   const a = await twoVersions('backup')
@@ -252,6 +252,22 @@ async function trashTwice() {
   await fs.writeFile(file + '.bmeta', sidecar)
   vi.setSystemTime(Date.now() + 5 * day)
   await svc.rescan(undefined, ctx)
+  return { a, first }
+}
+
+it('keeps old versions readable after restoring the untracked sidecar following asset purge', async () => {
+  const { a, first } = await restoreBackupAfterTrash()
+  const sidecar = await svc.untrack(a.id, ctx)
+  const forget = vi.spyOn(snapshots(), 'forget')
+  await svc.purge(first.trashId, ctx)
+  expect(forget).not.toHaveBeenCalled()
+  await svc.restore(sidecar.trashId!, true, ctx)
+  await svc.rescan(undefined, ctx)
+  expect(await content(a.id, a.old)).toBe('backup')
+})
+
+async function trashTwice() {
+  const { a, first } = await restoreBackupAfterTrash()
   const second = await svc.trash(a.id, { force: false }, ctx)
   expect((await svc.trashList()).items.map(t => t.assetId)).toEqual([a.id, a.id])
   return { a, first, second, forget: vi.spyOn(snapshots(), 'forget') }

@@ -1496,7 +1496,7 @@ export class LibraryServiceImpl implements LibraryService {
         try {
           // A backup can bring the same GUID back more than once. Check what remains after the entire batch.
           for (const t of this.store.trashRows()) {
-            if (purged.has(t.asset_id) && !(JSON.parse(t.info_json) as TrashInfo).kind) purged.delete(t.asset_id)
+            if (purged.has(t.asset_id) && (JSON.parse(t.info_json) as TrashInfo).kind !== 'folder-meta') purged.delete(t.asset_id)
           }
           const ids = [...purged].filter(id => !this.store.row(id))
           if (ids.length) await plugins.invoke(vs.pluginId, 'versionStore.forget', () => vs.store.forget!(ids))

@@ -446,6 +446,28 @@ it('keeps recoverable archive hashes and reports unreadable archives', async () 
   expect(await fs.readFile(blob('orphan'), 'utf8')).toBe('orphan')
 })
 
+it('continues a running pre-save across init and scans again only after reactivation', async () => {
+  const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  const search = vi.fn(async ({ cursor }) => {
+    if (cursor) { reached.resolve(); await resume.promise }
+    return { items: [], cursor: cursor ? null : 'next' }
+  })
+  const s = new SnapshotStore({ root, search } as unknown as LibraryReader, { get: () => 'on' } as unknown as SettingsReader)
+  await s.init()
+  await reached.promise
+  try { await s.init() } finally { resume.resolve() }
+  await s['background']
+  await s.init()
+  await s['background']
+  const cursors = () => search.mock.calls.map(([query]) => query.cursor)
+  expect(cursors()).toEqual([null, 'next'])
+  await s.stop()
+  await s.init()
+  await s['background']
+  expect(cursors()).toEqual([null, 'next', null, 'next'])
+  await s.stop()
+})
+
 it('checks every registered asset again regardless of its date, skipping stored bytes and repairing missing objects', async () => {
   let mode = 'on'
   const assets = [{ id: 'registered', path: 'registered', metaPath: 'registered.bmeta', flags: [], hash: sha('ok'), size: 2 }]
@@ -457,10 +479,11 @@ it('checks every registered asset again regardless of its date, skipping stored 
   await fs.writeFile(file('registered'), 'ok')
   await fs.writeFile(file('seen'), 'seen')
   const s = create()
+  await fs.mkdir(file('.local'), { recursive: true })
+  await fs.writeFile(file('.local/pre-save.json'), '{}')
   await s.init()
-  await vi.waitFor(async () => expect(JSON.parse(await fs.readFile(file('.local/pre-save.json'), 'utf8')).done).toBe(true))
-  const marker = JSON.parse(await fs.readFile(file('.local/pre-save.json'), 'utf8'))
-  expect(Date.parse(marker.completedAt)).toBeGreaterThan(0)
+  await s['background']
+  await expect(fs.access(file('.local/pre-save.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   await s.stop()
   expect(await s.history('seen')).toEqual([])
   // The new arrival shares an existing object, but needs a history of its own.
@@ -471,10 +494,9 @@ it('checks every registered asset again regardless of its date, skipping stored 
   await next['background']
   expect(search.mock.calls[1]![0].filter).toEqual({ includeAuxiliary: true, discarded: 'include' })
   expect(await next.has('synced', sha('ok'))).toBe(true)
-  const stats = vi.spyOn(fs, 'stat')
   await next.init()
   await next['background']
-  expect(stats.mock.calls.map(c => c[0])).not.toContain(file('registered'))
+  expect(search).toHaveBeenCalledTimes(2)
   await fs.unlink(blob('ok'))
   mode = 'off'
   await next.init()
@@ -488,7 +510,7 @@ it('checks every registered asset again regardless of its date, skipping stored 
   await fs.rm(dir, { recursive: true })
   await next.init()
   await next['background']
-  expect(search).toHaveBeenCalledTimes(5)
+  expect(search).toHaveBeenCalledTimes(4)
   expect(await next.has('synced', sha('ok'))).toBe(true)
   await next.stop()
 })

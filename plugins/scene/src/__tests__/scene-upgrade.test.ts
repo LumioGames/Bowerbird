@@ -14,6 +14,9 @@ import type { ActionResult } from '@bowerbird/plugin-sdk'
 import { localizeMessage, messageSource } from '@bowerbird/schema'
 import { readScene } from '../shared/read'
 import { describeUpgrade, type LegacySceneJson } from '../shared/v3/index'
+import { placeAction } from '../server/place'
+import { indexObjects } from '../shared/v3/paths'
+import { modelObject } from '../web/viewer/writer'
 import { upgradeAction, planUpgrade } from '../server/upgrade'
 import { modelSettings } from '../server/settings'
 import { loadScene } from '../server/scene'
@@ -216,5 +219,47 @@ describe('a shot change on a path the base does not name', () => {
     const written = JSON.parse(fs.readFileSync(f.abs, 'utf8'))
     expect(written.timeline.tracks).toContainEqual({ object: '画面', component: 'volume', property: 'bloom.threshold', interp: 'step', keys: [{ t: 0, value: 0.5 }, { t: 2, value: null }] })
     expect(Object.keys((action.params as { properties: object }).properties)).not.toContain('acceptLoss')
+  })
+})
+
+describe('place models', () => {
+  const place = placeAction(ctx)
+  const models = ['props/tree.glb', 'scenes/tree.fbx'].map(path => ({ path, format: 'model' }))
+  it.each([1, 2])('adds %i models exactly as the outline does and guards the original bytes', async count => {
+    const doc = { bowerbird: 'scene', version: 3, coordinates: 'gltf', objects: [{ name: 'tree' }] }
+    const target = sceneFile(doc)
+    expect(place.appliesTo(models as never)).toBe(true)
+    expect(place.appliesTo([...models, target] as never)).toBe(false)
+    const selection = models.slice(0, count)
+    const result = await place.run(selection as never, null, { ...actx, target: target as never })
+    for (const model of selection) doc.objects.push(modelObject(indexObjects(doc), target.path, model.path))
+    const write = result.replace![0]!
+    expect(write.note).toBe(count === 1 ? '放进场景：tree 2' : '放进场景：tree 2、tree 3')
+    expect(write.id).toBe(target.id)
+    expect(JSON.parse(String(write.data))).toEqual(doc)
+    expect(doc.objects.at(-1)!.name).toBe('tree ' + (count + 1))
+    expect(messageSource(result.message!)).toContain(target.name)
+    const fingerprint = () => 'sha256:' + createHash('sha256').update(fs.readFileSync(target.abs)).digest('hex')
+    expect(write.ifHash).toBe(fingerprint())
+    fs.writeFileSync(target.abs, 'changed')
+    expect(write.ifHash).not.toBe(fingerprint())
+  })
+  it('summarizes large selections in the request language', async () => {
+    const target = sceneFile({ bowerbird: 'scene', version: 3, objects: [] })
+    const run = (locale: 'en' | 'zh-CN') => place.run([...models, ...models] as never, null, { ...actx, locale, target: target as never })
+    expect((await run('zh-CN')).replace![0]!.note).toBe('放进场景：tree 等 4 个模型')
+    expect((await run('en')).replace![0]!.note).toBe('Added 4 models to the scene, including tree')
+  })
+  it('rejects an oversized scene before parsing', async () => {
+    const target = sceneFile('{}')
+    fs.truncateSync(target.abs, 4 * 1024 * 1024 + 1)
+    await expect(place.run(models as never, null, { ...actx, target: target as never })).rejects.toThrow('超过大小上限')
+  })
+  it.each([1, 2])('rejects version %i without replacing the scene', async version => {
+    const target = sceneFile(version === 2 ? v2() : {
+      bowerbird: 'scene', version, items: [{ file: 'models/boy.glb' }], cameras: { main: { position: [0, 2, 5], target: [0, 0, 0] } }
+    })
+    await expect(place.run(models as never, null, { ...actx, target: target as never }))
+      .rejects.toMatchObject({ retryable: false, message: expect.stringContaining('升级') })
   })
 })

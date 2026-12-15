@@ -6,20 +6,11 @@
  */
 import type { ShellApi } from '@bowerbird/plugin-sdk/web'
 import type { Origin } from '../../shared/v3/convert'
-import type { SceneIndex } from '../../shared/v3/paths'
 import type { SceneObject, SceneDocV3 } from '../../shared/v3/types'
 import { edits, serializeJson, serializeV3, type SceneEdit } from '../../shared/v3/write'
-import { editFile, relativePath, type EditedFile } from './scene-view'
+import { editFile, type EditedFile } from './scene-view'
 
-export function modelObject(index: SceneIndex, scene: string, path: string): SceneObject {
-  // Keep short references to nested objects unambiguous, too.
-  const used = new Set(index.order.map(p => index.get(p)!.name))
-  const file = path.split('/').pop()!
-  const stem = (file.lastIndexOf('.') > 0 ? file.slice(0, file.lastIndexOf('.')) : file).trim() || 'Model'
-  let name = stem
-  for (let i = 2; used.has(name); i++) name = `${stem} ${i}`
-  return { name, position: [0, 0, 0], components: { model: { file: relativePath(scene, path) } } }
-}
+export { modelObject } from '../../shared/model-object'
 
 export interface SceneFileDeps {
   shell: Pick<ShellApi, 'api' | 'library'>

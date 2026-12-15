@@ -393,7 +393,7 @@ export function creatorsText(list: CreatorInfo[], locale?: Locale): string {
 
 export function actionsText(list: ActionInfo[], locale?: Locale): string {
   if (!list.length) return formatMessage(msg`这些资产没有可用的动作`, locale)
-  return list.map(a => formatMessage(msg`${a.id} ${JSON.stringify(a.title)} 插件=${a.pluginId}`, locale)).join('\n')
+  return list.map(a => formatMessage(msg`${a.id} ${JSON.stringify(a.title)} 插件=${a.pluginId}${a.target ? msg` 需要目标：${a.target.formats.join('|')}` : ''}`, locale)).join('\n')
 }
 
 export function exportPlanText(p: ExportPlan, locale?: Locale): string {

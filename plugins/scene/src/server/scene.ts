@@ -44,7 +44,7 @@ export async function matchScene(file: FileRef): Promise<MatchResult | null> {
   return { format: FORMAT_SCENE, confidence: 1 }
 }
 
-function tooLarge(name: string): LocalizedError {
+export function tooLarge(name: string): LocalizedError {
   return new LocalizedError(jobMessage(`${name} 超过大小上限（${MAX_SCENE_BYTES} 字节）`, {
     en: `${name} exceeds the size limit of ${MAX_SCENE_BYTES} bytes.`
   }))

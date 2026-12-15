@@ -13,7 +13,7 @@ import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { v7 as uuidv7 } from 'uuid'
 import {
-  encodeMessage, joinMessages, localizeMessage, messageOf, messageSource, LocalizedMessage, type Locale, type MessageTemplate,
+  encodeMessage, joinMessages, localizeMessage, localizeText, messageOf, messageSource, LocalizedMessage, type Locale, type MessageTemplate,
   PIPELINE_STAGES, THUMB_VARIANTS, type AssetSummary, type CacheCleanResponse, type CacheResponse, type CandidateFileView,
   type CheckView, type CreateDelivery, type CreateRunRequest, type Guid, type JobCandidatesResponse, type JobInfo,
   type JobsResponse, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type ProvenanceInput,
@@ -58,7 +58,7 @@ export interface PipelineImpl extends Pipeline {
    */
   summaryImage(assetId: Guid): { variant: ThumbVariant; path: string } | null
   /** Run a plugin action on a selection as an `action` job (K11; plugin-system.md「动作」). */
-  startAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo>
+  startAction(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo>
   yieldToScan(on: boolean): void
 }
 
@@ -1153,7 +1153,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  type CreateParams = CreateRunRequest
+  type CreateParams = CreateRunRequest & { locale?: Locale }
   const picks = new Lock()
   const picking = new Set<string>()
 
@@ -1312,6 +1312,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     const ctl = new AbortController()
     const delivery: CreateDelivery = p.delivery ?? 'auto'
     const request: CreateRequest = {
+      ...(p.locale ? { locale: p.locale } : {}),
       params: p.params,
       ...resolved,
       ...(p.folder !== undefined ? { folder: p.folder } : {}),
@@ -1407,16 +1408,44 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return bare.length === 1 ? bare[0]! : null
   }
 
-  interface ActionParams { ids: Guid[]; params?: unknown }
+  interface ActionParams { ids: Guid[]; target?: Guid; params?: unknown; locale?: Locale }
 
-  function actionSelection(entry: { pluginId: string; action: Action }, ids: Guid[]): AssetSummary[] {
+  // The surrounding error may use an English fallback even when the plugin has a Japanese or Korean title.
+  function actionText(pluginId: string, text: string, locale: Locale = 'zh-CN'): string {
+    const info = opts.pluginInfo?.(pluginId)
+    return localizeText(text, locale, info?.l10n, info?.sourceLocale)
+  }
+
+  function actionTarget({ pluginId, action }: { pluginId: string; action: Action }, id?: Guid, locale?: Locale): AssetSummary | undefined {
+    if (action.target === undefined) return
+    const spec = action.target
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec) || !Array.isArray(spec.formats) ||
+      !spec.formats.length || !Array.from(spec.formats).every(v => typeof v === 'string' && v.trim()) ||
+      (spec.title !== undefined && typeof spec.title !== 'string')) {
+      throw new CoreError('validation_failed', msg`插件 ${pluginId} 的动作 ${action.id} 声明的目标不合要求`)
+    }
+    if (!id) throw new CoreError('validation_failed', msg`「${actionText(pluginId, action.title, locale)}」需要一个目标资产`)
+    const target = query.summaries([id])[0]
+    if (!target) {
+      if (prep('SELECT 1 FROM trash WHERE asset_id = ?').get(id)) throw new CoreError('validation_failed', msg`目标资产在回收站里：${id}`)
+      throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
+    }
+    if (target.flags.includes('missing')) throw new CoreError('not_found', msg`资产不存在：${id}`, { id })
+    if (!action.target.formats.includes(target.format)) {
+      const reason = msg`目标资产的格式是 ${target.format}，需要 ${action.target.formats.join(', ')}`
+      throw new CoreError('validation_failed', action.target.title ? msg`「${actionText(pluginId, action.target.title, locale)}」：${reason}` : reason)
+    }
+    return target
+  }
+
+  function actionSelection(entry: { pluginId: string; action: Action }, ids: Guid[], locale?: Locale): AssetSummary[] {
     const found = new Map(query.summaries(ids).map(s => [s.id, s]))
     const missing = ids.find(id => !found.has(id))
     if (missing) throw new CoreError('not_found', msg`资产不存在：${missing}`, { id: missing })
     const selection = ids.map(id => found.get(id)!)
     let ok = false
     try { ok = !!entry.action.appliesTo(selection) } catch (e) { log.warn('action appliesTo threw', { action: entry.action.id, error: errMessage(e) }) }
-    if (!ok) throw new CoreError('validation_failed', msg`「${plugins.manifestText?.(entry.pluginId, entry.action.title) ?? entry.action.title}」不适用于所选资产`)
+    if (!ok) throw new CoreError('validation_failed', msg`「${actionText(entry.pluginId, entry.action.title, locale)}」不适用于所选资产`)
     return selection
   }
 
@@ -1426,15 +1455,18 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     return encodeMessage(lines.length === 1 ? lines[0]! : joinMessages(lines))
   }
 
-  function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string): void {
+  function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string, target?: AssetSummary): void {
+    // Snapshot the authorized ids before handing mutable objects to plugin code.
+    const guard = target ? { id: target.id, formats: [...entry.action.target!.formats] } : undefined
+    const writable = [...selection, ...(target ? [target] : [])].map(a => ({ ...a }))
     const ctl = new AbortController()
     const { register } = registrar(jobId, entry, actor, ctl.signal, { provenance: { method: `${entry.pluginId}/${entry.action.id}` } })
     const actionLog = opts.log.child(`plugin.${entry.pluginId}`)
     const done = waitForSlot(entry.pluginId, ctl.signal)
-      .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { actor, log: actionLog, signal: ctl.signal })))
+      .then(() => plugins.invoke(entry.pluginId, `action:${entry.action.id}`, () => entry.action.run(selection, p.params ?? null, { ...(p.locale ? { locale: p.locale } : {}), ...(target ? { target } : {}), actor, log: actionLog, signal: ctl.signal })))
       .then(async result => {
         for (const output of result?.assets ?? []) await register(output)
-        const replaced = await commitReplacements(jobId, plugins.manifestText?.(entry.pluginId, entry.action.title) ?? entry.action.title, result?.replace ?? [], selection, actor, ctl.signal)
+        const replaced = await commitReplacements(jobId, plugins.manifestText?.(entry.pluginId, entry.action.title) ?? entry.action.title, result?.replace ?? [], writable, actor, ctl.signal, guard)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
         const output = result?.message == null ? null : pluginMessage(result.message)
@@ -1448,27 +1480,28 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       .catch((e: unknown) => {
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
-        update(jobId, { status: 'failed', error: encodeMessage(shuttingDown ? msg`服务停止，任务中断` : messageOf(e)), retryable: 1 })
+        const permanent = !shuttingDown && e instanceof Error && 'retryable' in e && e.retryable === false
+        update(jobId, { status: 'failed', error: encodeMessage(shuttingDown ? msg`服务停止，任务中断` : messageOf(e)), retryable: permanent ? 0 : 1 })
       })
       .finally(() => { creates.delete(jobId); emitJob(jobId) })
     creates.set(jobId, { ctl, done })
   }
 
   /**
-   * An action's `replace` entries (ActionResult.replace): each a「替换内容」of an asset in the selection through the
+   * An action's `replace` entries (ActionResult.replace): each a「替换内容」of a selected asset or target through the
    * service, by the action's actor, one after the other; an entry that fails (or names an asset outside the
-   * selection) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
+   * authorized set) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
    */
-  async function commitReplacements(jobId: string, title: string | LocalizedMessage, entries: readonly ActionReplacement[], selection: AssetSummary[],
-    actor: string, signal: AbortSignal): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
+  async function commitReplacements(jobId: string, title: string | LocalizedMessage, entries: readonly ActionReplacement[], writable: AssetSummary[],
+    actor: string, signal: AbortSignal, guard?: { id: Guid; formats: string[] }): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
     const lines: TaskMessage[] = []
     const failed: TaskMessage[] = []
     if (!entries.length) return { lines, failed }
-    const inSelection = new Map(selection.map(a => [a.id, a]))
+    const allowed = new Map(writable.map(a => [a.id, a]))
     const fail = (line: TaskMessage) => { lines.push(line); failed.push(line) }
     for (const r of entries) {
-      const asset = inSelection.get(r?.id as Guid)
-      if (!asset) { fail(msg`没有写回 ${String(r?.id)}：不是这次选中的资产，动作只能替换所选资产的内容`); continue }
+      const asset = allowed.get(r?.id as Guid)
+      if (!asset) { fail(msg`没有写回 ${String(r?.id)}：不是这次选中的资产，也不是这次的目标资产`); continue }
       if (signal.aborted) { fail(msg`没有写回 ${asset.path}：任务已取消`); continue }
       if (typeof r.data !== 'string' && !(r.data instanceof Uint8Array)) { fail(msg`没有写回 ${asset.path}：data 要是字符串或 Uint8Array`); continue }
       if (r.ifHash !== undefined && (typeof r.ifHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(r.ifHash))) {
@@ -1478,8 +1511,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (!deps.replaceContent) { fail(msg`没有写回 ${asset.path}：当前内核版本不支持替换内容`); continue }
       try {
         const data = typeof r.data === 'string' ? new TextEncoder().encode(r.data) : r.data
-        await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, r.ifHash !== undefined ? { ifHash: r.ifHash } : undefined)
-        lines.push(msg`已写回 ${asset.path}`)
+        const isTarget = guard?.id === asset.id
+        const options = { ...(r.ifHash !== undefined ? { ifHash: r.ifHash } : {}), ...(isTarget ? { targetFormats: guard.formats } : {}) }
+        const written = await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, options)
+        lines.push(msg`已写回 ${isTarget ? written.path : asset.path}`)
         const row = getJob(jobId)
         const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
         if (!outs.includes(asset.id)) update(jobId, { outputs_json: JSON.stringify([...outs, asset.id]) })
@@ -1506,10 +1541,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     let p: ActionParams
     try { p = JSON.parse(r.params_json ?? '{}') as ActionParams } catch { p = { ids: [] } }
     let selection: AssetSummary[]
-    try { selection = actionSelection(entry, p.ids ?? []) }
+    let target: AssetSummary | undefined
+    try {
+      selection = actionSelection(entry, p.ids ?? [], p.locale)
+      target = actionTarget(entry, p.target, p.locale)
+    }
     catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
     update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, ...runReasonFields(r), progress: 0, message: null })
-    launchAction(r.id, entry, p, selection, r.by ?? 'user:unnamed')
+    launchAction(r.id, entry, p, selection, r.by ?? 'user:unnamed', target)
     emitJob(r.id)
   }
 
@@ -1799,6 +1838,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       const at = now()
       const delivery: CreateDelivery = req.delivery ?? 'auto'
       const storedParams: CreateParams = {
+        ...(ctx.locale ? { locale: ctx.locale } : {}),
         params: req.params ?? null,
         inputs: req.inputs ?? [],
         ...(req.folder !== undefined ? { folder: req.folder } : {}),
@@ -1861,20 +1901,21 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       emitJob(jobId)
     },
 
-    async startAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
+    async startAction(actionId: string, req: { ids: Guid[]; target?: Guid; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
       const entry = resolveAction(actionId)
       if (!entry) throw new CoreError('not_found', msg`没有这个动作：${actionId}`)
       const ids = [...new Set(req.ids ?? [])]
-      const selection = actionSelection(entry, ids)
+      const selection = actionSelection(entry, ids, ctx.locale)
+      const target = actionTarget(entry, req.target, ctx.locale)
       const id = uuidv7()
       const at = now()
-      const p: ActionParams = { ids, ...(req.params !== undefined ? { params: req.params } : {}) }
+      const p: ActionParams = { ids, ...(ctx.locale ? { locale: ctx.locale } : {}), ...(target ? { target: target.id } : {}), ...(req.params !== undefined ? { params: req.params } : {}) }
       prep(`INSERT INTO jobs (id, kind, creator, plugin, status, priority, attempts, progress, params_json, by, created_at, updated_at, run_after)
         VALUES (?, 'action', ?, ?, 'running', ?, 0, 0, ?, ?, ?, ?, 0)`)
         .run(id, `${entry.pluginId}:${entry.action.id}`, entry.pluginId, PRIORITY.visible, JSON.stringify(p), ctx.actor, at, at)
       bump({ kind: 'action', stage: null, status: 'running', asset_id: null }, 1)
       log.info('write', { op: 'action.start', job: id, action: actionId, by: ctx.actor, assets: ids.length })
-      launchAction(id, entry, p, selection, ctx.actor)
+      launchAction(id, entry, p, selection, ctx.actor, target)
       emitJob(id)
       return info(getJob(id)!)
     },

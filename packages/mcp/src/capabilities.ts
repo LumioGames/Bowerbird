@@ -379,7 +379,10 @@ async function translatedList<T extends CreatorInfo | ActionInfo>(ctx: CapContex
     return {
       ...item, pluginName: translate(item.pluginName),
       ...('description' in item && typeof item.description === 'string' ? { description: translate(item.description) } : {}),
-      ...('title' in item ? { title: translate(item.title) } : {
+      ...('title' in item ? {
+        title: translate(item.title),
+        ...(item.target?.title ? { target: { ...item.target, title: translate(item.target.title) } } : {})
+      } : {
         displayName: translate(item.displayName),
         inputs: item.inputs.map(i => i.displayName ? { ...i, displayName: translate(i.displayName) } : i)
       }),
@@ -1070,6 +1073,7 @@ export const CAPABILITIES: Capability[] = [
     args: [
       { name: 'action', kind: 'string', positional: 'one', description: '动作标识（插件标识:动作）' },
       { name: 'refs', kind: 'strings', flag: 'on', required: true, description: '选中的资产（GUID 或路径），可重复' },
+      { name: 'target', kind: 'string', description: '动作要求的目标资产（GUID 或路径）' },
       { name: 'param', kind: 'strings', pairs: true, description: '参数 名=值，可重复' },
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '参数（JSON 对象）' }
     ],
@@ -1081,8 +1085,12 @@ export const CAPABILITIES: Capability[] = [
         return { text: actionsText(actions, ctx.locale), data: actions }
       }
       const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
-      const job = await ctx.client.actions.run(lib, str(a.action)!, { ids, ...(Object.keys(params).length ? { params } : {}) })
-      return { text: formatMessage(msg`${jobText(job, ctx.locale)}\n查看进度：create --job ${job.id}`, ctx.locale), data: job }
+      const requested = str(a.target)
+      const declaration = requested && (await ctx.client.actions.forSelection(lib, ids)).actions.find(item => item.id === a.action)?.target
+      const target = requested && declaration ? await ref(ctx, lib, requested) : undefined
+      const job = await ctx.client.actions.run(lib, str(a.action)!, { ids, ...(target ? { target } : {}), ...(Object.keys(params).length ? { params } : {}) })
+      const status = target ? msg`${jobText(job, ctx.locale)} 目标=${target}` : jobText(job, ctx.locale)
+      return { text: formatMessage(msg`${status}\n查看进度：create --job ${job.id}`, ctx.locale), data: job }
     }
   },
   {

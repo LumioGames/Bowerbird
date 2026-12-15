@@ -409,7 +409,8 @@ export const ActionInfo = z.object({
   pluginId: z.string(),
   pluginName: z.string(),
   title: z.string(),
-  /** JSON Schema of the parameter form; absent = run directly. */
+  target: z.object({ formats: z.array(z.string()), title: z.string().optional() }).optional(),
+  /** JSON Schema of the parameter form. */
   params: z.record(z.string(), z.unknown()).optional()
 })
 export type ActionInfo = z.infer<typeof ActionInfo>

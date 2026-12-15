@@ -70,3 +70,9 @@ it('writes each pick separately and only undoes the latest addition on an unchan
   expect(await undoSecond(reopened, () => writes[1]!.text())).toBe(true)
   expect(JSON.parse(await writes[2]!.text())).toEqual(saved)
 })
+
+it('uses the caller’s language when the scene name is omitted', async () => {
+  const register = vi.fn()
+  await sceneCreator.run({ inputs: [], params: {}, locale: 'en' }, { register } as never)
+  expect(register.mock.calls[0]![0].file.name).toBe('New scene.scene.json')
+})

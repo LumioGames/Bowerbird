@@ -518,7 +518,9 @@ describe('a sentence for every new error code', () => {
       expect(ph(DICTS.en[k]), k).toEqual(ph(DICTS['zh-CN'][k]))
     }
     expect(DICTS['zh-CN']['scene.err.overlap']).toBe('和 {other} 重叠（{from}–{to} 秒）')
-    expect(DICTS.en['render.sum.frames']).toBe('{width}×{height}, {shots} shots, {frames} frames')
+    expect(DICTS.en['render.sum.frames']).toBe('{width}×{height}, {shots} {shots|shot|shots}, {frames} {frames|frame|frames}')
+    expect(en('render.sum.frames', { width: 1920, height: 1080, shots: 1, frames: 1 })).toBe('1920×1080, 1 shot, 1 frame')
+    expect(en('render.sum.frames', { width: 1920, height: 1080, shots: 3, frames: 24 })).toBe('1920×1080, 3 shots, 24 frames')
   })
 })
 

@@ -13,8 +13,9 @@ import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { v7 as uuidv7 } from 'uuid'
 import {
+  encodeMessage, joinMessages, messageOf, messageSource, LocalizedMessage, type MessageTemplate,
   PIPELINE_STAGES, THUMB_VARIANTS, type AssetSummary, type CacheCleanResponse, type CacheResponse, type CandidateFileView,
-  type CheckView, type CreateDelivery, type CreateRunRequest, type Guid, type JobAction, type JobCandidatesResponse, type JobInfo,
+  type CheckView, type CreateDelivery, type CreateRunRequest, type Guid, type JobCandidatesResponse, type JobInfo,
   type JobsResponse, type PickCandidatesRequest, type PickCandidatesResponse, type PipelineStage, type ProvenanceInput,
   type RenderTask, type StageStats, type ThumbVariant
 } from '@bowerbird/schema'
@@ -27,7 +28,11 @@ import { Lock } from '../model/lock.js'
 import { hashFile } from '../library/hash.js'
 import type { LibraryPluginsExtras } from '../plugins/library-plugins.js'
 import { onProvidersCleared } from '../query/refeed.js'
-import { ensureJobColumns, JOB_LIST_INDEXES, PIPELINE_DDL, PRIORITY, stageIndex, stageOrderSql, toJobInfo, type JobRow } from './jobs.js'
+import {
+  ensureJobColumns, failureReasonOf, jobFailure, JOB_LIST_INDEXES, PIPELINE_DDL, PRIORITY, runReasonFields, stageIndex, stageOrderSql, toJobInfo,
+  type JobFailure, type JobRow
+} from './jobs.js'
+import { msg } from './messages.en.js'
 
 export interface PipelineExtraOptions {
   /** Delays before the 1st, 2nd and 3rd automatic retry (ms). */
@@ -76,6 +81,27 @@ type Outcome =
 interface AssetRow {
   id: string; name: string; hash: string; format: string; plugin: string | null; ext: string; missing: number; auxiliary: number
   thumb_state: string; thumb_manual: number; aspect: number | null; badge: string | null
+}
+
+type TaskMessage = string | LocalizedMessage | MessageTemplate
+
+// Untyped plugins can supply arbitrary values. Keep the source fallback for oversized messages.
+function pluginMessage(value: unknown): string | LocalizedMessage {
+  if (!value || typeof value !== 'object') return String(value)
+  const parsed = LocalizedMessage.safeParse(value)
+  if (parsed.success) return parsed.data
+  if ('source' in value && typeof value.source === 'string' &&
+    parsed.error.issues.every(issue => issue.code === 'too_big' || issue.code === 'custom')) return value.source
+  return String(value)
+}
+
+function sameFailure(a: JobFailure, b: JobFailure): boolean {
+  if (a.failureReason && b.failureReason) return a.failureReason === b.failureReason
+  if (a.error === b.error) return true
+  if (!!a.errorI18n === !!b.errorI18n) return false
+  const localized = a.errorI18n ?? b.errorI18n!
+  const legacy = a.errorI18n ? b.error : a.error
+  return localized.source === legacy || Object.values(localized.translations).includes(legacy)
 }
 
 interface Enqueued { id: Guid; stages: PipelineStage[]; priority: number }
@@ -817,7 +843,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     processing.delete(assetId)
     const failedRow = prep("SELECT stage, error FROM jobs INDEXED BY jobs_asset WHERE asset_id = ? AND kind = 'process' AND status = 'failed' ORDER BY updated_at DESC LIMIT 1").get(assetId) as { stage: PipelineStage; error: string | null } | undefined
     await safe('setProcessing', () => deps.setProcessing(assetId, failedRow
-      ? { processing: false, failed: true, stage: failedRow.stage, ...(failedRow.error ? { error: failedRow.error } : {}) }
+      ? { processing: false, failed: true, stage: failedRow.stage, ...(failedRow.error != null ? { error: messageSource(failedRow.error) } : {}) }
       : { processing: false, failed: false }))
   }
 
@@ -855,7 +881,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         await settleAsset(assetId)
         return
       }
-      await failProcess(job, errMessage(e))
+      await failProcess(job, messageOf(e))
       await settleAsset(assetId)
       return
     }
@@ -868,56 +894,70 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     const cancelled = cancelledRunning.has(job.id)
     const status = cancelled ? 'cancelled' : outcome.status
     const hash = assetRow(assetId)?.hash ?? null
-    update(job.id, { status, error: status === 'waiting-renderer' ? job.error : null, run_after: 0, plugin: outcome.plugin ?? null, progress: null, params_json: null })
+    const waiting = status === 'waiting-renderer'
+    update(job.id, { status, error: waiting ? job.error : null, run_after: 0, plugin: outcome.plugin ?? null, progress: null,
+      params_json: waiting ? renderParams(failureReasonOf(job.params_json)) : null })
     if (status === 'done' || status === 'skipped') {
       recordState(assetId, stage, hash, outcome.refs, outcome.plugin)
       deleteJobs("DELETE FROM jobs INDEXED BY jobs_asset WHERE kind = 'process' AND asset_id = ? AND stage = ? AND id != ? AND status IN ('done', 'skipped', 'failed', 'cancelled')", assetId, stage, job.id)
-      if (job.error) await clearFailure(assetId, stage, job.error)
+      if (job.error != null) await clearFailure(assetId, stage, job)
       if (stage === 'probe' && status === 'done') recheckMembers(assetId)
       noteCompletion(stage)
-      if (job.error || job.attempts > 0) emitJob(job.id) // recovered after a failure: right away
+      if (job.error != null || job.attempts > 0) emitJob(job.id) // recovered after a failure: right away
       else announceCompletion(job.id)
     } else emitJob(job.id)
     await settleAsset(assetId)
   }
 
-  async function failProcess(job: JobRow, message: string): Promise<void> {
+  async function failProcess(job: JobRow, message: TaskMessage): Promise<void> {
+    const error = encodeMessage(message)
     const assetId = job.asset_id!
     const stage = job.stage as PipelineStage
     const attempts = job.attempts + 1
     if (attempts <= MAX_RETRIES && !cancelledRunning.has(job.id)) {
       const delay = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)] ?? 0
       const at = Date.now() + delay
-      update(job.id, { status: 'queued', attempts, error: message, run_after: at })
+      update(job.id, { status: 'queued', attempts, error, params_json: null, run_after: at })
       wakeAt(at)
-      log.info('stage failed; will retry', { asset: assetId, stage, attempt: attempts, delayMs: delay, error: message })
+      log.info('stage failed; will retry', { asset: assetId, stage, attempt: attempts, delayMs: delay, error: messageSource(error) })
       return
     }
-    update(job.id, { status: cancelledRunning.has(job.id) ? 'cancelled' : 'failed', attempts, error: message, retryable: 1 })
-    log.warn('stage failed', { asset: assetId, stage, attempts, error: message })
-    await raiseFailure(assetId, stage, message)
+    update(job.id, { status: cancelledRunning.has(job.id) ? 'cancelled' : 'failed', attempts, error, params_json: null, retryable: 1 })
+    const failure = jobFailure(error)
+    log.warn('stage failed', { asset: assetId, stage, attempts, error: failure.error })
+    await raiseFailure(assetId, stage, failure)
     if (stage === 'thumbnail') { const a = assetRow(assetId); if (a) await safe('setThumbState', () => setThumbState(a, 'failed')) }
     emitJob(job.id)
   }
 
-  /**
-   * Raise the pipeline-failed issue for a stage, unless another stage of the same asset already failed for the same
-   * cause (an unplayable video fails its thumbnail and its summary render alike): one cause, one issue.
-   */
-  async function raiseFailure(assetId: string, stage: PipelineStage, message: string): Promise<void> {
-    const same = prep("SELECT stage FROM jobs INDEXED BY jobs_asset WHERE kind = 'process' AND asset_id = ? AND status = 'failed' AND stage != ? AND error = ? LIMIT 1")
-      .pluck().get(assetId, stage, message) as string | undefined
-    if (same) { log.info('stage failed for the same cause as another; no second issue', { asset: assetId, stage, as: same }); return }
-    await safe('pipelineIssue', () => deps.pipelineIssue(assetId, stage, message))
+  /** Only this asset's failed stages are candidates. SQL text equality would miss legacy rows and revised translations. */
+  function otherFailure(assetId: string, stage: PipelineStage, failure: JobFailure) {
+    const rows = prep(`SELECT stage, error, params_json FROM jobs INDEXED BY jobs_asset
+      WHERE kind = 'process' AND asset_id = ? AND status = 'failed' AND stage != ? AND error IS NOT NULL`)
+      .all(assetId, stage) as Array<{ stage: PipelineStage; error: string; params_json: string | null }>
+    for (const row of rows) {
+      const other = jobFailure(row.error, row.params_json)
+      if (sameFailure(failure, other)) return { stage: row.stage, failure: other }
+    }
   }
 
-  /** A stage that had failed succeeded: clear its issue; a failure folded into it (same cause) is reported now. */
-  async function clearFailure(assetId: string, stage: PipelineStage, previousError: string | null): Promise<void> {
+  function reportFailure(assetId: string, stage: PipelineStage, { error, ...details }: JobFailure) {
+    return safe('pipelineIssue', () => deps.pipelineIssue(assetId, stage, error, details))
+  }
+
+  /** An unplayable video can fail both thumbnail and summary renders: one cause, one issue. */
+  async function raiseFailure(assetId: string, stage: PipelineStage, failure: JobFailure): Promise<void> {
+    const same = otherFailure(assetId, stage, failure)
+    if (same) { log.info('stage failed for the same cause as another; no second issue', { asset: assetId, stage, as: same.stage }); return }
+    await reportFailure(assetId, stage, failure)
+  }
+
+  /** When the stage recovers, report any folded failure with the surviving stage's own message. */
+  async function clearFailure(assetId: string, stage: PipelineStage, previous: Pick<JobRow, 'error' | 'params_json'>): Promise<void> {
+    if (previous.error == null) return
     await safe('pipelineIssue', () => deps.pipelineIssue(assetId, stage, null))
-    if (!previousError) return
-    const folded = prep("SELECT stage FROM jobs INDEXED BY jobs_asset WHERE kind = 'process' AND asset_id = ? AND status = 'failed' AND stage != ? AND error = ? LIMIT 1")
-      .pluck().get(assetId, stage, previousError) as PipelineStage | undefined
-    if (folded) await safe('pipelineIssue', () => deps.pipelineIssue(assetId, folded, previousError))
+    const folded = otherFailure(assetId, stage, jobFailure(previous.error, previous.params_json))
+    if (folded) await reportFailure(assetId, folded.stage, folded.failure)
   }
 
   /**
@@ -1100,7 +1140,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   function pluginTmpRoot(pluginId: string): string {
     const dir = path.join(library.paths.tmpDir, pluginId)
     fs.mkdirSync(dir, { recursive: true })
-    if (fs.lstatSync(dir).isSymbolicLink()) throw new CoreError('validation_failed', '插件临时目录无效')
+    if (fs.lstatSync(dir).isSymbolicLink()) throw new CoreError('validation_failed', msg`插件临时目录无效`)
     return fs.realpathSync(dir)
   }
 
@@ -1109,12 +1149,12 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     const root = pluginTmpRoot(pluginId)
     let real: string
     try { real = fs.realpathSync(absPath) }
-    catch { throw new CoreError('not_found', `候选文件不存在：${path.basename(absPath)}`) }
+    catch { throw new CoreError('not_found', msg`候选文件不存在：${path.basename(absPath)}`) }
     const rel = path.relative(root, real)
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-      throw new CoreError('validation_failed', '候选文件必须位于插件临时目录内')
+      throw new CoreError('validation_failed', msg`候选文件必须位于插件临时目录内`)
     }
-    if (!fs.statSync(real).isFile()) throw new CoreError('validation_failed', '候选必须是普通文件')
+    if (!fs.statSync(real).isFile()) throw new CoreError('validation_failed', msg`候选必须是普通文件`)
     return real
   }
 
@@ -1150,7 +1190,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (row.status === 'waiting-pick' && parseCandidates(row).every(c => c.pickedAssetId)) continue
       const inputs = (JSON.parse(row.params_json ?? '{}') as Partial<CreateParams>).inputs ?? []
       if (inputs.some(i => 'candidateRef' in i && i.candidateRef.jobId === jobId && cids.has(i.candidateRef.cid))) {
-        throw new CoreError('conflict', '下游任务仍在使用候选，请先完成或放弃下游任务', { jobId: row.id })
+        throw new CoreError('conflict', msg`下游任务仍在使用候选，请先完成或放弃下游任务`, { jobId: row.id })
       }
     }
   }
@@ -1184,7 +1224,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       })
       if (available.length === items.length) continue
       update(r.id, { candidates_json: available.length ? JSON.stringify(available) : null,
-        ...(!available.length && r.status === 'waiting-pick' ? { status: 'done', message: '临时候选已清理' } : {}) })
+        ...(!available.length && r.status === 'waiting-pick' ? { status: 'done', message: encodeMessage(msg`临时候选已清理`) } : {}) })
       emitJob(r.id)
     }
   }
@@ -1215,7 +1255,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
     const register = (output: RegisterRequest) => {
       const next = chain.then(async () => {
-        if (signal.aborted) throw new CoreError('conflict', '任务已取消')
+        if (signal.aborted) throw new CoreError('conflict', msg`任务已取消`)
         const res = await deps.register(output, {
           actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
           ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
@@ -1228,8 +1268,8 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     }
     const replaceAsset = (assetId: Guid, output: RegisterRequest) => {
       const next = chain.then(async () => {
-        if (signal.aborted) throw new CoreError('conflict', '任务已取消')
-        if (!deps.replaceAsset) throw new CoreError('unsupported', '当前内核版本不支持替换已有资产')
+        if (signal.aborted) throw new CoreError('conflict', msg`任务已取消`)
+        if (!deps.replaceAsset) throw new CoreError('unsupported', msg`当前内核版本不支持替换已有资产`)
         const res = await deps.replaceAsset(assetId, output, {
           actor, pluginId: owner.pluginId, pluginVersion: owner.pluginVersion, batch,
           ...(run.provenance ? { provenance: run.provenance } : {}), ...(run.inputs ? { inputs: await run.inputs() } : {})
@@ -1265,10 +1305,14 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       delivery,
       ...(p.replaceAssetId ? { replaceAssetId: p.replaceAssetId } : {}),
       checkpoint,
-      progress(value: number, message?: string, action?: JobAction) {
+      progress(value, message, action) {
         if (ctl.signal.aborted) return
         const v = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
-        update(jobId, { progress: v, ...(message !== undefined ? { message } : {}), ...(action !== undefined ? { action_json: action ? JSON.stringify(action) : null } : {}) })
+        update(jobId, {
+          progress: v,
+          ...(message !== undefined ? { message: message == null ? null : encodeMessage(pluginMessage(message)) } : {}),
+          ...(action !== undefined ? { action_json: action ? JSON.stringify(action) : null } : {})
+        })
         emitJob(jobId)
       },
       async saveCheckpoint(state: Record<string, unknown>) {
@@ -1276,9 +1320,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         update(jobId, { checkpoint_json: JSON.stringify(state) })
       },
       async stageCandidates(items: CandidateFile[]) {
-        if (ctl.signal.aborted) throw new CoreError('conflict', '任务已取消')
+        if (ctl.signal.aborted) throw new CoreError('conflict', msg`任务已取消`)
         if (!items.length || new Set(items.map(c => c.cid)).size !== items.length) {
-          throw new CoreError('validation_failed', '候选列表必须非空，标识不能重复')
+          throw new CoreError('validation_failed', msg`候选列表必须非空，标识不能重复`)
         }
         const stored: StoredCandidate[] = []
         for (const it of items) {
@@ -1321,8 +1365,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
         if (shuttingDown && row.checkpoint_json) return
-        if (shuttingDown) update(jobId, { status: 'failed', error: '服务停止，任务中断', retryable: 1 })
-        else update(jobId, { status: 'failed', error: errMessage(e), retryable: 1 })
+        update(jobId, { status: 'failed', error: encodeMessage(shuttingDown ? msg`服务停止，任务中断` : messageOf(e)), retryable: 1 })
       })
       .finally(() => { creates.delete(jobId); emitJob(jobId) })
     creates.set(jobId, { ctl, done })
@@ -1344,12 +1387,18 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   function actionSelection(entry: { action: Action }, ids: Guid[]): AssetSummary[] {
     const found = new Map(query.summaries(ids).map(s => [s.id, s]))
     const missing = ids.find(id => !found.has(id))
-    if (missing) throw new CoreError('not_found', `资产不存在：${missing}`, { id: missing })
+    if (missing) throw new CoreError('not_found', msg`资产不存在：${missing}`, { id: missing })
     const selection = ids.map(id => found.get(id)!)
     let ok = false
     try { ok = !!entry.action.appliesTo(selection) } catch (e) { log.warn('action appliesTo threw', { action: entry.action.id, error: errMessage(e) }) }
-    if (!ok) throw new CoreError('validation_failed', `「${entry.action.title}」不适用于所选资产`)
+    if (!ok) throw new CoreError('validation_failed', msg`「${entry.action.title}」不适用于所选资产`)
     return selection
+  }
+
+  /** A single plugin message keeps its source language (or plain text). Only multi-line results need joining. */
+  function encodeLines(lines: TaskMessage[]): string | null {
+    if (!lines.length) return null
+    return encodeMessage(lines.length === 1 ? lines[0]! : joinMessages(lines))
   }
 
   function launchAction(jobId: string, entry: { pluginId: string; pluginVersion: string; action: Action }, p: ActionParams, selection: AssetSummary[], actor: string): void {
@@ -1363,9 +1412,10 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         const replaced = await commitReplacements(jobId, entry.action.title, result?.replace ?? [], selection, actor, ctl.signal)
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
-        const message = [result?.message, ...replaced.lines].filter(Boolean).join('\n')
+        const output = result?.message == null ? null : pluginMessage(result.message)
+        const message = encodeLines(output ? [output, ...replaced.lines] : replaced.lines)
         if (replaced.failed.length) {
-          update(jobId, { status: 'failed', progress: 1, error: replaced.failed.join('\n'), retryable: 1, ...(message ? { message } : {}) })
+          update(jobId, { status: 'failed', progress: 1, error: encodeLines(replaced.failed), retryable: 1, ...(message ? { message } : {}) })
           return
         }
         update(jobId, { status: 'done', progress: 1, ...(message ? { message } : {}) })
@@ -1373,7 +1423,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       .catch((e: unknown) => {
         const row = getJob(jobId)
         if (!row || row.status === 'cancelled') return
-        update(jobId, { status: 'failed', error: shuttingDown ? '服务停止，任务中断' : errMessage(e), retryable: 1 })
+        update(jobId, { status: 'failed', error: encodeMessage(shuttingDown ? msg`服务停止，任务中断` : messageOf(e)), retryable: 1 })
       })
       .finally(() => { creates.delete(jobId); emitJob(jobId) })
     creates.set(jobId, { ctl, done })
@@ -1385,26 +1435,26 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
    * selection) does not stop the others. Returns a line per entry for the job's message, and the failed ones.
    */
   async function commitReplacements(jobId: string, title: string, entries: readonly ActionReplacement[], selection: AssetSummary[],
-    actor: string, signal: AbortSignal): Promise<{ lines: string[]; failed: string[] }> {
-    const lines: string[] = []
-    const failed: string[] = []
+    actor: string, signal: AbortSignal): Promise<{ lines: TaskMessage[]; failed: TaskMessage[] }> {
+    const lines: TaskMessage[] = []
+    const failed: TaskMessage[] = []
     if (!entries.length) return { lines, failed }
     const inSelection = new Map(selection.map(a => [a.id, a]))
-    const fail = (line: string) => { lines.push(line); failed.push(line) }
+    const fail = (line: TaskMessage) => { lines.push(line); failed.push(line) }
     for (const r of entries) {
       const asset = inSelection.get(r?.id as Guid)
-      if (!asset) { fail(`没有写回 ${String(r?.id)}：不是这次选中的资产，动作只能替换所选资产的内容`); continue }
-      if (signal.aborted) { fail(`没有写回 ${asset.path}：任务已取消`); continue }
-      if (typeof r.data !== 'string' && !(r.data instanceof Uint8Array)) { fail(`没有写回 ${asset.path}：data 要是字符串或 Uint8Array`); continue }
+      if (!asset) { fail(msg`没有写回 ${String(r?.id)}：不是这次选中的资产，动作只能替换所选资产的内容`); continue }
+      if (signal.aborted) { fail(msg`没有写回 ${asset.path}：任务已取消`); continue }
+      if (typeof r.data !== 'string' && !(r.data instanceof Uint8Array)) { fail(msg`没有写回 ${asset.path}：data 要是字符串或 Uint8Array`); continue }
       if (r.ifHash !== undefined && (typeof r.ifHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(r.ifHash))) {
-        fail(`没有写回 ${asset.path}：ifHash 要写成 sha256:<64 位小写十六进制>（动作读到的文件内容的哈希）`)
+        fail(msg`没有写回 ${asset.path}：ifHash 要写成 sha256:<64 位小写十六进制>（动作读到的文件内容的哈希）`)
         continue
       }
-      if (!deps.replaceContent) { fail(`没有写回 ${asset.path}：当前内核版本不支持替换内容`); continue }
+      if (!deps.replaceContent) { fail(msg`没有写回 ${asset.path}：当前内核版本不支持替换内容`); continue }
       try {
         const data = typeof r.data === 'string' ? new TextEncoder().encode(r.data) : r.data
         await deps.replaceContent(asset.id, { name: asset.name, data }, r.note ?? title, { actor, isLocal: true }, r.ifHash !== undefined ? { ifHash: r.ifHash } : undefined)
-        lines.push(`已写回 ${asset.path}`)
+        lines.push(msg`已写回 ${asset.path}`)
         const row = getJob(jobId)
         const outs = row ? (JSON.parse(row.outputs_json) as string[]) : []
         if (!outs.includes(asset.id)) update(jobId, { outputs_json: JSON.stringify([...outs, asset.id]) })
@@ -1413,7 +1463,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         // kernel's sentence names the file, says it was not written and what to do. Any other refusal — a conflict
         // too (an unreadable sidecar, one now another asset's) — is said like every refused entry, with its reason.
         const stale = e instanceof CoreError && e.code === 'conflict' && r.ifHash !== undefined && !!e.details && Object.prototype.hasOwnProperty.call(e.details, 'hash')
-        fail(stale ? (e as Error).message : `没有写回 ${asset.path}：${errMessage(e)}`)
+        fail(stale ? messageOf(e) : msg`没有写回 ${asset.path}：${messageOf(e)}`)
       }
     }
     emitJob(jobId)
@@ -1423,13 +1473,17 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   function retryAction(r: JobRow): void {
     if (r.status === 'running' || r.status === 'queued') return
     const entry = r.creator ? resolveAction(r.creator) : null
-    if (!entry) { update(r.id, { status: 'failed', error: '动作所在的插件已不可用', retryable: 0 }); emitJob(r.id); return }
+    if (!entry) {
+      update(r.id, { status: 'failed', error: encodeMessage(msg`动作所在的插件已不可用`), retryable: 0, ...runReasonFields(r, 'plugin-missing') })
+      emitJob(r.id)
+      return
+    }
     let p: ActionParams
     try { p = JSON.parse(r.params_json ?? '{}') as ActionParams } catch { p = { ids: [] } }
     let selection: AssetSummary[]
     try { selection = actionSelection(entry, p.ids ?? []) }
-    catch (e) { update(r.id, { status: 'failed', error: errMessage(e), retryable: 0 }); emitJob(r.id); return }
-    update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, progress: 0, message: null })
+    catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
+    update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, ...runReasonFields(r), progress: 0, message: null })
     launchAction(r.id, entry, p, selection, r.by ?? 'user:unnamed')
     emitJob(r.id)
   }
@@ -1440,21 +1494,28 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   /** The plugin (id@version) a render is made for: part of its cache key. */
   const renderPlugin = (a: AssetRow): string => { const f = loadedFormat(a); return `${f?.pluginId ?? a.plugin ?? 'unknown'}@${f?.pluginVersion ?? '0.0.0'}` }
 
+  /** Keep a failure reason across leases without carrying a stale lease into the next attempt. */
+  function renderParams(failureReason?: string, lease?: { hash: string; refs: string; plugin: string; inputs: string }): string | null {
+    return failureReason !== undefined || lease ? JSON.stringify({ failureReason, lease }) : null
+  }
+
   /** A render that failed (in the browser, or the plugin could not say what it reads): retry later, or fail. */
-  async function failRender(row: JobRow, a: AssetRow, error: string, retryable: boolean): Promise<void> {
+  async function failRender(row: JobRow, a: AssetRow, message: TaskMessage, retryable: boolean, reason?: string): Promise<void> {
+    const error = encodeMessage(message)
+    const params_json = renderParams(reason)
     const stage = row.stage as PipelineStage
     const attempts = row.attempts + 1
     if (retryable && attempts <= MAX_RETRIES) {
       // Retry automatically, with growing intervals, like any other stage (P2-15).
       const delay = retryDelays[Math.min(attempts - 1, retryDelays.length - 1)] ?? 0
-      update(row.id, { attempts, error, retryable: 1, run_after: Date.now() + delay, params_json: null })
-      const wake = setTimeout(() => emitJob(row.id), delay + 1)
+      update(row.id, { attempts, error, retryable: 1, run_after: Date.now() + delay, params_json })
+      const wake = setTimeout(() => { if (!stopped) emitJob(row.id) }, delay + 1)
       wake.unref?.()
-      log.info('render failed; will retry', { job: row.id, attempt: attempts, delayMs: delay, error })
+      log.info('render failed; will retry', { job: row.id, attempt: attempts, delayMs: delay, error: messageSource(error) })
       return
     }
-    update(row.id, { status: 'failed', attempts, error, retryable: retryable ? 1 : 0, run_after: 0, params_json: null })
-    await raiseFailure(a.id, stage, error)
+    update(row.id, { status: 'failed', attempts, error, retryable: retryable ? 1 : 0, run_after: 0, params_json })
+    await raiseFailure(a.id, stage, jobFailure(error, params_json))
     if (stage === 'thumbnail') await safe('setThumbState', () => setThumbState(a, 'failed'))
     emitJob(row.id)
   }
@@ -1477,8 +1538,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (Object.keys(hit).length === 0) return false
     }
     keepInputs(a.id, ri)
-    update(job.id, { status: 'skipped', run_after: 0, params_json: null, plugin })
+    update(job.id, { status: 'skipped', error: null, run_after: 0, params_json: null, plugin })
     recordState(a.id, stage, a.hash, refs, plugin)
+    if (job.error != null) await clearFailure(a.id, stage, job)
     emitJob(job.id)
     log.info('render taken from the synced cache', { asset: a.id, stage })
     return true
@@ -1525,7 +1587,8 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       prep("UPDATE jobs SET run_after = 0 WHERE status = 'waiting-renderer'").run()
       // ADR-107: create jobs with a persisted remote task checkpoint resume automatically without double-charging.
       const resumable = prep("SELECT * FROM jobs WHERE kind = 'create' AND status IN ('queued', 'running') AND checkpoint_json IS NOT NULL").all() as JobRow[]
-      prep("UPDATE jobs SET status = 'failed', error = '服务重启，任务中断', retryable = 1, updated_at = ? WHERE kind IN ('create', 'action') AND status IN ('queued', 'running') AND (kind = 'action' OR checkpoint_json IS NULL)").run(now())
+      prep("UPDATE jobs SET status = 'failed', error = ?, retryable = 1, updated_at = ? WHERE kind IN ('create', 'action') AND status IN ('queued', 'running') AND (kind = 'action' OR checkpoint_json IS NULL)")
+        .run(encodeMessage(msg`服务重启，任务中断`), now())
       rebuildCounters()
       pruneCandidates()
       for (const r of resumable) resumeCheckpointedCreate(r)
@@ -1645,9 +1708,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     },
 
     cancel(id) {
-      if (picking.has(id)) throw new CoreError('conflict', '候选正在定稿')
+      if (picking.has(id)) throw new CoreError('conflict', msg`候选正在定稿`)
       const r = getJob(id)
-      if (!r) throw new CoreError('not_found', '没有这个任务')
+      if (!r) throw new CoreError('not_found', msg`没有这个任务`)
       if (r.kind === 'create' || r.kind === 'action') {
         if (r.status === 'queued' || r.status === 'running' || r.status === 'waiting-pick') {
           if (r.status === 'waiting-pick' && r.plugin) {
@@ -1705,7 +1768,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     async startCreate(creatorId: string, req: CreateParams, ctx: CallContext): Promise<JobInfo> {
       ensureJobColumns(db)
       const entry = resolveCreator(creatorId)
-      if (!entry) throw new CoreError('not_found', `没有这个创建方式：${creatorId}`)
+      if (!entry) throw new CoreError('not_found', msg`没有这个创建方式：${creatorId}`)
       const inputs = resolveInputs(entry, req.inputs ?? [])
       const id = uuidv7()
       const at = now()
@@ -1732,7 +1795,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
     candidates(jobId: string): JobCandidatesResponse {
       const r = getJob(jobId)
-      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', msg`任务不存在：${jobId}`, { id: jobId })
       const cands = parseCandidates(r).map<CandidateFileView>(c => ({
         cid: c.cid,
         fileName: path.basename(c.tempPath),
@@ -1748,11 +1811,11 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
     candidateFile(jobId: string, cid: string): { absPath: string; mime: string; name: string } {
       const r = getJob(jobId)
-      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', msg`任务不存在：${jobId}`, { id: jobId })
       const pluginId = r.plugin?.split('@')[0]
-      if (!pluginId) throw new CoreError('not_found', '任务没有关联插件')
+      if (!pluginId) throw new CoreError('not_found', msg`任务没有关联插件`)
       const cand = parseCandidates(r).find(c => c.cid === cid)
-      if (!cand) throw new CoreError('not_found', `候选不存在：${cid}`, { cid })
+      if (!cand) throw new CoreError('not_found', msg`候选不存在：${cid}`, { cid })
       const absPath = safeCandidatePath(pluginId, cand.tempPath)
       return { absPath, mime: cand.mime, name: path.basename(absPath) }
     },
@@ -1762,9 +1825,9 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     },
 
     async discardCandidates(jobId: string): Promise<void> {
-      if (picking.has(jobId)) throw new CoreError('conflict', '候选正在定稿')
+      if (picking.has(jobId)) throw new CoreError('conflict', msg`候选正在定稿`)
       const r = getJob(jobId)
-      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', msg`任务不存在：${jobId}`, { id: jobId })
       const pluginId = r.plugin?.split('@')[0]
       const items = parseCandidates(r)
       checkCandidateDependents(jobId, items)
@@ -1775,7 +1838,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
     async startAction(actionId: string, req: { ids: Guid[]; params?: unknown }, ctx: CallContext): Promise<JobInfo> {
       const entry = resolveAction(actionId)
-      if (!entry) throw new CoreError('not_found', `没有这个动作：${actionId}`)
+      if (!entry) throw new CoreError('not_found', msg`没有这个动作：${actionId}`)
       const ids = [...new Set(req.ids ?? [])]
       const selection = actionSelection(entry, ids)
       const id = uuidv7()
@@ -1807,11 +1870,12 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
         let inputs: string | undefined
         try { inputs = (await renderInputsNow(a, loadedFormat(a)))?.line } catch (e) {
           // the plugin could not say what the render reads: a failed attempt, retried like a browser-side failure
-          await failRender(row, a, errMessage(e), true)
+          await failRender(row, a, messageOf(e), true)
           continue
         }
         if (await completeFromCache(row, a, refs)) continue
-        update(row.id, { params_json: JSON.stringify({ lease: { hash: a.hash, refs: refsKey(refs), plugin: renderPlugin(a), inputs: inputs ?? '' } }) })
+        const lease = { hash: a.hash, refs: refsKey(refs), plugin: renderPlugin(a), inputs: inputs ?? '' }
+        update(row.id, { params_json: renderParams(failureReasonOf(row.params_json), lease) })
         const detail = await deps.assetDetail(row.asset_id!)
         if (!detail) { deleteJobs('DELETE FROM jobs WHERE id = ?', row.id); continue }
         const f = loadedFormat(a)
@@ -1822,12 +1886,12 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
     async renderSubmit(jobId, parts, fields) {
       const row = getJob(jobId)
-      if (!row || row.kind !== 'process' || !row.asset_id) throw new CoreError('not_found', '没有这个渲染任务')
+      if (!row || row.kind !== 'process' || !row.asset_id) throw new CoreError('not_found', msg`没有这个渲染任务`)
       // Re-queued while the browser rendered (content or references changed): this result is for old content.
       if (row.status === 'queued' || row.status === 'running') { log.info('render result dropped: task re-queued', { job: jobId }); return }
-      if (row.status !== 'waiting-renderer') throw new CoreError('conflict', '这个渲染任务已经完成或取消')
+      if (row.status !== 'waiting-renderer') throw new CoreError('conflict', msg`这个渲染任务已经完成或取消`)
       const a = assetRow(row.asset_id)
-      if (!a) { deleteJobs('DELETE FROM jobs WHERE id = ?', jobId); throw new CoreError('not_found', '资产已经不在了') }
+      if (!a) { deleteJobs('DELETE FROM jobs WHERE id = ?', jobId); throw new CoreError('not_found', msg`资产已经不在了`) }
       const stage = row.stage as PipelineStage
       const f = loadedFormat(a)
       const pluginId = f?.pluginId ?? a.plugin ?? 'unknown'
@@ -1842,13 +1906,15 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       if (lease.hash !== a.hash || lease.refs !== refsKey(refs) || lease.plugin !== renderPlugin(a) || (lease.inputs ?? '') !== (inputs ?? '')) {
         // The content, its references, the plugin or the render inputs changed after the task was handed out: never store this render
         // under the new content's key; render again (P2-8).
-        update(jobId, { params_json: null, run_after: 0 })
+        update(jobId, { params_json: renderParams(failureReasonOf(row.params_json)), run_after: 0 })
         addPending([{ id: a.id, stages: [stage], priority: PRIORITY.recent }])
         schedulePump()
         log.info('render result dropped: content changed since the task was handed out', { job: jobId, asset: a.id })
         return
       }
-      if (fields.error) { await failRender(row, a, fields.error, fields.retryable !== false); return }
+      const rawError = fields.errorI18n ?? fields.error
+      const failure = rawError == null ? null : pluginMessage(rawError)
+      if (failure) { await failRender(row, a, failure, fields.retryable !== false, fields.failureReason); return }
       const stored: Partial<Record<ThumbVariant, StoredThumb>> = {}
       const thumbStage: string[] = []
       for (const [variant, data] of Object.entries(parts) as Array<[ThumbVariant, Uint8Array | undefined]>) {
@@ -1871,14 +1937,18 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       keepInputs(a.id, ri)
       update(jobId, { status: 'done', error: null, plugin, run_after: 0, params_json: null })
       recordState(a.id, stage, a.hash, refs, plugin)
-      if (row.error) await clearFailure(a.id, stage, row.error)
+      if (row.error != null) await clearFailure(a.id, stage, row)
       noteCompletion(stage)
       emitJob(jobId)
       if (stage === 'thumbnail' && stored.turnaround) {
-        for (const s of prep("SELECT id FROM jobs INDEXED BY jobs_asset WHERE kind = 'process' AND asset_id = ? AND stage = 'summary' AND status = 'waiting-renderer'").pluck().all(a.id) as string[]) {
-          update(s, { status: 'done', plugin, run_after: 0 })
+        const summaries = prep(`SELECT id, error, params_json FROM jobs INDEXED BY jobs_asset
+          WHERE kind = 'process' AND asset_id = ? AND stage = 'summary' AND status = 'waiting-renderer'`)
+          .all(a.id) as Pick<JobRow, 'id' | 'error' | 'params_json'>[]
+        for (const s of summaries) {
+          update(s.id, { status: 'done', error: null, params_json: null, plugin, run_after: 0 })
           recordState(a.id, 'summary', a.hash, refs, plugin)
-          emitJob(s)
+          if (s.error != null) await clearFailure(a.id, 'summary', s)
+          emitJob(s.id)
         }
       }
       log.info('write', { op: 'render.submit', asset: a.id, stage, parts: Object.keys(stored) })
@@ -1948,12 +2018,12 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   }
 
   async function pickStored(jobId: string, req: PickCandidatesRequest, ctx: CallContext, asSource = false): Promise<PickCandidatesResponse> {
-    if (picking.has(jobId)) throw new CoreError('conflict', '候选正在定稿')
+    if (picking.has(jobId)) throw new CoreError('conflict', msg`候选正在定稿`)
     picking.add(jobId)
     try {
       const r = getJob(jobId)
-      if (!r || r.kind !== 'create') throw new CoreError('not_found', `任务不存在：${jobId}`, { id: jobId })
-      if (r.status !== 'waiting-pick' && !(r.status === 'done' && r.candidates_json)) throw new CoreError('conflict', '该任务当前不处于等待挑选状态')
+      if (!r || r.kind !== 'create') throw new CoreError('not_found', msg`任务不存在：${jobId}`, { id: jobId })
+      if (r.status !== 'waiting-pick' && !(r.status === 'done' && r.candidates_json)) throw new CoreError('conflict', msg`该任务当前不处于等待挑选状态`)
       const pluginId = r.plugin?.split('@')[0] ?? 'unknown'
       const entry = r.creator ? resolveCreator(r.creator) : null
       const pluginVersion = entry?.pluginVersion ?? '0.0.0'
@@ -1962,11 +2032,11 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
       const replaceTarget = asSource ? undefined : req.replaceAssetId ?? (r.replace_asset_id as Guid | null) ?? undefined
       if (replaceTarget && req.cids.length > 1) {
-        throw new CoreError('validation_failed', '定稿替换现有资产时只能挑选一个候选')
+        throw new CoreError('validation_failed', msg`定稿替换现有资产时只能挑选一个候选`)
       }
       const chosen: StoredCandidate[] = [...new Set(req.cids)].map(cid => {
         const hit = stored.find(c => c.cid === cid)
-        if (!hit) throw new CoreError('not_found', `候选不存在：${cid}`, { cid })
+        if (!hit) throw new CoreError('not_found', msg`候选不存在：${cid}`, { cid })
         if (!hit.pickedAssetId || (replaceTarget && replaceTarget !== hit.pickedAssetId)) safeCandidatePath(pluginId, hit.tempPath)
         return hit
       })
@@ -1980,7 +2050,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
       for (const c of chosen) {
         if (c.pickedAssetId && (!replaceTarget || replaceTarget === c.pickedAssetId)) {
           const existing = query.summaries([c.pickedAssetId])[0]
-          if (!existing) throw new CoreError('not_found', '已选用的资产已被移除')
+          if (!existing) throw new CoreError('not_found', msg`已选用的资产已被移除`)
           assets.push(existing)
           continue
         }
@@ -2018,7 +2088,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
 
   function resolveInputs(entry: CreatorEntry, given: CreateParams['inputs']): Pick<CreateRequest, 'inputs' | 'sourceInputs'> {
     for (const spec of entry.creator.inputs ?? []) {
-      if (spec.required && !given.some(i => i.role === spec.role)) throw new CoreError('validation_failed', `缺少输入：${spec.role}`, { role: spec.role })
+      if (spec.required && !given.some(i => i.role === spec.role)) throw new CoreError('validation_failed', msg`缺少输入：${spec.role}`, { role: spec.role })
     }
     const ids = given.flatMap(i => 'id' in i ? [i.id] : [])
     const summaries = new Map(query.summaries(ids).map(s => [s.id, s]))
@@ -2027,12 +2097,12 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     for (const i of given) {
       if ('id' in i) {
         const asset = summaries.get(i.id)
-        if (!asset) throw new CoreError('not_found', `输入的资产不存在：${i.id}`, { id: i.id })
+        if (!asset) throw new CoreError('not_found', msg`输入的资产不存在：${i.id}`, { id: i.id })
         const source = { role: i.role, asset }
         inputs.push(source)
         sourceInputs.push(source)
       } else {
-        if (!entry.creator.acceptsCandidates) throw new CoreError('validation_failed', '此创建方式需要先将候选入库')
+        if (!entry.creator.acceptsCandidates) throw new CoreError('validation_failed', msg`此创建方式需要先将候选入库`)
         const { jobId, cid } = i.candidateRef
         const file = pipeline.candidateFile!(jobId, cid)
         const c = parseCandidates(getJob(jobId)!).find(c => c.cid === cid)!
@@ -2048,7 +2118,7 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     const cp = parseCheckpoint(r)
     const entry = r.creator ? resolveCreator(r.creator) : null
     if (!cp || !entry) {
-      update(r.id, { status: 'failed', error: '服务重启，续传所需的创建插件不可用', retryable: 1 })
+      update(r.id, { status: 'failed', error: encodeMessage(msg`服务重启，续传所需的创建插件不可用`), retryable: 1, ...runReasonFields(r, entry ? undefined : 'plugin-missing') })
       emitJob(r.id)
       return
     }
@@ -2056,8 +2126,8 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
     try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
     let inputs: ReturnType<typeof resolveInputs>
     try { inputs = resolveInputs(entry, p.inputs ?? []) }
-    catch (e) { update(r.id, { status: 'failed', error: errMessage(e), retryable: 0 }); emitJob(r.id); return }
-    update(r.id, { status: 'running', error: null })
+    catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
+    update(r.id, { status: 'running', error: null, ...runReasonFields(r) })
     log.info('resuming checkpointed create job after restart', { job: r.id, creator: r.creator })
     launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed', cp)
     emitJob(r.id)
@@ -2066,14 +2136,18 @@ export function createPipelineImpl(opts: PipelineOptions & PipelineExtraOptions)
   function retryCreate(r: JobRow): void {
     if (r.status !== 'failed' && r.status !== 'cancelled') return
     const entry = r.creator ? resolveCreator(r.creator) : null
-    if (!entry) { update(r.id, { status: 'failed', error: '创建插件已不可用', retryable: 0 }); emitJob(r.id); return }
+    if (!entry) {
+      update(r.id, { status: 'failed', error: encodeMessage(msg`创建插件已不可用`), retryable: 0, ...runReasonFields(r, 'plugin-missing') })
+      emitJob(r.id)
+      return
+    }
     let p: CreateParams
     try { p = JSON.parse(r.params_json ?? '{}') as CreateParams } catch { p = { params: null, inputs: [] } }
     let inputs: ReturnType<typeof resolveInputs>
     try { inputs = resolveInputs(entry, p.inputs ?? []) }
-    catch (e) { update(r.id, { status: 'failed', error: errMessage(e), retryable: 0 }); emitJob(r.id); return }
+    catch (e) { update(r.id, { status: 'failed', error: encodeMessage(messageOf(e)), retryable: 0, ...runReasonFields(r) }); emitJob(r.id); return }
     const cp = parseCheckpoint(r)
-    update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, progress: 0, message: null, action_json: null })
+    update(r.id, { status: 'running', attempts: r.attempts + 1, error: null, ...runReasonFields(r), progress: 0, message: null, action_json: null })
     launchCreate(r.id, entry, p, inputs, r.by ?? 'user:unnamed', cp)
     emitJob(r.id)
   }

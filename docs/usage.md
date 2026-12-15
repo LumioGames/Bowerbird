@@ -311,7 +311,7 @@ curl -X POST 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-lore/sync'
 | `bb sync` | 把版本库和它的服务器同步（Lore 插件托管在服务器上时） |
 | `bb rm <GUID 或路径…> [--force]` | 移入回收站；被引用时需要 `--force` |
 | `bb untrack <GUID 或路径…>` | 移出资产库、不动文件：`.bmeta` 移入回收站，文件留着 |
-| `bb create [创建方式] [--param] [--input 角色=资产] [--folder] [--delivery auto\|pick] [--replace 资产] [--dry-run] [--wait] [--pick 候选…] [--job]` | 用创建插件生成资产（支持多候选挑选、覆盖版本与参数预演）；不给创建方式时列出可用的 |
+| `bb create [创建方式] [--param] [--input 角色=资产\|角色=candidate://任务ID/候选ID] [--folder] [--delivery auto\|pick] [--replace 资产] [--dry-run] [--wait] [--pick 候选…] [--job]` | 用创建插件生成资产（支持多候选挑选、覆盖版本与参数预演）；不给创建方式时列出可用的 |
 | `bb action [动作] --on <资产…> [--param]` | 插件对选中资产的动作；不给动作时列出能用的 |
 | `bb vocabulary` | 词汇与这个资产库的规范：阶段与校验状态各指什么、格式、关系类型、标签用量、生产方式；资产库的默认阶段、各文件夹的默认值、忽略规则 |
 | `bb folder <文件夹> [--stage] [--review] [--tag] [--clear 项] [--apply-to-existing] [--only 项] [--dry-run]` | 一个文件夹给新文件的默认值：只给文件夹时读；给出默认值时设；`--apply-to-existing` 把里面已有的资产也改成默认值 |

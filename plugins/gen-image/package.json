@@ -57,6 +57,13 @@
                 "protocol": "openai-images",
                 "baseUrl": "https://api.openai.com/v1",
                 "models": ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-1.5"]
+              },
+              {
+                "id": "google-gemini",
+                "name": "Google Gemini",
+                "protocol": "google-gemini",
+                "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+                "models": ["gemini-nano-banana-3", "gemini-2.5-flash-image"]
               }
             ]
           },

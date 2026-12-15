@@ -62,7 +62,7 @@ metadata:
 ### 首批官方生成插件
 
 #### `bowerbird.gen-image`（`plugins/gen-image`）
-- **两层配置**：本机（`scope: 'machine'`）维护网关配置（出厂仅含 OpenAI 官方地址，可自行配置 Google Gemini、Diffusion 等网关）及 `writeOnly` `apiKey`；库级（`scope: 'library'`）维护默认模型、项目画风锚点 `styleAnchor` 与默认四视图网格。
+- **两层配置**：本机（`scope: 'machine'`）维护网关配置（出厂预置 OpenAI 与 Google Gemini 官方地址，可自行配置 Diffusion 等网关）及 `writeOnly` `apiKey`；库级（`scope: 'library'`）维护默认模型、项目画风锚点 `styleAnchor` 与默认四视图网格。
 - **测试连通**时带密钥请求 `/models`。HTTP 2xx 响应最多读取 64 KiB，JSON 对象有顶层 `error` 时与非 2xx 一样按协议提取错误原因。超限、读取失败、非 JSON 或没有 `error` 的 2xx 仍算连通。拉取清单时才检查清单结构，OpenAI 兼容网关可返回 `{ data: […] }` 或顶层数组，Google 清单按 `models` 和 `nextPageToken` 翻页。无法识别清单时单独提示，不影响连通性结论。
 - **模型清单从后端拉（ADR-111）**：设置页每个网关在「测试连通」旁有「拉取模型清单」。它调插件路由 `POST /plugins/bowerbird.gen-image/list-models`（请求体 `{ profileId }`），插件用本机保存的地址和密钥去问后端：Google 是 `GET {baseUrl}/models?pageSize=200` 加 `x-goog-api-key`（会翻页），OpenAI 及兼容网关是 `GET {baseUrl}/models` 加 `Authorization: Bearer`。返回 `{ ok, message, models, others }`：`models` 是按名字认出的出图模型，`others` 是其余的。两类清单都不说明模型能不能出图，所以只能按名字认，认漏的可以从「其余」里点。设置页把它们显示成可点的标签，点一下加入或移出这个网关的「可用模型」（「全部加入」只补上还没有的），和手动输入共用一个输入框，保存后生效。路由不写任何配置；拉取失败照实显示原因，不退回内置清单；返回值和日志里不带密钥。生成表单的模型下拉仍取各网关「可用模型」的并集。
 - **真实模型参数映射**：

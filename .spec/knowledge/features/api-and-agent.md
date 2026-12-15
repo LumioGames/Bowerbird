@@ -438,7 +438,7 @@ Bowerbird 对外只有一套 HTTP API。网页外壳、命令行、MCP 服务都
 | `sync` | 无 | 同步版本库：调 `POST /version-store/sync`；两边都有新版本时不同步，列出原因与做法，标为出错 | 有 |
 | `rm` | `refs`、`force` | 移入回收站；被引用时需要 `force` | 无 |
 | `untrack` | `refs` | 移出资产库、不动文件（ADR-067） | 无 |
-| `create` | `creator`、`param`、`params`、`input`（`角色=资产`）、`folder`、`delivery`（`auto`/`pick`）、`replace`、`dryRun`、`wait`、`pick`、`discardOthers`；或 `job` | 不给创建方式时列出可用的；给出时发起一次运行（支持 `waiting-pick` 候选挑选、`replace` 覆盖版本与 `dryRun` 预演）；给出 `job` 时查看或挑选那次运行 | 有 |
+| `create` | `creator`、`param`、`params`、`input`（`角色=资产` 或 `角色=candidate://任务ID/候选ID`，候选在运行前由内核先定稿）、`folder`、`delivery`（`auto`/`pick`）、`replace`、`dryRun`、`wait`、`pick`、`discardOthers`；或 `job` | 不给创建方式时列出可用的；给出时发起一次运行（支持 `waiting-pick` 候选挑选、`replace` 覆盖版本与 `dryRun` 预演）；给出 `job` 时查看或挑选那次运行 | 有 |
 | `action` | `action`、`refs`、`param`、`params` | 不给动作时列出选中资产能用的；给出时发起一次运行 | 有 |
 | `vocabulary` | 无 | 词汇与规范：阶段与校验状态各指什么、格式、关系类型、带用量的标签、生产方式、设计对象；资产库的默认阶段、各文件夹的默认值、忽略规则 | 有 |
 | `folder` | `path`、`stage`、`review`、`tags`、`clear`、`applyToExisting`、`only`、`dryRun` | 一个文件夹的默认值：只给文件夹时读；给出默认值时设；`applyToExisting` 把里面已有的资产也改成默认值；`dryRun` 只比较（ADR-091） | 有 |

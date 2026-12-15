@@ -110,8 +110,9 @@ function candidateInput(ctx: TestContext, name: string, bytes: Buffer, mime = 'i
 }
 
 describe('gemini-nano-banana-3 · form and routing', () => {
-  it('is available with a configured gateway and gets its own form: 14 aspect ratios, size tiers, thinking level, mask edit', async () => {
-    const ctx = await activate()
+  it('is offered by default and gets its own form: 14 aspect ratios, size tiers, thinking level, mask edit', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image' })
+    await plugin.activate(ctx)
     const creator = ctx.registered.creators[0]!
     const text = await creator.getParams!({ modelId: MODEL, inputKinds: [], inputCount: 0 })
     const props = text.schema.properties as Record<string, Record<string, unknown>>

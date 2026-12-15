@@ -45,6 +45,21 @@ async function startFakeOpenAi(pngBytes: Buffer, inProcess = false): Promise<{ u
 }
 
 describe('bowerbird.gen-image plugin', () => {
+  it('ships only the official OpenAI and Google Gemini gateways', async () => {
+    const profiles = manifest.bowerbird.contributes.settings.properties.profiles.default
+    expect(profiles.map(({ id, baseUrl }) => [id, baseUrl])).toEqual([
+      ['openai-images', 'https://api.openai.com/v1'],
+      ['google-gemini', 'https://generativelanguage.googleapis.com/v1beta']
+    ])
+    for (const { baseUrl } of profiles) expect(baseUrl).not.toContain('lumio.games')
+
+    const ctx = createTestContext({ pluginId: manifest.bowerbird.id })
+    await plugin.activate(ctx)
+    expect(ctx.registered.creators[0]!.params.properties).toMatchObject({
+      model: { enum: profiles.flatMap(profile => profile.models) }
+    })
+  })
+
   it('keeps the original validation error and passes bilingual pipeline failures through unchanged', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [
       { id: 'openai-images', name: 'Studio', protocol: 'openai-images', baseUrl: 'https://fixture.example/v1', apiKey: 'sk-fake', models: ['gpt-image-2.6-flare'] }

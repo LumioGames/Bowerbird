@@ -8,12 +8,13 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { CanvasWorkspace } from '@bowerbird/schema'
 import { CoreError } from '../contracts.js'
+import { msg } from '../messages.en.js'
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
 
 function fileOf(dir: string, workspaceId: string): string {
   if (!SAFE_ID.test(workspaceId) || workspaceId.includes('..')) {
-    throw new CoreError('validation_failed', `画布标识不合法：${workspaceId}`, { workspaceId })
+    throw new CoreError('validation_failed', msg`画布标识不合法：${workspaceId}`, { workspaceId })
   }
   const encoded = encodeURIComponent(workspaceId).replaceAll('__', '%5F%5F')
   return path.join(dir, `${encoded}.json`)
@@ -31,7 +32,7 @@ export class CanvasStore {
     const legacy = path.join(this.dir, workspaceId.replace(/:/g, '__') + '.json')
     for (const candidate of new Set([file, legacy])) {
       try {
-        if ((await fsp.lstat(this.dir)).isSymbolicLink()) throw new CoreError('validation_failed', '画布目录无效')
+        if ((await fsp.lstat(this.dir)).isSymbolicLink()) throw new CoreError('validation_failed', msg`画布目录无效`)
         const handle = await fsp.open(candidate, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
         try {
           const parsed = CanvasWorkspace.parse(JSON.parse(await handle.readFile('utf8')))
@@ -47,7 +48,7 @@ export class CanvasStore {
   async put(workspaceId: string, workspace: CanvasWorkspace): Promise<CanvasWorkspace> {
     const file = fileOf(this.dir, workspaceId)
     fs.mkdirSync(this.dir, { recursive: true })
-    if ((await fsp.lstat(this.dir)).isSymbolicLink()) throw new CoreError('validation_failed', '画布目录无效')
+    if ((await fsp.lstat(this.dir)).isSymbolicLink()) throw new CoreError('validation_failed', msg`画布目录无效`)
     const next: CanvasWorkspace = {
       ...workspace,
       id: workspaceId,

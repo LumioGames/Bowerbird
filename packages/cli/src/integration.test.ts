@@ -29,7 +29,7 @@ async function bb(args: string[], env: Record<string, string> = {}, extra: Parti
   const out: string[] = []
   const err: string[] = []
   const code = await run(args, {
-    out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_URL: server.url, ...env }, cwd: tmp,
+    out: t => out.push(t), err: t => err.push(t), env: { BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_URL: server.url, ...env }, cwd: tmp,
     createHub: async () => { throw new Error('not used') }, startServer: async () => { throw new Error('not used') },
     runMcpServer: async () => { throw new Error('not used') }, installSignalHandlers: false, ...extra
   })

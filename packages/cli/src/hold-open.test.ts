@@ -66,7 +66,7 @@ describe.skipIf(!fs.existsSync(entry))('the built command, run right after a fil
     try {
       const lib = path.join(tmp, 'lib')
       fs.mkdirSync(lib)
-      const env = { ...process.env, BOWERBIRD_HOME: path.join(tmp, 'home'), BOWERBIRD_ACTOR: 'agent:hold-open' }
+      const env = { ...process.env, BOWERBIRD_LANG: 'zh-CN', BOWERBIRD_HOME: path.join(tmp, 'home'), BOWERBIRD_ACTOR: 'agent:hold-open' }
       delete (env as Record<string, string | undefined>).BOWERBIRD_URL
       const bb = (...args: string[]) => spawnSync(process.execPath, [entry, ...args], { cwd: lib, env, encoding: 'utf8', timeout: 60_000 })
       const init = bb('init', '.', '--name', '刚落进来')

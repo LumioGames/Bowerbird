@@ -110,7 +110,8 @@ describe('stored messages', () => {
   it.each([
     '', '旧消息', '{"dryRun":true,"preview":{"source":"x"}}', JSON.stringify(value),
     '@bb-msg:2:' + JSON.stringify(value), '@bb-msg:1:{', '@bb-msg:1:null', '@bb-msg:1:[]',
-    '@bb-msg:1:{"source":"x"}', '@bb-msg:1:{"source":"x","translations":{"en":1}}',
+    '@bb-msg:1:{"source":"x"}', '@bb-msg:1:{"translations":{}}', '@bb-msg:1:{"source":1,"translations":{}}',
+    '@bb-msg:1:{"source":"x","translations":{"en":1}}', '@bb-msg:1:{"source":"x","translations":{},"__proto__":{}}',
     '@bb-msg:1:{"source":"x","translations":{"__proto__":"x"}}', '@bb-msg:1:{"source":"x","sourceLocale":"fr","translations":{}}',
     '@bb-msg:1:{"source":"x","translations":{"fr":"x"}}', '@bb-msg:1:{"source":"x","translations":{},"dryRun":true}'
   ])('preserves untagged text, machine data and invalid records (%s)', raw => {
@@ -123,6 +124,35 @@ describe('stored messages', () => {
   it('quotes even plain text identical to a valid record', () => {
     const raw = encodeMessage(value)
     expect(messageSource(encodeMessage(raw))).toBe(raw)
+  })
+
+  it('matches the API schema for wire records, error metadata and canonical encoding', () => {
+    const full = { translations: { ko: '', ja: '失敗', en: 'Failed', 'zh-CN': '失败' }, sourceLocale: 'ja', source: '' }
+    for (const input of [
+      full, { ...value, translations: null }, { ...value, translations: [] }, { ...value, translations: { en: null } },
+      { ...value, sourceLocale: 'en-GB' }, { ...value, sourceLocale: null }, { ...value, extra: 1 },
+      { ...value, translations: { constructor: 'x' } }, { ...value, source: '😀'.repeat(16_384) },
+      { ...value, translations: { en: '😀'.repeat(16_384) + 'x' } }
+    ]) {
+      const parsed = LocalizedMessage.safeParse(input)
+      const raw = '@bb-msg:1:' + JSON.stringify(input)
+      expect(decodeMessage(raw)).toStrictEqual(parsed.success ? parsed.data : raw)
+      expect(messageOf({ message: 'plain', errorI18n: input })).toStrictEqual(parsed.success ? parsed.data : 'plain')
+      expect(encodeMessage(input as LocalizedMessage)).toBe(parsed.success ? '@bb-msg:1:' + JSON.stringify(parsed.data) : input.source)
+    }
+  })
+
+  it('counts the prefix and JSON escapes in the record limit, including on the original wire text', () => {
+    const text = '😀'.repeat(8192)
+    const record = { source: text, translations: { en: text, ja: text, ko: '\n' } }
+    const wire = () => '@bb-msg:1:' + JSON.stringify(record)
+    record.translations.ko += 'x'.repeat(65_536 - wire().length)
+    expect(encodeMessage(record)).toBe(wire())
+    expect(decodeMessage(wire())).toStrictEqual(record)
+    expect(decodeMessage(wire() + ' ')).toBe(wire() + ' ')
+    record.translations.ko += 'x'
+    expect(encodeMessage(record)).toBe(text)
+    expect(messageOf({ message: 'plain', errorI18n: record })).toBe('plain')
   })
 
   it('bounds each text and the serialized record without truncating legacy strings', () => {

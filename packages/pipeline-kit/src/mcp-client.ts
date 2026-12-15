@@ -10,6 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { CallToolResultSchema, ErrorCode, McpError, ResultSchema, TextContentSchema } from '@modelcontextprotocol/sdk/types.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import bowerbird from '../../bowerbird/package.json' with { type: 'json' }
 import { gatewayError, gatewayKey, gatewayObject, invalidMcpUrl, isCredentialName, isMcpUrl } from './gateway-text.js'
 import { GenerationError } from './openai-images.js'
 
@@ -125,7 +126,7 @@ function poolKey(cfg: McpTransportConfig): string {
 }
 
 async function openClient(cfg: McpTransportConfig, clientName = 'bowerbird-pipeline'): Promise<Connection> {
-  const client = new Client({ name: clientName, version: '0.1.0' }, { capabilities: {} })
+  const client = new Client({ name: clientName, version: bowerbird.version }, { capabilities: {} })
   if (cfg.kind === 'stdio') {
     const transport = new StdioTransport({
       command: cfg.command,

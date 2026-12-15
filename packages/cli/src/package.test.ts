@@ -17,6 +17,13 @@ const read = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'))
 
 describe('bowerbird package manifest', () => {
   const pkg = read(path.join(PKG, 'package.json'))
+  it('keeps the MCP registry entry and its npm package in sync with the published version', () => {
+    const server = read(path.join(REPO, 'server.json'))
+    expect(server.version).toBe(pkg.version)
+    expect(server.packages).toContainEqual(expect.objectContaining({
+      registryType: 'npm', identifier: pkg.name, version: pkg.version
+    }))
+  })
   it('is the public main package with bb and bowerbird commands', () => {
     expect(pkg.name).toBe('bowerbird')
     expect(pkg.private).not.toBe(true)

@@ -3,7 +3,7 @@
   "name": "io.github.LumioGames/bowerbird",
   "title": "Bowerbird",
   "description": "Local game asset manager MCP server to search, register, tag, trace lineage, and render assets.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "websiteUrl": "https://github.com/LumioGames/Bowerbird",
   "repository": {
     "url": "https://github.com/LumioGames/Bowerbird",
@@ -16,7 +16,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "bowerbird",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

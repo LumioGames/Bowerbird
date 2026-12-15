@@ -436,3 +436,29 @@ await runSearchProviderContract(plugin.ctx.registered.searchProviders[0]!, { sho
 | 音频 | 角标「0.8 秒」「2:14」；`tech.loudness`（LUFS）、`tech.peak`（dBFS）；`peaks` 变体为 JSON：`{ version, duration, sampleRate, channels, length, min[], max[], clips[], peak, loudness }`；`analysis.clips` 为削波位置（秒） |
 | 文档 | `tech.title`、`words`、`lines`；Markdown front matter 的 `size:` 提取为 `targetWidth / targetHeight / targetDepth`（米）；`analysis.title` 与 `analysis.excerpt` 是网格文字单元的标题与开头几行；Markdown 里的相对图片路径作为位置名 |
 | 关键词搜索 | 全文索引在 `dataDir/keyword.sqlite`（SQLite FTS5，trigram）；名称列同时放不带后缀与带后缀的文件名，完整文件名精确命中排第一；索引与查询两侧都做 NFKC 与小写规整，高亮区间对应原文；不足三个字的词按子串匹配 |
+
+## 给人看的句子
+
+清单里的名字和说明写原文，在 `bowerbird.l10n` 里按「语言 → 原文 → 译文」填翻译表。例如 `"l10n": { "en": { "生成预览": "Generate preview" } }`。原文默认是简体中文，另用别的语言时填 `sourceLocale`。网页组件用 `@bowerbird/plugin-sdk/web` 的 `defineMessages` 和 `useMessages` 跟随外壳的界面语言，写法见「网页」的「多种语言」。
+
+服务端写任务进度、动作结果、摘要和失败原因时，把中文和英文一起交回去。读记录的人可以随时换语言。用 `jobMessage` 组装已经填好参数的句子，失败时抛 `LocalizedError`。例如：
+
+```ts
+import { jobMessage, LocalizedError, type JobContext } from '@bowerbird/plugin-sdk'
+
+// 在创建任务的 run(request, job) 里调用
+function checkWidth(job: JobContext, width: number) {
+  job.progress(0.5, jobMessage('正在检查图片尺寸', { en: 'Checking image dimensions' }))
+  if (!width) throw new LocalizedError(jobMessage('无法读取图片宽度', { en: 'Cannot read the image width.' }))
+}
+
+// 在格式处理器的 summarize 里返回 imageSummary(width)
+function imageSummary(width: number) {
+  const textI18n = jobMessage(`宽 ${width} 像素`, { en: `Width: ${width} pixels` })
+  return { text: textI18n.source, textI18n }
+}
+```
+
+动作的返回值可以直接写 `{ message: jobMessage('已保存', { en: 'Saved' }) }`。摘要的 `text` 必须和 `textI18n.source` 一致。试运行的预览 JSON 等机器数据仍传普通字符串。
+
+每种语言的成句最多 16,384 个字符。整条记录连同版本前缀和 JSON 转义最多 65,536 个 UTF-16 码元。超限时只保留原文，译文不会存下来。把长报告写进文件，消息里只写结果和文件名。

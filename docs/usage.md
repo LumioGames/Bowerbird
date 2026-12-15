@@ -680,3 +680,21 @@ services:
 volumes:
   bowerbird-data:
 ```
+
+## 语言
+
+打开「设置 → 本机 → 界面语言」，选简体中文、English、日本語或 한국어。默认跟随浏览器。
+
+处理失败的原因、完整性问题里的错误详情、资产摘要、命令行输出和 MCP 工具说明有中文和英文两种。日文、韩文界面用英文显示这些消息。新记录把原文和译文存在一起，切换语言后再看同一条记录，不用重跑任务。只有原文的旧记录、文件名和第三方报错照原样显示。
+
+命令行先看 `--lang`，再看 `BOWERBIRD_LANG`，最后看系统语言。明确指定不支持的语言会报参数错误。系统语言依次取 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个非空值，都没设就用运行环境的默认语言。中文系统用中文，其余用英文。
+
+```bash
+bb --lang en search hero
+BOWERBIRD_LANG=zh-CN bb search hero
+LC_ALL=en_US.UTF-8 bb search hero
+```
+
+MCP 启动时按同样的顺序选一次语言。在客户端的启动参数里加上 `--lang en`，例如 `bb mcp --name artist --lang en`。改完重启 MCP 进程。
+
+直接调 HTTP 接口时带上 `Accept-Language: en` 或 `Accept-Language: zh-CN`。列出多种语言时可以用权重，例如 `Accept-Language: en;q=0.8, zh-CN;q=1` 优先中文。不传这个头或只传 `*` 时用中文。列出的语言都不支持时用英文。查看响应头 `Content-Language` 可以确认返回的语言。读取任务等记录时，优先从 `errorI18n` 或 `messageI18n` 取译文，原来的 `error`、`message` 字段保留原文。

@@ -7,7 +7,7 @@ import type {
   ApplyChange, ApplyResponse, AssetDetail, AssetSummary, CreatorInfo, ExportPlan, FolderDefaultsResponse, IssuesResponse, JobInfo, Lineage,
   Provenance, RegisterResponse, SearchResponse, StageDifferences, StageNote, SummaryResponse, Vocabulary, ActionInfo
 } from '@bowerbird/schema'
-import { formatMessage, type Locale, joinMessages, messageOf, type MessageTemplate, toAssetSummary } from '@bowerbird/schema'
+import { LocalizedMessage, formatMessage, type Locale, joinMessages, messageOf, type MessageTemplate, toAssetSummary } from '@bowerbird/schema'
 import { msg } from './messages.en.js'
 
 function clip(s: string, n: number): string {
@@ -53,12 +53,18 @@ export function provenanceLine(p: Provenance, locale?: Locale): string {
   if (p.params && Object.keys(p.params).length) parts.push(formatMessage(msg`参数=${clip(JSON.stringify(p.params), 160)}`, locale))
   if (p.batch) parts.push(formatMessage(msg`批次=${p.batch}`, locale))
   parts.push(formatMessage(msg`执行者=${p.by}`, locale), formatMessage(msg`时间=${p.at}`, locale))
-  if (p.note) parts.push(formatMessage(msg`备注=${JSON.stringify(clip(p.note, 160))}`, locale))
+  const note = (p.noteI18n ? LocalizedMessage.safeParse(p.noteI18n).data : undefined) ?? p.note
+  if (note) parts.push(formatMessage(msg`备注=${JSON.stringify(clip(formatMessage(note, locale), 160))}`, locale))
   return parts.join(' ')
 }
 
 const REL_NAMES: Record<string, MessageTemplate> = { source: msg`来源`, reference: msg`参考`, uses: msg`引用`, belongs: msg`归属` }
 const relName = (t: string, locale?: Locale) => formatMessage(REL_NAMES[t] ?? t, locale)
+
+function relationNote(r: { note?: string; noteI18n?: LocalizedMessage }, locale?: Locale) {
+  const note = r.noteI18n ?? r.note
+  return note ? ' · ' + clip(formatMessage(note, locale), 160) : ''
+}
 
 export function detailText(d: AssetDetail, summary?: SummaryResponse | null, locale?: Locale): string {
   const lines: string[] = []
@@ -89,10 +95,10 @@ export function detailText(d: AssetDetail, summary?: SummaryResponse | null, loc
   if (d.provenance) lines.push(formatMessage(msg`出处：${provenanceLine(d.provenance, locale)}`, locale))
   for (const r of d.relations.outgoing) {
     const end = r.target ? quoteIfSpace(r.target.path) : msg`${r.targetName ?? '?'} [断链${r.targetInTrash ? msg`，在回收站` : ''}]`
-    lines.push(`→ ${relName(r.type, locale)}${r.slot ? `(${r.slot})` : ''}${r.role ? `[${r.role}]` : ''} ${r.to} ${formatMessage(end, locale)}${r.stale ? formatMessage(msg` [上游已更新]`, locale) : ''}`)
+    lines.push(`→ ${relName(r.type, locale)}${r.slot ? `(${r.slot})` : ''}${r.role ? `[${r.role}]` : ''} ${r.to} ${formatMessage(end, locale)}${relationNote(r, locale)}${r.stale ? formatMessage(msg` [上游已更新]`, locale) : ''}`)
   }
   for (const r of d.relations.incoming) {
-    lines.push(`← ${relName(r.type, locale)}${r.slot ? `(${r.slot})` : ''} ${r.from} ${r.target ? quoteIfSpace(r.target.path) : ''}`.trimEnd())
+    lines.push(`← ${relName(r.type, locale)}${r.slot ? `(${r.slot})` : ''} ${r.from} ${r.target ? quoteIfSpace(r.target.path) : ''}${relationNote(r, locale)}`.trimEnd())
   }
   if (d.unresolvedRefs.length) lines.push(formatMessage(msg`文件里引用了但没找到：${d.unresolvedRefs.join(', ')}`, locale))
   if (d.bundleFiles) lines.push(formatMessage(msg`包式资产：${d.bundleFiles.length} 个文件${d.bundleFiles.find(f => f.entry) ? msg`，入口 ${d.bundleFiles.find(f => f.entry)!.path}` : ''}`, locale))
@@ -131,7 +137,7 @@ export function lineageText(l: Lineage, locale?: Locale): string {
   lines.push(formatMessage(msg`关系：`, locale))
   for (const e of l.edges) {
     const flags = [e.broken ? msg`断链` : '', e.stale ? msg`上游已更新` : ''].filter(Boolean)
-    lines.push(`  ${name.get(e.from) ?? e.from} --${relName(e.type, locale)}${e.slot ? `(${e.slot})` : ''}${e.role ? `[${e.role}]` : ''}--> ${name.get(e.to) ?? e.to}${flags.length ? ` [${formatMessage(joinMessages(flags, ','), locale)}]` : ''}`)
+    lines.push(`  ${name.get(e.from) ?? e.from} --${relName(e.type, locale)}${e.slot ? `(${e.slot})` : ''}${e.role ? `[${e.role}]` : ''}--> ${name.get(e.to) ?? e.to}${relationNote(e, locale)}${flags.length ? ` [${formatMessage(joinMessages(flags, ','), locale)}]` : ''}`)
   }
   if (!l.edges.length) lines.push(formatMessage(msg`  （没有）`, locale))
   return lines.join('\n')

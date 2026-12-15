@@ -99,7 +99,8 @@ Send the repository URL `https://github.com/LumioGames/Bowerbird` to your agent 
 ### Creation and cleanup
 
 - **Canvas and generation (Experimental)**. Start with a blank canvas or an existing asset. Connect nodes to generate images, textures and 3D models. Finalize a candidate and save further iterations as versions. Drafts stay on this machine.
-- **Modeling (Experimental)**. Edit model source in the browser, preview it and build a GLB. Select one or more models and choose **Add to scene…** to place them in an existing scene.
+- **Modeling (Experimental)**. Edit model source in the browser, preview it and build a GLB.
+- **3D scenes**. Select one or more models and choose **Add to scene…** to place them in an existing scene.
 - **Discard**. Hide unwanted assets from everyday browsing and search. Restore them from the Discarded view or move them to the trash.
 - **Version snapshots**. File contents are saved by default for preview, comparison and restoration.
 

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { CoreError, createHub, type Hub } from '@bowerbird/core'
 import { lanWarning, type RunningServer } from '@bowerbird/server'
 import { LOCALE_IDS } from '@bowerbird/schema'
-import { LIB, summary } from '../../server/src/__tests__/fake-hub.js'
+import { LIB, detail, summary } from '../../server/src/__tests__/fake-hub.js'
 import { buildProgram, run, type CliIO } from './program.js'
 
 let cwd: string
@@ -72,7 +72,10 @@ it('reports unsupported languages and argument errors before opening a library',
 it('labels experimental plugins in both list spellings', async () => {
   const opts = io()
   opts.locate = () => ({ pluginsDir: path.resolve(import.meta.dirname, '../../../plugins'), webDir: null })
-  expect((await bb(['plugins', '--lang', 'en'], opts)).out.match(/ \(Experimental\)/g)).toHaveLength(3)
+  const list = (await bb(['plugins', '--lang', 'en'], opts)).out
+  expect(list).toContain('Modeling (Experimental)')
+  expect(list).not.toMatch(/\p{Script=Han}/u)
+  expect(list.match(/ \(Experimental\)/g)).toHaveLength(3)
   expect((await bb(['plugin', 'list'], opts)).out.match(/（试验）/g)).toHaveLength(3)
 })
 
@@ -103,6 +106,24 @@ it('localizes capability output while preserving the JSON request and user tags'
   expect(request?.headers.get('Content-Type')).toBe('application/json')
   expect(r.out).toContain('Stage=production Review=pending Tags=宝箱')
   expect(r.out.replace('宝箱', '')).not.toMatch(/\p{Script=Han}/u)
+})
+
+it('uses translated provenance and relation notes in English get output', async () => {
+  const opts = io({ BOWERBIRD_URL: 'http://local' })
+  const note = { note: '新版本', noteI18n: { source: '新版本', translations: { en: 'New version' } } }
+  const asset = detail({ provenance: { method: 'manual', by: 'user:test', at: '2026-01-01T00:00:00Z', ...note } })
+  opts.fetch = async url => Response.json(String(url).endsWith('/summary') ? { text: 'Image' } : {
+    ...asset, relations: { incoming: [], outgoing: [
+      { type: 'source', target: summary(), to: LIB, note: '经由已清理的 B', noteI18n: { source: '经由已清理的 B', translations: { en: 'Via B' } } },
+      { type: 'source', target: summary(), to: LIB, note: 'Legacy note' }
+    ] }
+  })
+  const result = await bb(['get', asset.id, '--library', LIB, '--lang', 'en'], opts)
+  expect(result.code, result.err).toBe(0)
+  expect(result.out).toContain('New version')
+  expect(result.out).toContain('Via B')
+  expect(result.out).toContain('Legacy note')
+  expect(result.out).not.toMatch(/新版本|经由已清理/)
 })
 
 it('passes the resolved locale to the MCP server', async () => {

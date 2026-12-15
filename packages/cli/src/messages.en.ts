@@ -1,6 +1,7 @@
 import { BowerbirdApiError, createMessageTag, formatMessage, type MessageTemplate } from '@bowerbird/schema'
 
 export const en = {
+  '（试验）': ' (Experimental)',
   'Bowerbird 游戏资产管理器的命令行': 'Command line for Bowerbird, a game asset manager.',
   '以 JSON 输出': 'Output JSON.',
   '服务地址（默认 BOWERBIRD_URL 或 http://127.0.0.1:7420）': 'Server URL (default: BOWERBIRD_URL or http://127.0.0.1:7420).',

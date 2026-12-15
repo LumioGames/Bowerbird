@@ -30,6 +30,7 @@ const zh: Record<string, string> = {
   'discard.parked': '下游已停放',
   'discard.other': '无法安全清理',
   'discard.force': '连同仍在使用的一起清理',
+  'discard.restoreWarning': '回收站保留 {days} 天。恢复资产时，已改接的来源和已去掉的参考不会还原。',
   'discard.warning': '勾选后，仍在使用或无法改接的关系会变成断链。',
   'discard.trash': '打开回收站',
 

@@ -117,6 +117,7 @@ export default {
   'canvas.done': '已完成',
   'canvas.replaced': '已定稿为新版本',
   'canvas.added': '已定稿',
+  'canvas.discardedVersion': '这个资产已废弃，新版本也不会出现在浏览里。',
   'canvas.replacedHistory': '已定稿为新版本',
   'canvas.addedLineage': '已定稿并记录来源',
   'canvas.rounds': '生成轮次',

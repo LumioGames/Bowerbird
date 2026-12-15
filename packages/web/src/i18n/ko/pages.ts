@@ -30,6 +30,7 @@ const ko: Record<string, string> = {
   'discard.parked': '하위 에셋이 보류 중입니다',
   'discard.other': '안전하게 정리할 수 없습니다',
   'discard.force': '사용 중인 에셋도 함께 정리',
+  'discard.restoreWarning': '휴지통에 {days}일 동안 보관됩니다. 에셋을 복원해도 변경된 원본 연결과 삭제된 참고 관계는 복구되지 않습니다.',
   'discard.warning': '선택하면 사용 중이거나 변경할 수 없는 연결이 끊어집니다.',
   'discard.trash': '휴지통 열기',
 

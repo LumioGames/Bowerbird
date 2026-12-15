@@ -93,9 +93,10 @@ export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose }: { 
   const fromName = fromQ.data?.name ?? names.get(rel.from) ?? ''
   const toName = rv?.target?.name ?? rv?.targetName ?? names.get(rel.to) ?? rel.to
   const k = typeKey(rel.type)
-  const head = <h5><Icon name={TYPE_ICON[rel.type] ?? 'link'} />{t(`w2.rel.type.${k}`)}{rel.note ? ` · ${rel.note}` : ''}</h5>
+  const note = storedMessage(rel, 'note')
+  const head = <h5><Icon name={TYPE_ICON[rel.type] ?? 'link'} />{t(`w2.rel.type.${k}`)}{note ? ` · ${note}` : ''}</h5>
   const sent = <p className="w2-rg-p__sent">{t(`rel.sentRich.${k}`, { a: '\u0001', b: '\u0002' }).split(/(\u0001|\u0002)/).map((s, i) => s === '\u0001' ? <b key={i}>{fromName}</b> : s === '\u0002' ? <b key={i}>{toName}</b> : s)}</p>
-  const slot = rel.slot ? <KV rows={[[t('rel.slot'), <>{rel.note ? `${rel.note} · ` : ''}<Mono>{rel.slot}</Mono></>]]} /> : null
+  const slot = rel.slot ? <KV rows={[[t('rel.slot'), <>{note ? `${note} · ` : ''}<Mono>{rel.slot}</Mono></>]]} /> : null
   const swap = () => void swapRelation(qc, lib, rel, { name: rv?.target?.name ?? null })
   const del = async () => { if (await removeRelation(qc, lib, rel)) onClose() }
 
@@ -129,7 +130,7 @@ export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose }: { 
         <KV rows={[[t('rel.then'), vLabel(thenN)], [t('rel.now'), vLabel(nowN)]]} />
       </>}
       {rec && <><div className="w2-rg-p__lab w2-rg-p__lab--sec">{t('rec.title')}</div><ProvenanceBody lib={lib} rec={rec} of={rel.from} names={names} methodNames={methodNames} onOpen={onOpen} /></>}
-      {rel.note && rel.type !== 'uses' && <KV rows={[[t('w2.rel.note'), rel.note]]} />}
+      {note && rel.type !== 'uses' && <KV rows={[[t('w2.rel.note'), note]]} />}
       <div className="w2-rg-p__foot">
         <Btn size="sm" icon="arrow-up-down" onClick={swap}>{t('rel.swap')}</Btn>
         <Btn size="sm" variant="ghost" icon="trash-2" onClick={() => void del()}>{t('rel.remove')}</Btn>

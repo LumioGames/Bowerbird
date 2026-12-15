@@ -37,6 +37,19 @@ beforeEach(async () => {
 })
 afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await hub?.close(); await fs.rm(base, { recursive: true, force: true }) })
 
+it('ignores snapshots in Git, preserves existing rules and skips them on rescan', async () => {
+  await open()
+  const ignore = path.join(root, '.bowerbird/versions/.gitignore')
+  await register('first')
+  expect(await fs.readFile(ignore, 'utf8')).toBe('*\n')
+  await svc.rescan(undefined, ctx)
+  expect((await svc.search({ filter: { includeAuxiliary: true } }, ctx)).total).toBe(1)
+  await hub.close()
+  await fs.writeFile(ignore, 'custom\n')
+  await open()
+  expect(await fs.readFile(ignore, 'utf8')).toBe('custom\n')
+})
+
 it('register → replace → preview → restore → undo, including moves, trash and a reused path', async () => {
   await open()
   expect(await svc.versionStoreInfo()).toMatchObject({ store: { id: snapshot, displayName: '版本快照' }, unused: [], canSync: false })

@@ -4,6 +4,7 @@
  * Zero mock data: runs real `api.creators.run` (delivery: 'pick'), fetches `api.jobs.candidates`, picks via
  * `api.jobs.pick`, opens Global `Space` Quick Look, and persists local workspace drafts via `api.canvases.put`.
  */
+import { setDiscarded } from '../flows/discard'
 import { Tag } from '../pages/shared/ui'
 import * as React from 'react'
 import { useNavigate } from 'react-router'
@@ -698,6 +699,7 @@ export function CreationCanvas({
       const result = registered?.format === 'unknown'
         ? await api.assets.get(lib, registered.id).then(toAssetSummary).catch(() => registered) : registered
       const createdId = result?.id ?? replaceAssetId
+      const discarded = result ? Boolean(result.discarded) : Boolean(replaceAssetId && node.discarded)
       const original = node
       const fork = !replaceAssetId && node.assetId && createdId !== node.assetId
       if (fork) {
@@ -721,7 +723,7 @@ export function CreationCanvas({
           if (n.id !== node.id) return n
           return {
             ...n,
-            assetId: createdId ?? n.assetId, finalizedHere: true,
+            assetId: createdId ?? n.assetId, finalizedHere: true, discarded,
             kind: kindFromFormat(result?.format ?? n.kind), format: result?.format ?? n.format,
             assetName: result?.name ?? n.assetName,
             hasViews: result?.hasViews ?? n.hasViews,
@@ -752,7 +754,15 @@ export function CreationCanvas({
         kind: 'success',
         title: automatic ? t('canvas.autoPick', { name: node.title, n: activeRound!.candidates.indexOf(cand) + 1 })
           : replaceAssetId ? t('canvas.replacedHistory') : t('canvas.addedLineage'),
-        ...(createdId && !replaceAssetId ? { action: { label: t('canvas.open'), onClick: () => openCanvas(navigate, lib, { workspaceId: `asset-${createdId}` }) } } : {})
+        ...(createdId && discarded ? {
+          description: t('canvas.discardedVersion'),
+          action: { label: t('act.undiscard'), onClick: async () => {
+            await setDiscarded([createdId], false)
+            const asset = await api.assets.get(lib, createdId).catch(() => null)
+            if (asset && !asset.discarded) commitBoard(b => ({ ...b, nodes: b.nodes.map(n =>
+              n.assetId === createdId ? { ...n, discarded: false } : n) }), false)
+          } }
+        } : createdId && !replaceAssetId ? { action: { label: t('canvas.open'), onClick: () => openCanvas(navigate, lib, { workspaceId: `asset-${createdId}` }) } } : {})
       })
       return createdId
     } catch (e) {

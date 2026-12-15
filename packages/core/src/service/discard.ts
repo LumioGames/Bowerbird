@@ -1,6 +1,6 @@
 import {
-  formatMessage, type CleanDiscardedResponse, type Guid,
-  type Locale, type Relation
+  materializeMessage, type CleanDiscardedResponse, type Guid,
+  type Relation
 } from '@bowerbird/schema'
 import { PARKED_PREFIX, type AssetRow, type IndexStore, type RelationRow } from '../index/store.js'
 import { msg } from './messages.en.js'
@@ -16,11 +16,11 @@ const blocks = (r: RelationRow) => r.type !== 'source' && r.type !== 'reference'
 
 /** Work from the locked index. No writes, even to the index, while preparing a preview. */
 export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: boolean,
-  cycles: (from: Guid, to: Guid) => boolean, locale?: Locale, leaving = new Set<Guid>()) {
+  cycles: (from: Guid, to: Guid) => boolean, leaving = new Set<Guid>()) {
   const skipped = new Map<Guid, CleanDiscardedResponse['reasons'][number]>()
   // Each new survivor can protect more assets or become a downstream writer.
   for (;;) {
-    const plan = planPass(store, candidates.filter(r => !skipped.has(r.id)), force, cycles, leaving, locale)
+    const plan = planPass(store, candidates.filter(r => !skipped.has(r.id)), force, cycles, leaving)
     if (!plan.blocked.size) {
       plan.reasons.push(...skipped.values())
       return plan
@@ -30,7 +30,7 @@ export function planDiscarded(store: IndexStore, candidates: AssetRow[], force: 
 }
 
 function planPass(store: IndexStore, candidates: AssetRow[], force: boolean,
-  cycles: (from: Guid, to: Guid) => boolean, leaving: Set<Guid>, locale?: Locale) {
+  cycles: (from: Guid, to: Guid) => boolean, leaving: Set<Guid>) {
   const blocked = new Map<Guid, CleanDiscardedResponse['reasons'][number]>()
   const moving = new Map(candidates.map(row => [row.id, row]))
   const incoming = new Map(candidates.map(row => [row.id, store.incoming(row.id).filter(r => !leaving.has(r.from_id))]))
@@ -108,9 +108,10 @@ function planPass(store: IndexStore, candidates: AssetRow[], force: boolean,
       for (const u of targets) {
         if (existing.has(u.id)) continue
         existing.add(u.id)
+        const noteI18n = materializeMessage(msg`经由已清理的 ${moving.get(r.to)!.name}`)
         added.push({
           type: 'source', to: u.id, toHash: u.hash, ...(r.role !== undefined ? { role: r.role } : {}),
-          note: formatMessage(msg`经由已清理的 ${moving.get(r.to)!.name}`, locale)
+          note: noteI18n.source, noteI18n
         })
       }
     }

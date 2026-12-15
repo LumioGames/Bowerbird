@@ -117,6 +117,7 @@ export default {
   'canvas.done': '完了',
   'canvas.replaced': '新しいバージョンとして確定しました',
   'canvas.added': '確定済み',
+  'canvas.discardedVersion': 'このアセットは破棄済みです。新しいバージョンもブラウズには表示されません。',
   'canvas.replacedHistory': '新しいバージョンとして確定しました',
   'canvas.addedLineage': '確定して出典を記録しました',
   'canvas.rounds': '生成履歴',

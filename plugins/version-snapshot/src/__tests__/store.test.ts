@@ -177,7 +177,7 @@ describe('version snapshots', () => {
     await open(1)
     expect(await read('a', first!.id)).toBe('old')
     expect(await store.has('a', sha('new'))).toBe(false)
-    expect((await fs.readdir(dir)).sort()).toEqual(['history', 'objects'])
+    expect((await fs.readdir(dir)).sort()).toEqual(['.gitignore', 'history', 'objects'])
     await commit('a')
     expect(await store.has('a', sha('new'))).toBe(true)
     expect(await store.has('a', sha('old'))).toBe(true)

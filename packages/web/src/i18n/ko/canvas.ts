@@ -117,6 +117,7 @@ export default {
   'canvas.done': '완료',
   'canvas.replaced': '새 버전으로 확정했습니다',
   'canvas.added': '확정됨',
+  'canvas.discardedVersion': '폐기된 에셋입니다. 새 버전도 탐색에 표시되지 않습니다.',
   'canvas.replacedHistory': '새 버전으로 확정했습니다',
   'canvas.addedLineage': '확정하고 출처를 기록했습니다',
   'canvas.rounds': '생성 기록',

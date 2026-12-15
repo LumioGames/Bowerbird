@@ -1,3 +1,4 @@
+import { storedMessage } from '../lib/stored-message'
 import type { QueryClient } from '@tanstack/react-query'
 import type { AssetSummary } from '@bowerbird/schema'
 import { BowerbirdApiError } from '@bowerbird/schema'
@@ -23,8 +24,8 @@ const refresh = (qc: QueryClient, lib: string, ...ids: Array<string | null | und
 }
 
 /** What the relation is called in the dialogs: its note (「基础色」), else its slot, else the type name. */
-export function slotLabel(rel: Pick<RelRef, 'note' | 'slot' | 'type'>): string {
-  return rel.note || rel.slot || t(`w2.rel.type.${rel.type === 'source' || rel.type === 'reference' || rel.type === 'uses' || rel.type === 'belongs' ? rel.type : 'other'}`)
+export function slotLabel(rel: Pick<RelRef, 'note' | 'noteI18n' | 'slot' | 'type'>): string {
+  return storedMessage(rel, 'note') || rel.slot || t(`w2.rel.type.${rel.type === 'source' || rel.type === 'reference' || rel.type === 'uses' || rel.type === 'belongs' ? rel.type : 'other'}`)
 }
 
 /**

@@ -30,6 +30,7 @@ const ja: Record<string, string> = {
   'discard.parked': '下流のアセットが一時退避中です',
   'discard.other': '安全に整理できません',
   'discard.force': '使用中のアセットも整理する',
+  'discard.restoreWarning': 'ゴミ箱で {days} 日間保管されます。アセットを復元しても、付け替えたソースや削除した参照は元に戻りません。',
   'discard.warning': '選択すると、使用中または付け替えられないリンクが切れます。',
   'discard.trash': 'ごみ箱を開く',
 

@@ -96,7 +96,7 @@ export function TagsPage() {
 
   const patch = async (body: Parameters<typeof api.tags.patch>[1]) => { const r = await api.tags.patch(lib, body); refresh(); return r }
   const rename = async (tag: TagInfo) => {
-    const to = await promptText({ title: t('tags.rename.title', { tag: tag.name }), text: t('tags.rename.text', { n: tag.count }), initial: tag.name, confirmLabel: t('tags.rename.confirm'), label: t('tags.rename.label'), selectAll: true,
+    const to = await promptText({ title: t('tags.rename.title', { tag: tag.name }), text: t('tags.rename.text', { n: tag.count + (tag.discardedCount ?? 0) }), initial: tag.name, confirmLabel: t('tags.rename.confirm'), label: t('tags.rename.label'), selectAll: true,
       validate: v => (v !== tag.name && human.some(x => x.name === v) ? t('tags.rename.exists') : null) })
     if (!to || to === tag.name) return
     try {
@@ -105,7 +105,7 @@ export function TagsPage() {
     } catch (e) { toast({ kind: 'error', title: errText(e) }) }
   }
   const merge = async (from: TagInfo, into: TagInfo) => {
-    const ok = await confirm({ title: t('tags.merge.title', { a: from.name, b: into.name }), body: t('tags.merge.text', { n: from.count, a: from.name, b: into.name }), confirmLabel: t('tags.merge.confirm'), danger: true })
+    const ok = await confirm({ title: t('tags.merge.title', { a: from.name, b: into.name }), body: t('tags.merge.text', { n: from.count + (from.discardedCount ?? 0), a: from.name, b: into.name }), confirmLabel: t('tags.merge.confirm'), danger: true })
     if (!ok) return
     try { const r = await patch({ merge: { from: from.name, into: into.name } }); toast({ kind: 'success', title: t('tags.merged', { n: r.affected }) }) }
     catch (e) { toast({ kind: 'error', title: errText(e) }) }

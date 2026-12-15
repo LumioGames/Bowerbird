@@ -169,7 +169,7 @@ describe('discarded cleanup', () => {
     expect(t.read('C.png.bmeta')).toBe(raw)
     expect(t.exists('B.png')).toBe(true)
     expect((await s.trashList()).items).toEqual([])
-    const done = await s.cleanDiscarded({}, ctx)
+    const done = await s.cleanDiscarded({}, { ...ctx, locale: 'en' })
     expect(done).toMatchObject({ trashed: 2, rewired: 1, batch: expect.any(String) })
     expect(events.filter(([k]) => k === 'asset.updated')).toEqual([['asset.updated', { id: c, fields: ['relations'], by: ctx.actor }]])
     expect(events.filter(([k]) => k === 'trash.updated')).toHaveLength(1)
@@ -178,7 +178,12 @@ describe('discarded cleanup', () => {
       ['relation.updated', { from: c, type: 'source', to: b, op: 'removed' }],
       ['relation.updated', { from: c, type: 'source', to: a, op: 'added' }]
     ])
-    const line = { type: 'source', to: a, toHash: t.row(a!)!.hash, role: 'mask', note: '经由已清理的 B.png' }
+    const line = { type: 'source', to: a, toHash: t.row(a!)!.hash, role: 'mask', note: '经由已清理的 B.png',
+      noteI18n: { source: '经由已清理的 B.png', translations: { en: 'Via discarded asset B.png (moved to trash)' } } }
+    const [source] = (await s.get(c!, { ...ctx, locale: 'zh-CN' })).relations.outgoing
+    expect(source).toMatchObject(line)
+    expect(formatMessage(source!.noteI18n ?? source!.note!, 'zh-CN')).toBe('经由已清理的 B.png')
+    expect((await s.get(a!, ctx)).relations.incoming).toContainEqual(expect.objectContaining({ from: c, noteI18n: line.noteI18n }))
     expect(t.sidecar('C.png')).toMatchObject({ relations: [line], modified: { by: ctx.actor }, provenance: { prompt: 'keep' } })
     expect(t.issues('broken-reference')).toEqual([])
     const trash = (await s.trashList()).items
@@ -204,7 +209,7 @@ describe('discarded cleanup', () => {
     const ids = [x!, y!, leaf!, d!, x!]
     expect(await s.cleanDiscarded({ ids: [] }, ctx)).toMatchObject({ trashed: 0, batch: null })
     expect(await s.cleanDiscarded({ ids }, ctx)).toMatchObject({ trashed: 3, rewired: 1 })
-    expect(t.sidecar('D').relations).toEqual([before, { type: 'source', to: b, role: 'mask', toHash: t.row(b!)!.hash, note: '经由已清理的 Y' }])
+    expect(t.sidecar('D').relations).toEqual([before, { type: 'source', to: b, role: 'mask', toHash: t.row(b!)!.hash, note: '经由已清理的 Y', noteI18n: expect.any(Object) }])
     expect(t.issues('broken-reference')).toEqual([])
     await expect(s.addRelation(b!, { type: 'source', to: d! }, ctx)).rejects.toMatchObject({ code: 'cycle' })
   })

@@ -330,10 +330,10 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-    devDependencies:
       '@bowerbird/schema':
         specifier: workspace:*
         version: link:../schema
+    devDependencies:
       '@types/react':
         specifier: 19.3.2
         version: 19.3.2
@@ -434,6 +434,9 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@wasm-audio-decoders/flac':
         specifier: 0.2.11
         version: 0.2.11
@@ -453,9 +456,6 @@ importers:
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
       '@types/react':
         specifier: 19.3.2
         version: 19.3.2
@@ -532,6 +532,9 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       sharp:
         specifier: 0.34.5
         version: 0.34.5
@@ -539,9 +542,6 @@ importers:
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
       '@types/react':
         specifier: 19.3.2
         version: 19.3.2
@@ -560,6 +560,9 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@bowerbird/three-kit':
         specifier: workspace:*
         version: link:../../packages/three-kit
@@ -567,9 +570,6 @@ importers:
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
       '@types/react':
         specifier: 19.3.2
         version: 19.3.2
@@ -690,13 +690,13 @@ importers:
       '@bowerbird/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@bowerbird/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
     devDependencies:
       '@bowerbird/plugin-build':
         specifier: workspace:*
         version: link:../../packages/plugin-build
-      '@bowerbird/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
       '@types/react':
         specifier: 19.3.2
         version: 19.3.2

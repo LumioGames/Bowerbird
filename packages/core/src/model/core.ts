@@ -216,7 +216,7 @@ export class LibraryCore {
     const relations: Relation[] = (orig.relations ?? []).filter(r => r.to !== orig.id).map(r => ({ ...r }))
     relations.push({ type: 'source', to: orig.id, toHash: orig.hash })
     const meta: Record<string, unknown> = { ...orig }
-    for (const k of ['review', 'thumbnail', 'modified', 'versions', 'relations', 'provenance', 'origin']) delete meta[k]
+    for (const k of ['review', 'discarded', 'thumbnail', 'modified', 'versions', 'relations', 'provenance', 'origin']) delete meta[k]
     if (orig.fields?.['bowerbird.identity']) {
       // a pending identity decision belongs to the original's own sidecar, not to its copies
       const fields = { ...orig.fields }

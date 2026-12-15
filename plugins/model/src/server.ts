@@ -9,7 +9,7 @@
  */
 import { defineServerPlugin, type AssetFile, type CheckResult, type FormatHandler, type Validator } from '@bowerbird/plugin-sdk'
 import { matchAnimation, matchBuffer, matchModel } from './server/match.js'
-import { animationProbeResult, animationSummaryText, kindOf, probeResult, readModel, summaryText } from './server/probe.js'
+import { animationProbeResult, animationSummary, kindOf, modelSummary, probeResult, readModel } from './server/probe.js'
 import { existingModelSlot, modelSlotFor } from './server/pair.js'
 import { FORMAT_ANIMATION, FORMAT_MODEL } from '@bowerbird/three-kit/shared/anim'
 import { compareSize, sizeFromTech, sizeMessage, SIZE_CHECK, SIZE_TOLERANCE, type Size3 } from '@bowerbird/three-kit/shared/size'
@@ -22,7 +22,10 @@ function modelHandler(ctx: Parameters<typeof renderInputs>[0]): FormatHandler {
     id: FORMAT_MODEL,
     match: matchModel,
     async probe(asset) { return probeResult(await readModel(asset)) },
-    async summarize(asset) { return { text: summaryText(await readModel(asset), asset.name) } },
+    async summarize(asset) {
+      const textI18n = modelSummary(await readModel(asset), asset.name)
+      return { text: textI18n.source, textI18n }
+    },
     renderInputs: asset => renderInputs(ctx, asset.path)
   }
 }
@@ -45,7 +48,8 @@ function animationHandler(ctx: Parameters<typeof renderInputs>[0]): FormatHandle
         const target = await ctx.library.get(r.to).catch(() => null)
         if (target?.format === FORMAT_MODEL) { model = target.name; break }
       }
-      return { text: animationSummaryText(await readModel(asset), asset.name, model) }
+      const textI18n = animationSummary(await readModel(asset), asset.name, model)
+      return { text: textI18n.source, textI18n }
     },
     renderInputs: asset => renderInputs(ctx, asset.path)
   }

@@ -98,6 +98,23 @@ it('keeps asset names, paths and tags intact and sends the locale when fetching 
   expect(result.images?.[0]?.data).toBe(Buffer.from('en').toString('base64'))
 })
 
+it('bb_get requests an English summary and uses the text returned by the summary endpoint', async () => {
+  const en = 'The image measures 40×40.'
+  const seen: string[] = []
+  const server = createMcpServer({ baseUrl, library: id, locale: 'en', fetch: async (url, init) => {
+    seen.push(new Headers(init?.headers).get('Accept-Language')!)
+    return Response.json(String(url).endsWith('/summary') ? { text: en, image: null } : asset)
+  } })
+  const client = new Client({ name: 'test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  try {
+    const result = await client.callTool({ name: 'bb_get', arguments: { ref: id } })
+    expect(seen).toEqual(['en', 'en'])
+    expect(result.content).toMatchObject([{ type: 'text', text: expect.stringContaining(`Summary: ${en}`) }])
+  } finally { await client.close() }
+})
+
 it('reports registered, failed and unprocessed files separately', async () => {
   const ctx = context(true)
   const files = [asset.path, '../不存在.png', '后续.png', '末尾.png']

@@ -64,6 +64,9 @@ describe('docFormat', () => {
     expect(s.text.split('\n').slice(0, 4)).toEqual(['标题：宝箱', '目标尺寸：1.26 × 0.95 × 0.87 m（宽 × 高 × 深）', '', '新手村第一个可以打开的容器。玩家在这里学会「靠近、交互、获得」。'])
     const t = await docFormat.summarize!(assetFileFor(files.write('n.txt', 'line one\nline two\n')))
     expect(t.text).toBe('标题：n.txt\n\nline one\nline two')
+    expect(t.textI18n).toEqual({ source: t.text, translations: { en: 'The title is “n.txt”.\n\nline one\nline two' } })
+    expect(s.textI18n?.translations.en?.split('\n').slice(0, 2)).toEqual(['The title is “宝箱”.', 'The target size is 1.26 × 0.95 × 0.87 m (width × height × depth).'])
+    expect(s.textI18n?.translations.en?.split('\n').slice(2)).toEqual(s.text.split('\n').slice(2))
   })
 
   it('marks every document with its type (the grid badge, ADR-094)', async () => {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatMessage, messageOf } from '@bowerbird/schema'
 import { INDEX_SCHEMA_VERSION } from '../../index/ddl.js'
 import { agent, fakeVersionStore, cleanupTmp, ctx, makeLib, type TestLib } from './harness.js'
 
@@ -254,12 +255,30 @@ describe('discarded cleanup', () => {
     expect(t.sidecar('d').relations).toMatchObject([{ type: 'source', to: u }])
   })
 
+  it.each([true, false])('handles an upstream inside the deleted folder (discarded: %s)', async marked => {
+    const [u, a, x, d] = await fixture(['u', 'f/a', 'f/x', 'd'])
+    for (const [from, to] of [[a, u], [x, a], [d, x]]) await t.svc.addRelation(from!, { type: 'source', to: to! }, ctx)
+    await discard(x!)
+    if (marked) await discard(a!)
+    else {
+      await expect(t.svc.trashFolder('f', ctx)).rejects.toMatchObject({ code: 'referenced', details: { referrers: [d] } })
+      expect(t.sidecar('d').relations).toMatchObject([{ to: x }])
+    }
+    expect((await t.svc.trashFolder('f', ctx, { force: !marked })).trashed).toBe(2)
+    expect(t.sidecar('d').relations).toMatchObject([{ type: 'source', to: marked ? u : a }])
+    expect(t.issues('broken-reference').map(i => i.rel_to)).toEqual(marked ? [] : [a])
+  })
+
   it.each(['uses', 'belongs'])('preflights the entire folder for external %s before rewriting', async type => {
     const [x, d, user] = await fixture(['f/x', 'd', 'user', 'f/plain'])
     await t.svc.addRelation(d!, { type: 'source', to: x! }, ctx)
     await t.svc.addRelation(user!, { type, to: x! }, ctx)
     await discard(x!)
-    await expect(t.svc.trashFolder('f', ctx)).rejects.toMatchObject({ code: 'referenced', details: { referrers: [user] } })
+    const error = await t.svc.trashFolder('f', ctx).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'referenced', message: '文件夹里的资产被外面 1 个资产引用', details: { referrers: [user] }
+    })
+    expect(formatMessage(messageOf(error), 'en')).toBe('Assets in this folder are referenced by assets outside it (total: 1).')
     expect(t.sidecar('d').relations).toMatchObject([{ to: x }])
     expect(t.exists('f/plain')).toBe(true)
     expect((await t.svc.trashFolder('f', ctx, { force: true })).trashed).toBe(2)
@@ -292,6 +311,69 @@ describe('discarded cleanup', () => {
       expect(t.read('d.bmeta')).toBe(raw)
       expect(t.exists('x')).toBe(true)
     }
+  })
+
+  describe.each(['cycle', 'parked'] as const)('unsafe downstream rewrite (%s)', reason => {
+    async function setup() {
+      const [x, d] = await fixture(['f/draft.png', 'output.png'])
+      await t.svc.addRelation(d!, { type: reason === 'cycle' ? 'source' : 'reference', to: x! }, ctx)
+      await discard(x!)
+      if (reason === 'cycle') {
+        t.setSidecar('f/draft.png', { ...t.sidecar('f/draft.png'), relations: [{ type: 'source', to: d }] })
+        await t.scan()
+      } else t.svc.store.park(d!, 'output.png')
+      return { x: x!, d: d! }
+    }
+
+    it('rejects the whole folder without force and names both assets in both languages', async () => {
+      const { x, d } = await setup()
+      const error = await t.svc.trashFolder('f', ctx).catch((e: unknown) => e)
+      expect(error).toMatchObject({
+        code: reason === 'cycle' ? 'cycle' : 'conflict',
+        details: { reasons: [{ id: x, reason, usedBy: [{ id: d }] }] }
+      })
+      for (const locale of ['zh-CN', 'en'] as const) {
+        const message = formatMessage(messageOf(error), locale)
+        expect(message).toContain('f/draft.png')
+        expect(message).toContain('output.png')
+        expect(message).not.toContain('.bowerbird/missing')
+      }
+      expect(t.exists('f/draft.png')).toBe(true)
+      expect((await t.svc.trashList()).items).toEqual([])
+    })
+
+    it.each(['trash', 'batch', 'cleanDiscarded', 'trashFolder'])('forces %s without writing the downstream and records the broken link', async op => {
+      const { x, d } = await setup()
+      const raw = t.read('output.png.bmeta')
+      const events: Array<[string, unknown]> = []
+      t.hub.events.on(t.id, (type, data) => { if (type === 'relation.updated' || type === 'asset.updated') events.push([type, data]) })
+      const s = t.svc
+      if (op === 'trash') expect(await s.trash(x, { force: true }, ctx)).toMatchObject({ referrers: [d] })
+      else if (op === 'batch') expect(await s.batch({ ids: [x], patch: { trash: true, force: true } }, ctx)).toMatchObject({ updated: [x], failed: [] })
+      else if (op === 'cleanDiscarded') {
+        for (const dryRun of [true, false]) {
+          expect(await s.cleanDiscarded({ force: true, dryRun }, ctx)).toMatchObject({ trashed: 1, skipped: 0, rewired: 0, reasons: [] })
+          expect(t.exists('f/draft.png')).toBe(dryRun)
+        }
+      } else expect((await s.trashFolder('f', ctx, { force: true })).trashed).toBe(1)
+      expect((await s.trashList()).items.map(i => i.assetId)).toEqual([x])
+      expect(t.read('output.png.bmeta')).toBe(raw)
+      expect(t.exists('.bowerbird/missing')).toBe(false)
+      expect(events).toEqual([['asset.updated', { id: d, fields: ['issues'] }]])
+      expect(t.issues('broken-reference')).toMatchObject([{ asset_id: d, rel_to: x }])
+    })
+  })
+
+  it('forces only the unsafe edge to stay broken while rewiring another source on the same downstream', async () => {
+    const [d, x, y, u] = await fixture(['d', 'x', 'y', 'u'])
+    for (const [from, to] of [[d, x], [d, y], [y, u]]) await t.svc.addRelation(from!, { type: 'source', to: to! }, ctx)
+    await discard(x!, y!)
+    t.setSidecar('x', { ...t.sidecar('x'), relations: [{ type: 'source', to: d }] })
+    await t.scan()
+    const original = t.sidecar('d').relations!.find(r => r.to === x)
+    expect(await t.svc.cleanDiscarded({ force: true }, ctx)).toMatchObject({ trashed: 2, skipped: 0, rewired: 1 })
+    expect(t.sidecar('d').relations).toEqual([original, expect.objectContaining({ type: 'source', to: u })])
+    expect(t.issues('broken-reference')).toMatchObject([{ asset_id: d, rel_to: x }])
   })
 
   it.each(['uses', 'belongs', 'plug.edge'])('reports %s users, protects the asset and only forces explicit cleanup', async type => {

@@ -8,7 +8,8 @@ import {
 } from '@bowerbird/plugin-sdk/web'
 import { Crumbs, Toolbar, ToolbarButton, ToolbarGrow, ToolbarSep } from '../components/Toolbar'
 import { Icon } from '../components/Icon'
-import { cut, useFit } from '../components/fit'
+import { useFit } from '../components/fit'
+import { useShellHosts } from '../components/hosts'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
 import { getLocale, t } from '../lib/i18n'
@@ -88,16 +89,29 @@ export function BrowseToolbar(p: {
   /* out of room (a narrow window, a longer language): the search box shrinks first (flex), then step by step the sort
      and the buttons with words fold into their icons, the size slider into a button, the search box may get narrower,
      and last the path's middle levels give way (the current level keeps its full name) */
-  const fit = useFit<HTMLDivElement>(FOLD.path, el => cut(el), [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, menu.creators.length])
+  const { toolbar } = useShellHosts()
+  const inspectorButton = React.useRef<HTMLButtonElement>(null)
+  const [fitRevision, remeasure] = React.useReducer(n => n + 1, 0)
+  const fit = useFit<HTMLDivElement>(FOLD.path, el => {
+    // Before the portal mounts, the bar is temporarily inside the narrower centre column.
+    const button = inspectorButton.current
+    if (!button || el.parentElement !== toolbar) return 0
+    return Math.max(0, Math.ceil(button.getBoundingClientRect().right - el.getBoundingClientRect().right))
+  }, [p.crumbs.map(c => c.label), getLocale(), pendingView, p.sort.sort, reg.ui.toolbarItems.length, menu.creators.length, fitRevision])
   const fold = (step: number) => fit.level >= step
-  // The toolbar spans the inspector. Fold it only when entering a tight layout,
-  // so the user can reopen it while the window remains narrow.
-  const tight = fit.level >= FOLD.search
-  const wasTight = React.useRef(false)
+  // Only the last step means the rightmost button still overran the bar with the search box narrowed.
+  // Once reopened (including by shortcut), ignore content-driven refits until the window is resized.
+  const canAutoClose = React.useRef(true)
   React.useLayoutEffect(() => {
-    if (tight && !wasTight.current) setPrefs({ inspClosed: true })
-    wasTight.current = tight
-  }, [tight])
+    if (prefs.inspClosed) { canAutoClose.current = false; return }
+    if (canAutoClose.current) return
+    const reset = () => { canAutoClose.current = true; remeasure() }
+    window.addEventListener('resize', reset, { once: true })
+    return () => window.removeEventListener('resize', reset)
+  }, [prefs.inspClosed])
+  React.useLayoutEffect(() => {
+    if (fit.level === FOLD.path && canAutoClose.current) setPrefs({ inspClosed: true })
+  }, [fit.level])
   const sortLabel = t('sort.' + p.sort.sort)
 
   return (
@@ -154,7 +168,7 @@ export function BrowseToolbar(p: {
       <NewButton lib={p.lib} {...menu} folder={p.currentFolder} folded={fold(FOLD.words)} />
       <ToolbarButton icon="refresh-cw" label={t('bar.rescan')} onClick={async () => { try { noteOwnScan(); await api.libraries.rescan(p.lib); toast({ title: t('bar.rescanStarted') }) } catch (e) { toastError(e) } }} />
       <JobsButton lib={p.lib} />
-      <ToolbarButton icon="panel-right" label={t('bar.inspector')} shortcut={kbd('mod+I')} pressed={!prefs.inspClosed} onClick={() => setPrefs({ inspClosed: !prefs.inspClosed })} />
+      <ToolbarButton ref={inspectorButton} icon="panel-right" label={t('bar.inspector')} shortcut={kbd('mod+I')} pressed={!prefs.inspClosed} onClick={() => setPrefs({ inspClosed: !prefs.inspClosed })} />
     </Toolbar>
   )
 }

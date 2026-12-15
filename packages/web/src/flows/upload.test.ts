@@ -1,12 +1,39 @@
 import { createElement } from 'react'
 import { File as NodeFile } from 'node:buffer'
 import { webcrypto } from 'node:crypto'
+import { QueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { detail, gid } from '../pages/shared/test/fake'
 import { act, fireEvent, render, renderHook } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { getLocalePref, setLocale, setLocalePref, t } from '../lib/i18n'
+import { setRuntime } from '../shell/runtime'
+import { toast } from '../overlays/toast'
 import { cancelAllUploads, clearFinishedUploads, ConflictDialog, enqueueAll, retryUpload, sameContent, useUploads } from './upload'
+
+vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
+
+it.each([
+  ['references', 0, null],
+  ['references', 1, '已上传 1 个，跳过 1 个同名的'],
+  ['props/chest', 0, '已上传 1 个文件到 props/chest'],
+  ['props/chest', 1, '已上传 1 个文件到 props/chest，跳过 1 个同名的']
+] as const)('reports completion for target %s with %i skipped only when needed', (folder, skipped, title) => {
+  const { result, unmount } = renderHook(useUploads)
+  setRuntime({ lib: 'L', info: undefined, qc: new QueryClient(), go: vi.fn(), navigate: vi.fn(), currentFolder: () => 'references' })
+  try {
+    act(() => enqueueAll('L', [{ name: 'a.png', file: new File(['a'], 'a.png'), dest: folder }], {}, { folder, skipped }))
+    result.current[0]!.onFinish!(true)
+    if (title === null) expect(toast).not.toHaveBeenCalled()
+    else expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title }))
+  } finally {
+    unmount()
+    cancelAllUploads()
+    clearFinishedUploads()
+    setRuntime(null)
+    vi.mocked(toast).mockClear()
+  }
+})
 
 it('sends the current language on XHR upload and retry and localizes failures', () => {
   const was = getLocalePref()

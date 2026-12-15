@@ -167,7 +167,6 @@ export class LibraryServiceImpl implements LibraryService {
   private versionStoreId: string | null = null
   private readonly canvases: CanvasStore
   private readOnly = false
-  private indexReady = false
   private indexBuilding = false
   private firstOpenCache: { at: number; locale?: Locale; value: LibraryInfo['firstOpen'] } | null = null
   private trashTimer: NodeJS.Timeout | null = null
@@ -210,13 +209,10 @@ export class LibraryServiceImpl implements LibraryService {
       onScanned: ids => { this.core.lock.detached(() => { void this.pairPending(ids).catch(e => this.log.warn('slot pairing failed', { error: String(e) })) }) }
     })
     const self = this
-    const isIndexReady = () => this.indexReady && !this.indexBuilding && !this._registering
     const reader: LibraryReader = {
       id: o.id,
       get name() { return self.libName() },
       root: o.paths.root,
-      isIndexReady,
-      hasAssetOrTrash: id => isIndexReady() ? !!(this.store.row(id) || this.store.trashByAsset(id)) : null,
       get: async id => { const r = this.store.row(id); return r ? buildDetail(this.vd, r) : null },
       getByPath: async p => { const r = this.store.rowByPath(normRel(p)); return r ? buildDetail(this.vd, r) : null },
       search: async q => { const r = await this.requireQuery().search(q, { agent: false, scope: 'all' }); return { ...r, items: withOriginalPaths(this.store, r.items) } },
@@ -276,7 +272,6 @@ export class LibraryServiceImpl implements LibraryService {
       }
       // idle(): the index is built once the retry for files still being written has run too
       this.startupScan = this.scanner.scan('full').then(() => this.scanner.idle())
-        .then(() => { this.indexReady = this.scanner.progress.phase === 'done' })
         .catch(e => this.log.error('startup scan failed', { error: String(e) }))
         .finally(() => { this.indexBuilding = false })
       this.startBackground()
@@ -1365,27 +1360,48 @@ export class LibraryServiceImpl implements LibraryService {
   async purge(trashId: string, ctx: CallContext): Promise<void> {
     await this.write('trash.purge', ctx, { trashId }, async () => {
       if (!this.store.trashRow(trashId)) throw new CoreError('not_found', msg`回收站里没有这一项：${trashId}`, { trashId })
-      await this.purgeEntry(trashId)
+      await this.purgeEntries([trashId])
       this.emit('trash.updated', {})
     })
   }
 
   async emptyTrash(ctx: CallContext): Promise<void> {
     await this.write('trash.empty', ctx, {}, async () => {
-      for (const t of this.store.trashRows()) await this.purgeEntry(t.id)
+      await this.purgeEntries(this.store.trashRows().map(t => t.id))
       this.emit('trash.updated', {})
     })
   }
 
-  private async purgeEntry(trashId: string): Promise<void> {
-    const t = this.store.trashRow(trashId)
-    if (t?.meta_json) {
-      const meta = JSON.parse(t.meta_json) as Bmeta
-      if (meta.thumbnail) await this.fs.removeThumb(meta.thumbnail)
+  private async purgeEntries(trashIds: string[]): Promise<number> {
+    const plugins = this._plugins
+    const vs = plugins?.versionStore()
+    const purged = new Set<Guid>()
+    let count = 0
+    try {
+      for (const trashId of trashIds) {
+        const t = this.store.trashRow(trashId)
+        if (!t) continue // restored while expiry was waiting for the lock
+        if (t.meta_json) {
+          const meta = JSON.parse(t.meta_json) as Bmeta
+          if (meta.thumbnail) await this.fs.removeThumb(meta.thumbnail)
+        }
+        // Removing a vanished folder is a successful no-op. The index alone cannot authorize forgetting.
+        const info = vs?.store.forget ? await this.fs.readTrashInfo(trashId) : null
+        await this.fs.purgeTrashEntry(trashId)
+        this.store.deleteTrash(trashId)
+        count++
+        // A loose sidecar can carry the GUID of a live asset. It and folder settings are not assets.
+        if (info?.id === trashId && info.assetId === t.asset_id && !info.kind && !this.store.row(t.asset_id)) purged.add(t.asset_id)
+        this.emit('asset.removed', { id: t.asset_id, reason: 'purged' })
+      }
+    } finally {
+      // Even if a later entry failed, notify the active store about the completed part of this batch.
+      if (purged.size && plugins && vs?.store.forget) {
+        try { await plugins.invoke(vs.pluginId, 'versionStore.forget', () => vs.store.forget!([...purged])) }
+        catch (e) { this.log.warn('version store forget failed', { plugin: vs.pluginId, count: purged.size, error: String(e) }) }
+      }
     }
-    await this.fs.purgeTrashEntry(trashId)
-    this.store.deleteTrash(trashId)
-    if (t) this.emit('asset.removed', { id: t.asset_id, reason: 'purged' })
+    return count
   }
 
   /** Entries older than `settings.trashDays` are removed for good. */
@@ -1394,12 +1410,13 @@ export class LibraryServiceImpl implements LibraryService {
     const days = this.settings().trashDays ?? 7
     const expired = this.store.trashRows().filter(t => this.now() - Date.parse(t.deleted_at) >= days * DAY)
     if (!expired.length) return 0
-    await this.core.lock.run(async () => {
-      for (const t of expired) await this.purgeEntry(t.id)
-      this.log.info('write', { op: 'trash.expire', actor: SCANNER_ACTOR, library: this.id, count: expired.length })
+    const count = await this.core.lock.run(async () => {
+      const removed = await this.purgeEntries(expired.map(t => t.id))
+      this.log.info('write', { op: 'trash.expire', actor: SCANNER_ACTOR, library: this.id, count: removed })
+      return removed
     })
     this.emit('trash.updated', {})
-    return expired.length
+    return count
   }
 
   /* ───────────── content ───────────── */
@@ -3686,7 +3703,7 @@ export class LibraryServiceImpl implements LibraryService {
     let done: Promise<void> = Promise.resolve()
     if (vs && this._plugins && !this.readOnly) {
       const library = { id: this.id, name: this.libName(), root: this.paths.root }
-      const init = this._plugins.invoke(vs.pluginId, 'versionStore.init', () => vs.store.init(library))
+      const init = this._plugins.invoke(vs.pluginId, 'versionStore.init', () => vs.store.init(library, this.scanner.indexReady))
       // commits and overwrites wait for it: the store may be taking its first copy of the library
       this.committer.track(init)
       done = init.then(() => this.committer.setUp(true), e => {

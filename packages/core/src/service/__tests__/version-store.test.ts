@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeSet, CommitMeta, LibraryInfoLite } from '@bowerbird/plugin-sdk'
 import { cleanupTmp, ctx, fakeVersionStore, makeLib, type TestLib } from './harness.js'
 
@@ -157,5 +157,48 @@ describe('commits before content is overwritten (ADR-095)', () => {
     await Promise.all([timerCommit, replaced])
     const [v1, v2] = t.sidecar('notes/a.md').versions!
     expect([await store.has('notes/a.md', v1!.hash), await store.has('notes/a.md', v2!.hash)]).toEqual([true, false])
+  })
+})
+
+describe('permanent deletion notifications', () => {
+  it('reports only purged assets, skips loose sidecars and isolates a store failure', async () => {
+    const forget = vi.fn(async (_ids: string[]) => { throw new Error('unavailable') })
+    const t = await lib({ plugins: { versionStore: { ...fakeVersionStore(''), forget, commit: async () => null } } })
+    const a = await up(t, 'a.md', 'one'), b = await up(t, 'b.md', 'two'), c = await up(t, 'c.md', 'three')
+    await t.svc.patch(c, { tags: { add: ['tracked'] } }, ctx)
+    const loose = (await t.svc.untrack(c, ctx)).trashId!
+    await t.svc.purge(loose, ctx)
+    await t.svc.trash(a, { force: false }, ctx)
+    await t.svc.trash(b, { force: false }, ctx)
+    expect(forget).not.toHaveBeenCalled()
+    await t.svc.emptyTrash(ctx)
+    expect(forget).toHaveBeenCalledTimes(1)
+    expect(forget.mock.calls[0]![0].sort()).toEqual([a, b].sort())
+    expect((await t.svc.trashList()).items).toEqual([])
+    expect(t.logs).toContainEqual(expect.objectContaining({ level: 'warn', msg: 'version store forget failed' }))
+  })
+
+  it('does not notify for a stale index entry whose trash folder has already disappeared', async () => {
+    const forget = vi.fn(async (_ids: string[]) => {})
+    const t = await lib({ plugins: { versionStore: { ...fakeVersionStore(''), forget, commit: async () => null } } })
+    const { trashId } = await t.svc.trash(await up(t, 'away.md', 'away'), { force: false }, ctx)
+    t.mv('.bowerbird/trash/' + trashId, '.away')
+    await t.svc.purge(trashId, ctx)
+    expect(forget).not.toHaveBeenCalled()
+  })
+
+  it('notifies the completed part of a batch even when the next purge fails', async () => {
+    const forget = vi.fn(async (_ids: string[]) => {})
+    const t = await lib({ plugins: { versionStore: { ...fakeVersionStore(''), forget, commit: async () => null } } })
+    for (const name of ['a', 'b']) await t.svc.trash(await up(t, name + '.md', name), { force: false }, ctx)
+    const [first, second] = t.svc.store.trashRows()
+    const purge = t.svc.fs.purgeTrashEntry.bind(t.svc.fs)
+    vi.spyOn(t.svc.fs, 'purgeTrashEntry').mockImplementation(async id => {
+      if (id === second!.id) throw new Error('cannot delete')
+      await purge(id)
+    })
+    await expect(t.svc.emptyTrash(ctx)).rejects.toThrow('cannot delete')
+    expect(forget).toHaveBeenCalledExactlyOnceWith([first!.asset_id])
+    expect(t.svc.store.trashRow(second!.id)).toBeDefined()
   })
 })

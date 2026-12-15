@@ -4,10 +4,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { LocalizedError, jobMessage } from '@bowerbird/plugin-sdk'
-import type { ChangeSet, CommitMeta, LibraryReader, SettingsReader, VersionPoint, VersionStore } from '@bowerbird/plugin-sdk'
+import type { ChangeSet, CommitMeta, Guid, LibraryInfoLite, LibraryReader, SettingsReader, VersionPoint, VersionStore } from '@bowerbird/plugin-sdk'
+import type { CleanupReason, CleanupResult, Usage } from './shared/cleanup.js'
 
 const failure = (zh: string, en: string) => new LocalizedError(jobMessage(zh, { en }))
-type Progress = { mode: string; cursor: string | null; done: boolean }
+const OBJECT_GRACE_MS = 86_400_000
+type Progress = { mode: string; cursor: string | null; done: boolean; completedAt?: string }
+type Collection = { hashes: Set<string>; changed: Set<string> }
 type Point = VersionPoint & { hash: string }
 type FileHistory = { path: string; assetId?: string; version: 1; points: Point[] }
 const HASH = /^sha256:[a-f0-9]{64}$/
@@ -53,18 +56,22 @@ export class SnapshotStore implements VersionStore {
   readonly id = 'snapshot'
   private readonly dir: string
   private ready = false
+  private indexAvailable = false
   private writing = Promise.resolve()
   private generation = 0
   private background = Promise.resolve()
   private progress?: Progress
   private stopped = false
-  private collecting?: { hashes: Set<string>; changed: Set<string> }
+  private collecting?: Collection
   private maintenance = Promise.resolve()
   private sweepTimer?: NodeJS.Timeout
+  // 0 requests a pass, Infinity means idle. A young orphan sets the next useful time to check again.
+  private nextSweepAt = 0
 
   constructor(private readonly library: LibraryReader, private readonly settings: SettingsReader,
     private readonly warn: (message: string, details: Record<string, unknown>) => void = console.warn,
-    private readonly dataDir?: string) {
+    private readonly dataDir?: string,
+    private readonly graceMs = OBJECT_GRACE_MS) {
     this.dir = path.join(library.root, '.bowerbird', 'versions')
   }
 
@@ -89,7 +96,7 @@ export class SnapshotStore implements VersionStore {
     } catch { return false } finally { await fs.rm(temp, { force: true }) }
   }
 
-  async init() {
+  async init(_library?: LibraryInfoLite, indexReady?: Promise<void>) {
     const generation = ++this.generation
     this.stopped = false
     await this.serialize(async () => {
@@ -100,46 +107,55 @@ export class SnapshotStore implements VersionStore {
       this.ready = true
     })
     this.scheduleSweep(5 * 60_000)
-    const mode = this.settings.get<string>('preSave') ?? 'auto'
-    this.background = this.background.then(async () => {
-      const marker = this.dataDir && path.join(this.dataDir, 'pre-save.json')
-      if (!this.progress && marker) {
-        try { this.progress = JSON.parse(await fs.readFile(marker, 'utf8')) } catch { /* rebuildable */ }
-      }
-      const checkpoint = async (cursor: string | null, done: boolean) => {
-        this.progress = { mode, cursor, done }
-        if (marker) {
-          await fs.mkdir(this.dataDir!, { recursive: true })
-          await fs.writeFile(marker, JSON.stringify(this.progress))
-        }
-      }
-      if (mode === 'off') return checkpoint(null, false)
+    // Never hold up init or deactivation on a failed/stopped scan. A later full scan can still succeed.
+    this.indexAvailable = false
+    const start = () => {
       if (generation !== this.generation) return
-      let cursor: string | null = null
-      if (this.progress?.mode === mode && await this.nonempty(this.histories) && await this.nonempty(this.objects)) {
-        if (this.progress.done) return
-        cursor = this.progress.cursor
+      this.indexAvailable = true
+      this.background = this.background.then(() => this.preSave(generation))
+        .catch(error => this.warn('snapshot scan failed', { error: String(error) }))
+    }
+    if (indexReady) void indexReady.then(start)
+    else start()
+  }
+
+  private async preSave(generation: number) {
+    const mode = this.settings.get<string>('preSave') ?? 'auto'
+    const marker = this.dataDir && path.join(this.dataDir, 'pre-save.json')
+    if (!this.progress && marker) {
+      try { this.progress = JSON.parse(await fs.readFile(marker, 'utf8')) } catch { /* rebuildable */ }
+    }
+    const checkpoint = async (progress: Progress) => {
+      this.progress = progress
+      if (marker) {
+        await fs.mkdir(this.dataDir!, { recursive: true })
+        await fs.writeFile(marker, JSON.stringify(progress))
       }
-      if (mode === 'auto' && !await this.supportsClone()) return
-      while (this.library.isIndexReady?.() === false) {
+    }
+    if (generation !== this.generation) return
+    if (mode === 'off') return checkpoint({ mode, cursor: null, done: false })
+    if (mode === 'auto' && !await this.supportsClone()) return
+    let cursor: string | null = null, after: string | undefined
+    if (this.progress?.mode === mode && await this.nonempty(this.histories) && await this.nonempty(this.objects)) {
+      cursor = this.progress.done ? null : this.progress.cursor
+      after = this.progress.completedAt
+    }
+    const filter = { includeAuxiliary: true, ...(after ? { modified: { after } } : {}) }
+    do {
+      if (generation !== this.generation) return
+      const page = await this.library.search({ limit: 100, cursor, filter })
+      for (const a of page.items) {
         if (generation !== this.generation) return
-        await new Promise(resolve => setTimeout(resolve, 100))
+        if (!a.metaPath || a.bundle || a.flags.includes('missing')) continue
+        try {
+          await this.save(a.path, this.point('开始保存版本'), undefined, generation)
+        } catch (error) { this.warn('snapshot skipped', { path: a.path, error: String(error) }) }
       }
-      do {
-        if (generation !== this.generation) return
-        const page = await this.library.search({ limit: 100, cursor, filter: { includeAuxiliary: true } })
-        for (const a of page.items) {
-          if (generation !== this.generation) return
-          if (!a.metaPath || a.bundle || a.flags.includes('missing')) continue
-          try {
-            await this.save(a.path, this.point('开始保存版本'), undefined, generation)
-          } catch (error) { this.warn('snapshot skipped', { path: a.path, error: String(error) }) }
-        }
-        if (generation !== this.generation) return
-        cursor = page.cursor
-        await checkpoint(cursor, !cursor)
-      } while (cursor)
-    }).catch(error => this.warn('snapshot scan failed', { error: String(error) }))
+      if (generation !== this.generation) return
+      cursor = page.cursor
+      // A resumed incremental pass must keep the same lower bound as its saved cursor.
+      await checkpoint({ mode, cursor, done: !cursor, completedAt: cursor ? after : new Date().toISOString() })
+    } while (cursor)
   }
 
   private async nonempty(dir: string) {
@@ -276,7 +292,6 @@ export class SnapshotStore implements VersionStore {
         const existing = await stat(this.object(asset.hash))
         if (existing?.isFile() && existing.size === before.size) {
           this.collecting?.hashes.add(asset.hash)
-          this.collecting?.changed.add(dest)
           return false
         }
       }
@@ -306,14 +321,15 @@ export class SnapshotStore implements VersionStore {
         if (copied) await this.publish(temp, object)
         else if (generation !== undefined && !(await stat(object))?.isFile()) return false
         this.collecting?.hashes.add(hash)
-        this.collecting?.changed.add(dest)
         const history = await this.load(dest) ?? { version: 1, path: p, assetId, points: [] }
         const added = history.points[0]?.hash !== hash
         if (!added && history.path === p) return false
         history.path = p
         if (added) history.points.unshift({ ...point, hash })
-        history.points.splice(this.keep)
+        const trimmed = history.points.splice(this.keep)
         await this.writeHistory(dest, history)
+        this.collecting?.changed.add(dest)
+        if (trimmed.length) this.nextSweepAt = 0
         return added
       }
       return generation === undefined ? await finish() : await this.serialize(finish)
@@ -350,12 +366,31 @@ export class SnapshotStore implements VersionStore {
     }))
   }
 
-  private missing = new Set<string>()
+  async forget(assetIds: Guid[]) {
+    const errors: unknown[] = []
+    for (const id of assetIds) {
+      try {
+        await this.serialize(async () => {
+          const dest = this.location('', id)
+          const shard = await stat(path.dirname(dest))
+          if (!shard) return
+          if (!shard.isDirectory()) throw failure('快照目录不可用', 'Snapshot directory unavailable')
+          await fs.unlink(dest)
+          this.collecting?.changed.add(dest)
+          this.nextSweepAt = 0
+        })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error)
+      }
+    }
+    if (errors.length) throw new AggregateError(errors, String(errors[0]))
+  }
 
   private scheduleSweep(delay: number) {
     if (this.sweepTimer || this.stopped) return
     this.sweepTimer = setTimeout(() => {
-      void this.sweep().catch(error => this.warn('snapshot sweep failed', { error: String(error) })).finally(() => {
+      const work = Date.now() >= this.nextSweepAt ? this.sweep() : Promise.resolve()
+      void work.catch(error => this.warn('snapshot sweep failed', { error: String(error) })).finally(() => {
         this.sweepTimer = undefined
         this.scheduleSweep(3_600_000)
       })
@@ -375,54 +410,32 @@ export class SnapshotStore implements VersionStore {
     }
   }
 
-  private async trash() {
-    const dir = path.join(this.dir, '../trash')
-    const ids = new Set<string>()
-    let skipped = 0
-    if (await stat(dir)) for (const e of await fs.readdir(dir, { withFileTypes: true })) {
-      if (this.stopped) break
-      if (!e.isDirectory()) continue
-      try {
-        const info = JSON.parse(await fs.readFile(path.join(dir, e.name, 'info.json'), 'utf8'))
-        if (!info.assetId && !info.originalPath) { skipped++; continue }
-        ids.add(info.assetId)
-        ids.add(info.originalPath)
-      } catch { skipped++ }
-    }
-    return { ids, skipped }
-  }
-
   private retainArchive(text: string, hashes: Set<string>) {
     for (const [hash] of text.matchAll(/[a-f0-9]{64}/gi)) hashes.add('sha256:' + hash.toLowerCase())
   }
 
-  private async absent(h: FileHistory, trash: Set<string>) {
-    if (trash.has(h.assetId ?? h.path)) return false
-    if (h.assetId && this.library.hasAssetOrTrash) {
-      const present = this.library.hasAssetOrTrash(h.assetId)
-      if (present == null) throw failure('资产索引尚未就绪', 'The asset index is not ready')
-      return !present
+  private async scanHistory(dest: string, hashes: Set<string>) {
+    if (dest.endsWith('.corrupt')) {
+      this.retainArchive(await fs.readFile(dest, 'utf8'), hashes)
+      return null
     }
-    if (h.assetId) return await this.library.get(h.assetId) === null
-    return await this.library.getByPath(h.path) === null && await this.source(h.path) === undefined
+    if (!dest.endsWith('.json')) return null
+    return this.load(dest, hashes)
   }
 
   // A read-only estimate. Concurrent publication or removal can change the totals.
-  async usage() {
+  async usage(): Promise<Usage> {
     const heads = new Set<string>()
-    const { ids, skipped } = await this.trash()
     let bytes = 0, objects = 0, old = 0, canTrim = false
     for await (const dest of this.files(this.histories)) {
       bytes += (await stat(dest))?.size ?? 0
-      if (!dest.endsWith('.json')) continue
-      const h = await this.load(dest, heads).catch(error => {
+      const h = await this.scanHistory(dest, heads).catch(error => {
         if (error.code !== 'ENOENT') throw error
         return null
       })
       if (!h) continue
       if (h.points.length > 1) canTrim = true
       heads.add(h.points[0]!.hash)
-      if (!skipped && this.library.isIndexReady?.() && await this.absent(h, ids).catch(() => false)) old++
     }
     for await (const dest of this.files(this.objects)) {
       const name = path.basename(dest)
@@ -431,80 +444,74 @@ export class SnapshotStore implements VersionStore {
       objects++
       if (!heads.has('sha256:' + name)) old++
     }
-    return { bytes, objects, old: old || Number(canTrim), skipped }
+    return { bytes, objects, old: old || Number(canTrim) }
   }
 
   // Only collectors exclude each other. Install the write barrier after any in-flight publication.
   sweep(manual = false) {
     const run = this.maintenance.then(async () => {
-      if (this.stopped) return
+      if (this.stopped) return 'notReady' as const
       const guard = { hashes: new Set<string>(), changed: new Set<string>() }
-      await this.serialize(async () => { this.collecting = guard })
-      try { await this.collect(manual, guard) } finally { this.collecting = undefined }
+      await this.serialize(async () => {
+        this.collecting = guard
+        this.nextSweepAt = Infinity
+      })
+      try {
+        const reason = await this.collect(manual, guard)
+        if (reason === 'historyUnavailable' || reason === 'lookupFailed') this.nextSweepAt = 0
+        return reason
+      } catch (error) {
+        this.nextSweepAt = 0
+        throw error
+      } finally { this.collecting = undefined }
     })
-    this.maintenance = run.catch(() => {})
+    this.maintenance = run.then(() => {}, () => {})
     return run
   }
 
-  private async collect(manual: boolean, guard: { hashes: Set<string>; changed: Set<string> }) {
-    const { ids, skipped } = await this.trash()
+  private async collect(manual: boolean, guard: Collection): Promise<CleanupReason | undefined> {
     const retained = guard.hashes
-    const missing = new Set<string>(), pending = new Set<string>()
-    const limit = manual ? 1 : this.keep
-    let total = 0, safe = this.library.isIndexReady?.() === true
-    // Defer all history changes until every lookup has succeeded.
-    for await (const dest of this.files(this.histories)) {
-      if (dest.endsWith('.corrupt')) {
-        try { this.retainArchive(await fs.readFile(dest, 'utf8'), retained) }
-        catch (error) { this.warn('snapshot archive unavailable', { dest, error: String(error) }); return }
-        continue
+    const pending = new Set<string>()
+    let unknown = false, deferred = false
+    const read = async (dest: string) => {
+      try { return await this.scanHistory(dest, retained) }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && guard.changed.has(dest)) return null
+        this.warn('snapshot history unavailable', { dest, error: String(error) })
+        return 'historyUnavailable' as const
       }
-      if (!dest.endsWith('.json')) continue
-      const h = await this.load(dest, retained)
+    }
+    // Every history is a root, including histories that arrived before their assets.
+    for await (const dest of this.files(this.histories)) {
+      const h = await read(dest)
+      if (h === 'historyUnavailable') return h
       if (!h) continue
-      total++
-      if (safe && !skipped) {
+      if (manual && h.points.length > 1) {
         try {
-          if (!this.library.isIndexReady?.()) safe = false
-          else if (await this.absent(h, ids)) missing.add(dest)
+          const asset = h.assetId ? await this.library.get(h.assetId) : await this.library.getByPath(h.path)
+          if (asset && !asset.flags.includes('missing')) {
+            pending.add(dest)
+            continue
+          }
+          unknown = true
         } catch (error) {
-          safe = false
           this.warn('snapshot lookup failed', { error: String(error) })
+          return 'lookupFailed'
         }
       }
-      if (h.points.length > limit || missing.has(dest)) pending.add(dest)
-      else for (const point of h.points) retained.add(point.hash)
+      for (const point of h.points) retained.add(point.hash)
     }
-    if (this.stopped) return
-    if (!safe || !this.library.isIndexReady?.()) {
-      if (!manual) this.missing.clear()
-      return
-    }
-    if (!manual && missing.size > 20 && missing.size * 2 > total) {
-      this.missing.clear()
-      this.warn('too many missing snapshot histories', { missing: missing.size, total })
-      return
-    }
-    const previous = this.missing
-    if (!manual) this.missing = missing
-    // Re-read only candidates outside the queue. A concurrent writer owns the newer history.
+    // Validate all manual lookups before any writes. A concurrent publisher or forget owns the newer state.
     for (const dest of pending) {
-      if (this.stopped) return
-      const h = await this.load(dest, retained)
+      if (this.stopped) return 'notReady'
+      const h = await read(dest)
+      if (h === 'historyUnavailable') return h
       if (!h) continue
-      const remove = missing.has(dest) && (manual || previous.has(dest))
-      if (remove || h.points.length > limit) {
-        await this.serialize(async () => {
-          if (this.stopped || guard.changed.has(dest)) return
-          if (remove && this.library.isIndexReady?.()) {
-            await fs.unlink(dest)
-            h.points.length = 0
-          } else if (h.points.length > limit && this.library.isIndexReady?.()) {
-            h.points.length = limit
-            await this.writeHistory(dest, h)
-          }
-        })
-      }
+      await this.serialize(async () => {
+        if (this.stopped || guard.changed.has(dest) || h.points.length <= 1) return
+        h.points.length = 1
+        await this.writeHistory(dest, h)
+      })
       for (const point of h.points) retained.add(point.hash)
     }
     const batch: string[] = []
@@ -514,18 +521,32 @@ export class SnapshotStore implements VersionStore {
         if (!retained.has('sha256:' + path.basename(dest))) await fs.unlink(dest)
       }
     })
+    const now = Date.now()
     for await (const dest of this.files(this.objects)) {
       const name = path.basename(dest)
       if (!OBJECT.test(name) || retained.has('sha256:' + name)) continue
+      const candidate = await stat(dest)
+      if (!candidate?.isFile()) continue
+      const expires = candidate.mtimeMs + this.graceMs
+      if (expires >= now) {
+        deferred = true
+        this.nextSweepAt = Math.min(this.nextSweepAt, expires + 1)
+        continue
+      }
       batch.push(dest)
       if (batch.length === 16) await flush()
     }
     if (batch.length) await flush()
+    if (this.stopped) return 'notReady'
+    if (unknown) return 'unknownAssets'
+    if (deferred) return 'gracePeriod'
   }
 
-  async cleanup() {
-    if (!this.ready) throw failure('快照存储尚未就绪', 'Snapshot storage is not ready')
-    await this.sweep(true)
-    return this.usage()
+  async cleanup(): Promise<CleanupResult> {
+    if (!this.ready || this.stopped) return { reason: 'notReady' }
+    if (!this.indexAvailable) return { reason: 'indexUnavailable' }
+    const reason = await this.sweep(true)
+    if (reason === 'notReady' || reason === 'lookupFailed' || reason === 'historyUnavailable') return { reason }
+    return { ...await this.usage(), ...(reason ? { reason } : {}) }
   }
 }

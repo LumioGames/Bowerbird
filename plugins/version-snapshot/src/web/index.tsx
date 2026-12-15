@@ -1,34 +1,53 @@
 import * as React from 'react'
 import { Button, defineMessages, defineWebPlugin, useMessages, useShell } from '@bowerbird/plugin-sdk/web'
+import type { CleanupReason, CleanupResult, Usage } from '../shared/cleanup'
 
 const messages = defineMessages({
   'zh-CN': {
-    skipped: '已跳过 {count} 项无法读取的回收站记录。',
+    notReady: '快照存储尚未就绪，请稍后重试。',
+    indexUnavailable: '资产库扫描尚未完成。请在完整扫描结束后重试。',
+    lookupFailed: '查询资产失败，未清理旧版本。请稍后重试。',
+    historyUnavailable: '无法读取快照历史，已停止清理。请检查文件是否可访问。',
+    unknownAssets: '本机找不到的资产已跳过，其快照全部保留。',
+    gracePeriod: '为等待同步，修改时间距今不足一天的内容文件会保留到后续回收。',
     usage: '占用 {size}，共 {count} 份不同的文件内容', refresh: '刷新', clean: '清理旧版本…', confirm: '清理旧版本？',
-    warning: '每个文件只保留最新的快照。删除的内容将无法预览、对比或恢复。资产文件和版本记录都会保留。',
+    warning: '本机可用的每个资产只保留最新的快照。旧快照将无法预览、对比或恢复。资产文件和版本记录都会保留。',
     remove: '清理旧版本', failed: '无法读取或清理快照，请重试。'
   },
   en: {
-    skipped: 'Skipped {count} unreadable trash entries.',
+    notReady: 'Snapshot storage is not ready. Try again later.',
+    indexUnavailable: 'The library scan is incomplete. Try again after a full scan finishes.',
+    lookupFailed: 'Could not look up assets. No versions were removed. Try again later.',
+    historyUnavailable: 'Cleanup stopped because snapshot history could not be read. Check file access.',
+    unknownAssets: 'All snapshots were kept for assets unavailable on this device.',
+    gracePeriod: 'To allow time for sync, files modified within the last 24 hours are kept for a later cleanup.',
     usage: '{size} used by {count} unique files', refresh: 'Refresh', clean: 'Clean up old versions…', confirm: 'Clean up old versions?',
-    warning: 'Only the latest snapshot of each file will remain. Deleted content can no longer be previewed, compared or restored. Asset files and version records will be kept.',
+    warning: 'Only the latest snapshot of each locally available asset will remain. Older snapshots can no longer be previewed, compared or restored. Asset files and version records will be kept.',
     remove: 'Clean up old versions', failed: 'Could not read or clean up snapshots. Please try again.'
   },
   ja: {
-    skipped: '読み取れないごみ箱の項目を {count} 件スキップしました。',
+    notReady: 'スナップショットの保存先がまだ準備できていません。後でもう一度お試しください。',
+    indexUnavailable: 'ライブラリのスキャンが完了していません。フルスキャンの完了後にもう一度お試しください。',
+    lookupFailed: 'アセットを検索できなかったため、古いバージョンは削除されませんでした。後でもう一度お試しください。',
+    historyUnavailable: 'スナップショットの履歴を読み取れないため、削除を中止しました。ファイルへのアクセス権を確認してください。',
+    unknownAssets: 'この端末で見つからないアセットのスナップショットはすべて残しました。',
+    gracePeriod: '同期を待つため、更新から 24 時間以内のファイルは次回以降のクリーンアップまで残ります。',
     usage: '使用量 {size}、重複を除くファイル数 {count}', refresh: '更新', clean: '古いバージョンを削除…', confirm: '古いバージョンを削除しますか？',
-    warning: '各ファイルの最新のスナップショットだけを残します。削除した内容はプレビュー、比較、復元できません。アセットファイルとバージョン履歴は残ります。',
+    warning: 'この端末で利用できる各アセットの最新のスナップショットだけを残します。古いスナップショットはプレビュー、比較、復元できなくなります。アセットファイルとバージョン履歴は残ります。',
     remove: '古いバージョンを削除', failed: 'スナップショットの読み込みまたは削除ができません。もう一度お試しください。'
   },
   ko: {
-    skipped: '읽을 수 없는 휴지통 항목 {count}개를 건너뛰었습니다.',
+    notReady: '스냅샷 저장소가 아직 준비되지 않았습니다. 나중에 다시 시도하세요.',
+    indexUnavailable: '라이브러리 스캔이 완료되지 않았습니다. 전체 스캔이 끝난 후 다시 시도하세요.',
+    lookupFailed: '에셋을 조회할 수 없어 이전 버전을 삭제하지 않았습니다. 나중에 다시 시도하세요.',
+    historyUnavailable: '스냅샷 기록을 읽을 수 없어 정리를 중단했습니다. 파일 접근 권한을 확인하세요.',
+    unknownAssets: '이 기기에서 찾을 수 없는 에셋의 스냅샷은 모두 보존했습니다.',
+    gracePeriod: '동기화 시간을 확보하기 위해 최근 24시간 이내에 수정한 파일은 다음 정리까지 보관합니다.',
     usage: '중복 제외 파일 {count}개에 {size} 사용 중', refresh: '새로 고침', clean: '이전 버전 정리…', confirm: '이전 버전을 정리할까요?',
-    warning: '각 파일의 최신 스냅샷만 남깁니다. 삭제한 내용은 미리 보기, 비교 또는 복원할 수 없습니다. 에셋 파일과 버전 기록은 유지됩니다.',
+    warning: '이 기기에서 사용할 수 있는 각 에셋의 최신 스냅샷만 남깁니다. 이전 스냅샷은 미리 보기, 비교 또는 복원할 수 없습니다. 에셋 파일과 버전 기록은 유지됩니다.',
     remove: '이전 버전 정리', failed: '스냅샷을 읽거나 정리할 수 없습니다. 다시 시도하세요.'
   }
 })
-
-type Usage = { bytes: number; objects: number; old: number; skipped: number }
 
 function formatBytes(bytes: number, locale: string) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
@@ -41,16 +60,21 @@ function Storage() {
   const shell = useShell()
   const m = useMessages(messages)
   const [usage, setUsage] = React.useState<Usage>()
+  const [reason, setReason] = React.useState<CleanupReason>()
   const [busy, setBusy] = React.useState(false)
   const [failed, setFailed] = React.useState(false)
   const library = shell.library.id
   const request = React.useCallback(async (clean: boolean, signal?: AbortSignal) => {
     setBusy(true)
     setFailed(false)
+    setReason(undefined)
     try {
-      const data = await shell.api.json<Usage>(clean ? 'POST' : 'GET', '/plugins/bowerbird.version-snapshot/' + (clean ? 'cleanup' : 'usage'),
+      const data = await shell.api.json<CleanupResult>(clean ? 'POST' : 'GET', '/plugins/bowerbird.version-snapshot/' + (clean ? 'cleanup' : 'usage'),
         { query: { library }, ...(clean ? { body: {} } : {}), signal })
-      if (!signal?.aborted) setUsage(data)
+      if (!signal?.aborted) {
+        if ('bytes' in data) setUsage(data)
+        setReason(data.reason)
+      }
     } catch { if (!signal?.aborted) setFailed(true) }
     finally { if (!signal?.aborted) setBusy(false) }
   }, [shell.api, library])
@@ -69,7 +93,7 @@ function Storage() {
       </span>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void request(false)}>{m('refresh')}</Button>
       <Button size="sm" disabled={busy || !usage?.old} onClick={() => void clean()}>{m('clean')}</Button>
-      {!!usage?.skipped && <span className="w-full text-ink-2">{m('skipped', { count: usage.skipped })}</span>}
+      {reason && <span className="w-full text-ink-2" role="status">{m(reason)}</span>}
       {failed && <span className="w-full text-danger-ink" role="alert">{m('failed')}</span>}
     </div>
   )

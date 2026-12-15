@@ -99,6 +99,9 @@ export class Scanner {
   private filling = false
   /** A full pass ran to its end; noted in the index once the scan really finishes (after any retry). */
   private fullDone = false
+  private signalReady!: () => void
+  /** Background consumers may start after the first full scan, including any stability retries. */
+  readonly indexReady = new Promise<void>(resolve => { this.signalReady = resolve })
 
   constructor(private readonly core: LibraryCore, private readonly o: ScannerOptions = {}) {
     // with the memory trace on, also sample every 2 s (what happens after the scan: pipeline, plugins)
@@ -317,6 +320,8 @@ export class Scanner {
       this.finish(this.stopFlag ? 'stopped' : 'done')
     } catch (e) {
       core.log.error('scan failed', { error: String((e as Error)?.stack ?? e) })
+      // A full pass may have left this set while waiting for the retry that just failed.
+      this.fullDone = false
       this.finish('done')
       throw e
     } finally {
@@ -332,7 +337,10 @@ export class Scanner {
       return
     }
     this.waitingOn = undefined
-    if (phase === 'done' && this.fullDone) this.noteFullScan()
+    if (phase === 'done' && this.fullDone) {
+      this.noteFullScan()
+      this.signalReady()
+    }
     this.fullDone = false
     this.setProgress({ running: false, phase, finishedAt: nowIso(), current: undefined }, true)
   }

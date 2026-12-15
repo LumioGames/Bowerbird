@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Scanner } from '../index.js'
 import { effectiveReview } from '@bowerbird/schema'
 import { cleanupTmp, ctx, makeLib, type TestLib } from '../../service/__tests__/harness.js'
 
@@ -10,6 +11,30 @@ async function lib(o?: Parameters<typeof makeLib>[0]): Promise<TestLib> { const 
 afterEach(async () => { for (const t of libs) await t.close(); libs = []; cleanupTmp() })
 
 const PNG = (s: string) => Buffer.from(`PNG:${s}`)
+
+it('only signals index readiness after a successful full scan, including its stability retry', async () => {
+  const t = await lib()
+  t.write('writing.png', 'still being written', 60)
+  let passes = 0
+  const scanner = new Scanner(t.svc.core, { stableMs: 10, beforeFull: async () => {
+    if (++passes === 3) throw new Error('retry failed')
+  } })
+  const ready = vi.fn()
+  void scanner.indexReady.then(ready)
+  try {
+    await scanner.scan('full')
+    await scanner.stop()
+    expect(ready).not.toHaveBeenCalled()
+    t.write('writing.png', 'still changing', 60)
+    await scanner.scan('full')
+    await scanner.idle().catch(() => {})
+    expect(passes).toBe(3)
+    expect(ready).not.toHaveBeenCalled()
+    await scanner.scan('full')
+    await scanner.idle()
+    expect(ready).toHaveBeenCalledOnce()
+  } finally { await scanner.close() }
+})
 
 describe('R1 new file without sidecar, new content → seen (ADR-067)', () => {
   it('generates a GUID in the index only, applies folder defaults, and writes the .bmeta once there is information', async () => {

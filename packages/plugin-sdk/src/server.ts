@@ -26,10 +26,6 @@ export interface LibraryReader {
   readonly name: string
   /** Absolute root folder (read-only use: reading files). */
   readonly root: string
-  /** False until the startup scan has completed. Absence is inconclusive while rebuilding. */
-  isIndexReady?(): boolean
-  /** Includes trash entries. Null means the index cannot establish membership yet. */
-  hasAssetOrTrash?(id: Guid): boolean | null
   get(id: Guid): Promise<AssetDetail | null>
   getByPath(path: string): Promise<AssetDetail | null>
   search(query: Query): Promise<SearchResponse>
@@ -543,13 +539,16 @@ export interface VersionStore {
    * and history before resolving. The indexed hash may be stale. Reject to prevent the overwrite.
    */
   beforeOverwrite?(file: { path: string; assetId: Guid; hash: Hash }): Promise<void>
+  /** Called after permanent deletion from trash. A failure is logged and cannot undo the deletion. */
+  forget?(assetIds: Guid[]): Promise<void>
   id: string
   /**
    * Called every time the store becomes the library's version store or its plugin's settings change: when the
    * library is opened, when the plugin is enabled, after a settings save (ADR-095). It may be called many times and
    * must only set up what is missing; a store that keeps nothing of its own does nothing here.
+   * Background work can wait for indexReady (the first successful full scan). Never block init on it.
    */
-  init(library: LibraryInfoLite): Promise<void>
+  init(library: LibraryInfoLite, indexReady?: Promise<void>): Promise<void>
   status(): Promise<VersionStoreStatus>
   /**
    * On partial failure throw an Error with failedPaths: string[] to retry just those paths.

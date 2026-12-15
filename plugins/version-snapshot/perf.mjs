@@ -40,8 +40,9 @@ try {
   await fs.mkdir(path.join(root, 'ui'), { recursive: true })
   await fs.writeFile(path.join(root, 'ui/one.md'), 'hello')
   const large = new Map()
-  const reader = { id: 'L', name: 'L', root, isIndexReady: () => true, async get() { return asset }, async getByPath(p) { return p === 'ui/one.md' ? asset : large.get(p) ?? null }, async search() { return { items: [], cursor: null, total: 0 } } }
-  const s = new SnapshotStore(reader, { get: k => k === 'preSave' ? 'off' : undefined, all: () => ({}) })
+  const reader = { id: 'L', name: 'L', root, async getByPath(p) { return p === 'ui/one.md' ? asset : large.get(p) ?? null }, async search() { return { items: [], cursor: null, total: 0 } } }
+  // Simulate old candidates so this measures the deletion queue as well as the age checks.
+  const s = new SnapshotStore(reader, { get: k => k === 'preSave' ? 'off' : undefined, all: () => ({}) }, undefined, undefined, 0)
   let t = performance.now(); await s.init(); const tInit = performance.now() - t
   t = performance.now(); await s.commit({ paths: ['ui/one.md', 'ui/one.md.bmeta'] }, { actor: 'u', at: 'x', message }); const tFirst = performance.now() - t
   // a tag edit: content unchanged, only the asset's modified time moved

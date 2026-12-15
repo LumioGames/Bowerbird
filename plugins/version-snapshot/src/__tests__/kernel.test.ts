@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { formatMessage, messageOf } from '../../../../packages/schema/src/messages.js'
 import { createHub, type Hub, type LibraryService } from '@bowerbird/core'
+import type { SnapshotStore } from '../store.js'
 import { writePlugin } from '../../../../packages/core/src/plugins/__tests__/helpers.js'
 
 const snapshot = 'bowerbird.version-snapshot'
@@ -15,8 +16,8 @@ let base: string, root: string, builtin: string, hub: Hub, svc: LibraryService
 const register = async (text: string) => (await svc.register({ fields: { folder: 'ui' }, file: upload(text) }, ctx)).asset!
 const content = async (id: string, hash: string) => new Response((await svc.versionFile(id, hash)).stream).text()
 
-async function open(withPlugin = true, processing = false) {
-  hub = await createHub({ home: path.join(base, 'home'), builtinPluginDirs: withPlugin ? [builtin] : [], watch: false, processing })
+async function open(withPlugin = true, processing = false, home = 'home') {
+  hub = await createHub({ home: path.join(base, home), builtinPluginDirs: withPlugin ? [builtin] : [], watch: false, processing })
   const lib = await hub.initLibrary(root)
   svc = await hub.library(lib.id)
   await svc.ready?.()
@@ -34,7 +35,7 @@ beforeEach(async () => {
     server: `export { default } from '${pathToFileURL(path.join(dir, 'src/server.ts')).href}'`
   })
 })
-afterEach(async () => { await hub?.close(); await fs.rm(base, { recursive: true, force: true }) })
+afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await hub?.close(); await fs.rm(base, { recursive: true, force: true }) })
 
 it('register → replace → preview → restore → undo, including moves, trash and a reused path', async () => {
   await open()
@@ -88,6 +89,10 @@ it('chooses a different store without a conflict, leaves snapshots alone and per
   await svc.replaceContent(id, upload('second'), undefined, ctx)
   expect((await svc.versions(id)).versions.map(x => x.hasContent)).toEqual([false, false])
   expect(await fs.readFile(index, 'utf8')).toBe(before)
+  const extra = await tracked('other-store')
+  const { trashId } = await svc.trash(extra.id, { force: false }, ctx)
+  await svc.purge(trashId, ctx)
+  expect((await svc.trashList()).items).toHaveLength(0)
   await svc.setPluginEnabled!('test.other', false, ctx)
   expect((await svc.versionStoreInfo()).store?.id).toBe(snapshot)
   expect(await content(id, first.hash)).toBe('first')
@@ -222,21 +227,102 @@ it('restores and replaces missing files after a rescan, but refuses a directory'
   expect((await fs.stat(dest)).isDirectory()).toBe(true)
 })
 
-it('keeps trash across sweeps and reclaims a purged asset only on the second confirmation', async () => {
+const snapshots = () => svc.plugins().versionStore()!.store as SnapshotStore
+const historyFile = (id: string) => path.join(root, '.bowerbird/versions/history', id.slice(0, 2), id + '.json')
+const objectFile = (hash: string) => path.join(root, '.bowerbird/versions/objects', hash.slice(7, 9), hash.slice(7))
+async function tracked(name: string, folder = 'ui') {
+  return (await svc.register({ fields: { folder, tags: ['tracked'] }, file: { ...upload(name), name: name + '.md' } }, ctx)).asset!
+}
+async function twoVersions(name: string, folder?: string) {
+  const { id } = await tracked(name, folder)
+  await svc.replaceContent(id, upload('shared current'), undefined, ctx)
+  const [first, current] = (await svc.versions(id)).versions
+  const history = await fs.readFile(historyFile(id), 'utf8')
+  return { id, history, name, old: first!.hash, current: current!.hash }
+}
+
+it.each(['purge', 'emptyTrash', 'purgeExpired'])('%s removes only successfully purged histories and preserves restored and shared versions', async op => {
+  vi.useFakeTimers({ toFake: ['Date'] })
   await open()
-  const { id } = await register('purge me')
-  const point = (await svc.versions(id)).versions[0]!
-  const s = svc.plugins().versionStore()!.store as import('../store.js').SnapshotStore
-  const history = path.join(root, '.bowerbird/versions/history', id.slice(0, 2), id + '.json')
-  const object = path.join(root, '.bowerbird/versions/objects', point.hash.slice(7, 9), point.hash.slice(7))
-  const { trashId } = await svc.trash(id, { force: false }, ctx)
-  await s.sweep()
-  await s.sweep()
-  expect(await fs.readFile(object, 'utf8')).toBe('purge me')
-  await svc.purge(trashId, ctx)
-  await s.sweep()
-  await fs.access(history)
-  await s.sweep()
-  await expect(fs.access(history)).rejects.toMatchObject({ code: 'ENOENT' })
-  await expect(fs.access(object)).rejects.toMatchObject({ code: 'ENOENT' })
+  const a = await twoVersions('first'), b = await twoVersions('second')
+  const restored = await twoVersions('restored'), live = await twoVersions('live')
+  const trash = async (id: string) => (await svc.trash(id, { force: false }, ctx)).trashId
+  const first = await trash(a.id)
+  const restore = await trash(restored.id)
+  await snapshots().sweep()
+  await svc.restore(restore, true, ctx)
+  expect(await content(restored.id, restored.old)).toBe('restored')
+  await trash(b.id)
+  const purged = op === 'purge' ? [a] : [a, b]
+  const kept = op === 'purge' ? [restored, live, b] : [restored, live]
+  if (op === 'purge') await svc.purge(first, ctx)
+  if (op === 'emptyTrash') await svc.emptyTrash(ctx)
+  if (op === 'purgeExpired') {
+    vi.setSystemTime(Date.now() + 8 * 86_400_000)
+    expect((await svc.trashList()).items).toEqual([])
+  }
+  for (const asset of purged) {
+    await expect(fs.access(historyFile(asset.id))).rejects.toMatchObject({ code: 'ENOENT' })
+    await fs.access(objectFile(asset.old)) // forget leaves objects for a later sweep
+  }
+  vi.setSystemTime(Date.now() + 2 * 86_400_000)
+  await snapshots().sweep()
+  for (const asset of purged) await expect(fs.access(objectFile(asset.old))).rejects.toMatchObject({ code: 'ENOENT' })
+  for (const asset of kept) {
+    expect(await fs.readFile(historyFile(asset.id), 'utf8')).toBe(asset.history)
+    await fs.access(objectFile(asset.old))
+  }
+  expect(await content(live.id, live.current)).toBe('shared current')
+  expect(await content(restored.id, restored.old)).toBe('restored')
+})
+
+it('keeps histories while only versions have synced to a fresh machine, then reads the old bytes after rescan', async () => {
+  await open()
+  await svc.setPluginLibrarySettings(snapshot, { preSave: 'off' }, ctx)
+  const absent = []
+  for (let i = 0; i < 25; i++) absent.push(await twoVersions('offline-' + i, 'offline'))
+  const local = await twoVersions('local')
+  for (let i = 1; i < 35; i++) await tracked('local-' + i)
+  await hub.close()
+  const dir = path.join(root, 'offline'), away = path.join(base, 'away')
+  await fs.rename(dir, away)
+  for (const a of absent) await fs.utimes(objectFile(a.old), 1, 1)
+  await open(true, false, 'machine-b')
+  await expect(svc.get(absent[0]!.id, ctx)).rejects.toMatchObject({ code: 'not_found' })
+  const s = snapshots()
+  const check = async () => {
+    const histories = await fs.readdir(path.join(root, '.bowerbird/versions/history'), { recursive: true })
+    expect(histories.filter(x => x.endsWith('.json'))).toHaveLength(60)
+    for (const a of absent) {
+      expect(await fs.readFile(historyFile(a.id), 'utf8')).toBe(a.history)
+      await fs.access(objectFile(a.old))
+    }
+  }
+  for (let i = 0; i < 3; i++) { await s.sweep(); await check() }
+  await s.cleanup()
+  await check()
+  expect((await svc.versions(local.id)).versions.map(v => v.hasContent)).toEqual([false, true])
+  await fs.rename(away, dir)
+  await svc.rescan(undefined, ctx)
+  for (const a of absent) expect(await content(a.id, a.old)).toBe(a.name)
+  await fs.rename(dir, away)
+  await svc.rescan(undefined, ctx)
+  expect((await svc.get(absent[0]!.id, ctx)).flags).toContain('missing')
+  await s.cleanup()
+  await check()
+})
+
+it('pre-saves new and changed tracked assets on reactivation without a new commit', async () => {
+  await open()
+  const a = await tracked('changed')
+  await svc.setPluginLibrarySettings(snapshot, { preSave: 'on' }, ctx)
+  await vi.waitFor(async () => expect(await snapshots().has(a.path, a.hash)).toBe(true))
+  await svc.setPluginEnabled(snapshot, false, ctx)
+  const added = await tracked('added')
+  const changed = await svc.replaceContent(a.id, upload('while disabled'), undefined, ctx)
+  await svc.setPluginEnabled(snapshot, true, ctx)
+  await vi.waitFor(async () => {
+    expect(await snapshots().has(a.path, changed.hash)).toBe(true)
+    expect(await snapshots().has(added.path, added.hash)).toBe(true)
+  })
 })

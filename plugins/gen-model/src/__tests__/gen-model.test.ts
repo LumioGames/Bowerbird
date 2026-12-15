@@ -3,7 +3,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext } from '@bowerbird/plugin-sdk/testing'
-import { localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
+import { creatorParams, localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
 import manifest from '../../package.json'
 import { LocalizedError, type CandidateFile, type JobContext } from '@bowerbird/plugin-sdk'
 import { createSolidPng, McpClientPool } from '@bowerbird/pipeline-kit'
@@ -17,6 +17,29 @@ afterEach(async () => {
 })
 
 describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
+  it('sends the declared defaults for every Tripo model version', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
+    await plugin.activate(ctx)
+    const creator = ctx.registered.creators[0]!
+    const { schema } = await creator.getParams!({ inputKinds: [], inputCount: 0 })
+    const fields = schema.properties as Record<string, { enum: string[] }>
+    const gateway = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}, { status: 400 }))
+    for (const model of [undefined, ...fields.model!.enum]) {
+      const params = { prompt: 'oak', ...(model && { model }) }
+      const form = creatorParams(schema, params)
+      const send = async (values: Record<string, unknown>) => {
+        gateway.mockClear()
+        await expect(creator.run({ inputs: [], params: values, actor: 'test' }, {
+          id: 'defaults', delivery: 'pick', signal: new AbortController().signal, progress() {}, register: vi.fn()
+        })).rejects.toThrow(/400/)
+        return JSON.parse(String(gateway.mock.calls[0]![1]!.body))
+      }
+      const body = await send(params)
+      expect(body).toEqual(await send(form))
+      expect(body).toMatchObject({ model: form.model, quad: form.topology === 'quad', face_limit: form.maxTriangles, pbr: form.pbrBake })
+    }
+  })
+
   it('keeps the preview as JSON and reports submission, polling and registration in both languages', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
     await plugin.activate(ctx)

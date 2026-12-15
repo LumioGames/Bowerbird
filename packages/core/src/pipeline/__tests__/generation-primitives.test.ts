@@ -1,4 +1,6 @@
 import { makeLib, cleanupTmp, ctx as user } from '../../service/__tests__/harness.js'
+import { createTestContext } from '@bowerbird/plugin-sdk/testing'
+import imagePlugin from '../../../../../plugins/gen-image/src/server.js'
 import { hashBytes } from '../../library/hash.js'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,6 +23,33 @@ afterEach(async () => {
 })
 
 describe('generation primitives: waiting-pick, candidates, checkpoint resume & canvas store', () => {
+  it('returns the image creator’s validation messages and rejects incompatible targets before launch', async () => {
+    const t = await makeLib({ realEngines: true })
+    const pluginId = 'bowerbird.gen-image'
+    const context = createTestContext({ pluginId })
+    try {
+      await imagePlugin.activate(context)
+      const creator = context.registered.creators[0]!
+      t.plugins.creators = () => [{ pluginId, pluginVersion: '1', pluginName: 'Image', creator }]
+      const key = pluginId + ':' + creator.id
+      for (const params of [{}, { prompt: 'oak', n: 9 }, { prompt: 'oak', size: '100x100' }]) {
+        const request = { params, inputs: [], dryRun: true }
+        const failure = await creator.run({ ...request, actor: user.actor }, {
+          id: 'check', signal: new AbortController().signal, progress() {}, async register() { throw new Error() }
+        }).catch(error => error)
+        for (const locale of ['zh-CN', 'en'] as const) {
+          await expect(t.svc.startCreate(key, request, { ...user, locale })).rejects.toMatchObject({
+            code: 'validation_failed', message: locale === 'en' ? failure.errorI18n.translations.en : failure.message
+          })
+        }
+      }
+      const target = (await t.svc.register({ fields: { folder: '' }, file: { name: 'target.glb', data: Buffer.from('model') } }, user)).asset!
+      await expect(t.svc.startCreate(key, { inputs: [], params: { prompt: 'oak' }, replaceAssetId: target.id }, user))
+        .rejects.toMatchObject({ code: 'validation_failed', details: { reason: 'candidate-format' } })
+      expect((await t.svc.jobs()).creates).toEqual([])
+    } finally { await imagePlugin.deactivate?.(); await t.close(); cleanupTmp() }
+  })
+
   it('stages candidates into waiting-pick, rejects path traversal, picks new or replaceAsset, and cleans up', async () => {
     const db = openMemoryIndexDb()
     const base = tmp()
@@ -111,6 +140,7 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       t.plugins.manifestText = (_, source) => ({ source, translations: { en: 'Painting' } })
       const asset = (await t.svc.register({ fields: { folder: '', provenance: { method: 'old' } },
         file: { name: 'art.png', data: Buffer.from('old') } }, user)).asset!
+      expect(asset.format).toBe('image')
       const before = t.sidecar('art.png').versions!.length
       const job = await t.svc.startCreate('test.image:make', { inputs: [], params: { prompt: 'new scene' }, delivery: 'pick' }, user)
       await t.real!.idle()
@@ -124,7 +154,7 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
         expect(t.sidecar(name)).toEqual(before)
       }
       const result = await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
-      expect(result.assets[0]).toMatchObject({ id: asset.id, stage: asset.stage })
+      expect(result.assets[0]).toMatchObject({ id: asset.id, stage: asset.stage, format: asset.format })
       const meta = t.sidecar('art.png')
       expect(meta.versions).toHaveLength(before + 1)
       expect(meta.versions!.at(-1)?.note).toBe('Paint · new scene')
@@ -132,6 +162,17 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       expect(meta.versions!.at(-1)?.noteI18n).toEqual(noteI18n)
       expect(meta.provenance?.noteI18n).toEqual(noteI18n)
       expect(meta.provenance).toMatchObject({ method: 'test.image/make', prompt: 'new scene' })
+      const legacy = () => t.svc.store.prep('UPDATE jobs SET candidates_json = ? WHERE id = ?')
+        .run(JSON.stringify([{ cid: 'one', tempPath, pickedAssetId: asset.id, kind: 'image', label: 'one', mime: 'image/png' }]), job.id)
+      const stored = () => JSON.parse(t.svc.store.prep('SELECT candidates_json FROM jobs WHERE id = ?').pluck().get(job.id) as string)[0]
+      legacy()
+      expect((await t.svc.jobCandidates(job.id)).candidates[0]).toMatchObject({ current: true, pickedVersion: before + 1 })
+      expect(stored().pickedHash).toBe(hashBytes('new'))
+      legacy()
+      await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
+      expect(stored()).toMatchObject({ pickedHash: hashBytes('new'), pickedVersion: before + 1 })
+      expect(t.sidecar('art.png').versions).toHaveLength(before + 1)
+      legacy()
       const advance = () => t.svc.replaceContent(asset.id, { name: 'art.png', data: Buffer.from('next') }, undefined, user)
       await advance()
       const useOld = () => t.svc.startCreate('test.image:make', { inputs: [{ role: 'base', candidateRef: { jobId: job.id, cid: 'one' } }], params: {}, delivery: 'pick' }, user)
@@ -140,6 +181,7 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       expect(seen).toEqual(['new'])
       expect(t.read('art.png')).toBe('next')
       const derived = await t.svc.pickJobCandidates(child.id, { name: 'derived.png', cids: ['one'], discardOthers: false }, user)
+      expect(derived.assets[0]!.format).toBe(asset.format)
       expect(t.sidecar(derived.assets[0]!.path).provenance?.params?.inputVersions).toEqual([{ role: 'base', id: asset.id, version: before + 1 }])
       await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
       expect(t.read('art.png')).toBe('new')
@@ -147,6 +189,12 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
       await advance()
       fs.unlinkSync(tempPath)
       await expect(useOld()).rejects.toThrow('候选文件已清理')
+      legacy()
+      const reused = await useOld()
+      expect(stored()).toMatchObject({ pickedHash: hashBytes('next'), pickedVersion: before + 4 })
+      expect((await t.svc.jobCandidates(job.id)).candidates[0]!.current).toBe(true)
+      expect(JSON.parse(t.svc.store.prep('SELECT params_json FROM jobs WHERE id = ?').pluck().get(reused.id) as string).inputs)
+        .toEqual([{ role: 'base', id: asset.id }])
     } finally { await t.close(); cleanupTmp() }
   })
 

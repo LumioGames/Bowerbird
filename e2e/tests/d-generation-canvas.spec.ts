@@ -238,7 +238,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     expect(Buffer.from(await (form.get('image') as File).arrayBuffer())).toEqual(makePng(244, 114, 182))
     expect((form.get('markup') as File).type).toBe('image/png')
     expect(form.has('input_fidelity')).toBe(false)
-    expect((await bb.api.search(bb.lib, {})).total).toBe(1)
+    expect((await bb.api.search(bb.lib, {})).total).toBe(0)
     // The provider returned blue everywhere. The unmarked corner must still match the pink second candidate.
     const output = await page.locator('[data-node-id] img').first().evaluate(async img => {
       const source = img as HTMLImageElement
@@ -255,6 +255,10 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
 
     await insp.getByRole('button', { name: 'R1 (4)' }).click()
     const sourceNode = page.locator('[data-node-id]').first()
+    await sourceNode.getByRole('button', { name: '预览候选 #2' }).click()
+    await expect(ql).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(ql).toBeHidden()
     await sourceNode.hover()
     await sourceNode.getByRole('button', { name: /输出端口/ }).click()
     await page.getByRole('button', { name: '衍生图片（参考编辑）' }).click()

@@ -843,7 +843,6 @@ const zh: Record<string, string> = {
   'canvas.arrange': '整理布局',
   'canvas.disconnect': '断开连线',
   'canvas.connection': '{from} → {to}',
-  'canvas.missingInput': '请先为「{name}」生成或添加素材',
   'canvas.previewCandidate': '预览候选 #{n}',
   'canvas.pickCandidate': '定稿候选 #{n}',
   'canvas.unsupportedFile': '暂不支持此文件：{name}',

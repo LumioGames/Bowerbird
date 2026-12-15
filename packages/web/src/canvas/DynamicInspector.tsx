@@ -11,6 +11,7 @@
  */
 import * as React from 'react'
 import { Link } from 'react-router'
+import { creatorParams } from '@bowerbird/schema'
 import { useQuery } from '@tanstack/react-query'
 import type { CreatorInfo, DynamicParamSchema } from '@bowerbird/schema'
 import { Button, Switch } from '@bowerbird/plugin-sdk/web'
@@ -171,7 +172,7 @@ export function DynamicInspector({
   const schemaProps = ((dynSchema.schema as { properties?: Record<string, SchemaPropDef> })?.properties ?? {})
   // What another model's form left on the node is not this form's: it shows nothing and blocks nothing (ADR-112).
   // The follow-up controls below go by the same rule: a size of `custom` means nothing to a form without `customSize`.
-  const shownParams = formParams(currentParams, schemaQuery.data)
+  const shownParams = creatorParams(dynSchema.schema, formParams(currentParams, schemaQuery.data))
   const declares = (key: string) => formDeclares(schemaQuery.data, key)
   const sizeVal = String(shownParams.size ?? schemaProps.size?.default ?? '1024x1024')
   const outputFormatVal = String(shownParams.outputFormat ?? schemaProps.outputFormat?.default ?? 'png')
@@ -437,8 +438,7 @@ export function DynamicInspector({
         {Object.entries(schemaProps).map(([key, prop]) => {
           if (skipKeys.has(key)) return null
           const title = prop.title ?? key
-          const val = currentParams[key] ?? (key === 'negativePrompt' && typeof prop.default === 'string'
-            ? pluginText(pluginId, prop.default) : prop.default)
+          const val = shownParams[key]
 
           if (prop.type === 'boolean') {
             return (

@@ -843,7 +843,6 @@ const ja: Record<string, string> = {
   'canvas.arrange': '自動整列',
   'canvas.disconnect': '接続を解除',
   'canvas.connection': '{from} → {to}',
-  'canvas.missingInput': '先に「{name}」に素材を追加または生成してください',
   'canvas.previewCandidate': '候補 #{n} をプレビュー',
   'canvas.pickCandidate': '候補 #{n} を確定',
   'canvas.unsupportedFile': '未対応のファイル：{name}',

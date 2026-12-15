@@ -14,9 +14,10 @@ import {
   unexpectedGatewayResponse, normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
   resolveSizeFromResAspect, summarizeDiagnostics, validateEditLayer, validateOpenAiImageSize, type OpenAiImageInput
 } from '@bowerbird/pipeline-kit'
+import { creatorParams } from '@bowerbird/schema'
 import { composeFullPrompt, IMAGE_KIND_PRESETS } from './presets.js'
 import {
-  DEFAULT_COUNT, buildDynamicImageSchema, findProfileForModel, isDiffusionModel, isGeminiModel, type ImageGatewayProfile
+  buildDynamicImageSchema, findProfileForModel, isDiffusionModel, isGeminiModel, type ImageGatewayProfile
 } from './schema.js'
 import { callNanoBanana, geminiNoImage, isNanoBanana3, nanoBananaMaskMargin, planNanoBanana } from './nano-banana.js'
 import { listGatewayModels } from './model-list.js'
@@ -225,12 +226,18 @@ export default defineServerPlugin({
         return buildDynamicImageSchema(query, readProfiles(ctx), ctx.settings.get<string>('defaultModel') ?? 'gpt-image-2.6-sunburst')
       },
       async run(request, job) {
-        const p = { ...(request.params ?? {}) } as GenParams
+        const supplied = (request.params ?? {}) as Record<string, unknown>
         const profiles = readProfiles(ctx)
         const defaultModel = ctx.settings.get<string>('defaultModel') ?? 'gpt-image-2.6-sunburst'
         const defaultProfileId = ctx.settings.get<string>('defaultProfileId') ?? 'openai-images'
         const styleAnchor = ctx.settings.get<string>('styleAnchor') ?? ''
-        const model = (p.model ?? defaultModel).trim()
+        const model = String(supplied.model ?? defaultModel).trim()
+        const sources = request.sourceInputs ?? request.inputs
+        const { schema } = buildDynamicImageSchema({
+          modelId: model, inputKinds: sources.map(() => 'image'), inputCount: sources.length
+        }, profiles, defaultModel)
+        const p = creatorParams(schema, supplied) as GenParams
+        if (supplied.n == null && (job.delivery !== 'pick' || job.replaceAssetId)) p.n = 1
         const profile = findProfileForModel(profiles, model, defaultProfileId)
         if (!profile) throw new LocalizedError(materializeMessage(msg`没有可用的生图网关配置`))
 
@@ -261,15 +268,10 @@ export default defineServerPlugin({
         const isGem = !isDiff && isGeminiModel(model, profile)
         // Only this model goes through the Interactions API; the other Gemini models keep generateContent / predict.
         const isNb3 = isGem && isNanoBanana3(model)
-        if (!isGem && p.complexity === undefined) {
-          const { schema } = buildDynamicImageSchema({ modelId: model, inputKinds: inputs.map(() => 'image'), inputCount: inputs.length }, profiles, defaultModel)
-          const fields = schema.properties as Record<string, { default?: GenParams['complexity'] }>
-          p.complexity = fields.complexity?.default
-        }
         const locking = Boolean(p.maskPngBase64 || p.markupPngBase64) && p.compositeOutsideMask !== false
         const format = locking || isGem ? 'png' : p.outputFormat ?? 'png'
-        const background = p.background ?? preset?.defaultBackground
-        let size = isGem ? undefined : p.size === 'custom' ? p.customSize : (p.size ?? preset?.defaultSize)
+        const background = p.background
+        let size = isGem ? undefined : p.size === 'custom' ? p.customSize : p.size
         // `auto` is the Nano Banana 3 form's "not chosen"; left over on a node switched to another model it means the same.
         const aspectGiven = p.aspect && p.aspect !== 'auto' ? p.aspect : undefined
         if (!isGem && (p.res || aspectGiven)) {
@@ -291,7 +293,7 @@ export default defineServerPlugin({
           if (!original || (isGem && !isNb3) || (mask && markup)) throw new LocalizedError(materializeMessage(msg`编辑需要一张底图和一个受支持的 PNG 图层`))
           baseSize = await validateEditLayer(original, editLayer.bytes)
         }
-        const count = Number(p.n ?? (job.delivery === 'pick' && !job.replaceAssetId ? DEFAULT_COUNT : 1))
+        const count = Number(p.n)
         if (!Number.isInteger(count) || count < 1 || count > 4) throw new LocalizedError(materializeMessage(msg`候选数量必须为 1 到 4 的整数`))
         if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new LocalizedError(materializeMessage(msg`替换资产时只能生成一个输出`))
         if (isGem && !isNb3 && !isGatewayUrl(profile.baseUrl.trim())) throw new LocalizedError(invalidGatewayUrl)

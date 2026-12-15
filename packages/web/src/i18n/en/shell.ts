@@ -354,7 +354,6 @@ const en: Record<string, string> = {
   'canvas.arrange': 'Auto-layout',
   'canvas.disconnect': 'Disconnect',
   'canvas.connection': '{from} → {to}',
-  'canvas.missingInput': 'Generate or add media to {name} first',
   'canvas.previewCandidate': 'Preview candidate #{n}',
   'canvas.pickCandidate': 'Finalize candidate #{n}',
   'canvas.unsupportedFile': 'Unsupported file: {name}',

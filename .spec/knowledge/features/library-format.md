@@ -132,7 +132,7 @@ MyLibrary/
 - 必填：`bb`、`id`、`hash`、`stage`、`created`。其余缺省时按空值处理。
 - 顶层字段按这个顺序写出：`bb`、`id`、`hash`、`stage`、`tags`、`description`、`fields`、`auto`、`relations`、`review`、`discarded`、`versions`、`auxiliary`、`bundle`、`thumbnail`、`views`、`provenance`、`created`、`modified`，不认识的字段跟在后面。
 - [废弃](discard.md)标记含 `by` 和 `at`，可省略 `note`。未废弃时整个键省略。给只被看见的文件标废弃会写下 `.bmeta`，取消时只删掉这个键。磁盘格式仍为 1，旧版按未知键保留它。索引结构由 2 升至 3，第一次打开时重建索引。
-- `provenance` 里的键按 `method`、`tool`、`plugin`、`prompt`、`params`、`batch`、`by`、`at`、`note` 写出。
+- `provenance` 里的键按 `method`、`tool`、`plugin`、`prompt`、`params`、`batch`、`by`、`at`、`note`、`noteI18n` 写出。备注有译文时，`noteI18n` 保存原文 `source` 和按语言标识排列的译文 `translations`。
 - `provenance` 的输入不写在出处里：用了哪些资产，由来源关系与参考关系表达，关系上带 `role` 和对方当时的指纹（ADR-070）。
 - `created` 记第一次写元数据文件的时间与执行者。只被看见的文件不记创建者，创建时间用文件自己的时间。
 - `bb` 不是 1 的元数据文件按解析不了处理，登记「元数据冲突」。

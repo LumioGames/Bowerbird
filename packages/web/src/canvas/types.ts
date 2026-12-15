@@ -200,7 +200,14 @@ const CANVAS_PARAM_KEYS = new Set(['model', 'grid'])
  * or when it declares no fields, nothing can be told apart and everything stays.
  */
 export function formParams(params: Record<string, unknown> | undefined, form: DynamicParamSchema | null | undefined): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => CANVAS_PARAM_KEYS.has(key) || formDeclares(form, key)))
+  const fields = form?.schema.properties as Record<string, { 'x-showWhen'?: Record<string, unknown> }> | undefined
+  return Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => {
+    if (CANVAS_PARAM_KEYS.has(key)) return true
+    if (!formDeclares(form, key)) return false
+    const when = fields?.[key]?.['x-showWhen']
+    return !when || Object.entries(when).every(([field, value]) =>
+      Array.isArray(value) ? value.includes(params?.[field]) : value === params?.[field])
+  }))
 }
 
 /** Whether `key` is one of the form's fields. Without a server form, or one that declares no fields, everything counts. */
@@ -212,7 +219,9 @@ export function formDeclares(form: DynamicParamSchema | null | undefined, key: s
 /** Capture the exact upstream selections used for a round, including the order of references. */
 export function inputKey(inputs: ConnectedInput[]): string {
   return JSON.stringify(inputs.map(({ edge, source }) => {
-    const candidate = currentCandidate(source)
+    const candidate = source.assetId
+      ? source.rounds?.flatMap(round => round.candidates).find(c => c.picked && c.pickedAssetId === source.assetId)
+      : currentCandidate(source)
     return [edge.from, candidate?.jobId, candidate?.id ?? source.assetId, source.kind === 'prompt' ? source.prompt : undefined, edge.weight, edge.adapter]
   }))
 }

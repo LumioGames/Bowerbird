@@ -225,12 +225,13 @@ describe('gemini-nano-banana-3 · request', () => {
     })
   })
 
-  it('sends only what was asked for: no aspect, size tier, background or thinking level unless given', async () => {
+  it('uses the form defaults for the art type, resolution and thinking level', async () => {
     const sent = fakeGemini(async () => imageReply([await createSolidPng(8, 8, { r: 0, g: 0, b: 0 })]))
     const ctx = await activate()
     await run(ctx, { params: { model: MODEL, prompt: 'anything', aspect: 'auto', background: 'auto' } })
     expect(sent[0]!.body).toEqual({
-      model: MODEL, input: [{ type: 'text', text: 'anything.' }], response_format: { type: 'image', mime_type: 'image/png' }, store: false
+      model: MODEL, input: [{ type: 'text', text: 'anything.' }], generation_config: { thinking_level: 'medium' },
+      response_format: { type: 'image', mime_type: 'image/png', aspect_ratio: '3:2', image_size: '1K' }, store: false
     })
   })
 
@@ -242,8 +243,8 @@ describe('gemini-nano-banana-3 · request', () => {
     const dry = JSON.parse((await run(ctx, { params, dryRun: true })).message)
     expect(dry.preview.ignoredParams).toEqual(['size', 'quality', 'moderation', 'outputFormat', 'seed'])
     const { candidates } = await run(ctx, { params })
-    expect(Object.keys(sent[0]!.body).sort()).toEqual(['input', 'model', 'response_format', 'store'])
-    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(Object.keys(sent[0]!.body).sort()).toEqual(['generation_config', 'input', 'model', 'response_format', 'store'])
+    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K', aspect_ratio: '3:2', background: 'opaque' })
     expect(candidates[0]!.meta!.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/已忽略.*size、quality、moderation、outputFormat、seed/)]))
     // what was not sent is not recorded as used either
     const recorded = candidates[0]!.registerDefaults!.provenance!.params as Record<string, unknown>
@@ -462,11 +463,11 @@ describe('gemini-nano-banana-3 · masked edit', () => {
     // the icon preset asks for a transparent background on its own
     const params = { model: MODEL, prompt: 'x', kind: 'icon', maskPngBase64: MASK_B64 }
     const dry = JSON.parse((await run(ctx, { params, sourceInputs: [base], dryRun: true })).message)
-    expect(dry.preview.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(dry.preview.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
     expect(dry.preview.ignoredParams).toEqual(['background'])
 
     const { candidates } = await run(ctx, { params, sourceInputs: [base] })
-    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(sent[0]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
     const warnings = candidates[0]!.meta!.warnings as string[]
     expect(warnings).toEqual(expect.arrayContaining([expect.stringContaining('带遮罩时出不了透明底')]))
     // and nothing complains that the opaque result is not transparent
@@ -475,7 +476,7 @@ describe('gemini-nano-banana-3 · masked edit', () => {
 
     // an explicit opaque is not sent either; the result is opaque anyway, so there is nothing to warn about
     const opaque = await run(ctx, { params: { ...params, background: 'opaque' }, sourceInputs: [base] })
-    expect(sent[1]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png' })
+    expect(sent[1]!.body.response_format).toEqual({ type: 'image', mime_type: 'image/png', image_size: '1K' })
     expect((opaque.candidates[0]!.meta!.warnings as string[]).some(w => w.includes('透明底'))).toBe(false)
   })
 

@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { ViewGrid } from '@bowerbird/schema'
 import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginContext } from '@bowerbird/plugin-sdk'
 import { msg } from './messages.en.js'
-import { materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
+import { creatorParams, materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
 import {
   cropTurnaroundViews, gatewayError, gatewayFailureMessage, gatewayKey, installCommandFor, invalidGatewayUrl, invalidMcpUrl, isGatewayUrl, isMcpUrl,
   locateExecutable, McpClientPool, redactGatewayText, scanLocalMcpConfigs, summarizeDiagnostics, type McpTransportConfig
@@ -222,15 +222,13 @@ export default defineServerPlugin({
         return buildModelSchema(ctx, query.inputKinds.includes('model'))
       },
       async run(request, job) {
-        const p = (request.params ?? {}) as ModelParams
+        const fromModel = (request.sourceInputs ?? request.inputs).some(input =>
+          ('candidate' in input ? input.candidate.kind : input.asset.format) === 'model')
+        const p = creatorParams(buildModelSchema(ctx, fromModel).schema, (request.params ?? {}) as Record<string, unknown>) as Required<ModelParams>
         const transport = readTransport(ctx)
-        const modelVersion = p.model ?? ctx.settings.get<string>('modelVersion') ?? 'v3.1-20260211'
-        const topology = p.topology ?? ctx.settings.get<'quad' | 'tri'>('topology') ?? 'quad'
-        const maxTriangles = Number(p.maxTriangles ?? ctx.settings.get<number>('maxTriangles') ?? 5000)
-        const retopo = p.retopo ?? ctx.settings.get<boolean>('retopo') ?? true
-        const pbrBake = p.pbrBake ?? ctx.settings.get<boolean>('pbrBake') ?? true
-        const autoRig = p.autoRig ?? ctx.settings.get<boolean>('autoRig') ?? false
-        const count = Number(p.n ?? (job.delivery === 'pick' && !job.replaceAssetId ? DEFAULT_COUNT : 1))
+        const { model: modelVersion, topology, retopo, pbrBake, autoRig } = p
+        const maxTriangles = Number(p.maxTriangles)
+        const count = Number(p.n)
         if (!Number.isInteger(count) || count < 1 || count > 2) throw new LocalizedError(materializeMessage(msg`模型候选数量必须为 1 或 2`))
         if (retopo && (!['quad', 'tri'].includes(topology) || !Number.isInteger(maxTriangles) || maxTriangles < 500 || maxTriangles > 50000)) {
           throw new LocalizedError(materializeMessage(msg`请检查拓扑和面数上限`))

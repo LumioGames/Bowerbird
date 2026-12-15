@@ -359,7 +359,7 @@ export const JobInfo = z.object({
   kind: z.enum(['process', 'create', 'render', 'action']),
   canvasId: z.string().optional(),
   nodeId: z.string().optional(),
-  pickedAssetId: Guid.optional(),
+  pickedAssets: z.record(z.string(), Guid).optional(),
   /** Action jobs: the action id (`pluginId:actionId`) and the selection it ran on. */
   actionId: z.string().optional(),
   stage: PipelineStage.optional(),
@@ -461,6 +461,24 @@ export const DynamicParamSchema = z.object({
   hints: z.record(z.string(), z.string()).optional()
 })
 export type DynamicParamSchema = z.infer<typeof DynamicParamSchema>
+
+/** Resolve the same defaults for a creator and its form, including defaults selected by an enum. */
+export function creatorParams(schema: DynamicParamSchema['schema'], supplied: Record<string, unknown>) {
+  type Field = { default?: unknown; 'x-defaults'?: Record<string, Record<string, unknown>> }
+  const fields = (schema.properties ?? {}) as Record<string, Field>
+  const values: Record<string, unknown> = {}
+  for (const [key, field] of Object.entries(fields)) {
+    if (field.default !== undefined) values[key] = field.default
+  }
+  for (const [key, field] of Object.entries(fields)) {
+    const choice = String(supplied[key] ?? values[key])
+    if (!field['x-defaults'] || !Object.hasOwn(field['x-defaults'], choice)) continue
+    for (const [name, value] of Object.entries(field['x-defaults'][choice]!)) {
+      if (Object.hasOwn(fields, name)) values[name] = value
+    }
+  }
+  return { ...values, ...supplied }
+}
 
 /** One candidate staged in `waiting-pick` (ADR-106). */
 export const CandidateFileView = z.object({

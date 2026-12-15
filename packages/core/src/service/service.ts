@@ -809,6 +809,11 @@ export class LibraryServiceImpl implements LibraryService {
     if (changes.length) await this.core.writeMeta(p, meta)
     else await this.core.indexOnly(p, meta)
     this.store.setFile(p, st.size, st.mtimeMs, hash)
+    // Publish the format before returning the registration, under the existing write lock.
+    const fileRef = this._plugins && await this.assetFile(meta.id)
+    const identified = fileRef && await this._plugins?.identify(fileRef)
+    if (identified) this.store.prep('UPDATE assets SET format=?, plugin=? WHERE id=?')
+      .run(identified.format, identified.pluginId, meta.id)
     if (changes.some(c => c.field === 'relations')) for (const r of meta.relations ?? []) this.relationPipeline(meta.id, r.type)
     await this.core.integrity.refresh([meta.id, ...(meta.relations ?? []).map(r => r.to)])
     this.core.hooks.enqueue(meta.id, 'all', { priority: 1, reason: 'registered' })

@@ -843,7 +843,6 @@ const ko: Record<string, string> = {
   'canvas.arrange': '자동 정렬',
   'canvas.disconnect': '연결 해제',
   'canvas.connection': '{from} → {to}',
-  'canvas.missingInput': '먼저 {name}에 미디어를 생성하거나 추가하세요',
   'canvas.previewCandidate': '후보 #{n} 미리 보기',
   'canvas.pickCandidate': '후보 #{n} 확정',
   'canvas.unsupportedFile': '지원하지 않는 파일: {name}',

@@ -536,7 +536,11 @@ export const CreateRunRequest = z.object({
   params: z.unknown(),
   inputs: z.array(z.union([
     z.object({ role: z.string(), id: Guid }),
-    z.object({ role: z.string(), candidateRef: z.object({ jobId: z.string().min(1), cid: z.string().min(1) }) })
+    z.object({ role: z.string(), candidateRef: z.object({
+      jobId: z.string().min(1), cid: z.string().min(1),
+      /** Use the displayed candidate as an edit base without registering it. */
+      fileOnly: z.boolean().optional()
+    }) })
   ])).default([]),
   folder: z.string().optional(),
   /** Delivery gate: `pick` stages candidates for review/canvas, `auto` registers immediately (ADR-106). */

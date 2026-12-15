@@ -72,14 +72,23 @@ export function localeChain(locale: string): Locale[] {
   return [...new Set<Locale>([first, 'en', SOURCE_LOCALE])]
 }
 
-/** `{name}` placeholders filled from params; unknown ones are left as they are. */
+const placeholder = /\{(\w+)(?:\|([^{}|]+)\|([^{}|]+))?\}/g
+
+/** Fill ordinary placeholders and choose singular or plural forms. Leave missing parameters intact. */
 export function fillPlaceholders(s: string, params?: Record<string, string | number>): string {
-  return params ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m)) : s
+  if (!params) return s
+  return s.replace(placeholder, (match, key: string, one: string | undefined, many: string) => {
+    if (!(key in params)) return match
+    const value = String(params[key])
+    // Manifest patterns capture counts as strings, as do formatted UI counts.
+    if (one === undefined) return value
+    return value === '1' ? one : many
+  })
 }
 
-/** The `{name}` placeholders a string uses (dictionary checks). */
+/** Parameter names used by either placeholder form (dictionary checks). */
 export function placeholdersOf(s: string): string[] {
-  return [...new Set([...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]!))].sort()
+  return [...new Set([...s.matchAll(placeholder)].map(m => m[1]!))].sort()
 }
 
 /**

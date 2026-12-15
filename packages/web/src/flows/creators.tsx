@@ -89,7 +89,7 @@ export function useDialogCreatorResults(lib: string) {
     const outputs = job.outputs
     const open = () => openAssetDetail(navigate, lib, outputs[0]!, { list: outputs })
     if (outputs.length === 1 && current.current === origin) return open()
-    toast({ kind: 'success', title: outputs.length === 1 ? t('cr.completedOne') : t('cr.completed', { n: outputs.length }),
+    toast({ kind: 'success', title: t('cr.completed', { n: outputs.length }),
       action: { label: t('common.open'), onClick: open } })
   }, [lib, navigate, pending])
 

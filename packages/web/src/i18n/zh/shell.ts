@@ -142,7 +142,6 @@ const zh: Record<string, string> = {
   'lib.name.taken': '「{name}」已经存在，里面有内容；换一个名称',
   'first.title': '打开 {path}',
   'first.count': '{files} 个文件 · {folders} 个文件夹',
-  'first.countRest': '个文件 · {folders} 个文件夹',
   'first.bmeta': '文件只被读取，原文件不改动。给文件记下标签、关系或出处后，它旁边才会多一个同名的 .bmeta。',
   'first.unsupported': '还没有插件能读的格式',
   'first.unsupportedNote': '这些文件照样收进资产库，装好插件后再生成预览。',
@@ -318,7 +317,6 @@ const zh: Record<string, string> = {
   'fp.saveSmart': '保存为智能文件夹',
 
   /* grid */
-  'grid.newAsset': '有 {n} 个新资产 · 显示',
   'grid.newAssets': '有 {n} 个新资产 · 显示',
   'grid.label': '资产',
   'cell.processing': '正在处理',
@@ -676,7 +674,6 @@ const zh: Record<string, string> = {
   'cr.noneForRole': '没有可用的{role}',
   'cr.to': '放到 {folder}',
   'cr.completed': '已创建 {n} 个资产',
-  'cr.completedOne': '已创建 1 个资产',
   'cr.started': '已开始{name}',
   'cr.viewJobs': '查看任务',
   'cr.needInput': '先选一个{role}',

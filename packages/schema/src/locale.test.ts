@@ -34,6 +34,17 @@ describe('locales', () => {
     expect(parseAcceptLanguage('zh-CN;q=0, *;q=0')).toBeUndefined()
     expect(parseAcceptLanguage('zh;q=0, en;q=0, ja;q=0, ko;q=0')).toBeUndefined()
   })
+  it('selects English forms alongside ordinary placeholders', () => {
+    const template = '{name} read {n} {n|file|files}'
+    for (const n of [0, 1, 2]) {
+      expect(fillPlaceholders(template, { name: 'Lee', n })).toBe(`Lee read ${n} ${n === 1 ? 'file' : 'files'}`)
+    }
+    expect(fillPlaceholders(template, { name: 'Lee' })).toBe('Lee read {n} {n|file|files}')
+    expect(fillPlaceholders(template)).toBe(template)
+    expect(placeholdersOf('{n|file|files} {name}')).toEqual(['n', 'name'])
+    expect(fillPlaceholders('{name} {n} {name}', { name: '{n}', n: 1 })).toBe('{n} 1 {n}')
+    expect(localizeText('读了 1 个文件', 'en', { en: { '读了 {n} 个文件': 'Read {n} {n|file|files}' } })).toBe('Read 1 file')
+  })
   it('fills and lists placeholders', () => {
     expect(fillPlaceholders('{n} 个 · {name}', { n: 3 })).toBe('3 个 · {name}')
     expect(placeholdersOf('{b} {a} {b}')).toEqual(['a', 'b'])

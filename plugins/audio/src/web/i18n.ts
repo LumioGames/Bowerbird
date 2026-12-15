@@ -29,7 +29,7 @@ const EN: Record<Key, string> = {
   reasonAudio: 'Audio is compared as two waveforms one above the other',
   seconds: '{s} s',
   'tech.duration': 'Duration', 'tech.channels': 'Channels', 'tech.sampleRate': 'Sample rate', 'tech.bitDepth': 'Bit depth', 'tech.codec': 'Codec', 'tech.loudness': 'Loudness', 'tech.peak': 'Peak',
-  'tech.row.mono': 'Mono', 'tech.row.stereo': 'Stereo', 'tech.row.channelsN': '{n} channels'
+  'tech.row.mono': 'Mono', 'tech.row.stereo': 'Stereo', 'tech.row.channelsN': '{n} {n|channel|channels}'
 }
 
 const JA: Record<Key, string> = {

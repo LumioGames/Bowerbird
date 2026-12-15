@@ -70,7 +70,7 @@ const SCENARIOS: Scenario[] = [
       const inspector = root.locator('aside[aria-label="检查器"]')
       await expect(inspector).toContainText(/\d+ 个 · [\d.]+ [KMG]?B/)
       await expect(inspector.locator('dt:text-is("最近修改") + dd')).toContainText('·')
-      await expect(inspector.locator('dt:text-is("完整性问题") + dd')).toHaveText(/\d+/)
+      await expect(inspector.locator('dt:text-matches("^(完整性问题|有问题)$") + dd')).toHaveText(/\d+/)
     },
     app: async page => { await browseFolder(page, bb, 'props/chest') },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`) } },
@@ -328,6 +328,9 @@ const MODEL_CAMERA_APP: Matcher[] = ['镜头']
 /** ADR-132: the prototype has not added the sidebar's discarded view yet. */
 const DISCARDED_VIEW: Matcher[] = ['废弃']
 const DISCARDED_ROLE: Matcher[] = ['treeitem "废弃 #"']
+/** The product unified the wording to「完整性」(inspector overview: 完整性问题); the prototype is not redrawn and still says 有问题. */
+const INTEGRITY_LABEL_APP: Matcher[] = ['完整性问题']
+const INTEGRITY_LABEL_PROTO: Matcher[] = ['有问题']
 /** ADR-132: nor the asset menu's「标为废弃」, nor the relation graph's legend switch that folds discarded drafts. */
 const DISCARD_MENU: Matcher[] = ['标为废弃']
 const DISCARD_MENU_ROLE: Matcher[] = ['menuitem "标为废弃"']
@@ -337,7 +340,7 @@ const PLACE_IN_SCENE: Matcher[] = [/^放进场景…/, '#D 场景']
 const PLACE_IN_SCENE_ROLE: Matcher[] = [/^menuitem "放进场景…/]
 
 const KNOWN: Record<string, Known> = {
-  browse: { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
+  browse: { onlyApp: [...INTEGRITY_LABEL_APP, ...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...FOLDER_DEFAULTS_APPLY, ...RENDERING, ...DATA], onlyProto: [...INTEGRITY_LABEL_PROTO, ...RENDERING, ...DATA, ...ICON_ONLY_FOOTER], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...ICON_ONLY_FOOTER] },
   inspector: { onlyApp: [...DISCARDED_VIEW, ...FINISHED_ONLY, ...DOC_TYPE_MARK, ...RENDERING, ...DATA, ...F_MODEL_TECH, ...PROVENANCE_APP], onlyProto: [...RENDERING, ...DATA, ...F_MODEL_TECH, ...ICON_ONLY_FOOTER, ...PROVENANCE_PROTO], rolesOnlyApp: [...DISCARDED_ROLE, ...NAMED_ROLES, ...ICON_ONLY_FOOTER], rolesOnlyProto: [...NAMED_ROLES, ...INSPECTOR_REL_ROWS, ...ICON_ONLY_FOOTER] },
   detail: {
     onlyApp: [...LOOKDEV_APP, ...LOOK_SOURCE_APP, ...MODEL_PANEL_EXTRA, ...MODEL_ANIMATION_APP, ...MODEL_CAMERA_APP], onlyProto: [...LOOKDEV_PROTO, ...MODEL_ANIMATION_PROTO],

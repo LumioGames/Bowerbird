@@ -620,7 +620,7 @@ export const RenderResultFields = z.object({
   aspect: z.number().optional(),
   /** The browser could not render it (e.g.「这台电脑的浏览器放不了这种视频（ProRes 4444）」); no parts are sent. */
   error: z.string().optional(),
-  errorI18n: LocalizedMessage.optional(),
+  errorI18n: LocalizedMessage.optional().catch(undefined),
   failureReason: z.string().optional(),
   /** Whether retrying can help (an undecodable codec cannot). */
   retryable: z.boolean().optional()

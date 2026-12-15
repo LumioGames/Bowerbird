@@ -4,6 +4,7 @@
  */
 import type { z } from 'zod'
 import { ACTOR_HEADER, API_BASE } from './primitives.js'
+import type { Locale } from './locale.js'
 import type { ErrorCode } from './api.js'
 import type * as A from './api.js'
 import type { AssetDetail, IssuesQuery } from './index.js'
@@ -13,7 +14,7 @@ type In<T extends z.ZodTypeAny> = z.input<T>
 type Out<T extends z.ZodTypeAny> = z.output<T>
 
 export class BowerbirdApiError extends Error {
-  constructor(readonly status: number, readonly code: ErrorCode | 'network', message: string, readonly details?: Record<string, unknown>) {
+  constructor(readonly status: number, readonly code: ErrorCode | 'network', message: string, readonly details?: Record<string, unknown>, readonly contentLanguage?: string) {
     super(message)
     this.name = 'BowerbirdApiError'
   }
@@ -24,6 +25,8 @@ export interface ClientOptions {
   baseUrl?: string
   /** Actor sent with every request (`X-Bowerbird-Actor`). May be a function to read the latest value. */
   actor?: string | (() => string | undefined)
+  /** Omit to leave Accept-Language up to the transport. */
+  locale?: Locale | (() => Locale | undefined)
   fetch?: typeof fetch
   /** Extra headers (e.g. `Origin` for Node clients). */
   headers?: Record<string, string>
@@ -41,6 +44,8 @@ export function createApiClient(opts: ClientOptions = {}) {
     const h: Record<string, string> = { ...(opts.headers ?? {}), ...(extra ?? {}) }
     const actor = typeof opts.actor === 'function' ? opts.actor() : opts.actor
     if (actor) h[ACTOR_HEADER] = actor
+    const locale = typeof opts.locale === 'function' ? opts.locale() : opts.locale
+    if (locale) h['Accept-Language'] = locale
     return h
   }
 
@@ -67,7 +72,9 @@ export function createApiClient(opts: ClientOptions = {}) {
     if (!res.ok) {
       let body: { error?: { code?: ErrorCode; message?: string; details?: Record<string, unknown> } } = {}
       try { body = await res.json() } catch { /* not JSON */ }
-      throw new BowerbirdApiError(res.status, body.error?.code ?? 'internal', body.error?.message ?? res.statusText, body.error?.details)
+      const error = body?.error
+      const language = error?.message ? res.headers.get('Content-Language') ?? undefined : undefined
+      throw new BowerbirdApiError(res.status, error?.code ?? 'internal', error?.message ?? res.statusText, error?.details, language)
     }
     return res
   }

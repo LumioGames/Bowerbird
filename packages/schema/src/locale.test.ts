@@ -19,6 +19,8 @@ describe('locales', () => {
     expect(localeChain('de')).toEqual(['en', 'zh-CN'])
   })
   it('negotiates weighted language ranges in header order and ignores invalid weights', () => {
+    for (const header of ['fr', 'fr-FR,fr;q=0.9', 'en;q=bad, fr']) expect(parseAcceptLanguage(header)).toBe('en')
+    for (const header of ['*', 'fr, *', ';;;', 'fr;q=2']) expect(parseAcceptLanguage(header)).toBe('zh-CN')
     expect(parseAcceptLanguage()).toBe('zh-CN')
     expect(parseAcceptLanguage('')).toBe('zh-CN')
     expect(parseAcceptLanguage('fr, zh-TW;q=0.7, en-US; Q=0.95, ja;q=0')).toBe('en')

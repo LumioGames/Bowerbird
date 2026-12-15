@@ -2,12 +2,16 @@
  * Error model (api-and-agent.md「错误模型」): `{ error: { code, message, details? } }`.
  * CoreError codes map to the HTTP status of ERROR_CODES; anything unexpected is `internal` and logged.
  */
-import { ERROR_CODES, type ErrorCode } from '@bowerbird/schema'
+import { ERROR_CODES, formatMessage, messageOf, type ErrorCode, type Locale, type MessageTemplate } from '@bowerbird/schema'
+import { msg } from './messages.en.js'
 
 export class HttpError extends Error {
-  constructor(readonly status: number, readonly code: ErrorCode, message: string, readonly details?: Record<string, unknown>) {
-    super(message)
+  declare readonly messageTemplate?: MessageTemplate
+
+  constructor(readonly status: number, readonly code: ErrorCode, message: string | MessageTemplate, readonly details?: Record<string, unknown>) {
+    super(formatMessage(message))
     this.name = 'HttpError'
+    if (typeof message !== 'string') Object.defineProperty(this, 'messageTemplate', { value: message })
   }
 }
 
@@ -19,15 +23,20 @@ export function isCoreError(e: unknown): e is Error & { code: ErrorCode; details
     && Object.prototype.hasOwnProperty.call(ERROR_CODES, (e as unknown as { code: string }).code)
 }
 
-export function toHttpError(e: unknown): { status: number; body: ErrorBody; unexpected: boolean } {
-  if (e instanceof HttpError) return { status: e.status, body: body(e.code, e.message, e.details), unexpected: false }
-  if (isCoreError(e)) return { status: ERROR_CODES[e.code], body: body(e.code, e.message, e.details), unexpected: e.code === 'internal' }
+export function toHttpError(e: unknown, locale?: Locale): { status: number; body: ErrorBody; unexpected: boolean } {
+  const http = e instanceof HttpError
+  if (http || isCoreError(e)) {
+    const status = http ? e.status : ERROR_CODES[e.code]
+    const unexpected = !http && e.code === 'internal'
+    return { status, body: body(e.code, formatMessage(messageOf(e), locale), e.details), unexpected }
+  }
   const fe = e as { statusCode?: number; code?: string; message?: string; validation?: unknown }
   if (typeof fe?.statusCode === 'number' && fe.statusCode >= 400 && fe.statusCode < 500) {
-    if (fe.statusCode === 404) return { status: 404, body: body('not_found', '找不到这个地址'), unexpected: false }
-    return { status: 400, body: body('validation_failed', `请求内容不合法：${fe.message ?? ''}`.trim(), fe.code ? { reason: fe.code } : undefined), unexpected: false }
+    if (fe.statusCode === 404) return { status: 404, body: body('not_found', formatMessage(msg`找不到这个地址`, locale)), unexpected: false }
+    const message = formatMessage(msg`请求内容不合法：${fe.message ?? ''}`, locale).trim()
+    return { status: 400, body: body('validation_failed', message, fe.code ? { reason: fe.code } : undefined), unexpected: false }
   }
-  return { status: 500, body: body('internal', '服务内部错误，详情见运行日志'), unexpected: true }
+  return { status: 500, body: body('internal', formatMessage(msg`服务内部错误，详情见运行日志`, locale)), unexpected: true }
 }
 
 function body(code: ErrorCode, message: string, details?: Record<string, unknown>): ErrorBody {
@@ -44,10 +53,10 @@ export function parse<T>(schema: SafeParser<T>, value: unknown, where = 'body'):
   if (r.success) return r.data
   const issues = r.error.issues.map(i => ({ path: [where, ...i.path.map(String)].join('.'), message: i.message }))
   const firstIssue = issues[0]
-  throw new HttpError(400, 'validation_failed', `请求内容不合法：${firstIssue ? `${firstIssue.path} ${firstIssue.message}` : where}`, { issues })
+  throw new HttpError(400, 'validation_failed', msg`请求内容不合法：${firstIssue ? `${firstIssue.path} ${firstIssue.message}` : where}`, { issues })
 }
 
-export function notFound(message = '找不到这个资源'): HttpError { return new HttpError(404, 'not_found', message) }
+export function notFound(message: string | MessageTemplate = msg`找不到这个资源`): HttpError { return new HttpError(404, 'not_found', message) }
 
 /**
  * Keep only what the client sent. `LibrarySettings.partial()` and `MachineConfig.partial()` still apply their

@@ -23,6 +23,8 @@ import {
 } from '@bowerbird/schema'
 import type { CallContext, Hub, LibraryService } from '@bowerbird/core'
 import { HttpError, notFound, onlyGiven, parse, toHttpError } from './errors.js'
+import { msg } from './messages.en.js'
+import { requestLocale, setContentLanguage, varyByLanguage } from './request-locale.js'
 import { checkRequestOrigin, isLocalRequest, originError, parseActor, sameBundleSubresource, type OriginPolicy } from './security.js'
 import { maskSecretsWithSchema, restoreSecretsWithSchema } from './secrets.js'
 import { SENT, contentDisposition, safeJoin, sendFile, sendStream, thumbnailMime, webAssetMime, withCharset, type Sent } from './files.js'
@@ -135,6 +137,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /* ───────────── request gate: host/origin, actor, access control ───────────── */
 
   app.addHook('onRequest', async (request, reply) => {
+    const locale = requestLocale(request)
+    setContentLanguage(reply, locale)
     const routeUrl = request.routeOptions.url ?? ''
     const params = (request.params ?? {}) as Record<string, string>
     const bundleRead = (request.method === 'GET' || request.method === 'HEAD') && routeUrl === endpointRoute('bundleFile').url
@@ -153,7 +157,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (request.url.startsWith(API_BASE + '/') && !request.url.startsWith(HEALTH_URL) && request.method !== 'OPTIONS') {
       actor = await accessControl(request, actor, isLocal)
     }
-    request.bb = { actor, isLocal, signal: ac.signal }
+    request.bb = { actor, isLocal, signal: ac.signal, locale }
   })
 
   /**
@@ -175,7 +179,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const plugins = svc.plugins()
       for (const { pluginId, provider } of plugins.auth()) {
         const decision = await plugins.invoke(pluginId, 'auth.check', () => provider.check(incoming))
-        if (!decision.allow) throw new HttpError(decision.status ?? 403, 'forbidden', decision.message ?? '请求被拒绝', { reason: 'auth', plugin: pluginId })
+        if (!decision.allow) throw new HttpError(decision.status ?? 403, 'forbidden', decision.message ?? msg`请求被拒绝`, { reason: 'auth', plugin: pluginId })
         if (decision.actor && !named) named = decision.actor
       }
     }
@@ -206,9 +210,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /* ───────────── errors ───────────── */
 
   app.setErrorHandler((err, request, reply) => {
-    const mapped = toHttpError(err)
+    const mapped = toHttpError(err, requestLocale(request))
     if (mapped.unexpected) log.error('request failed', { method: request.method, url: request.url.split('?')[0], error: (err as Error)?.message, stack: (err as Error)?.stack })
     if (reply.sent || reply.raw.headersSent) { reply.raw.destroy(); return }
+    varyByLanguage(reply)
     void reply.code(mapped.status).header('Content-Type', 'application/json; charset=utf-8').send(mapped.body)
   })
 
@@ -223,6 +228,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const out = await handler(request, reply, request.bb)
         if (out === SENT || reply.sent || reply.raw.headersSent) return reply
         if (out === undefined) return reply.code(204).send()
+        varyByLanguage(reply)
         return reply.send(out)
       }
     })
@@ -276,13 +282,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return maskInfo(await svc.info(ctx))
   })
   on('libraryReveal', async (request, _r, ctx) => {
-    if (!ctx.isLocal) throw new HttpError(403, 'not_local', '这个操作只在服务所在的电脑上执行，只接受那台电脑发来的请求')
+    if (!ctx.isLocal) throw new HttpError(403, 'not_local', msg`这个操作只在服务所在的电脑上执行，只接受那台电脑发来的请求`)
     await (await lib(request)).reveal(null, ctx)
   })
   on('rescanStop', async request => { await (await lib(request)).stopScan() })
   // the folder chooser browses this computer's disk: only for a browser on this computer; others type the path
   on('fsFolders', async (request, _r, ctx) => {
-    if (!ctx.isLocal) throw new HttpError(403, 'not_local', '浏览文件夹只在服务所在的电脑上可用；从其他电脑请直接输入路径')
+    if (!ctx.isLocal) throw new HttpError(403, 'not_local', msg`浏览文件夹只在服务所在的电脑上可用；从其他电脑请直接输入路径`)
     return listFolders(one(q(request).path))
   })
   on('config', async () => configResponse())
@@ -372,8 +378,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     on(name, async (request, _r, ctx) => {
       const req = parse(PluginToggleRequest, body(request))
       const svc = await resolveLibrary(request, req.library)
-      if (!svc) throw notFound('还没有资产库')
-      if (!svc.setPluginEnabled) throw new HttpError(501, 'unsupported', '这个版本的内核还不能启用或禁用插件')
+      if (!svc) throw notFound(msg`还没有资产库`)
+      if (!svc.setPluginEnabled) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不能启用或禁用插件`)
       await svc.setPluginEnabled(param(request, 'id'), enabled, ctx)
       return pluginList(request, ctx, svc.id)
     })
@@ -392,14 +398,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   })
   on('pluginDiagnose', async request => {
     const id = param(request, 'id')
-    if (!hub.plugins.diagnose) throw new HttpError(501, 'unsupported', '当前内核版本不支持插件诊断')
+    if (!hub.plugins.diagnose) throw new HttpError(501, 'unsupported', msg`当前内核版本不支持插件诊断`)
     const libId = one(q(request).library)
     return hub.plugins.diagnose(id, libId)
   })
   on('pluginWeb', async (request, reply) => {
     const id = param(request, 'id')
     const entry = hub.plugins.webEntry(id)
-    if (!entry || !fs.existsSync(entry)) throw notFound('这个插件没有网页模块')
+    if (!entry || !fs.existsSync(entry)) throw notFound(msg`这个插件没有网页模块`)
     if (fs.existsSync(entry + '.map')) reply.header('SourceMap', `${path.basename(entry)}.map`)
     return sendFile(request, reply, { absPath: entry, name: path.basename(entry), mime: 'text/javascript' }, { cacheControl: 'no-cache' })
   })
@@ -438,14 +444,14 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       try {
         const fields = parse(RegisterFields, jsonField(mp.fields, 'meta'), 'meta')
         const up = mp.file('file') ?? mp.files.find(f => f.field !== 'meta')
-        if (!up && !fields.path) throw new HttpError(400, 'validation_failed', '请求内容不合法：需要上传文件，或给出资产库内的路径 path')
+        if (!up && !fields.path) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：需要上传文件，或给出资产库内的路径 path`)
         const res = await svc.register({ fields, ...(up ? { file: { name: up.filename, tmpPath: up.tmpPath } } : {}) }, ctx)
         reply.code(res.skipped ? 200 : 201)
         return res
       } finally { await mp.cleanup() }
     }
     const fields = parse(RegisterFields, body(request))
-    if (!fields.path) throw new HttpError(400, 'validation_failed', '请求内容不合法：需要上传文件，或给出资产库内的路径 path')
+    if (!fields.path) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：需要上传文件，或给出资产库内的路径 path`)
     const res = await svc.register({ fields }, ctx)
     reply.code(res.skipped ? 200 : 201)
     return res
@@ -464,7 +470,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     try {
       const fields = parse(ContentReplaceFields, jsonField(mp.fields, 'meta'), 'meta')
       const up = mp.file('file') ?? mp.files.find(f => f.field !== 'meta')
-      if (!up) throw new HttpError(400, 'validation_failed', '请求内容不合法：需要上传文件')
+      if (!up) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：需要上传文件`)
       return await svc.replaceContent(id, { name: up.filename, tmpPath: up.tmpPath }, fields.note, ctx)
     } finally { await mp.cleanup() }
   })
@@ -496,7 +502,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   for (const name of ['open', 'reveal'] as const) {
     on(name, async (request, _r, ctx) => {
       const id = guidParam(request)
-      if (!ctx.isLocal) throw new HttpError(403, 'not_local', '这个操作只在服务所在的电脑上执行，只接受那台电脑发来的请求')
+      if (!ctx.isLocal) throw new HttpError(403, 'not_local', msg`这个操作只在服务所在的电脑上执行，只接受那台电脑发来的请求`)
       const svc = await lib(request)
       await (name === 'open' ? svc.open(id, ctx) : svc.reveal(id, ctx))
     })
@@ -505,7 +511,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const id = guidParam(request)
     const variant = parse(ThumbVariant, one(q(request).variant) ?? 'thumb', 'variant')
     const abs = await (await lib(request)).thumbnailFile(id, variant)
-    if (!abs) throw notFound('还没有缩略图')
+    if (!abs) throw notFound(msg`还没有缩略图`)
     const keyed = one(q(request).v) !== undefined
     return sendFile(request, reply, { absPath: abs, name: `${id}-${variant}${path.extname(abs)}`, mime: thumbnailMime(abs) },
       { cacheControl: keyed ? 'public, max-age=31536000, immutable' : 'no-cache' })
@@ -516,7 +522,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const mp = await readMultipart(request, svc.paths.tmpDir)
     try {
       const part = mp.file('image') ?? mp.files[0]
-      if (!part) throw new HttpError(400, 'validation_failed', '请求内容不合法：需要图片 image')
+      if (!part) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：需要图片 image`)
       const bytes = await mp.bytes(part.field)
       return await svc.setManualThumbnail(id, bytes!, ctx)
     } finally { await mp.cleanup() }
@@ -542,15 +548,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   on('versionStoreSync', async (request, _r, ctx) => (await lib(request)).syncVersionStore(ctx))
   on('slotFile', async (request, reply) => {
     const f = await (await lib(request)).slotFile(guidParam(request), param(request, 'slot'))
-    if (!f) throw notFound('这个位置名没有对应的资产')
+    if (!f) throw notFound(msg`这个位置名没有对应的资产`)
     return sendFile(request, reply, f, { download: flag(q(request).download) })
   })
   on('bundleFile', async (request, reply) => {
     const inner = param(request, '*')
     // `\` counts as a separator too (Windows paths): no `..` / `.` segment in either spelling.
-    if (!inner || inner.split(/[\\/]/).some(s => s === '..' || s === '.') || inner.includes('\0')) throw notFound('包内没有这个文件')
+    if (!inner || inner.split(/[\\/]/).some(s => s === '..' || s === '.') || inner.includes('\0')) throw notFound(msg`包内没有这个文件`)
     const f = await (await lib(request)).bundleFile(guidParam(request), inner)
-    if (!f) throw notFound('包内没有这个文件')
+    if (!f) throw notFound(msg`包内没有这个文件`)
     // Full Referer on the page's own sub-resource requests, so the Origin: null exception can check it (ADR-043).
     return sendFile(request, reply, f, { referrerPolicy: 'no-referrer-when-downgrade' })
   })
@@ -625,7 +631,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   for (const [name, accept] of [['libraryTagAccept', true], ['libraryTagDismiss', false]] as const) {
     on(name, async (request, _r, ctx) => {
       const req = parse(LibraryTagRequest, body(request))
-      if (!req.all && !req.tag) throw new HttpError(400, 'validation_failed', '请求内容不合法：需要 tag，或 all: true')
+      if (!req.all && !req.tag) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：需要 tag，或 all: true`)
       const svc = await lib(request)
       const tag = req.all ? null : req.tag!
       return accept ? svc.acceptTagEverywhere(tag, ctx) : svc.dismissTagEverywhere(tag, ctx)
@@ -667,13 +673,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   on('actions', async request => {
     const ids = (list(q(request).ids) ?? []).map(id => parse(Guid, id, 'ids'))
     const svc = await lib(request)
-    if (!svc.actions) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持插件动作')
+    if (!svc.actions) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持插件动作`)
     return { actions: await svc.actions(ids) }
   })
   on('actionRun', async (request, reply, ctx) => {
     const req = parse(ActionRunRequest, body(request))
     const svc = await lib(request)
-    if (!svc.runAction) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持插件动作')
+    if (!svc.runAction) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持插件动作`)
     const job = await svc.runAction(param(request, 'id'), { ids: req.ids, ...(req.params !== undefined ? { params: req.params } : {}) }, ctx)
     reply.code(202)
     return job
@@ -681,7 +687,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   on('creators', async request => ({ creators: await (await lib(request)).creators() }))
   on('creatorSchema', async request => {
     const svc = await lib(request)
-    if (!svc.creatorSchema) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持动态参数 Schema')
+    if (!svc.creatorSchema) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持动态参数 Schema`)
     const qs = q(request)
     const parsed = parse(CreatorSchemaQuery, {
       model: one(qs.model),
@@ -705,24 +711,24 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   on('job', async request => (await lib(request)).job(param(request, 'id')))
   on('jobCandidates', async request => {
     const svc = await lib(request)
-    if (!svc.jobCandidates) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持候选池')
+    if (!svc.jobCandidates) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持候选池`)
     return svc.jobCandidates(param(request, 'id'))
   })
   on('jobCandidateFile', async (request, reply) => {
     const svc = await lib(request)
-    if (!svc.jobCandidateFile) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持候选文件流')
+    if (!svc.jobCandidateFile) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持候选文件流`)
     const f = await svc.jobCandidateFile(param(request, 'id'), param(request, 'cid'))
     return sendFile(request, reply, { absPath: f.absPath, name: f.name, mime: f.mime }, { cacheControl: 'private, no-cache', download: one(q(request).download) === '1' })
   })
   on('jobPick', async (request, _r, ctx) => {
     const svc = await lib(request)
-    if (!svc.pickJobCandidates) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持挑选候选')
+    if (!svc.pickJobCandidates) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持挑选候选`)
     const req = parse(PickCandidatesRequest, body(request))
     return svc.pickJobCandidates(param(request, 'id'), req, ctx)
   })
   on('jobDiscardCandidates', async (request, _r, ctx) => {
     const svc = await lib(request)
-    if (!svc.discardJobCandidates) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持清理候选')
+    if (!svc.discardJobCandidates) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持清理候选`)
     await svc.discardJobCandidates(param(request, 'id'), ctx)
   })
   on('jobCancel', async (request, _r, ctx) => { await (await lib(request)).cancelJob(param(request, 'id'), ctx) })
@@ -736,9 +742,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const canvasCommands = async (request: FastifyRequest) => {
     const svc = await lib(request) as LibraryService & { canvases?: CanvasCommands }
     if (typeof svc.canvases?.list === 'function' && typeof svc.canvases.delete === 'function') return svc.canvases
-    const { CoreError } = await import('@bowerbird/core')
-    const { msg } = await import('@bowerbird/schema')
-    throw new CoreError('unsupported', msg`这个版本的内核还不支持列出和删除画布`)
+    throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持列出和删除画布`)
   }
   on('canvasList', async request => ({ canvases: await (await canvasCommands(request)).list() }))
   on('canvasDelete', async request => {
@@ -746,12 +750,12 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   })
   on('canvasGet', async request => {
     const svc = await lib(request)
-    if (!svc.canvas) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持画布草稿')
+    if (!svc.canvas) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持画布草稿`)
     return { workspace: await svc.canvas(param(request, 'workspaceId')) }
   })
   on('canvasPut', async (request, _r, ctx) => {
     const svc = await lib(request)
-    if (!svc.saveCanvas) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持画布草稿')
+    if (!svc.saveCanvas) throw new HttpError(501, 'unsupported', msg`这个版本的内核还不支持画布草稿`)
     const req = parse(CanvasPutRequest, body(request))
     return { workspace: await svc.saveCanvas(param(request, 'workspaceId'), req, ctx) }
   })
@@ -775,9 +779,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const req = parse(ExportRequest, fields ? exportFromForm(fields) : body(request), form ? 'form' : 'body')
     const svc = await lib(request)
     if (req.dir !== undefined) {
-      if (form) throw new HttpError(400, 'validation_failed', '请求内容不合法：表单只用来下载压缩包，导出到目录请用 JSON 请求')
-      if (!ctx.isLocal) throw new HttpError(403, 'not_local', '导出到目录只在服务所在的电脑上执行；从其他电脑请下载压缩包')
-      if (!path.isAbsolute(req.dir)) throw new HttpError(400, 'validation_failed', '请求内容不合法：dir 必须是绝对路径')
+      if (form) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：表单只用来下载压缩包，导出到目录请用 JSON 请求`)
+      if (!ctx.isLocal) throw new HttpError(403, 'not_local', msg`导出到目录只在服务所在的电脑上执行；从其他电脑请下载压缩包`)
+      if (!path.isAbsolute(req.dir)) throw new HttpError(400, 'validation_failed', msg`请求内容不合法：dir 必须是绝对路径`)
       return svc.exportToDir({ ...req, dir: req.dir }, ctx)
     }
     const files = await svc.exportFiles(req)
@@ -879,7 +883,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           }
         }
       }
-      throw notFound('插件没有登记这个接口')
+      throw notFound(msg`插件没有登记这个接口`)
     }
   })
 
@@ -930,7 +934,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       void reply.type('text/html; charset=utf-8').sendFile('index.html')
       return
     }
-    void reply.code(404).header('Content-Type', 'application/json; charset=utf-8').send({ error: { code: 'not_found', message: '找不到这个地址' } })
+    throw notFound(msg`找不到这个地址`)
   })
 
   app.addHook('onClose', async () => { sse.closeAll() })

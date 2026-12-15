@@ -26,6 +26,11 @@ describe('CoreError', () => {
     expect(outer.message).toBe('失败：找不到 x')
   })
 
+  it('keeps the original failure when an array slips through', () => {
+    const error = new CoreError('validation_failed', msg`列表 ${['a', 'b'] as any}`)
+    expect(error.message).toBe('列表 a,b')
+  })
+
   it('keeps in-process arguments out of ordinary JSON logs', () => {
     const error = new CoreError('not_found', msg`找不到 ${1n}`)
     expect(formatMessage(error, 'en')).toBe('Missing 1')

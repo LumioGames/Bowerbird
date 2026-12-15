@@ -33,6 +33,6 @@ describe('video time maths', () => {
   })
   it('names saved frames and undecodable codecs', () => {
     expect(frameFileName('intro.v2.mp4', 7)).toBe('intro.v2_f007.png')
-    expect(undecodableMessage('ProRes 4444')).toBe('这台电脑的浏览器放不了这种视频（ProRes 4444）')
+    expect(undecodableMessage('ProRes 4444').source).toBe('这台电脑的浏览器放不了这种视频（ProRes 4444）')
   })
 })

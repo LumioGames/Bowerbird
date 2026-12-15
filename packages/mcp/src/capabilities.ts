@@ -7,6 +7,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
+import { LocalApiError, msg } from './messages.en.js'
+import { formatMessage, joinMessages, messageOf, type Locale } from '@bowerbird/schema'
+import { en } from './capability-text.en.js'
 import {
   BowerbirdApiError, FOLDER_DEFAULT_ITEMS, Filter, ISSUE_LEVELS, ISSUE_TYPES, ON_CONFLICT, SORT_KEYS, STAGES, VIEW_NAMES, WHEN_VALUES, parseQueryText,
   type ApiClient, type ApplyItem, type ApplyResponse, type AssetDetail, type FolderDefaultsRequest, type LibraryInfo, type ProvenanceInput,
@@ -36,6 +39,7 @@ export interface ArgSpec {
   flag?: string
   /** Validation of a JSON value (MCP input schema; command line parses JSON first). */
   schema?: z.ZodTypeAny
+  itemDescription?: string
   /** Offered on one side only (e.g. reading a manifest file is a command-line convenience). */
   only?: 'cli' | 'mcp'
   /** 每一项是 名=值；命令行上逗号后面跟着 名= 才算下一项，所以值里可以有逗号 */
@@ -43,6 +47,7 @@ export interface ArgSpec {
 }
 
 export interface CapContext {
+  locale?: Locale
   client: ApiClient
   /** Library id (the given one, the server's default, or the only one). */
   library(): Promise<string>
@@ -136,7 +141,7 @@ async function access(ctx: CapContext, lib: string): Promise<{ info: LibraryInfo
   return { info, local: info.isLocal && fs.existsSync(info.root) }
 }
 
-const ref = (ctx: CapContext, lib: string, r: string) => resolveAssetId(ctx.client, lib, r, ctx.cwd)
+const ref = (ctx: CapContext, lib: string, r: string) => resolveAssetId(ctx.client, lib, r, ctx.cwd, ctx.locale)
 
 /** A folder as given: library-relative (`.` or nothing = the library root), or a folder of this computer inside the library. */
 async function folderRef(ctx: CapContext, lib: string, given: string): Promise<string> {
@@ -146,17 +151,17 @@ async function folderRef(ctx: CapContext, lib: string, given: string): Promise<s
   const abs = path.resolve(ctx.cwd, t.replace(/^~(?=$|[\\/])/, process.env.HOME ?? '~'))
   if (path.resolve(info.root) === abs) return ''
   const rel = relativeToRoot(info.root, abs)
-  if (rel === null) throw new BowerbirdApiError(404, 'not_found', `${t} 不在资产库「${info.name}」里`)
+  if (rel === null) throw new LocalApiError(404, 'not_found', msg`${t} 不在资产库「${info.name}」里`, ctx.locale)
   return rel
 }
 const absLocal = (ctx: CapContext, p: string) => path.resolve(ctx.cwd, p.replace(/^~(?=$|[\\/])/, process.env.HOME ?? '~'))
 
 /** `k=v` pairs → an object; values that read as JSON (numbers, true/false, quoted strings, arrays) are taken as such. */
-export function keyValues(list: string[]): Record<string, unknown> {
+export function keyValues(list: string[], locale?: Locale): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const kv of list) {
     const i = kv.indexOf('=')
-    if (i <= 0) throw new BowerbirdApiError(400, 'validation_failed', `参数要写成 名=值：${kv}`)
+    if (i <= 0) throw new LocalApiError(400, 'validation_failed', msg`参数要写成 名=值：${kv}`, locale)
     const v = kv.slice(i + 1)
     let val: unknown = v
     try { val = JSON.parse(v) } catch { /* plain text */ }
@@ -210,14 +215,14 @@ async function normalizeItems(ctx: CapContext, lib: string, raw: unknown[]): Pro
   for (const [i, r] of raw.entries()) {
     try {
       const parsed = ApplyItemZ.safeParse(r)
-      if (!parsed.success) throw new BowerbirdApiError(400, 'validation_failed', `第 ${i + 1} 项不合法：${parsed.error.issues.map(x => `${x.path.join('.')} ${x.message}`).join('；')}`)
+      if (!parsed.success) throw new LocalApiError(400, 'validation_failed', msg`第 ${i + 1} 项不合法：${joinMessages(parsed.error.issues.map(x => `${x.path.join('.')} ${x.message}`), msg`；`)}`, ctx.locale)
       const it = parsed.data as ApplyItem & { id?: string }
       const out: ApplyItem = { ...it }
       if (it.id && !/^[0-9a-f]{8}-/.test(it.id)) { out.id = await resolveTo(it.id) }
       if (it.path && isFilesystemRef(it.path)) {
         acc ??= await access(ctx, lib)
         const rel = relativeToRoot(acc.info.root, absLocal(ctx, it.path))
-        if (rel === null) throw new BowerbirdApiError(404, 'not_found', `${it.path} 不在资产库「${acc.info.name}」里`)
+        if (rel === null) throw new LocalApiError(404, 'not_found', msg`${it.path} 不在资产库「${acc.info.name}」里`, ctx.locale)
         out.path = rel
       }
       if (it.relations) {
@@ -228,7 +233,7 @@ async function normalizeItems(ctx: CapContext, lib: string, raw: unknown[]): Pro
       }
       items.push(out)
     } catch (e) {
-      errors.set(i, errorText(e))
+      errors.set(i, errorText(e, ctx.locale))
       items.push({ id: '00000000-0000-7000-8000-000000000000', fields: {} }) // placeholder, answered with the error
     }
   }
@@ -259,14 +264,14 @@ function readManifest(ctx: CapContext, file: string): unknown[] {
   return t.split(/\r?\n/).map((l, i) => {
     const s = l.trim()
     if (!s) return null
-    try { return JSON.parse(s) } catch { throw new BowerbirdApiError(400, 'validation_failed', `清单第 ${i + 1} 行不是 JSON：${clip(s)}`) }
+    try { return JSON.parse(s) } catch { throw new LocalApiError(400, 'validation_failed', msg`清单第 ${i + 1} 行不是 JSON：${clip(s)}`, ctx.locale) }
   }).filter(x => x !== null)
 }
 const clip = (s: string) => (s.length > 60 ? s.slice(0, 59) + '…' : s)
 
 async function fetchImage(ctx: CapContext, url: string): Promise<{ data: string; mimeType: string } | null> {
   try {
-    const res = await ctx.fetch(new URL(url, ctx.baseUrl).href, { headers: ctx.actorHeader ? { 'x-bowerbird-actor': ctx.actorHeader } : {} })
+    const res = await ctx.fetch(new URL(url, ctx.baseUrl).href, { headers: { ...(ctx.actorHeader ? { 'x-bowerbird-actor': ctx.actorHeader } : {}), ...(ctx.locale ? { 'Accept-Language': ctx.locale } : {}) } })
     if (!res.ok) return null
     const mimeType = (res.headers.get('content-type') ?? 'image/png').split(';')[0]!.trim()
     if (!mimeType.startsWith('image/')) return null
@@ -284,13 +289,13 @@ function batchOf(files: string[], provenance: ProvenanceInput): string {
 }
 
 /** `WxH` (also `W×H`, `W*H`) or one number for a square; at least 1, at most 8192 a side. */
-export function parseSize(v: string | undefined): { width: number; height: number } {
+export function parseSize(v: string | undefined, locale?: Locale): { width: number; height: number } {
   if (v === undefined || v === '') return { width: 1024, height: 1024 }
   const m = /^\s*(\d+)\s*(?:[x×X*]\s*(\d+))?\s*$/.exec(v)
   const w = m ? Number(m[1]) : NaN
   const h = m ? Number(m[2] ?? m[1]) : NaN
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > 8192 || h > 8192) {
-    throw new BowerbirdApiError(400, 'validation_failed', `尺寸要写成 宽x高 或一个数（1 到 8192）：${v}`)
+    throw new LocalApiError(400, 'validation_failed', msg`尺寸要写成 宽x高 或一个数（1 到 8192）：${v}`, locale)
   }
   return { width: w, height: h }
 }
@@ -342,11 +347,11 @@ const MAX_RENDER_FRAMES = 10000
 const MCP_INLINE_FRAMES = 24
 
 /** One line of `build` for one product. */
-function productLine(p: ProductResult): string {
-  if (p.outcome === 'registered') return `已登记 ${p.path}`
-  if (p.outcome === 'replaced') return `已替换 ${p.path}`
-  if (p.outcome === 'unchanged') return `没变 ${p.path}`
-  return `没写 ${p.path}：同名的文件不是这份源生成的`
+function productLine(p: ProductResult, locale?: Locale): string {
+  if (p.outcome === 'registered') return formatMessage(msg`已登记 ${p.path}`, locale)
+  if (p.outcome === 'replaced') return formatMessage(msg`已替换 ${p.path}`, locale)
+  if (p.outcome === 'unchanged') return formatMessage(msg`没变 ${p.path}`, locale)
+  return formatMessage(msg`没写 ${p.path}：同名的文件不是这份源生成的`, locale)
 }
 
 /** A renderer from before the stream, as a stream: everything is drawn first, then handed to the sink. */
@@ -404,7 +409,7 @@ export const CAPABILITIES: Capability[] = [
         ...(parsed.q ? { q: parsed.q } : {}), ...(Object.keys(filter).length ? { filter } : {}),
         ...(str(a.sort) ? { sort: a.sort as never } : {}), limit: num(a.limit) ?? 50, ...(str(a.cursor) ? { cursor: str(a.cursor) } : {})
       })
-      return { text: searchText(res), data: res }
+      return { text: searchText(res, ctx.locale), data: res }
     }
   },
   {
@@ -419,8 +424,8 @@ export const CAPABILITIES: Capability[] = [
       const id = await ref(ctx, lib, String(a.ref))
       const [asset, summary] = await Promise.all([ctx.client.assets.get(lib, id), ctx.client.assets.summary(lib, id).catch(() => null)])
       const img = bool(a.image) && summary?.image ? await fetchImage(ctx, summary.image) : null
-      const note = overviewNote(summary, !!(bool(a.image) && summary?.image && !img))
-      return { text: `${detailText(asset, summary)}\n${note}`, data: { asset, summary }, ...(img ? { images: [img] } : {}) }
+      const note = overviewNote(summary, !!(bool(a.image) && summary?.image && !img), ctx.locale)
+      return { text: `${detailText(asset, summary, ctx.locale)}\n${note}`, data: { asset, summary }, ...(img ? { images: [img] } : {}) }
     }
   },
   {
@@ -437,7 +442,7 @@ export const CAPABILITIES: Capability[] = [
       const id = await ref(ctx, lib, String(a.ref))
       const types = strs(a.types)
       const res = await ctx.client.assets.lineage(lib, id, { ...(str(a.direction) ? { direction: a.direction as never } : {}), ...(types.length ? { types } : {}), ...(num(a.depth) ? { depth: num(a.depth) } : {}) })
-      return { text: lineageText(res), data: res }
+      return { text: lineageText(res, ctx.locale), data: res }
     }
   },
   {
@@ -473,7 +478,7 @@ export const CAPABILITIES: Capability[] = [
       for (const s of strs(a.source)) relations.push({ type: 'source', to: await ref(ctx, lib, s), ...(role ? { role } : {}) })
       for (const s of strs(a.reference)) relations.push({ type: 'reference', to: await ref(ctx, lib, s), ...(role ? { role } : {}) })
       for (const r of (a.relations as Array<z.infer<typeof RelationZ>> | undefined) ?? []) relations.push({ ...r, to: await ref(ctx, lib, r.to) })
-      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
       let provenance: ProvenanceInput | undefined
       if (str(a.method) || str(a.tool) || str(a.prompt) || Object.keys(params).length || str(a.note)) {
         provenance = {
@@ -499,21 +504,21 @@ export const CAPABILITIES: Capability[] = [
           const inLib = acc.local ? relativeToRoot(acc.info.root, abs) : null
           const result = inLib
             ? await ctx.client.assets.register(lib, { ...fields, path: inLib })
-            : await ctx.client.assets.register(lib, { ...fields, ...(typeof a.folder === 'string' ? { folder: a.folder } : {}), ...(str(a.name) && files.length === 1 ? { name: str(a.name) } : {}) }, await fileForUpload(abs))
+            : await ctx.client.assets.register(lib, { ...fields, ...(typeof a.folder === 'string' ? { folder: a.folder } : {}), ...(str(a.name) && files.length === 1 ? { name: str(a.name) } : {}) }, await fileForUpload(abs, ctx.locale))
           registered.push({ file, result })
         } catch (e) {
           // stop at the first failure and say what is already in the library
-          const error = e instanceof BowerbirdApiError ? { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } : { code: 'internal', message: (e as Error)?.message ?? String(e) }
+          const error = e instanceof BowerbirdApiError ? { code: e.code, message: formatMessage(messageOf(e), ctx.locale), ...(e.details ? { details: e.details } : {}) } : { code: 'internal', message: (e as Error)?.message ?? String(e) }
           failed = { file, error, notRun: files.slice(i + 1) }
           break
         }
       }
       const f = failed
       const text = [
-        ...registered.map(r => registerText(r.result, r.file)),
-        ...stageNotesText(registered.flatMap(r => (r.result.stage ? [{ path: r.result.asset?.path ?? r.file, note: r.result.stage }] : [])), files.length),
-        ...(provenance?.batch ? [`批次 ${provenance.batch}`] : []),
-        ...(f ? [`没有登记 ${f.file}：${f.error.message}`, ...(f.notRun.length ? [`没有处理：${f.notRun.join('、')}`] : []), ...(registered.length ? [`已登记的 ${registered.length} 个留在资产库里`] : [])] : [])
+        ...registered.map(r => registerText(r.result, r.file, ctx.locale)),
+        ...stageNotesText(registered.flatMap(r => (r.result.stage ? [{ path: r.result.asset?.path ?? r.file, note: r.result.stage }] : [])), files.length, false, ctx.locale),
+        ...(provenance?.batch ? [formatMessage(msg`批次 ${provenance.batch}`, ctx.locale)] : []),
+        ...(f ? [formatMessage(msg`没有登记 ${f.file}：${f.error.message}`, ctx.locale), ...(f.notRun.length ? [formatMessage(msg`没有处理：${joinMessages(f.notRun, msg`、`)}`, ctx.locale)] : []), ...(registered.length ? [formatMessage(msg`已登记的 ${registered.length} 个留在资产库里`, ctx.locale)] : [])] : [])
       ].join('\n')
       return { text, data: { registered, failed: f, ...(provenance?.batch ? { batch: provenance.batch } : {}) }, failed: !!f }
     }
@@ -529,10 +534,10 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const raw = [...(str(a.file) ? readManifest(ctx, str(a.file)!) : []), ...((a.items as unknown[] | undefined) ?? [])]
-      if (!raw.length) throw new BowerbirdApiError(400, 'validation_failed', '清单是空的：给出清单文件或 items')
+      if (!raw.length) throw new LocalApiError(400, 'validation_failed', msg`清单是空的：给出清单文件或 items`, ctx.locale)
       const { items, errors } = await normalizeItems(ctx, lib, raw)
       const res = await applyAll(ctx, lib, items, errors, bool(a.dryRun))
-      return { text: applyText(res), data: res, failed: res.results.some(r => r.error) }
+      return { text: applyText(res, ctx.locale), data: res, failed: res.results.some(r => r.error) }
     }
   },
   {
@@ -544,12 +549,12 @@ export const CAPABILITIES: Capability[] = [
       { name: 'remove', kind: 'strings', description: '去掉的标签，可重复或用逗号分隔' }
     ],
     async run(ctx, a) {
-      if (!strs(a.add).length && !strs(a.remove).length) throw new BowerbirdApiError(400, 'validation_failed', '用 --add 或 --remove 给出标签')
+      if (!strs(a.add).length && !strs(a.remove).length) throw new LocalApiError(400, 'validation_failed', msg`用 --add 或 --remove 给出标签`, ctx.locale)
       const lib = await ctx.library()
       const items: ApplyItem[] = []
       for (const r of strs(a.refs)) items.push({ id: await ref(ctx, lib, r), tags: { ...(strs(a.add).length ? { add: strs(a.add) } : {}), ...(strs(a.remove).length ? { remove: strs(a.remove) } : {}) } })
       const res = await applyAll(ctx, lib, items, new Map(), false)
-      return { text: applyText(res), data: res, failed: res.results.some(r => r.error) }
+      return { text: applyText(res, ctx.locale), data: res, failed: res.results.some(r => r.error) }
     }
   },
   {
@@ -566,7 +571,7 @@ export const CAPABILITIES: Capability[] = [
       const [from, to] = await Promise.all([ref(ctx, lib, String(a.from)), ref(ctx, lib, String(a.to))])
       const types = strs(a.types)
       const r = await ctx.client.relations.retarget(lib, { from, to, ...(types.length ? { types } : {}), dryRun: !bool(a.apply) })
-      const lines = [`${r.applied ? '已更换' : '预览（没有执行；加上 apply 执行）'}：${r.affected.length} 条关系`]
+      const lines = [formatMessage(msg`${r.applied ? msg`已更换` : msg`预览（没有执行；加上 apply 执行）`}：${r.affected.length} 条关系`, ctx.locale)]
       for (const x of r.affected) lines.push(`  ${x.assetId} ${x.assetName} ${x.type}${x.slot ? `(${x.slot})` : ''}`)
       return { text: lines.join('\n'), data: r }
     }
@@ -589,10 +594,10 @@ export const CAPABILITIES: Capability[] = [
         const dir = absLocal(ctx, str(a.to)!)
         if (acc.local) {
           const res = await (await ctx.client.exports.run(lib, { ...req, dir })).json() as { written: number; dir: string; bytes: number }
-          return { text: `已导出 ${res.written} 个文件（${res.bytes} 字节）到 ${res.dir}`, data: res }
+          return { text: formatMessage(msg`已导出 ${res.written} 个文件（${res.bytes} 字节）到 ${res.dir}`, ctx.locale), data: res }
         }
-        const r = await downloadExport(ctx.client, lib, req, dir)
-        return { text: `已下载 ${r.written} 个文件（${r.bytes} 字节）到 ${dir}\n${exportPlanText(r.plan)}`, data: { written: r.written, dir, bytes: r.bytes, files: r.plan.files } }
+        const r = await downloadExport(ctx.client, lib, req, dir, ctx.locale)
+        return { text: formatMessage(msg`已下载 ${r.written} 个文件（${r.bytes} 字节）到 ${dir}\n${exportPlanText(r.plan, ctx.locale)}`, ctx.locale), data: { written: r.written, dir, bytes: r.bytes, files: r.plan.files } }
       }
       const where = (x: Pick<AssetDetail, 'id' | 'path'>) => {
         const p = localPathOf(acc.info, x)
@@ -603,7 +608,7 @@ export const CAPABILITIES: Capability[] = [
       for (const id of ids) {
         const asset = await ctx.client.assets.get(lib, id)
         const entry: (typeof out)[number] = { id, at: where(asset) }
-        lines.push(`${acc.local ? '路径' : '地址'}：${entry.at}`)
+        lines.push(formatMessage(msg`${acc.local ? msg`路径` : msg`地址`}：${entry.at}`, ctx.locale))
         if (req.withDeps) {
           const plan = await ctx.client.exports.plan(lib, { ...req, ids: [id] })
           const deps = plan.files.filter(f => f.dependency)
@@ -611,8 +616,8 @@ export const CAPABILITIES: Capability[] = [
           const found = depIds.length ? (await ctx.client.search(lib, { filter: { ids: depIds, includeAuxiliary: true, review: [...ALL_REVIEW] }, limit: Math.min(1000, depIds.length) })).items : []
           const byId = new Map(found.map(s => [s.id, s]))
           entry.deps = deps.map(f => ({ path: f.path, assetId: f.assetId, at: byId.get(f.assetId) ? where(byId.get(f.assetId)!) : new URL(ctx.client.assets.fileUrl(lib, f.assetId, true), ctx.baseUrl).href }))
-          for (const d of entry.deps) lines.push(`  依赖 ${d.path} ← ${d.assetId}：${d.at}`)
-          if (deps.some(f => f.fromFile)) lines.push('  提示：有的依赖存放的名字和文件里写的不同；用 to 导出时按文件里写的名字写出')
+          for (const d of entry.deps) lines.push(formatMessage(msg`  依赖 ${d.path} ← ${d.assetId}：${d.at}`, ctx.locale))
+          if (deps.some(f => f.fromFile)) lines.push(formatMessage(msg`  提示：有的依赖存放的名字和文件里写的不同；用 to 导出时按文件里写的名字写出`, ctx.locale))
         }
         out.push(entry)
       }
@@ -633,22 +638,22 @@ export const CAPABILITIES: Capability[] = [
     ],
     async run(ctx, a) {
       const sizeGiven = str(a.size) !== undefined
-      const { width, height } = parseSize(str(a.size))
-      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      const { width, height } = parseSize(str(a.size), ctx.locale)
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
       const lib = await ctx.library()
       const id = await ref(ctx, lib, String(a.ref))
       const asset = await ctx.client.assets.get(lib, id)
-      if (!ctx.renderer) throw new BowerbirdApiError(503, 'unavailable', '这里不能出图：没有接上这台电脑的浏览器')
-      const who = `插件 ${asset.plugin ?? asset.format}`
+      if (!ctx.renderer) throw new LocalApiError(503, 'unavailable', msg`这里不能出图：没有接上这台电脑的浏览器`, ctx.locale)
+      const who = msg`插件 ${asset.plugin ?? asset.format}`
       const sequence = isSequenceRequest(params)
       if (params.frames !== undefined && params.frames !== null && String(params.frames).trim() !== '') {
         const n = Number(params.frames)
-        if (!Number.isInteger(n) || n < 1 || n > MAX_RENDER_FRAMES) throw new BowerbirdApiError(422, 'render_failed', `参数 frames 只能是 1..${MAX_RENDER_FRAMES} 的整数`)
+        if (!Number.isInteger(n) || n < 1 || n > MAX_RENDER_FRAMES) throw new LocalApiError(422, 'render_failed', msg`参数 frames 只能是 1..${MAX_RENDER_FRAMES} 的整数`, ctx.locale)
       }
       // MCP without out answers pictures, so it can take only a few: refused as soon as the count is known
       const out = str(a.out)
       const toFiles = ctx.surface === 'cli' || out !== undefined
-      const tooManyInline = () => new BowerbirdApiError(400, 'validation_failed', `超过 ${MCP_INLINE_FRAMES} 帧要给 out（输出目录）`)
+      const tooManyInline = () => new LocalApiError(400, 'validation_failed', msg`超过 ${MCP_INLINE_FRAMES} 帧要给 out（输出目录）`, ctx.locale)
       if (!toFiles && Number(params.frames) > MCP_INLINE_FRAMES) throw tooManyInline()
       let base = path.join(ctx.cwd, renderFileName(asset.name, params))
       if (out !== undefined) {
@@ -665,7 +670,7 @@ export const CAPABILITIES: Capability[] = [
       let bytes = 0
       const sink: StreamSink = {
         async plan(p) {
-          if (p.frames > MAX_RENDER_FRAMES) throw new BowerbirdApiError(422, 'render_failed', `一次最多 ${MAX_RENDER_FRAMES} 帧，这次要 ${p.frames} 帧`)
+          if (p.frames > MAX_RENDER_FRAMES) throw new LocalApiError(422, 'render_failed', msg`一次最多 ${MAX_RENDER_FRAMES} 帧，这次要 ${p.frames} 帧`, ctx.locale)
           if (!toFiles && p.frames > MCP_INLINE_FRAMES) throw tooManyInline()
           plan = p
           single = p.frames === 1 && !sequence
@@ -674,13 +679,13 @@ export const CAPABILITIES: Capability[] = [
         },
         async frame(png, info) {
           const p = plan
-          if (!p) throw new BowerbirdApiError(422, 'render_failed', `${who} 没有先给出图计划就交了帧`)
+          if (!p) throw new LocalApiError(422, 'render_failed', msg`${who} 没有先给出图计划就交了帧`, ctx.locale)
           const i = frames.length
-          if (i >= p.frames) throw new BowerbirdApiError(422, 'render_failed', `${who} 交回的帧比出图计划的 ${p.frames} 帧多`)
+          if (i >= p.frames) throw new LocalApiError(422, 'render_failed', msg`${who} 交回的帧比出图计划的 ${p.frames} 帧多`, ctx.locale)
           const size = pngSize(png)
-          if (!size) throw new BowerbirdApiError(422, 'render_failed', `${who} 给出的不是 PNG`)
+          if (!size) throw new LocalApiError(422, 'render_failed', msg`${who} 给出的不是 PNG`, ctx.locale)
           if (size.width !== p.width || size.height !== p.height) {
-            throw new BowerbirdApiError(422, 'render_failed', `${who} 交回的第 ${i + 1} 帧是 ${size.width}×${size.height}，出图计划是 ${p.width}×${p.height}`)
+            throw new LocalApiError(422, 'render_failed', msg`${who} 交回的第 ${i + 1} 帧是 ${size.width}×${size.height}，出图计划是 ${p.width}×${p.height}`, ctx.locale)
           }
           if (toFiles) await fs.promises.writeFile(files[i]!, png)
           else pngs.push(png)
@@ -691,15 +696,15 @@ export const CAPABILITIES: Capability[] = [
       const stream = ctx.renderer.renderStream ?? legacyStream(ctx.renderer, sequence)
       const { summary } = await stream({ baseUrl: ctx.baseUrl, library: lib, id, width, height, params, sizeGiven }, sink)
       const done = plan as Parameters<StreamSink['plan']>[0] | null
-      if (!done || !frames.length) throw new BowerbirdApiError(422, 'render_failed', `${who} 没有给出图片`)
-      if (frames.length < done.frames) throw new BowerbirdApiError(422, 'render_failed', `${who} 只交回了 ${frames.length} 帧，出图计划是 ${done.frames} 帧`)
+      if (!done || !frames.length) throw new LocalApiError(422, 'render_failed', msg`${who} 没有给出图片`, ctx.locale)
+      if (frames.length < done.frames) throw new LocalApiError(422, 'render_failed', msg`${who} 只交回了 ${frames.length} 帧，出图计划是 ${done.frames} 帧`, ctx.locale)
 
-      const said = [...(summary?.lines ?? []), ...(summary?.warnings ?? []).map(w => `提醒：${w}`)]
+      const said = [...(summary?.lines ?? []), ...(summary?.warnings ?? []).map(w => formatMessage(msg`提醒：${w}`, ctx.locale))]
       const data: Record<string, unknown> = { id, name: asset.name, width: done.width, height: done.height, frames: frames.length, fps: done.fps, bytes, params }
       if (!toFiles) {
         const head = single
-          ? `已出图 ${done.width}×${done.height}：${asset.name}`
-          : `已出图 ${frames.length} 帧（${done.width}×${done.height}${done.fps ? `，${done.fps} fps` : ''}）：${asset.name}`
+          ? formatMessage(msg`已出图 ${done.width}×${done.height}：${asset.name}`, ctx.locale)
+          : formatMessage(msg`已出图 ${frames.length} 帧（${done.width}×${done.height}${done.fps ? msg`，${done.fps} fps` : ''}）：${asset.name}`, ctx.locale)
         return {
           text: [head, ...said].join('\n'),
           data: { ...data, summary: summary ?? null },
@@ -710,7 +715,7 @@ export const CAPABILITIES: Capability[] = [
       const framesJson = framesJsonPath(base)
       const list = { asset: asset.name, width: done.width, height: done.height, fps: done.fps, frames, summary: summary ?? null }
       await fs.promises.writeFile(framesJson, JSON.stringify(list, null, 2) + '\n')
-      const where = `${frames.length} 帧写到 ${path.dirname(files[0]!)}（${frames[0]!.file} … ${frames.at(-1)!.file}），帧清单：${framesJson}`
+      const where = formatMessage(msg`${frames.length} 帧写到 ${path.dirname(files[0]!)}（${frames[0]!.file} … ${frames.at(-1)!.file}），帧清单：${framesJson}`, ctx.locale)
       return { text: [...said, where].join('\n'), data: { ...data, paths: files, framesJson, summary: summary ?? null } }
     }
   },
@@ -725,19 +730,19 @@ export const CAPABILITIES: Capability[] = [
       { name: 'params', kind: 'json', schema: z.record(z.string(), z.unknown()), description: '交给格式插件的参数（JSON 对象）' }
     ],
     async run(ctx, a) {
-      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
       const lib = await ctx.library()
       const id = await ref(ctx, lib, String(a.ref))
       const asset = await ctx.client.assets.get(lib, id)
-      if (!ctx.renderer?.build) throw new BowerbirdApiError(503, 'unavailable', '这里不能生成成品：没有接上这台电脑的浏览器')
+      if (!ctx.renderer?.build) throw new LocalApiError(503, 'unavailable', msg`这里不能生成成品：没有接上这台电脑的浏览器`, ctx.locale)
       // what is on disk now: an edited source, a product changed or removed by hand (as `rescan` does)
       await ctx.client.libraries.rescan(lib, { path: asset.path })
       const built = await ctx.renderer.build({ baseUrl: ctx.baseUrl, library: lib, id, params, ...(ctx.actorHeader ? { actorHeader: ctx.actorHeader } : {}) })
       const products = await writeProducts(ctx.client, lib, id, built.files, { method: `${asset.plugin ?? asset.format}/build` })
       const summary = built.summary ?? null
-      const said = [...(summary?.lines ?? []), ...(summary?.warnings ?? []).map(w => `提醒：${w}`)]
+      const said = [...(summary?.lines ?? []), ...(summary?.warnings ?? []).map(w => formatMessage(msg`提醒：${w}`, ctx.locale))]
       return {
-        text: [...said, ...products.map(productLine)].join('\n'),
+        text: [...said, ...products.map(p => productLine(p, ctx.locale))].join('\n'),
         data: { id, name: asset.name, params, summary, products },
         failed: products.some(p => p.outcome === 'refused')
       }
@@ -753,8 +758,8 @@ export const CAPABILITIES: Capability[] = [
     ],
     async run(ctx, a) {
       const lib = await ctx.library()
-      for (const t of strs(a.type)) if (!(ISSUE_TYPES as readonly string[]).includes(t)) throw new BowerbirdApiError(400, 'validation_failed', `没有这种问题类型：${t}`)
-      for (const t of strs(a.level)) if (!(ISSUE_LEVELS as readonly string[]).includes(t)) throw new BowerbirdApiError(400, 'validation_failed', `没有这个级别：${t}`)
+      for (const t of strs(a.type)) if (!(ISSUE_TYPES as readonly string[]).includes(t)) throw new LocalApiError(400, 'validation_failed', msg`没有这种问题类型：${t}`, ctx.locale)
+      for (const t of strs(a.level)) if (!(ISSUE_LEVELS as readonly string[]).includes(t)) throw new LocalApiError(400, 'validation_failed', msg`没有这个级别：${t}`, ctx.locale)
       const assetId = str(a.ref) ? await ref(ctx, lib, str(a.ref)!) : undefined
       const res = await ctx.client.issues.list(lib, { ...(strs(a.type).length ? { type: strs(a.type) as never } : {}), ...(strs(a.level).length ? { level: strs(a.level) as never } : {}), ...(assetId ? { assetId } : {}) })
       // the stage hint is not an issue (ADR-092): it follows the list unless the filters leave the hint level out;
@@ -763,7 +768,7 @@ export const CAPABILITIES: Capability[] = [
       if (!strs(a.type).length && (!strs(a.level).length || strs(a.level).includes('info'))) {
         differing = await ctx.client.folders.differing(lib, assetId ? { assetId } : {}).catch(() => null)
       }
-      return { text: [issuesText(res), ...(differing ? stageDifferencesText(differing) : [])].join('\n'), data: differing ? { ...res, stageDifferences: differing } : res }
+      return { text: [issuesText(res, ctx.locale), ...(differing ? stageDifferencesText(differing, ctx.locale) : [])].join('\n'), data: differing ? { ...res, stageDifferences: differing } : res }
     }
   },
   {
@@ -778,9 +783,9 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const ids = strs(a.ids)
-      if (!ids.length && !str(a.type)) throw new BowerbirdApiError(400, 'validation_failed', '给出问题标识，或用 --type 指定一类问题')
+      if (!ids.length && !str(a.type)) throw new LocalApiError(400, 'validation_failed', msg`给出问题标识，或用 --type 指定一类问题`, ctx.locale)
       const r = await ctx.client.issues.resolveMany(lib, { action: String(a.action), ...(a.params ? { params: a.params as Record<string, unknown> } : {}), ...(ids.length ? { ids } : { type: a.type as never }) })
-      const lines = [`已处理 ${r.resolved.length} 条${r.failed.length ? `，${r.failed.length} 条没有处理` : ''}`, ...r.failed.map(f => `  × ${f.id}：${f.message}`)]
+      const lines = [formatMessage(msg`已处理 ${r.resolved.length} 条${r.failed.length ? msg`，${r.failed.length} 条没有处理` : ''}`, ctx.locale), ...r.failed.map(f => formatMessage(msg`  × ${f.id}：${f.message}`, ctx.locale))]
       return { text: lines.join('\n'), data: r, failed: r.failed.length > 0 }
     }
   },
@@ -795,7 +800,7 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const by = str(a.by) ?? ctx.actor
-      if (!by) throw new BowerbirdApiError(400, 'validation_failed', '用 --by 指定执行者（或设置 BOWERBIRD_ACTOR / --name）')
+      if (!by) throw new LocalApiError(400, 'validation_failed', msg`用 --by 指定执行者（或设置 BOWERBIRD_ACTOR / --name）`, ctx.locale)
       const since = str(a.since)
       const modified = !since ? undefined : (WHEN_VALUES as readonly string[]).includes(since) ? parseQueryText(`when:${since}`).filter.modified : { after: since }
       const items: import('@bowerbird/schema').AssetSummary[] = []
@@ -806,7 +811,7 @@ export const CAPABILITIES: Capability[] = [
         cursor = res.items.length ? res.cursor : null
       } while (cursor && items.length < 10_000)
       const files = items.flatMap(s => [s.path, ...(s.metaPath ? [s.metaPath] : [])])
-      const text = [`${by} 改过 ${items.length} 个资产${since ? `（${since} 起）` : ''}`, ...items.map(summaryLine), ...(files.length ? ['要提交的文件：', ...files.map(f => '  ' + f)] : [])].join('\n')
+      const text = [formatMessage(msg`${by} 改过 ${items.length} 个资产${since ? msg`（${since} 起）` : ''}`, ctx.locale), ...items.map(item => summaryLine(item, ctx.locale)), ...(files.length ? [formatMessage(msg`要提交的文件：`, ctx.locale), ...files.map(f => '  ' + f)] : [])].join('\n')
       return { text, data: { by, items, files } }
     }
   },
@@ -817,7 +822,7 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       await ctx.client.libraries.rescan(lib, str(a.path) ? { path: str(a.path) } : {})
-      return { text: `已开始扫描${str(a.path) ? ` ${str(a.path)}` : ''}`, data: { started: true, path: str(a.path) ?? null } }
+      return { text: formatMessage(msg`已开始扫描${str(a.path) ? ` ${str(a.path)}` : ''}`, ctx.locale), data: { started: true, path: str(a.path) ?? null } }
     }
   },
   {
@@ -827,12 +832,12 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx) {
       const lib = await ctx.library()
       const v = await ctx.client.libraries.versionStore(lib)
-      if (!v.store) return { text: '没有启用版本插件：只有资产里的版本记录，旧版本的内容看不了', data: v }
-      const lines = [`版本插件：${v.store.displayName}（${v.store.id}）${v.unused.length ? `；同时启用了 ${v.unused.join('、')}，没有生效` : ''}`]
-      if (v.status) lines.push(`状态：${v.status.message ?? (v.status.ready ? '可用' : '还不能用')}${v.status.dirty ? '（有还没提交的改动）' : ''}`)
-      if (v.statusError) lines.push(`状态读不出来：${v.statusError}`)
-      if (v.failed) lines.push(`最近一次没能存成版本（${v.failed.at}）：${v.failed.error}`, `  ${v.failed.paths} 个文件等着；解决以后用 bb resolve version-commit-failed --action retry 再试，下一次改动也会再试`)
-      if (v.canSync) lines.push('可以同步：bb sync')
+      if (!v.store) return { text: formatMessage(msg`没有启用版本插件：只有资产里的版本记录，旧版本的内容看不了`, ctx.locale), data: v }
+      const lines = [formatMessage(msg`版本插件：${v.store.displayName}（${v.store.id}）${v.unused.length ? msg`；同时启用了 ${joinMessages(v.unused, msg`、`)}，没有生效` : ''}`, ctx.locale)]
+      if (v.status) lines.push(formatMessage(msg`状态：${v.status.message ?? (v.status.ready ? msg`可用` : msg`还不能用`)}${v.status.dirty ? msg`（有还没提交的改动）` : ''}`, ctx.locale))
+      if (v.statusError) lines.push(formatMessage(msg`状态读不出来：${v.statusError}`, ctx.locale))
+      if (v.failed) lines.push(formatMessage(msg`最近一次没能存成版本（${v.failed.at}）：${v.failed.error}`, ctx.locale), formatMessage(msg`  ${v.failed.paths} 个文件等着；解决以后用 bb resolve version-commit-failed --action retry 再试，下一次改动也会再试`, ctx.locale))
+      if (v.canSync) lines.push(formatMessage(msg`可以同步：bb sync`, ctx.locale))
       return { text: lines.join('\n'), data: v, failed: !!v.failed }
     }
   },
@@ -843,8 +848,8 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx) {
       const lib = await ctx.library()
       const r = await ctx.client.libraries.syncVersionStore(lib)
-      if (r.conflicts.length) return { text: ['没有同步：', ...r.conflicts.map(c => `  ${c}`)].join('\n'), data: r, failed: true }
-      const text = r.pulled || r.pushed ? `已同步：${[r.pulled ? `拉下 ${r.pulled} 个版本` : '', r.pushed ? `推上 ${r.pushed} 个版本` : ''].filter(Boolean).join('，')}` : '已经是最新的，没有要同步的'
+      if (r.conflicts.length) return { text: [formatMessage(msg`没有同步：`, ctx.locale), ...r.conflicts.map(c => `  ${c}`)].join('\n'), data: r, failed: true }
+      const text = r.pulled || r.pushed ? formatMessage(msg`已同步：${joinMessages([r.pulled ? msg`拉下 ${r.pulled} 个版本` : '', r.pushed ? msg`推上 ${r.pushed} 个版本` : ''].filter(Boolean), msg`，`)}`, ctx.locale) : formatMessage(msg`已经是最新的，没有要同步的`, ctx.locale)
       return { text, data: r }
     }
   },
@@ -865,12 +870,12 @@ export const CAPABILITIES: Capability[] = [
           done.push({ id, ...(await ctx.client.assets.remove(lib, id, bool(a.force))) })
         } catch (e) {
           if (!(e instanceof BowerbirdApiError)) throw e
-          failed.push({ ref: r, code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) })
+          failed.push({ ref: r, code: e.code, message: formatMessage(messageOf(e), ctx.locale), ...(e.details ? { details: e.details } : {}) })
         }
       }
       const text = [
-        ...done.map(d => `已移入回收站 ${d.id}${d.referrers.length ? `（仍被 ${d.referrers.length} 个资产引用）` : ''}`),
-        ...failed.map(f => `没有删除 ${f.ref}：${f.message}${f.code === 'referenced' ? '（确认要删除请加 --force）' : ''}`)
+        ...done.map(d => formatMessage(msg`已移入回收站 ${d.id}${d.referrers.length ? msg`（仍被 ${d.referrers.length} 个资产引用）` : ''}`, ctx.locale)),
+        ...failed.map(f => formatMessage(msg`没有删除 ${f.ref}：${f.message}${f.code === 'referenced' ? msg`（确认要删除请加 --force）` : ''}`, ctx.locale))
       ].join('\n')
       return { text, data: { trashed: done, failed }, failed: failed.length > 0 }
     }
@@ -887,11 +892,11 @@ export const CAPABILITIES: Capability[] = [
         try {
           const id = await ref(ctx, lib, r)
           done.push({ id, ...(await ctx.client.assets.untrack(lib, id)) })
-        } catch (e) { failed.push({ ref: r, message: errorText(e) }) }
+        } catch (e) { failed.push({ ref: r, message: errorText(e, ctx.locale) }) }
       }
       const text = [
-        ...done.map(d => `已移出 ${d.id}${d.trashId ? '，.bmeta 在回收站' : ''}${d.referrers.length ? `（${d.referrers.length} 个资产的关系现在指向不在的资产）` : ''}`),
-        ...failed.map(f => `没有移出 ${f.ref}：${f.message}`)
+        ...done.map(d => formatMessage(msg`已移出 ${d.id}${d.trashId ? msg`，.bmeta 在回收站` : ''}${d.referrers.length ? msg`（${d.referrers.length} 个资产的关系现在指向不在的资产）` : ''}`, ctx.locale)),
+        ...failed.map(f => formatMessage(msg`没有移出 ${f.ref}：${f.message}`, ctx.locale))
       ].join('\n')
       return { text, data: { untracked: done, failed }, failed: failed.length > 0 }
     }
@@ -926,31 +931,31 @@ export const CAPABILITIES: Capability[] = [
             ...(replaceAssetId ? { replaceAssetId } : {}),
             discardOthers: a.discardOthers === true
           })
-          const names = r.assets.map(x => `${x.name} (${x.id})`).join('、')
-          return { text: `已挑选入库 ${r.assets.length} 个资产：${names}\n${jobText(r.job)}`, data: r }
+          const names = joinMessages(r.assets.map(x => `${x.name} (${x.id})`), msg`、`)
+          return { text: formatMessage(msg`已挑选入库 ${r.assets.length} 个资产：${names}\n${jobText(r.job, ctx.locale)}`, ctx.locale), data: r }
         }
         const j = await ctx.client.jobs.get(lib, jobId)
         if (j.status === 'waiting-pick') {
           const c = await ctx.client.jobs.candidates(lib, jobId)
           const list = c.candidates.map(x => `  - ${x.cid}: ${x.label} (${x.kind}, ${x.mime})`).join('\n')
-          return { text: `${jobText(j)}\n候选（${c.candidates.length}）：\n${list}`, data: { job: j, candidates: c.candidates } }
+          return { text: formatMessage(msg`${jobText(j, ctx.locale)}\n候选（${c.candidates.length}）：\n${list}`, ctx.locale), data: { job: j, candidates: c.candidates } }
         }
-        return { text: jobText(j), data: j }
+        return { text: jobText(j, ctx.locale), data: j }
       }
-      if (!str(a.creator)) { const r = await ctx.client.creators.list(lib); return { text: creatorsText(r.creators), data: r.creators } }
+      if (!str(a.creator)) { const r = await ctx.client.creators.list(lib); return { text: creatorsText(r.creators, ctx.locale), data: r.creators } }
       const inputs = await Promise.all(strs(a.input).map(async kv => {
         const i = kv.indexOf('=')
-        if (i <= 0) throw new BowerbirdApiError(400, 'validation_failed', `输入要写成 角色=资产：${kv}`)
+        if (i <= 0) throw new LocalApiError(400, 'validation_failed', msg`输入要写成 角色=资产：${kv}`, ctx.locale)
         const role = kv.slice(0, i)
         const value = kv.slice(i + 1)
         if (value.startsWith('candidate://')) {
           const parts = value.slice('candidate://'.length).split('/')
-          if (parts.length !== 2 || !parts[0] || !parts[1]) throw new BowerbirdApiError(400, 'validation_failed', '候选引用需要任务 ID 和候选 ID')
+          if (parts.length !== 2 || !parts[0] || !parts[1]) throw new LocalApiError(400, 'validation_failed', msg`候选引用需要任务 ID 和候选 ID`, ctx.locale)
           return { role, candidateRef: { jobId: decodeURIComponent(parts[0]), cid: decodeURIComponent(parts[1]) } }
         }
         return { role, id: await ref(ctx, lib, value) }
       }))
-      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
       const delivery = str(a.delivery) as 'auto' | 'pick' | undefined
       const replaceAssetId = str(a.replace) ? await ref(ctx, lib, str(a.replace)!) : undefined
       const dryRun = a.dryRun === true
@@ -972,14 +977,14 @@ export const CAPABILITIES: Capability[] = [
         if (job.status === 'waiting-pick') {
           const c = await ctx.client.jobs.candidates(lib, job.id)
           const list = c.candidates.map(x => `  - ${x.cid}: ${x.label} (${x.kind}, ${x.mime})`).join('\n')
-          return { text: `${jobText(job)}\n候选（${c.candidates.length}）：\n${list}\n挑选入库：create --job ${job.id} --pick <cid>`, data: { job, candidates: c.candidates } }
+          return { text: formatMessage(msg`${jobText(job, ctx.locale)}\n候选（${c.candidates.length}）：\n${list}\n挑选入库：create --job ${job.id} --pick <cid>`, ctx.locale), data: { job, candidates: c.candidates } }
         }
         if (job.status === 'queued' || job.status === 'running') {
-          return { text: `等待超时，任务 ${job.id} 当前为 ${job.status}`, data: job, failed: true }
+          return { text: formatMessage(msg`等待超时，任务 ${job.id} 当前为 ${job.status}`, ctx.locale), data: job, failed: true }
         }
-        return { text: jobText(job), data: job, failed: job.status === 'failed' || job.status === 'cancelled' }
+        return { text: jobText(job, ctx.locale), data: job, failed: job.status === 'failed' || job.status === 'cancelled' }
       }
-      return { text: `${jobText(job)}\n查看进度：create --job ${job.id}`, data: job }
+      return { text: formatMessage(msg`${jobText(job, ctx.locale)}\n查看进度：create --job ${job.id}`, ctx.locale), data: job }
     }
   },
   {
@@ -994,10 +999,10 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const ids = await Promise.all(strs(a.refs).map(r => ref(ctx, lib, r)))
-      if (!str(a.action)) { const r = await ctx.client.actions.forSelection(lib, ids); return { text: actionsText(r.actions), data: r.actions } }
-      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param)) }
+      if (!str(a.action)) { const r = await ctx.client.actions.forSelection(lib, ids); return { text: actionsText(r.actions, ctx.locale), data: r.actions } }
+      const params = { ...((a.params as Record<string, unknown> | undefined) ?? {}), ...keyValues(strs(a.param), ctx.locale) }
       const job = await ctx.client.actions.run(lib, str(a.action)!, { ids, ...(Object.keys(params).length ? { params } : {}) })
-      return { text: `${jobText(job)}\n查看进度：create --job ${job.id}`, data: job }
+      return { text: formatMessage(msg`${jobText(job, ctx.locale)}\n查看进度：create --job ${job.id}`, ctx.locale), data: job }
     }
   },
   {
@@ -1006,7 +1011,7 @@ export const CAPABILITIES: Capability[] = [
     args: [],
     async run(ctx) {
       const v = await ctx.client.libraries.vocabulary(await ctx.library(), { conventions: true })
-      return { text: vocabularyText(v), data: v }
+      return { text: vocabularyText(v, ctx.locale), data: v }
     }
   },
   {
@@ -1025,14 +1030,14 @@ export const CAPABILITIES: Capability[] = [
     async run(ctx, a) {
       const lib = await ctx.library()
       const items = FOLDER_DEFAULT_ITEMS as readonly string[]
-      for (const k of [...strs(a.clear), ...strs(a.only)]) if (!items.includes(k)) throw new BowerbirdApiError(400, 'validation_failed', `没有这一项：${k}（可以写 ${items.join(' ')}）`)
+      for (const k of [...strs(a.clear), ...strs(a.only)]) if (!items.includes(k)) throw new LocalApiError(400, 'validation_failed', msg`没有这一项：${k}（可以写 ${items.join(' ')}）`, ctx.locale)
       const clear = new Set(strs(a.clear))
       const given = { stage: str(a.stage), review: str(a.review), tags: strs(a.tags) }
       for (const k of items) {
         const has = k === 'tags' ? given.tags.length > 0 : !!given[k as 'stage' | 'review']
-        if (has && clear.has(k)) throw new BowerbirdApiError(400, 'validation_failed', `${k} 不能又设又清除`)
+        if (has && clear.has(k)) throw new LocalApiError(400, 'validation_failed', msg`${k} 不能又设又清除`, ctx.locale)
       }
-      if (strs(a.only).length && !bool(a.applyToExisting)) throw new BowerbirdApiError(400, 'validation_failed', 'only 只和 applyToExisting 一起用')
+      if (strs(a.only).length && !bool(a.applyToExisting)) throw new LocalApiError(400, 'validation_failed', msg`only 只和 applyToExisting 一起用`, ctx.locale)
       const set: NonNullable<FolderDefaultsRequest['set']> = {
         ...(given.stage ? { stage: given.stage as never } : clear.has('stage') ? { stage: null } : {}),
         ...(given.review ? { review: given.review as never } : clear.has('review') ? { review: null } : {}),
@@ -1045,12 +1050,42 @@ export const CAPABILITIES: Capability[] = [
         ...(strs(a.only).length ? { only: strs(a.only) as never } : {}),
         ...(bool(a.dryRun) ? { dryRun: true } : {})
       })
-      return { text: folderText(r), data: r, failed: (r.existing?.failed ?? 0) > 0 }
+      return { text: folderText(r, ctx.locale), data: r, failed: (r.existing?.failed ?? 0) > 0 }
     }
   }
 ]
 
 export function capability(name: string): Capability | undefined { return CAPABILITIES.find(c => c.name === name) }
+
+// Rebuild only the schema containers. Keep checks, enum values and optionality intact.
+function describeFields(schema: z.ZodTypeAny, path: string, args: Record<string, string>): z.ZodTypeAny {
+  const child = (s: z.ZodTypeAny, key: string) => describeFields(s, key, args).describe(args[key]!)
+  if (schema instanceof z.ZodOptional) return describeFields(schema.unwrap() as z.ZodTypeAny, path, args).optional()
+  if (schema instanceof z.ZodNullable) return describeFields(schema.unwrap() as z.ZodTypeAny, path, args).nullable()
+  if (schema instanceof z.ZodArray) return schema.clone({ ...schema.def, element: child(schema.element as z.ZodTypeAny, path + '[]') })
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(Object.keys(schema.shape).map(k => [k, child(schema.shape[k], path + '.' + k)]))
+    return schema.clone({ ...schema.def, shape })
+  }
+  if (schema instanceof z.ZodRecord && schema.valueType instanceof z.ZodObject) {
+    return schema.clone({ ...schema.def, valueType: child(schema.valueType, path + '.*') })
+  }
+  return schema
+}
+
+/** Localize a table entry for CLI help or MCP registration without changing the shared table. */
+export function localizeCapability(cap: Capability, locale: Locale): Capability {
+  if (locale === 'zh-CN') return cap
+  const { title, summary, args } = en[cap.name]!
+  return {
+    ...cap, title, summary,
+    args: cap.args.map(a => ({
+      ...a, description: args[a.name]!,
+      ...(a.kind === 'strings' ? { itemDescription: args[a.name + '[]'] } : {}),
+      ...(a.schema ? { schema: describeFields(a.schema, a.name, args) } : {})
+    }))
+  }
+}
 
 /** MCP input schema of a capability (its arguments, minus the command-line-only ones). */
 export function inputSchema(cap: Capability): Record<string, z.ZodTypeAny> {
@@ -1060,7 +1095,11 @@ export function inputSchema(cap: Capability): Record<string, z.ZodTypeAny> {
     let t: z.ZodTypeAny
     switch (a.kind) {
       case 'string': t = z.string(); break
-      case 'strings': t = a.choices ? z.array(z.enum(a.choices as [string, ...string[]])) : z.array(z.string()); break
+      case 'strings': {
+        const item = a.choices ? z.enum(a.choices as [string, ...string[]]) : z.string()
+        t = z.array(a.itemDescription ? item.describe(a.itemDescription) : item)
+        break
+      }
       case 'number': t = z.number().int(); break
       case 'boolean': t = z.boolean(); break
       case 'enum': t = z.enum(a.choices as [string, ...string[]]); break

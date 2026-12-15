@@ -1,6 +1,7 @@
 /** Messages outside the shell (ADR-136). Templates stay in process. Only completed sentences cross the wire. */
 import { z } from 'zod'
-import { fillPlaceholders, localeChain, LOCALE_IDS, placeholdersOf, SOURCE_LOCALE, type Locale } from './locale.js'
+import { localeChain, LOCALE_IDS, SOURCE_LOCALE, type Locale } from './locale.js'
+import { interpolate, slots, templateKey } from './message-syntax.js'
 
 const PREFIX = '@bb-msg:1:'
 // Bound both individual strings and escaped JSON (UTF-16 code units). Legacy text is never truncated.
@@ -39,14 +40,13 @@ export interface MessageTemplate {
 
 /** Unbound source tag. Packages with translations export their own `const msg = createMessageTag(en)`. */
 export function msg(parts: TemplateStringsArray, ...args: MessageArg[]): MessageTemplate {
-  const template = parts.reduce((s, part, i) => s + `{${i - 1}}` + part)
-  return { template, args }
+  return { template: templateKey(parts), args }
 }
 
 /** Bind once per dictionary, without process-wide registration or a global current language. */
 export function createMessageTag(english: MessageDictionary): typeof msg {
   for (const [key, translation] of Object.entries(english)) {
-    if (placeholdersOf(key).join(',') !== placeholdersOf(translation).join(',')) {
+    if (slots(key).join(',') !== slots(translation).join(',')) {
       throw new TypeError(`Mismatched message placeholders: ${key}`)
     }
   }
@@ -56,24 +56,37 @@ export function createMessageTag(english: MessageDictionary): typeof msg {
   }
 }
 
-/** Foreign errors can have unrelated properties with the same names. Reject malformed and cyclic templates. */
-function isTemplate(value: unknown, parents = new Set<object>()): value is MessageTemplate {
-  if (!value || typeof value !== 'object' || parents.has(value)) return false
-  const t = value as Partial<MessageTemplate>
-  if (typeof t.template !== 'string' || !Array.isArray(t.args) || (t.en !== undefined && typeof t.en !== 'string')) return false
-  parents.add(value)
-  const valid = t.args.every((arg: unknown) => {
-    if (arg === null || typeof arg !== 'object') return true
-    if ('message' in arg && typeof arg.message === 'string') {
-      return !('messageTemplate' in arg) || arg.messageTemplate === undefined || isTemplate(arg.messageTemplate, parents)
-    }
-    // The size limits apply to the completed record only. Even an oversized list must retain its source text.
-    if ('source' in arg) return typeof arg.source === 'string' && 'translations' in arg &&
-      arg.translations !== null && typeof arg.translations === 'object'
-    return isTemplate(arg, parents)
-  })
-  parents.delete(value)
-  return valid
+function hasTemplateShape(value: unknown): value is MessageTemplate {
+  return !!value && typeof value === 'object' && 'template' in value && typeof value.template === 'string'
+    && 'args' in value && Array.isArray(value.args)
+}
+
+// Size limits apply to completed records. An oversized argument still has renderable source text.
+function hasMessageShape(value: object): value is LocalizedMessage {
+  return 'source' in value && typeof value.source === 'string' && 'translations' in value
+    && !!value.translations && typeof value.translations === 'object' && !Array.isArray(value.translations)
+}
+
+/** Ignore unrelated error metadata, but reject a cycle anywhere in the template tree. */
+function isTemplate(value: unknown): value is MessageTemplate {
+  const parents = new Set<object>()
+  let cyclic = false
+  function visit(t: unknown): boolean {
+    if (!hasTemplateShape(t) || (t.en !== undefined && typeof t.en !== 'string')) return false
+    if (parents.has(t)) { cyclic = true; return false }
+    parents.add(t)
+    const valid = t.args.every(arg => {
+      if (!arg || typeof arg !== 'object') return true
+      if ('message' in arg && typeof arg.message === 'string') {
+        if ('messageTemplate' in arg) visit(arg.messageTemplate)
+        return true
+      }
+      return hasMessageShape(arg) || visit(arg)
+    })
+    parents.delete(t)
+    return valid
+  }
+  return visit(value) && !cyclic
 }
 
 /** Structural error contract for CoreError, HttpError and plugin errors from other bundles. */
@@ -89,15 +102,30 @@ export function messageOf(error: unknown): string | MessageTemplate | LocalizedM
   return String(error)
 }
 
-/** Substitute once, after choosing the language. User-supplied text is never looked up or interpolated again. */
+// A missing template translation invalidates the whole attempt. Finished plugin messages are data.
+function render(value: MessageArg, locale: string, parents: Set<object>): string | undefined {
+  if (!value || typeof value !== 'object') return String(value)
+  if ('message' in value) return render(messageOf(value), locale, parents)
+  if (hasMessageShape(value)) return localizeMessage(value, locale)
+  if (!hasTemplateShape(value)) return String(value)
+  if (parents.has(value)) return value.template
+  const language = localeChain(locale)[0] === SOURCE_LOCALE ? SOURCE_LOCALE : 'en'
+  const template = language === 'en' ? value.en : value.template
+  if (typeof template !== 'string') return undefined
+  parents.add(value)
+  const args: string[] = []
+  for (const arg of value.args) {
+    const text = render(arg, language, parents)
+    if (text === undefined) return undefined
+    args.push(text)
+  }
+  parents.delete(value)
+  return interpolate(template, args)
+}
+
+/** Substitute once. User-supplied text is never looked up or interpolated again. */
 export function formatMessage(value: MessageArg, locale: string = SOURCE_LOCALE): string {
-  if (value == null || typeof value !== 'object') return String(value)
-  if ('message' in value) return formatMessage(messageOf(value), locale)
-  if ('source' in value) return localizeMessage(value, locale)
-  const english = localeChain(locale)[0] !== SOURCE_LOCALE && value.en !== undefined
-  const params: Record<string, string> = Object.create(null)
-  value.args.forEach((arg, i) => { params[i] = formatMessage(arg, english ? locale : SOURCE_LOCALE) })
-  return fillPlaceholders(english ? value.en! : value.template, params)
+  return render(value, locale, new Set()) ?? render(value, SOURCE_LOCALE, new Set())!
 }
 
 /** Store only translations that differ from their fallback. */
@@ -116,7 +144,7 @@ function collect(render: (locale: Locale) => string): LocalizedMessage {
 
 /** Resolve all arguments while the producer's translations are available. */
 export function materializeMessage(value: MessageArg): LocalizedMessage {
-  if (value && typeof value === 'object' && !('message' in value) && 'source' in value) return value
+  if (value && typeof value === 'object' && !('message' in value) && hasMessageShape(value)) return value
   return collect(locale => formatMessage(value, locale))
 }
 
@@ -127,8 +155,16 @@ export function joinMessages(values: readonly MessageArg[], separator: MessageAr
 
 /** TEXT column format. The strict schema writes fields in declaration order and translations in LOCALE_IDS order. */
 export function encodeMessage(value: string | MessageTemplate | LocalizedMessage): string {
-  if (typeof value === 'string') return value
-  const message = isTemplate(value) ? materializeMessage(value) : value
+  if (typeof value === 'string') {
+    if (!value.startsWith('@bb-msg:')) return value
+    value = { source: value, translations: {} }
+  }
+  if ('template' in value && typeof value.template === 'string') {
+    const original = value.template
+    if (!hasTemplateShape(value)) return original
+    if (!isTemplate(value)) return formatMessage(value)
+  }
+  const message = hasTemplateShape(value) ? materializeMessage(value) : value
   const parsed = LocalizedMessage.safeParse(message)
   if (parsed.success) return PREFIX + JSON.stringify(parsed.data)
   return typeof message?.source === 'string' ? message.source : ''

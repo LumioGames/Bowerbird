@@ -227,7 +227,7 @@ afterAll(async () => {
 beforeEach(() => { seen = []; isLocal = false; summaryImage = null; summaryMissing = 'pending'; bundlePlan = 'normal'; conventions = false; differing = null; versionStore = NO_STORE; syncAnswer = { pushed: 0, pulled: 0, conflicts: [] } })
 
 async function connect(actor = 'modeler') {
-  const mcp = createMcpServer({ baseUrl, actor })
+  const mcp = createMcpServer({ locale: 'zh-CN', baseUrl, actor })
   const client = new Client({ name: 'test', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await Promise.all([mcp.connect(a), client.connect(b)])
@@ -816,7 +816,7 @@ describe('stdio', () => {
     const stdout = new PassThrough()
     let out = ''
     stdout.on('data', d => { out += String(d) })
-    const done = runMcpServer({ baseUrl, actor: 'smoke', stdin, stdout })
+    const done = runMcpServer({ locale: 'zh-CN', baseUrl, actor: 'smoke', stdin, stdout })
     const send = (m: object) => stdin.write(JSON.stringify(m) + '\n')
     send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } })
     send({ jsonrpc: '2.0', method: 'notifications/initialized' })

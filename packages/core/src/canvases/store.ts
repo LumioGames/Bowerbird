@@ -6,8 +6,9 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { CanvasWorkspace, msg, type CanvasSummary } from '@bowerbird/schema'
+import { CanvasWorkspace, type CanvasSummary } from '@bowerbird/schema'
 import { CoreError } from '../contracts.js'
+import { msg } from '../messages.en.js'
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
 

@@ -285,6 +285,23 @@ export function assetMedia(lib: string, asset: AssetSummary) {
   }
 }
 
+export function blankNode(kind: CanvasNodeKind, x: number, y: number): CanvasNode {
+  const titleMap: Record<CanvasNodeKind, string> = {
+    prompt: t('rel.prompt'),
+    image: t('canvas.blankImage'),
+    model: t('canvas.blankModel'),
+    video: t('canvas.blankVideo'),
+    audio: t('canvas.blankAudio'),
+    doc: t('canvas.designDoc')
+  }
+  const defaultParams = kind === 'model'
+    ? { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true, n: 1 }
+    : kind === 'image'
+      ? { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, background: 'auto', outputFormat: 'png' }
+      : undefined
+  return { id: uid(kind), kind, x, y, ...defaultNodeSize(kind), title: titleMap[kind], prompt: '', params: defaultParams ?? {} }
+}
+
 /** Build a clean Day-0 blank canvas with an empty image (or 3D) node ready for first-step creation. */
 export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-pbr' = 'single'): CanvasBoardState {
   if (preset === 'concept-to-3d') {
@@ -359,16 +376,7 @@ export function buildBlankBoard(preset: 'single' | 'concept-to-3d' | 'seamless-p
     }
   }
 
-  const nImg: CanvasNode = {
-    id: 'n-start',
-    kind: 'image',
-    title: t('canvas.blankImage'),
-    x: 280,
-    y: 160,
-    ...defaultNodeSize('image'),
-    prompt: '',
-    params: { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, background: 'auto', outputFormat: 'png' }
-  }
+  const nImg = { ...blankNode('image', 280, 160), id: 'n-start' }
   return {
     title: t('canvas.newBoard'),
     activeVersionId: 'v1',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { DICTS } from '../lib/i18n'
 import zh from '../i18n/zh/pages'
 import en from '../i18n/en/pages'
 import { EXTENSION_POINT_KEYS, ISSUE_TYPES, PIPELINE_STAGES } from '@bowerbird/schema'
@@ -64,11 +65,18 @@ describe('page strings', () => {
     expect(missing).toEqual([])
   })
 
+  it('uses the Integrity page title in the sidebar, tour and empty state in every language', () => {
+    for (const dict of Object.values(DICTS)) {
+      expect(dict['view.issues']).toBe(dict['iss.title'])
+      expect(dict['iss.emptyText']).toContain(dict['iss.title'])
+      expect(dict['ob.tour.views.text']).toContain(dict['iss.title'])
+    }
+  })
+
   it('copy.md sentences are kept word for word', () => {
     expect(zh['rev.notePh']).toBe('哪里需要改（必填）')
     expect(zh['set.lan.title']).toBe('允许局域网里的其他电脑访问？')
     expect(zh['trash.emptyTitle']).toBe('回收站是空的')
-    expect(zh['iss.emptyText']).toBe('扫描会随时发现新问题，并显示在这里和左栏的「有问题」里。')
     expect(zh['rq.held']).toBe('另有 {n} 个暂时审不了')
   })
 })

@@ -6,10 +6,11 @@
 import fs from 'node:fs/promises'
 import { inflateSync } from 'node:zlib'
 import type { AssetFile, ProbeResult } from '@bowerbird/plugin-sdk'
-import { joinMessages, type MessageTemplate } from '@bowerbird/schema'
+import { joinMessages, type LocalizedMessage } from '@bowerbird/schema'
+import { boundedSummary, type SummaryPart } from '@bowerbird/three-kit/shared/summary.en'
 import { msg } from '../summary.en.js'
 import { boundsSize, gltfInfo, openGltf, bytesSource, type ByteSource, type GltfInfo } from '@bowerbird/three-kit/shared/gltf'
-import { fbxAnimInfo, fbxInfo, parseFbx, type FbxInfo } from '@bowerbird/three-kit/shared/fbx'
+import { fbxAnimInfo, fbxInfo, fbxMaterialLabels, parseFbx, type FbxInfo } from '@bowerbird/three-kit/shared/fbx'
 import { animationBadge, clipInfo, gltfAnimInfo, type ClipInfo } from '@bowerbird/three-kit/shared/anim'
 import { imageSize } from '@bowerbird/three-kit/shared/image-size'
 import type { Size3 } from '@bowerbird/three-kit/shared/size'
@@ -64,7 +65,7 @@ export interface AnimPart { clips: ClipInfo[]; targets: string[]; nodeNames: str
 
 export type ModelInfo =
   | { kind: 'glb' | 'gltf'; gltf: GltfInfo; size: Size3 | null; anim: AnimPart }
-  | { kind: 'fbx'; fbx: FbxInfo; size: Size3 | null; anim: AnimPart }
+  | { kind: 'fbx'; fbx: FbxInfo & { materialLabels: string[]; clipLabels: string[] }; size: Size3 | null; anim: AnimPart }
 
 export async function readModel(asset: AssetFile, opts: ReadOptions = {}): Promise<ModelInfo> {
   const kind = kindOf(asset.ext)
@@ -92,7 +93,9 @@ export async function readModel(asset: AssetFile, opts: ReadOptions = {}): Promi
     }
     fbx.maxTextureSize = fbx.textureList.reduce((m, t) => Math.max(m, t.width ?? 0, t.height ?? 0), 0)
     const anim: AnimPart = { clips: a.clips.map(x => clipInfo(x.name, x.duration, a.frameRate)), targets: a.targets, nodeNames: a.nodeNames, frameRate: a.frameRate }
-    return { kind, fbx, size: null, anim }
+    const materialLabels = fbx.materials === fbx.materialNames.length ? fbx.materialNames : fbxMaterialLabels(doc)
+    const clipLabels = a.clips.map(c => c.generatedName ? '' : c.name)
+    return { kind, fbx: { ...fbx, materialLabels, clipLabels }, size: null, anim }
   }
   throw new Error(`not a model file: ${asset.name}`)
 }
@@ -173,26 +176,27 @@ function n(v: number): string { return v.toLocaleString('en-US') }
 
 const bones = (count: number) => count === 1 ? msg`骨骼 1 根` : msg`骨骼 ${count} 根`
 const clips = (count: number) => count === 1 ? msg`1 段` : msg`${count} 段`
-const MAX_SUMMARY_ITEMS = 200
-const names = (values: string[]) => values.length ? msg`：${joinMessages(values.slice(0, MAX_SUMMARY_ITEMS), msg`、`)}` : ''
-
-function noteOmitted(lines: MessageTemplate[], total: number): void {
-  const omitted = total - MAX_SUMMARY_ITEMS
-  if (omitted > 0) lines.push(omitted === 1 ? msg`还有 1 项未列出。` : msg`还有 ${omitted} 项未列出。`)
-}
+const names = (items: LocalizedMessage | null) => items ? msg`：${items}` : ''
+const omitted = (count: number) => count === 1 ? msg`还有 1 项未列出。` : msg`还有 ${count} 项未列出。`
+const clipLabel = (name: string, i: number) => name || msg`动画 ${i + 1}（没有名字，用序号 ${i}）`
 
 /** Agent summary of an animation file: 片段数与总时长、每段的名字、时长、帧数、骨骼数、配的模型. */
 export function animationSummary(info: ModelInfo, name: string, modelName: string | null) {
   const anim = info.anim
+  const labels = info.kind === 'fbx' ? info.fbx.clipLabels : info.gltf.clipLabels
   const rate = anim.frameRate ? msg` · ${anim.frameRate} 帧/秒` : ''
-  const lines = [msg`${name}：动画（${KIND_LABEL[info.kind]}）· ${clips(anim.clips.length)} · 共 ${totalDuration(anim.clips).toFixed(2)} 秒 · ${bones(animationBones(info))}${rate}`]
-  for (const c of anim.clips.slice(0, MAX_SUMMARY_ITEMS)) {
-    const frames = c.frames === 1 ? msg`1 帧` : msg`${c.frames} 帧`
-    lines.push(msg`片段 ${c.name}：${c.duration.toFixed(2)} 秒 · ${frames}`)
-  }
-  noteOmitted(lines, anim.clips.length)
-  lines.push(modelName ? msg`配的模型：${modelName}` : msg`没有配模型（查看时只画骨骼）`)
-  return joinMessages(lines)
+  return boundedSummary([
+    msg`${name}：动画（${KIND_LABEL[info.kind]}）· ${clips(anim.clips.length)} · 共 ${totalDuration(anim.clips).toFixed(2)} 秒 · ${bones(animationBones(info))}${rate}`,
+    {
+      total: anim.clips.length, omitted,
+      item(i) {
+        const c = anim.clips[i]!
+        const frames = c.frames === 1 ? msg`1 帧` : msg`${c.frames} 帧`
+        return msg`片段 ${clipLabel(labels[i]!, i)}：${c.duration.toFixed(2)} 秒 · ${frames}`
+      }
+    },
+    modelName ? msg`配的模型：${modelName}` : msg`没有配模型（查看时只画骨骼）`
+  ], omitted(anim.clips.length))
 }
 
 export function animationSummaryText(info: ModelInfo, name: string, modelName: string | null): string {
@@ -205,29 +209,41 @@ export function modelSummary(info: ModelInfo, name: string) {
   const triangles = model.triangles === 1 ? msg`1 面` : msg`${n(model.triangles)} 面`
   const vertices = model.vertices === 1 ? msg`1 顶点` : msg`${n(model.vertices)} 顶点`
   const meshes = model.meshes === 1 ? msg`1 个网格` : msg`${model.meshes} 个网格`
-  const lines = [msg`${name}：3D 模型（${KIND_LABEL[info.kind]}）· ${triangles} · ${vertices} · ${meshes}`]
-  const materials = names(model.materialNames)
-  lines.push(model.materials === 1 ? msg`材质 1 个${materials}` : msg`材质 ${model.materials} 个${materials}`)
-  noteOmitted(lines, model.materialNames.length)
-  const textureCount = info.kind === 'fbx' ? info.fbx.textureList.length : info.gltf.images.length
-  const textures = info.kind === 'fbx'
-    ? info.fbx.textureList.slice(0, MAX_SUMMARY_ITEMS).map(t => joinMessages([t.slot, t.width ? ` ${t.width}×${t.height}` : '', t.embedded ? msg`（打包在文件内）` : ''], ''))
-    : info.gltf.images.slice(0, MAX_SUMMARY_ITEMS).map(im => {
-      const label = im.slot ?? msg`图像 ${im.index + 1}`
-      const size = im.width ? ` ${im.width}×${im.height}` : ''
-      const use = im.use ? msg`（${im.useI18n ?? im.use}）` : ''
-      return joinMessages([label, size, use], '')
-    })
-  if (!textures.length) lines.push(msg`贴图 0 张`)
-  else if (textures.length === 1) lines.push(msg`贴图 1 张：${textures[0]}`)
-  else lines.push(msg`贴图 ${textureCount} 张：${joinMessages(textures, msg`、`)}`)
-  noteOmitted(lines, textureCount)
-  const animations = names(model.clipNames)
-  lines.push(msg`${bones(model.bones)}；动画 ${clips(model.animations)}${animations}`)
-  noteOmitted(lines, model.clipNames.length)
+  const separator = msg`、`
+  const lines: SummaryPart[] = [
+    msg`${name}：3D 模型（${KIND_LABEL[info.kind]}）· ${triangles} · ${vertices} · ${meshes}`,
+    {
+      total: model.materials, separator, omitted,
+      item: i => model.materialLabels[i] || msg`材质 ${i + 1}`,
+      line: items => model.materials === 1 ? msg`材质 1 个${names(items)}` : msg`材质 ${model.materials} 个${names(items)}`
+    },
+    {
+      total: model.textures, separator, omitted,
+      item(i) {
+        if (info.kind === 'fbx') {
+          const t = info.fbx.textureList[i]!
+          return joinMessages([t.slot, t.width ? ` ${t.width}×${t.height}` : '', t.embedded ? msg`（打包在文件内）` : ''], '')
+        }
+        const im = info.gltf.images[i]!
+        const label = im.slot ?? msg`图像 ${im.index + 1}`
+        const size = im.width ? ` ${im.width}×${im.height}` : ''
+        const use = im.use ? msg`（${im.useI18n ?? im.use}）` : ''
+        return joinMessages([label, size, use], '')
+      },
+      line(items) {
+        if (!items) return model.textures === 1 ? msg`贴图 1 张` : msg`贴图 ${model.textures} 张`
+        return model.textures === 1 ? msg`贴图 1 张：${items}` : msg`贴图 ${model.textures} 张：${items}`
+      }
+    },
+    {
+      total: model.animations, separator, omitted,
+      item: i => clipLabel(model.clipLabels[i]!, i),
+      line: items => msg`${bones(model.bones)}；动画 ${clips(model.animations)}${names(items)}`
+    }
+  ]
   if (info.kind === 'fbx' && !info.fbx.complete) lines.push(msg`（文件过大或部分数据读不出来，以上计数不完整）`)
   if (info.kind !== 'fbx' && info.size) lines.push(msg`包围盒 ${info.size.x.toFixed(2)} × ${info.size.y.toFixed(2)} × ${info.size.z.toFixed(2)} m`)
-  return joinMessages(lines)
+  return boundedSummary(lines, omitted(model.materials + model.textures + model.animations))
 }
 
 export function summaryText(info: ModelInfo, name: string): string { return modelSummary(info, name).source }

@@ -11,6 +11,7 @@
 import fs from 'node:fs/promises'
 import { jobMessage, LocalizedError } from '@bowerbird/plugin-sdk'
 import { formatMessage, joinMessages, type MessageArg } from '@bowerbird/schema'
+import { boundedSummary, type SummaryPart } from '@bowerbird/three-kit/shared/summary.en'
 import { msg } from '../shared/summary.en.js'
 import type { AssetFile, FileRef, FormatHandler, MatchResult, ProbeResult, RenderInput, SettingsReader, PluginContext } from '@bowerbird/plugin-sdk'
 import { FORMAT_SCENE, isScenePath, sceneBadge, SceneError } from '../shared/scene/format.js'
@@ -348,8 +349,6 @@ export function sceneProbeResult({ scenePath, read, raws }: SceneProbeInput): Pr
 
 const num = (n: number): number => Number(n.toFixed(2))
 
-const MAX_SUMMARY_OBJECTS = 200
-
 function objectLine(index: SceneIndex, path: string) {
   const e = index.get(path)!
   const o = e.object
@@ -376,14 +375,20 @@ function sceneSummary(name: string, read: ReadScene) {
   const objects = index.order.length === 1 ? msg`1 个物体` : msg`${index.order.length} 个物体`
   const modelCount = models.length === 1 ? msg`1 个模型` : msg`${models.length} 个模型`
   const cameraCount = cameras.length === 1 ? msg`1 个镜头` : msg`${cameras.length} 个镜头`
-  const lines: MessageArg[] = [msg`${title}：3D 场景 · ${objects} · ${modelCount} · ${cameraCount} · 坐标 ${doc.coordinates}`]
+  const heading = (label: MessageArg) => msg`${label}：3D 场景 · ${objects} · ${modelCount} · ${cameraCount} · 坐标 ${doc.coordinates}`
+  const lines: SummaryPart[] = [heading(title)]
   if (read.sourceVersion !== 3) lines.push(msg`文件是 version ${read.sourceVersion}，按 version 3 的物体树读出（可用动作 bowerbird.scene:upgrade 升级）`)
   lines.push(msg`物体：`)
-  for (const p of index.order.slice(0, MAX_SUMMARY_OBJECTS)) lines.push(objectLine(index, p))
-  const omitted = index.order.length - MAX_SUMMARY_OBJECTS
-  if (omitted > 0) lines.push(omitted === 1 ? msg`还有 1 个物体未列出。` : msg`还有 ${omitted} 个物体未列出。`)
+  if (index.order.length) lines.push({
+    total: index.order.length, item: i => objectLine(index, index.order[i]!),
+    omitted: n => n === 1 ? msg`还有 1 个物体未列出。` : msg`还有 ${n} 个物体未列出。`
+  })
   // Legacy group names are part of the paths accepted by render and written by upgrade.
-  if (cameras.length) lines.push(msg`镜头：${joinMessages(cameras, msg`、`)}`)
+  if (cameras.length) lines.push({
+    total: cameras.length, item: i => cameras[i], separator: msg`、`,
+    line: items => items && msg`镜头：${items}`,
+    omitted: n => n === 1 ? msg`还有 1 个镜头未列出。` : msg`还有 ${n} 个镜头未列出。`
+  })
   const g = globalVolume(index)
   if (g?.object.components?.volume) {
     const v = g.object.components.volume
@@ -399,17 +404,35 @@ function sceneSummary(name: string, read: ReadScene) {
     const shotCount = tl.shots.length === 1 ? msg`1 个分镜` : msg`${tl.shots.length} 个分镜`
     const trackCount = tl.tracks.length === 1 ? msg`1 条轨道` : msg`${tl.tracks.length} 条轨道`
     lines.push(msg`时间轴：时长 ${num(tl.duration)} 秒 · ${tl.fps} fps · ${shotCount} · ${trackCount}`)
-    for (const t of tl.tracks) if ('clips' in t) {
-      const clips = t.clips.map(a => msg`${a.clip}${a.clipFile ? msg`（来自 ${a.clipFile}）` : ''} ${num(a.from)}–${num(a.to)} 秒`)
-      lines.push(msg`  动作轨道 ${t.object}：${joinMessages(clips, msg`、`)}`)
-    }
-    if (tl.shots.length) {
-      const shots = tl.shots.map(s => msg`${s.name}（镜头 ${s.camera}，${num(s.from)}–${num(s.to)} 秒）`)
-      lines.push(msg`分镜：${joinMessages(shots, msg`、`)}`)
-    }
+    // All action tracks share one clip list and one omission count. Keep the original line breaks.
+    const actions = tl.tracks.flatMap(t => 'clips' in t ? t.clips.map((clip, i) => ({ clip, start: i === 0 ? t.object : null })) : [])
+    if (actions.length) lines.push({
+      total: actions.length, separator: '',
+      item(i) {
+        const { clip: a, start } = actions[i]!
+        const segment = msg`${a.clip}${a.clipFile ? msg`（来自 ${a.clipFile}）` : ''} ${num(a.from)}–${num(a.to)} 秒`
+        if (!i) return segment
+        return start === null ? joinMessages([msg`、`, segment], '') : msg`\n  动作轨道 ${start}：${segment}`
+      },
+      line: items => items && msg`  动作轨道 ${actions[0]!.start}：${items}`,
+      omitted: n => n === 1 ? msg`还有 1 段动作未列出。` : msg`还有 ${n} 段动作未列出。`
+    })
+    if (tl.shots.length) lines.push({
+      total: tl.shots.length, separator: msg`、`,
+      item(i) {
+        const s = tl.shots[i]!
+        return msg`${s.name}（镜头 ${s.camera}，${num(s.from)}–${num(s.to)} 秒）`
+      },
+      line: items => items && msg`分镜：${items}`,
+      omitted: n => n === 1 ? msg`还有 1 个分镜未列出。` : msg`还有 ${n} 个分镜未列出。`
+    })
   }
-  for (const n of componentMessages(read)) lines.push(msg`提醒：${n}`)
-  return joinMessages(lines)
+  const notices = componentMessages(read)
+  if (notices.length) lines.push({
+    total: notices.length, item: i => msg`提醒：${notices[i]}`,
+    omitted: n => n === 1 ? msg`还有 1 条提醒未列出。` : msg`还有 ${n} 条提醒未列出。`
+  })
+  return boundedSummary(lines, joinMessages([heading(name), msg`场景信息过长，未列出详情。`]))
 }
 
 export function sceneSummaryText(name: string, read: ReadScene): string { return sceneSummary(name, read).source }

@@ -70,6 +70,24 @@ describe('asset menu (copy.md 操作名称表)', () => {
     expect(byId(es, 'open')).toBeUndefined()
   })
 
+  it('groups only compatible routed creators under 用它生成, leaving plain creation actions at the top level', () => {
+    const plain: CreatorInfo = { id: 'block', pluginId: 'p', pluginName: 'Tools', displayName: '起粗模', params: {}, inputs: [{ role: 'in', formats: ['model'], required: true }] }
+    const routed: CreatorInfo = { ...plain, id: 'edit', displayName: '生成模型', ioRoutes: [{ id: 'model', accepts: [{ kind: 'model' }], produces: 'model', modeLabel: 'Edit' }] }
+    const images = { ...routed, id: 'image', inputs: [{ role: 'in', formats: ['image'], required: false }] }
+    const run = vi.fn()
+    const menu = (assets: AssetSummary[]) => assetMenuEntries({ assets, isLocal: true, context: 'grid', creators: [plain, routed, images] }, run)
+    const entries = menu([asset()])
+    expect(byId(entries, 'creator:block')?.label).toBe('起粗模…')
+    expect(byId(entries, 'creator:edit')).toBeUndefined()
+    const sub = byId(entries, 'generate')!
+    expect(sub.label).toBe('用它生成')
+    expect(items(sub.sub!).map(c => c.id)).toEqual(['creator:edit'])
+    items(sub.sub!)[0]!.onSelect!()
+    expect(run).toHaveBeenCalledWith('creator:edit')
+    expect(byId(menu([asset({ flags: ['missing'] })]), 'generate')).toBeUndefined()
+    expect(byId(menu([asset(), asset()]), 'generate')).toBeUndefined()
+  })
+
   it('a creation way appears when the selection fills its required inputs', () => {
     const forge: CreatorInfo = { id: 'forge.model', pluginId: 'community.forge', pluginName: 'Forge', displayName: '生成模型', params: {}, inputs: [{ role: '四视图', formats: ['image'], required: true }] }
     const forImage = assetMenuEntries({ assets: [asset({ format: 'image' })], isLocal: true, context: 'grid', creators: [forge] }, () => {})

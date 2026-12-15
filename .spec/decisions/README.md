@@ -168,9 +168,10 @@
 | [ADR-131](ADR-131-canvas-only-with-routed-creators.md) | 详情页只在有声明了输入输出路由的创建方式时显示创作画布；只有起粗模这类创建方式时第二个标签仍叫「关系」 | 生效 |
 | [ADR-132](ADR-132-discarded-mark-on-assets.md) | 资产可以标为废弃：独立于阶段与校验的标记，默认看不见；只由人或 Agent 标；清理时移入回收站并把来源线改接到上游；Agent 能标不能清理 | 生效 |
 | [ADR-133](ADR-133-canvas-is-a-workspace-and-the-only-way-to-generate.md) | 创作画布是独立的工作区，不是详情页的页签；详情页默认打开「查看」，「关系」始终是关系图；带路由的创建方式只从画布发起 | 生效 |
-| [ADR-134](ADR-134-pick-is-final-iterate-as-version-derive-as-asset.md) | 选一张就是定稿；迭代是同一个资产的新版本，衍生才是新资产；没有人选用的候选不入库；画布没有分支 | 生效 |
-| [ADR-135](ADR-135-built-in-version-snapshots.md) | 默认带一个保存旧版本内容的内置版本插件「版本快照」，版本的预览、对比、恢复开箱可用 | 生效 |
+| [ADR-134](ADR-134-pick-is-final-iterate-as-version-derive-as-asset.md) | 选一张就是定稿；迭代是同一个资产的新版本，衍生才是新资产；没有人选用的候选不入库；画布没有分支 | 生效（第 2、4 条被 ADR-140 收窄） |
+| [ADR-135](ADR-135-built-in-version-snapshots.md) | 默认带一个保存旧版本内容的内置版本插件「版本快照」，版本的预览、对比、恢复开箱可用 | 生效（第 4 条由 ADR-140 补充） |
 | [ADR-136](ADR-136-messages-outside-the-shell-in-the-callers-language.md) | 命令行、MCP、接口报错与存下来的消息按调用者的语言给：语言怎么选、中文模板当键、存下来的消息带各语言；这一版只出英文 | 生效 |
 | [ADR-137](ADR-137-an-action-may-ask-for-a-target-asset.md) | 动作可以声明一个要使用者另选的目标资产，并可以把内容写回它；第一个使用者是场景插件的「放进场景…」 | 生效 |
 | [ADR-138](ADR-138-an-empty-scene-is-not-a-failed-render.md) | 空场景的缩略图画出空舞台、任务记为完成；有可画的物体却画成空的仍算失败（细化 ADR-087） | 生效（第 2 条被 ADR-139 取代） |
 | [ADR-139](ADR-139-a-scene-thumbnail-never-fails-for-being-empty.md) | 场景的缩略图不因为画面是空的而失败：出图是空的就画空舞台；读不出、模型找不到、图形上下文丢失仍算失败（取代 ADR-138 第 2 条） | 生效（提议） |
+| [ADR-140](ADR-140-finalize-only-replaces-what-the-node-made.md) | 定稿只替换这个节点自己做出来的资产、且须是同一种文件；下游不替使用者定稿；旧内容保不住时每次都问；版本快照自动清理时另留最早一版（收窄 ADR-134、补充 ADR-135） | 生效（提议） |

@@ -4,9 +4,9 @@ import { ACTOR_HEADER, type AssetSummary, type FolderNode, type Stage, type Regi
 import {
   Button, Checkbox, cn, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Progress, Switch
 } from '@bowerbird/plugin-sdk/web'
-import { api, hasApiTransport } from '../lib/api'
+import { api, errorText, hasApiTransport, responseErrorText } from '../lib/api'
 import { currentActor } from '../lib/actor'
-import { t } from '../lib/i18n'
+import { getLocale, t } from '../lib/i18n'
 import { fmtSize } from '../lib/format'
 import { qk } from '../lib/keys'
 import { FormDialog, openDialog } from '../overlays/dialogs'
@@ -74,19 +74,19 @@ function makeItem(lib: string, p: PlannedFile<File>, fields: Omit<RegisterFields
     form.append('file', p.file, p.name)
     xhr.open('POST', api.url(`/libraries/${encodeURIComponent(lib)}/assets`))
     xhr.setRequestHeader(ACTOR_HEADER, currentActor())
+    xhr.setRequestHeader('Accept-Language', getLocale())
     xhr.upload.onprogress = e => { if (e.lengthComputable) update(id, { progress: e.loaded / e.total }) }
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         try { const r = JSON.parse(xhr.responseText) as RegisterResponse; if (r.asset) markOwn(r.asset.id) } catch { /* ignore */ }
         update(id, { status: 'done', progress: 1, xhr: undefined }); refreshSoon()
       } else {
-        let msg = xhr.statusText
-        try { msg = (JSON.parse(xhr.responseText) as { error?: { message?: string } }).error?.message ?? msg } catch { /* not JSON */ }
+        const msg = responseErrorText(xhr.responseText, xhr.statusText || t('err.code.internal'), xhr.getResponseHeader('Content-Language'))
         update(id, { status: 'fail', error: msg, xhr: undefined })
       }
       pump()
     }
-    xhr.onerror = () => { update(id, { status: 'fail', error: t('up.disconnected'), xhr: undefined }); pump() }
+    xhr.onerror = xhr.ontimeout = () => { update(id, { status: 'fail', error: t('up.disconnected'), xhr: undefined }); pump() }
     xhr.onabort = () => { update(id, { status: 'cancel', xhr: undefined }); pump() }
     update(id, { status: 'run', progress: 0, error: undefined, xhr })
     xhr.send(form)
@@ -100,7 +100,7 @@ function makeItem(lib: string, p: PlannedFile<File>, fields: Omit<RegisterFields
     const tick = setInterval(() => { pr = Math.min(0.9, pr + 0.15); if (!cancelled) update(id, { progress: pr }) }, 120)
     api.assets.register(lib, { ...fields, folder: p.dest, name: p.name, ...(p.onConflict ? { onConflict: p.onConflict } : {}) }, p.file)
       .then(r => { clearInterval(tick); if (cancelled) return; if (r.asset) markOwn(r.asset.id); update(id, { status: 'done', progress: 1, xhr: undefined }); refreshSoon(); pump() })
-      .catch(e => { clearInterval(tick); if (cancelled) return; update(id, { status: 'fail', error: (e as Error).message, xhr: undefined }); pump() })
+      .catch(e => { clearInterval(tick); if (cancelled) return; update(id, { status: 'fail', error: errorText(e), xhr: undefined }); pump() })
   }
   return { id, name: p.name, size: p.file.size, dest: p.dest, status: 'queued', progress: 0, send }
 }

@@ -1,3 +1,6 @@
+import { responseErrorText } from '../lib/api'
+import { getLocale } from '../lib/i18n'
+
 /**
  * A download the browser saves by itself: the fields go out as a plain urlencoded form POST into a hidden frame,
  * so a large zip streams straight to disk instead of being read into memory first (`POST /export` accepts this
@@ -21,14 +24,15 @@ export function postDownload(action: string, fields: DownloadFields, onError: (m
     let text = ''
     try { text = frame.contentDocument?.body?.textContent?.trim() ?? '' } catch { /* not readable: nothing to report */ }
     if (!text) return // about:blank, or the download went to the browser
-    let message = text
-    try { message = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? text } catch { /* plain text */ }
-    onError(message)
+    // A frame exposes the body but no HTTP response headers.
+    onError(responseErrorText(text, text))
     cleanup()
   })
   const form = doc.createElement('form')
   form.method = 'post'
-  form.action = action
+  const url = new URL(action, doc.baseURI)
+  url.searchParams.set('lang', getLocale())
+  form.action = url.href
   form.enctype = 'application/x-www-form-urlencoded'
   form.target = frame.name
   form.hidden = true

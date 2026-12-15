@@ -10,7 +10,10 @@ import fs from 'node:fs'
 import { LocalizedError } from '@bowerbird/plugin-sdk'
 import { joinMessages, materializeMessage } from '@bowerbird/schema'
 import { msg } from './messages.en.js'
-import { redactGatewayText as redact, alphaMaskToBinaryMask, countTransparentPixels, normalizeImagePng, type OpenAiImageInput } from '@bowerbird/pipeline-kit'
+import {
+  alphaMaskToBinaryMask, boundedGatewayMessage, countTransparentPixels, gatewayDetail, gatewayError, gatewayObject,
+  normalizeImagePng, readGatewayJson, redactGatewayText as redact, unexpectedGatewayResponse, type OpenAiImageInput
+} from '@bowerbird/pipeline-kit'
 
 export const NANO_BANANA_API_REVISION = '2026-05-20'
 /** The model has no pixel sizes: 14 aspect ratios × 4 size tiers. */
@@ -302,52 +305,41 @@ export async function callNanoBanana(req: {
         signal: req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
       })
     } catch (e) {
-      if (req.signal?.aborted) throw e
+      if (req.signal?.aborted) throw gatewayError(e, apiKey)
       if (timeout.aborted) throw new LocalizedError(materializeMessage(msg`调用 Gemini 接口超时，没有等到结果`))
-      const cause = (e as { cause?: { code?: string; message?: string } }).cause
+      const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause
       const host = redact(new URL(req.url).host, apiKey)
-      const reason = redact(String(cause?.code ?? cause?.message ?? (e as Error).message), apiKey)
+      const reason = gatewayError(cause?.code ?? cause?.message ?? e, apiKey).message
       throw new LocalizedError(materializeMessage(msg`无法连接 Gemini 接口（${host}）：${reason}`))
     }
     const headerId = res.headers.get('x-request-id')
-
-    if (res.ok) {
-      const body = await res.text()
-      let json: {
-        id?: string
-        status?: string
-        steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
-        usage?: Record<string, unknown>
+    const reply = await readGatewayJson(res, apiKey)
+    const err = gatewayObject(reply?.error)
+    if (!res.ok || err) {
+      const transient = (res.status === 429 && err?.code !== 'insufficient_quota' && err?.code !== 'quota_exceeded') || res.status >= 500
+      if (transient && attempt < maxRetries) {
+        await sleep((req.retryDelayMs ?? 2000) * 2 ** attempt, req.signal)
+        continue
       }
-      try { json = JSON.parse(body) } catch {
-        // a gateway or proxy answering 200 with a page of its own
-        throw new LocalizedError(materializeMessage(msg`Gemini 接口的回应不是 JSON（HTTP ${res.status}）：${redact(body, apiKey)}`))
-      }
-      // `thought` steps hold drafts and reasoning; only what the model finally put out counts.
-      const out = (json.steps ?? []).filter(s => s.type === 'model_output').flatMap(s => s.content ?? [])
-      const images = out.filter(c => c.type === 'image' && c.data)
-        .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
-      const text = out.filter(c => c.type === 'text' && c.text).map(c => c.text).join('\n')
-      const requestId = redact(String(json.id ?? headerId ?? '(无)'), apiKey)
-      if (!images.length) {
-        const status = json.status ? msg`（状态 ${redact(String(json.status), apiKey)}）` : ''
-        const reply = text ? msg`，模型只回了文字：${redact(text, apiKey)}` : ''
-        throw new LocalizedError(materializeMessage(msg`Gemini 接口没有返回图片${status}${reply}`))
-      }
-      return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }
+      const detail = gatewayDetail('gemini', reply, apiKey)
+      if (!detail) throw new LocalizedError(unexpectedGatewayResponse(res.status))
+      const id = headerId ? msg`（request id: ${redact(headerId, apiKey)}）` : ''
+      throw new LocalizedError(boundedGatewayMessage(materializeMessage(msg`Gemini HTTP ${res.status}${id}：${detail}`)))
     }
 
-    const raw = await res.text()
-    let err: { message?: string; code?: string | number; status?: string; type?: string } = {}
-    try { err = (JSON.parse(raw) as { error?: typeof err }).error ?? {} } catch { /* not JSON: report the text as it is */ }
-    const transient = (res.status === 429 && !['insufficient_quota', 'quota_exceeded'].includes(String(err.code))) || res.status >= 500
-    if (transient && attempt < maxRetries) {
-      await sleep((req.retryDelayMs ?? 2000) * 2 ** attempt, req.signal)
-      continue
-    }
-    const label = [err.type ?? err.status, err.code].filter(v => v !== undefined && v !== '').join(' ')
-    const detail = err.message ? `${label ? `${label}: ` : ''}${err.message}` : raw
-    const id = headerId ? msg`（request id: ${redact(headerId, apiKey)}）` : ''
-    throw new LocalizedError(materializeMessage(msg`Gemini HTTP ${res.status}${id}：${redact(detail, apiKey)}`))
+    const json = reply as {
+      id?: string
+      steps?: Array<{ type?: string; content?: Array<{ type?: string; data?: string; mime_type?: string; text?: string }> }>
+      usage?: Record<string, unknown>
+    } | undefined
+    if (!Array.isArray(json?.steps)) throw new LocalizedError(unexpectedGatewayResponse(res.status))
+    // Only final model outputs count. Model-generated text is not a gateway error description.
+    const out = json.steps.flatMap(s => s?.type === 'model_output' && Array.isArray(s.content) ? s.content : [])
+    const images = out.filter(c => c?.type === 'image' && typeof c.data === 'string' && c.data)
+      .map(c => ({ bytes: new Uint8Array(Buffer.from(c.data!, 'base64')), mime: c.mime_type ?? 'image/png' }))
+    if (!images.length) throw new LocalizedError(materializeMessage(msg`Gemini 接口没有返回图片（HTTP ${res.status}）`))
+    const text = out.filter(c => c?.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+    const requestId = redact(typeof json.id === 'string' ? json.id : headerId ?? '(无)', apiKey)
+    return { requestId, images, text, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }
   }
 }

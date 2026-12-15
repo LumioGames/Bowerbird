@@ -14,8 +14,8 @@ import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginCont
 import { msg } from './messages.en.js'
 import { materializeMessage, type DiagnosticStep, type DynamicParamSchema, type IoRouteRule } from '@bowerbird/schema'
 import {
-  cropTurnaroundViews, gatewayError, gatewayFailureMessage, redactGatewayText, installCommandFor, locateExecutable, McpClientPool, scanLocalMcpConfigs,
-  summarizeDiagnostics, type McpTransportConfig
+  cropTurnaroundViews, gatewayError, gatewayFailureMessage, installCommandFor, invalidGatewayUrl, isGatewayUrl,
+  locateExecutable, McpClientPool, redactGatewayText, scanLocalMcpConfigs, summarizeDiagnostics, type McpTransportConfig
 } from '@bowerbird/pipeline-kit'
 
 const IO_ROUTES: IoRouteRule[] = [
@@ -57,6 +57,7 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   const apiKey = (ctx.settings.get<string>('apiKey') ?? '').trim()
   if (transport === 'mcp-http') {
     const url = (ctx.settings.get<string>('httpUrl') ?? 'http://127.0.0.1:8931/mcp').trim()
+    if (!isGatewayUrl(url)) throw new LocalizedError(invalidGatewayUrl)
     return {
       kind: 'http',
       url,
@@ -301,6 +302,7 @@ export default defineServerPlugin({
         const rest = transport === 'http-api'
           ? new TripoRest(tripoBase(ctx.settings.get<string>('apiBase')), ctx.settings.get<string>('apiKey')?.trim() ?? '', job.signal)
           : undefined
+        const cfg = rest || (request.dryRun && transport === 'mcp-stdio') ? undefined : buildMcpConfig(ctx)
         if (request.dryRun) {
           job.progress(1, JSON.stringify({ dryRun: true, transport, tool: toolName, modelVersion, topology, inputCount: images.length }))
           return
@@ -317,7 +319,6 @@ export default defineServerPlugin({
         const rigIds: Array<string | null> = Array.isArray(upstream?.rigIds) ? [...upstream.rigIds] : []
         if (typeof upstream?.remoteTaskId === 'string') taskIds[Number(upstream.index ?? 0)] = upstream.remoteTaskId
         let restArgs: Record<string, unknown> | undefined
-        const cfg = rest ? undefined : buildMcpConfig(ctx)
         if (cfg?.kind === 'stdio') cfg.cwd = jobDir
         const discovered = cfg ? (await mcpPool.inspect(cfg)).tools : []
         const tools = discovered.map(tool => tool.name)
@@ -364,8 +365,7 @@ export default defineServerPlugin({
           }
           const res = await mcpPool.callTool(cfg!, name, adapted, { timeoutMs: 300_000, signal: job.signal })
           if (res.isError) {
-            const detail = res.content.flatMap(c => c.type === 'text' && c.text ? [c.text] : []).join('\n')
-            throw new LocalizedError(await gatewayFailureMessage(msg`Tripo MCP 工具 ${name} 执行失败`, detail || res.structuredContent, apiKey))
+            throw new LocalizedError(gatewayFailureMessage(msg`Tripo MCP 工具 ${name} 执行失败`, res.content, apiKey, 'mcp'))
           }
           return parseMcpPayload(res)
         }
@@ -376,7 +376,7 @@ export default defineServerPlugin({
             const payload = rest ? await rest.status(id) : await call(statusTool!, { task_id: id })
             if (payload.files_expired || ['failed', 'cancelled', 'canceled', 'banned', 'expired', 'unknown'].includes(String(payload.status))) {
               const status = payload.files_expired ? 'expired' : String(payload.status)
-              throw new LocalizedError(await gatewayFailureMessage(msg`Tripo 任务无法继续（${status}）`, payload, apiKey))
+              throw new LocalizedError(gatewayFailureMessage(msg`Tripo 任务无法继续（${status}）`, payload, apiKey, 'tripo'))
             }
             if (hasModel(payload)) return payload
             job.progress(0.2 + Math.min(1, Number(payload.progress) / 100 || 0) * 0.7, materializeMessage(msg`Tripo 建模中 (${i + 1}/${count})…`))
@@ -431,7 +431,7 @@ export default defineServerPlugin({
           const remoteTaskId = rigIds[i] ?? baseId
           const output = (payload.output ?? payload) as Record<string, unknown>
           const { bytes, ext } = await resolveModelBytes(output, job.signal, cfg?.kind === 'stdio' ? jobDir : undefined)
-            .catch(e => { throw gatewayError(e, apiKey) })
+            .catch(e => { throw e instanceof LocalizedError ? e : gatewayError(e, apiKey) })
           const fileName = `model-${stamp}${count > 1 ? `-${i + 1}` : ''}.${ext}`
           const tempPath = path.join(jobDir, fileName)
           await fs.promises.writeFile(tempPath, bytes)
@@ -486,22 +486,13 @@ export default defineServerPlugin({
     let discoveredTools: Array<{ name: string; role?: string }> | undefined
 
     // Step 1: Configuration completeness
-    if (transport === 'mcp-http') {
-      const url = (activeCtx.settings.get<string>('httpUrl') ?? '').trim()
-      steps.push({
-        id: 'config',
-        label: '1. 配置完整性',
-        status: /^https?:\/\//.test(url) ? 'pass' : 'fail',
-        detail: /^https?:\/\//.test(url) ? '已配置远程 MCP 地址' : '远程 MCP 地址必须以 http:// 或 https:// 开头'
-      })
-    } else if (transport === 'http-api') {
-      const apiBase = tripoBase(activeCtx.settings.get<string>('apiBase'))
-      steps.push({
-        id: 'config',
-        label: '1. 配置完整性',
-        status: /^https?:\/\//.test(apiBase) ? 'pass' : 'fail',
-        detail: /^https?:\/\//.test(apiBase) ? '已配置 Tripo REST 接口' : 'Tripo REST Base URL 格式无效'
-      })
+    if (transport === 'mcp-http' || transport === 'http-api') {
+      const mcp = transport === 'mcp-http'
+      const url = mcp ? (activeCtx.settings.get<string>('httpUrl') ?? '').trim() : tripoBase(activeCtx.settings.get<string>('apiBase'))
+      if (!isGatewayUrl(url)) {
+        return summarizeDiagnostics([{ id: 'config', label: '1. 配置完整性', status: 'fail', detail: invalidGatewayUrl.source }])
+      }
+      steps.push({ id: 'config', label: '1. 配置完整性', status: 'pass', detail: mcp ? '已配置远程 MCP 地址' : '已配置 Tripo REST 接口' })
     } else {
       const cmd = (activeCtx.settings.get<string>('command') ?? 'uvx').trim()
       steps.push({
@@ -559,7 +550,7 @@ export default defineServerPlugin({
           id: 'handshake',
           label: '3. MCP 握手与工具列表',
           status: 'fail',
-          detail: 'MCP 握手失败，请检查地址、运行器和鉴权配置'
+          detail: e instanceof Error && 'errorI18n' in e ? e.message : 'MCP 握手失败，请检查地址、运行器和鉴权配置'
         })
       }
     } else {
@@ -569,8 +560,9 @@ export default defineServerPlugin({
           await rest.balance()
           steps.push({ id: 'handshake', label: '3. 服务接口', status: 'pass', detail: '已验证账户接口' })
         } else steps.push({ id: 'handshake', label: '3. 服务接口', status: 'skipped', detail: '等待配置访问凭据' })
-      } catch {
-        steps.push({ id: 'handshake', label: '3. 服务接口', status: 'fail', detail: '无法连接 REST 接口' })
+      } catch (e) {
+        steps.push({ id: 'handshake', label: '3. 服务接口', status: 'fail',
+          detail: e instanceof LocalizedError ? e.message : '无法连接 REST 接口' })
       }
     }
 

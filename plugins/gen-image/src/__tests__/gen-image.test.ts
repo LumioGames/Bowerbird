@@ -89,6 +89,22 @@ describe('bowerbird.gen-image plugin', () => {
     expect(failure.errorI18n.translations.en).toBe('Gemini returned HTTP 403 (no request ID).\nDenied {0} $& 拒绝 [redacted]')
   })
 
+  it.each(['gemini-2.5-flash-image', 'imagen-3.0-generate-002'])('drops unstructured bodies from %s failures', async model => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [{
+      id: 'test', name: 'Test', protocol: 'google-gemini', baseUrl: 'https://fixture.example/v1', apiKey: 'machine-key', models: [model]
+    }] } })
+    await plugin.activate(ctx)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    for (const status of [200, 502]) for (const body of ['<html>raw-marker</html>', '{"message":"raw-marker"}']) {
+      fetch.mockResolvedValueOnce(new Response(body, { status }))
+      const err = await ctx.registered.creators[0]!.run({ params: { model, prompt: 'oak' }, inputs: [], actor: 'test' },
+        { id: 'bad-response', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+      expect(err.message).toBe(`网关返回的格式不符合预期（HTTP ${status}）`)
+      expect(err.errorI18n.translations.en).toContain('unexpected response format')
+      expect(JSON.stringify(err)).not.toContain('raw-marker')
+    }
+  })
+
   it('reports automatic registration in both languages', async () => {
     const fake = await startFakeOpenAi(await createSolidPng(16, 16, { r: 1, g: 2, b: 3 }), true)
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-image', settings: { profiles: [

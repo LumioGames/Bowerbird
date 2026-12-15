@@ -4,18 +4,37 @@
  *   and guarantees child teardown on process exit.
  * - `http`: connects via Streamable HTTP (`StreamableHTTPClientTransport`) to LAN or cloud MCP servers.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { McpError } from '@modelcontextprotocol/sdk/types.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { gatewayError } from './gateway-text.js'
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { gatewayError, invalidGatewayUrl, isGatewayUrl, unexpectedGatewayResponse } from './gateway-text.js'
 import { GenerationError } from './openai-images.js'
 
 export type McpTransportConfig =
   | { kind: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
   | { kind: 'http'; url: string; headers?: Record<string, string> }
 
+// The SDK drops the HTTP status on malformed JSON and unsupported media types.
+// Requests can share a pooled client concurrently, so keep the status local to each operation.
+const responseInfo = new AsyncLocalStorage<{ status?: number }>()
+
 function mcpError(error: unknown, cfg: McpTransportConfig): unknown {
+  if (error instanceof GenerationError) return error
+  // The SDK includes the entire HTTP response body in StreamableHTTPError.message.
+  if (error instanceof StreamableHTTPError && error.code && error.code >= 100) {
+    return new GenerationError(unexpectedGatewayResponse(error.code))
+  }
+  if (error instanceof StreamableHTTPError || error instanceof SyntaxError || (error instanceof Error && error.name === 'ZodError')) {
+    const status = responseInfo.getStore()?.status
+    return status ? new GenerationError(unexpectedGatewayResponse(status))
+      : new GenerationError('MCP 返回的格式不符合预期', 'MCP returned an unexpected response format.')
+  }
+  if (error instanceof McpError) {
+    return Object.assign(new GenerationError(`MCP 请求失败（错误码 ${error.code}）`, `MCP request failed (error ${error.code}).`), { code: error.code })
+  }
   if (cfg.kind === 'stdio') return gatewayError(error, cfg.env?.TRIPO_API_KEY ?? '')
   const secrets = Object.entries(cfg.headers ?? {})
     .filter(([name]) => /^(?:authorization|(?:x-)?api-key)$/i.test(name))
@@ -73,8 +92,17 @@ async function openClient(cfg: McpTransportConfig, clientName = 'bowerbird-pipel
       }
     }
   }
+  if (!isGatewayUrl(cfg.url)) throw new GenerationError(invalidGatewayUrl)
   const url = new URL(cfg.url)
-  const transport = new StreamableHTTPClientTransport(url, cfg.headers ? { requestInit: { headers: cfg.headers } } : undefined)
+  const transport = new StreamableHTTPClientTransport(url, {
+    ...(cfg.headers ? { requestInit: { headers: cfg.headers } } : {}),
+    async fetch(input, init) {
+      const response = await globalThis.fetch(input, init)
+      const info = responseInfo.getStore()
+      if (info) info.status = response.status
+      return response
+    }
+  })
   try { await client.connect(transport) } catch (e) { await transport.close().catch(() => {}); throw e }
   return {
     client,
@@ -135,40 +163,46 @@ export class McpClientPool {
     this.scheduleIdle(entry)
   }
 
+  private withClient<T>(cfg: McpTransportConfig, run: (client: Client) => Promise<T>): Promise<T> {
+    return responseInfo.run({}, async () => {
+      const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
+      try { return await run(entry.client) }
+      catch (e) {
+        if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
+        throw mcpError(e, cfg)
+      } finally {
+        this.release(entry)
+      }
+    })
+  }
+
   async inspect(cfg: McpTransportConfig): Promise<McpInspectResult> {
     const t0 = performance.now()
-    const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
-    try {
+    return this.withClient(cfg, async client => {
       const tools: McpToolSummary[] = []
       const cursors = new Set<string>()
       let cursor: string | undefined
       do {
-        const page = await entry.client.listTools(cursor ? { cursor } : {})
+        const page = await client.listTools(cursor ? { cursor } : {})
         for (const tool of page.tools) tools.push({ name: tool.name, description: tool.description,
           ...(tool.inputSchema.properties ? { parameters: Object.keys(tool.inputSchema.properties) } : {}) })
         cursor = page.nextCursor
         if (cursor && cursors.has(cursor)) throw new GenerationError('MCP 返回了重复的工具列表页', 'MCP returned the same page of tools twice.')
         if (cursor) cursors.add(cursor)
       } while (cursor)
-      const sv = entry.client.getServerVersion()
+      const sv = client.getServerVersion()
       return {
         ...(sv?.name ? { serverName: sv.name } : {}),
         ...(sv?.version ? { serverVersion: sv.version } : {}),
         latencyMs: Math.round(performance.now() - t0),
         tools
       }
-    } catch (e) {
-      if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
-      throw mcpError(e, cfg)
-    } finally {
-      this.release(entry)
-    }
+    })
   }
 
   async callTool(cfg: McpTransportConfig, name: string, args: Record<string, unknown>, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<McpCallResult> {
-    const entry = await this.acquire(cfg).catch(e => { throw mcpError(e, cfg) })
-    try {
-      const res = await entry.client.callTool(
+    return this.withClient(cfg, async client => {
+      const res = await client.callTool(
         { name, arguments: args },
         undefined,
         {
@@ -181,12 +215,7 @@ export class McpClientPool {
         ...(res.isError ? { isError: true } : {}),
         ...(res.structuredContent && typeof res.structuredContent === 'object' ? { structuredContent: res.structuredContent as Record<string, unknown> } : {})
       }
-    } catch (e) {
-      if (entry.busy === 1 && this.entries.get(entry.key) === entry) await this.evict(entry.key)
-      throw mcpError(e, cfg)
-    } finally {
-      this.release(entry)
-    }
+    })
   }
 
   async closeAll(): Promise<void> {

@@ -1,6 +1,8 @@
 /** The model list a gateway reports itself (ADR-111): what is asked, what is kept, and how failures are told. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestContext, type TestContext } from '@bowerbird/plugin-sdk/testing'
+import { localizeText } from '@bowerbird/schema'
+import manifest from '../../package.json'
 import plugin from '../server.js'
 import { listGatewayModels, looksLikeImageModel, type ModelListResult } from '../model-list.js'
 
@@ -152,6 +154,31 @@ describe('model list · long lists', () => {
 })
 
 describe('model list · failures are reported, never papered over', () => {
+  it.each(['test-profile', 'list-models'])('%s accepts only protocol-specific error fields and localizes the fallback', async path => {
+    const ctx = await activate()
+    const route = ctx.registered.routes.find(r => r.path === path)!
+    const reply = async (profileId: string) => (await route.handler({ body: { profileId }, params: {}, query: {}, headers: {} } as never)).body as ModelListResult
+    fakeBackend((_req, i) => i === 0 ? new Response('<html>raw-marker</html>', { status: 502 })
+      : Response.json({ error: {
+        status: 'INVALID_ARGUMENT', type: 'openai-type', code: 'openai-code', message: 'denied ' + (i === 1 ? GOOGLE_KEY : OPENAI_KEY) + 'x'.repeat(500) + 'raw-marker'
+      }, msg: 'raw-marker' }, { status: 403 }))
+    const page = await reply('google')
+    expect(page.message).toBe('网关返回的格式不符合预期（HTTP 502）')
+    expect(localizeText(page.message, 'ja', manifest.bowerbird.l10n)).toBe('The gateway returned an unexpected response format (HTTP 502).')
+    const google = await reply('google')
+    const openai = await reply('openai')
+    expect(google.message).toContain('INVALID_ARGUMENT: denied [redacted]')
+    expect(google.message).not.toContain('openai-')
+    expect(openai.message).toContain('openai-type openai-code: denied [redacted]')
+    expect(openai.message).not.toContain('INVALID_ARGUMENT')
+    for (const body of [google, openai]) {
+      expect(body.ok).toBe(false)
+      expect(body.message.length).toBeLessThanOrEqual(2000)
+      expect(JSON.stringify(body)).not.toMatch(/raw-marker|list-key/)
+      expect(localizeText(body.message, 'en', manifest.bowerbird.l10n)).not.toMatch(/\p{Script=Han}/u)
+    }
+  })
+
   it('passes on the backend\'s own words for a refused key, without the key', async () => {
     fakeBackend(() => Response.json({ error: { code: 400, status: 'INVALID_ARGUMENT', message: `API key not valid: ${GOOGLE_KEY}. Please pass a valid API key.` } }, { status: 400 }))
     const ctx = await activate()
@@ -159,14 +186,14 @@ describe('model list · failures are reported, never papered over', () => {
     expect(status).toBe(200)
     expect(body.ok).toBe(false)
     expect(body.status).toBe(400)
-    expect(body.message).toBe('拉取模型清单失败：HTTP 400，INVALID_ARGUMENT 400: API key not valid: [redacted]. Please pass a valid API key.')
+    expect(body.message).toBe('拉取模型清单失败：HTTP 400，INVALID_ARGUMENT: API key not valid: [redacted]. Please pass a valid API key.')
     // no list of any kind comes back with a failure
     expect(body.models).toBeUndefined()
     expect(body.others).toBeUndefined()
     expect(JSON.stringify(body)).not.toContain(GOOGLE_KEY)
   })
 
-  it('redacts a long error page and keeps the explanation after the old length limit', async () => {
+  it('discards a long gateway page including the echoed key', async () => {
     // an error page echoing the request header, with the key lying across the 300th character
     const text = `${'x'.repeat(288)}${OPENAI_KEY} ${'y'.repeat(200)} /file?signature=private denied`
     expect(text.indexOf(OPENAI_KEY)).toBeLessThan(300)
@@ -175,7 +202,7 @@ describe('model list · failures are reported, never papered over', () => {
     const ctx = await activate()
     const { body } = await listModels(ctx, { profileId: 'openai' })
     expect(body.ok).toBe(false)
-    expect(body.message).toContain('/file?[redacted] denied')
+    expect(body.message).toBe('网关返回的格式不符合预期（HTTP 502）')
     for (let n = 6; n <= OPENAI_KEY.length; n++) expect(JSON.stringify(body), `first ${n} characters of the key`).not.toContain(OPENAI_KEY.slice(0, n))
   })
 
@@ -186,11 +213,11 @@ describe('model list · failures are reported, never papered over', () => {
 
     vi.restoreAllMocks()
     fakeBackend(() => new Response('<html>404 page not found</html>', { status: 404 }))
-    expect((await listModels(ctx, { profileId: 'openai' })).body).toEqual({ ok: false, status: 404, message: '拉取模型清单失败：HTTP 404，<html>404 page not found</html>' })
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toEqual({ ok: false, status: 404, message: '网关返回的格式不符合预期（HTTP 404）' })
 
     vi.restoreAllMocks()
     fakeBackend(() => Response.json({ object: 'list', models: [] }))
-    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({ ok: false, message: '拉取模型清单失败：api.openai.example 的回应里没有模型清单（data 字段）' })
+    expect((await listModels(ctx, { profileId: 'openai' })).body).toMatchObject({ ok: false, message: '网关返回的格式不符合预期（HTTP 200）' })
 
     vi.restoreAllMocks()
     fakeBackend(() => Response.json({ models: [] }))

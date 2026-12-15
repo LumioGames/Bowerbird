@@ -10,7 +10,8 @@ import { defineServerPlugin, LocalizedError, type CandidateFile, type PluginCont
 import { msg } from './messages.en.js'
 import { materializeMessage, type DiagnosticStep, type IoRouteRule } from '@bowerbird/schema'
 import {
-  gatewayError, gatewayFailureMessage, redactGatewayText, normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
+  fetchGateway, gatewayDetail, gatewayError, gatewayFailureMessage, invalidGatewayUrl, isGatewayUrl, readGatewayJson, redactGatewayText,
+  unexpectedGatewayResponse, normalizeImagePng, inspectGeneratedPng, callOpenAiImages, compositeMaskedEdit, ConcurrencyPool, previewOpenAiImagesRequest,
   resolveSizeFromResAspect, summarizeDiagnostics, validateEditLayer, validateOpenAiImageSize, type OpenAiImageInput
 } from '@bowerbird/pipeline-kit'
 import { composeFullPrompt, IMAGE_KIND_PRESETS } from './presets.js'
@@ -125,7 +126,7 @@ async function callGeminiImage(opts: {
     if (!bytes) continue
     parts.push({ inlineData: { mimeType: inp.mime ?? 'image/png', data: Buffer.from(bytes).toString('base64') } })
   }
-  const res = await fetch(url, {
+  const res = await fetchGateway(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey },
     body: JSON.stringify(imagen ? {
@@ -134,24 +135,26 @@ async function callGeminiImage(opts: {
       contents: [{ parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: opts.aspect ?? '1:1' } }
     }),
     signal: AbortSignal.any([opts.signal, AbortSignal.timeout(5 * 60_000)])
-  }).catch(e => { throw gatewayError(e, opts.apiKey) })
+  }, opts.apiKey)
   const headerId = res.headers.get('x-request-id')
-  if (!res.ok) {
-    const id = headerId ?? msg`(无)`
-    throw new LocalizedError(await gatewayFailureMessage(msg`Gemini HTTP ${res.status}（${id}）`, res, opts.apiKey))
-  }
   const requestId = redactGatewayText(headerId ?? '(无)', opts.apiKey)
-  const json = await res.json().catch(e => { throw gatewayError(e, opts.apiKey) }) as {
+  const reply = await readGatewayJson(res, opts.apiKey)
+  if (!res.ok || reply?.error) {
+    const id = headerId === null ? msg`(无)` : requestId
+    throw new LocalizedError(gatewayFailureMessage(msg`Gemini HTTP ${res.status}（${id}）`, reply, opts.apiKey, 'gemini', res.status))
+  }
+  const json = reply as {
     predictions?: Array<{ bytesBase64Encoded?: string }>
     candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>
-  }
+  } | undefined
+  if (!json || !Array.isArray(imagen ? json.predictions : json.candidates)) throw new LocalizedError(unexpectedGatewayResponse(res.status))
   const images: Array<{ bytes: Uint8Array }> = []
-  for (const p of json.predictions ?? []) {
-    if (p.bytesBase64Encoded) images.push({ bytes: Buffer.from(p.bytesBase64Encoded, 'base64') })
+  for (const p of Array.isArray(json.predictions) ? json.predictions : []) {
+    if (typeof p?.bytesBase64Encoded === 'string' && p.bytesBase64Encoded) images.push({ bytes: Buffer.from(p.bytesBase64Encoded, 'base64') })
   }
-  for (const cand of json.candidates ?? []) {
-    for (const part of cand.content?.parts ?? []) {
-      if (part.inlineData?.data) images.push({ bytes: new Uint8Array(Buffer.from(part.inlineData.data, 'base64')) })
+  for (const cand of Array.isArray(json.candidates) ? json.candidates : []) {
+    for (const part of Array.isArray(cand?.content?.parts) ? cand.content.parts : []) {
+      if (typeof part?.inlineData?.data === 'string' && part.inlineData.data) images.push({ bytes: new Uint8Array(Buffer.from(part.inlineData.data, 'base64')) })
     }
   }
   if (!images.length) throw new LocalizedError(materializeMessage(msg`Gemini 响应未包含图片数据`))
@@ -161,18 +164,24 @@ async function callGeminiImage(opts: {
 
 async function checkGateway(profile: ImageGatewayProfile) {
   const start = performance.now()
+  const apiKey = profile.apiKey?.trim() ?? ''
+  const google = profile.protocol === 'google-gemini'
+  if (!isGatewayUrl(profile.baseUrl.trim())) return { ok: false, message: invalidGatewayUrl.source }
   try {
-    const url = new URL(profile.baseUrl.replace(/\/+$/, '') + '/models')
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error()
+    const url = new URL(profile.baseUrl.trim().replace(/\/+$/, '') + '/models')
     const resp = await fetch(url, {
-      headers: profile.protocol === 'google-gemini' ? { 'x-goog-api-key': profile.apiKey! } : { Authorization: 'Bearer ' + profile.apiKey },
+      headers: google ? { 'x-goog-api-key': apiKey } : { Authorization: 'Bearer ' + apiKey },
       signal: AbortSignal.timeout(10_000)
     })
-    await resp.body?.cancel()
     const latencyMs = Math.round(performance.now() - start)
-    return { ok: resp.ok, status: resp.status, latencyMs, message: resp.ok ? `连通正常（${latencyMs} ms）` : `HTTP ${resp.status}` }
-  } catch {
-    return { ok: false, message: '无法连接网关，请检查地址和网络' }
+    const json = await readGatewayJson(resp, apiKey)
+    if (resp.ok && Array.isArray(google ? json?.models : json?.data)) {
+      return { ok: true, status: resp.status, latencyMs, message: `连通正常（${latencyMs} ms）` }
+    }
+    const detail = gatewayDetail(google ? 'gemini' : 'openai', json, apiKey)
+    return { ok: false, status: resp.status, latencyMs, message: detail ? `HTTP ${resp.status}，${detail}` : unexpectedGatewayResponse(resp.status).source }
+  } catch (e) {
+    return { ok: false, message: `无法连接网关，请检查地址和网络（${gatewayError(e, apiKey).message}）` }
   }
 }
 
@@ -257,6 +266,7 @@ export default defineServerPlugin({
         const count = Number(p.n ?? 1)
         if (!Number.isInteger(count) || count < 1 || count > 4) throw new LocalizedError(materializeMessage(msg`候选数量必须为 1 到 4 的整数`))
         if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new LocalizedError(materializeMessage(msg`替换资产时只能生成一个输出`))
+        if (isGem && !isNb3 && !isGatewayUrl(profile.baseUrl.trim())) throw new LocalizedError(invalidGatewayUrl)
         const nanoBanana = isNb3 ? await planNanoBanana({
           baseUrl: profile.baseUrl, model, prompt: fullPrompt, inputs, mask: mask?.bytes,
           params: { ...p, background }, preset

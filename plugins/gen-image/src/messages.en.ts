@@ -42,13 +42,10 @@ export const en = {
   '输入图合计 {0} MB，超过 {1} 的内联上限 14 MB；请缩小或少连几张': 'The input images total {0} MB. {1} accepts up to 14 MB inline. Resize the images or connect fewer of them.',
   '任务已取消': 'Job cancelled.',
   '无法连接 Gemini 接口（{0}）：{1}': 'Could not connect to Gemini at {0}. {1}',
-  '（状态 {0}）': ' (status {0})',
-  '，模型只回了文字：{0}': ' The model returned only text. {0}',
-  'Gemini 接口没有返回图片{0}{1}': 'Gemini returned no image{0}.{1}',
+  'Gemini 接口没有返回图片（HTTP {0}）': 'Gemini returned no image (HTTP {0}).',
   '（request id: {0}）': ' (request ID {0})',
   'Gemini HTTP {0}{1}：{2}': 'Gemini returned HTTP {0}{1}. {2}',
-  '调用 Gemini 接口超时，没有等到结果': 'The Gemini request timed out.',
-  'Gemini 接口的回应不是 JSON（HTTP {0}）：{1}': 'Gemini returned invalid JSON (HTTP {0}). {1}'
+  '调用 Gemini 接口超时，没有等到结果': 'The Gemini request timed out.'
 }
 
 export const msg = createMessageTag(en)

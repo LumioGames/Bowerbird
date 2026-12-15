@@ -494,7 +494,7 @@ describe('gemini-nano-banana-3 · masked edit', () => {
 describe('gemini-nano-banana-3 · replies and errors', () => {
   it('passes the API\'s own error text on, with the key removed, and does not retry a request that has to change', async () => {
     const sent = fakeGemini(() => Response.json(
-      { error: { code: 'invalid_request', message: `response_format.image_size must be one of 1K, 2K, 4K, 8K (key ${KEY})` } },
+      { error: { status: 'invalid_request', code: 'unused-code', message: `response_format.image_size must be one of 1K, 2K, 4K, 8K (key ${KEY})` } },
       { status: 400, headers: { 'x-request-id': 'req_abc' } }
     ))
     const ctx = await activate()
@@ -513,7 +513,7 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('redacts long replies and keeps the explanation after the old length limit', async () => {
+  it('discards long unexpected replies on both success and failure', async () => {
     // a proxy's error page echoing the request header, with the key lying across the 500th / 300th character
     const page = (cut: number) => `${'x'.repeat(cut - 12)}x-goog-api-key: ${KEY} ${'y'.repeat(200)} Bearer private denied`.slice('x-goog-api-key: '.length)
     const ctx = await activate()
@@ -527,7 +527,9 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
       fakeGemini(() => new Response(text, { status }))
       const failure = await callNanoBanana({ url: `${BASE}/interactions`, apiKey: KEY, body: {}, retryDelayMs: 1, maxRetries: 0 }).catch(e => e as Error)
       const message = (failure as Error).message
-      expect(message).toContain('Bearer [redacted] denied')
+      expect(message).toContain(`HTTP ${status}`)
+      expect(message).toContain('格式')
+      expect(message).not.toMatch(/xxxxx|yyyyy|Bearer|denied/)
       for (let n = 6; n <= KEY.length; n++) expect(message, `first ${n} characters of the key`).not.toContain(KEY.slice(0, n))
       // and through the creator, as the user gets it
       const viaJob = await run(ctx, { params: { model: MODEL, prompt: 'x' } }).catch(e => e as Error)
@@ -535,24 +537,25 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
     }
   })
 
-  it('reports a reply that is not JSON as it is, and a reply without pictures with what the model said', async () => {
+  it('omits proxy pages and generated text from error messages', async () => {
     fakeGemini(call => call === 0
       ? new Response('<html>Bad Gateway upstream</html>', { status: 404 })
       : Response.json({ status: 'completed', steps: [{ type: 'thought', content: [{ type: 'image', data: 'AAAA' }] }, { type: 'model_output', content: [{ type: 'text', text: 'I can only describe that.' }] }] }))
     const ctx = await activate()
-    await expect(run(ctx, { params: { model: MODEL, prompt: 'x' } })).rejects.toThrow(/Gemini HTTP 404：<html>Bad Gateway upstream<\/html>/)
+    await expect(run(ctx, { params: { model: MODEL, prompt: 'x' } })).rejects.toThrow('网关返回的格式不符合预期（HTTP 404）')
     const noImage = await run(ctx, { params: { model: MODEL, prompt: 'x' } }).catch(e => e)
-    expect(noImage.message).toMatch(/没有返回图片（状态 completed），模型只回了文字：I can only describe that\./)
-    expect(noImage.errorI18n.translations.en).toBe('Gemini returned no image (status completed). The model returned only text. I can only describe that.')
+    expect(noImage.message).toBe('Gemini 接口没有返回图片（HTTP 200）')
+    expect(noImage.errorI18n.translations.en).toBe('Gemini returned no image (HTTP 200).')
+    expect(JSON.stringify(noImage)).not.toContain('I can only describe that.')
 
     vi.restoreAllMocks()
     fakeGemini(() => new Response('<html>Sign in to continue</html>', { status: 200 }))
-    await expect(run(ctx, { params: { model: MODEL, prompt: 'x' } })).rejects.toThrow(/回应不是 JSON（HTTP 200）：<html>Sign in to continue<\/html>/)
+    await expect(run(ctx, { params: { model: MODEL, prompt: 'x' } })).rejects.toThrow('网关返回的格式不符合预期（HTTP 200）')
   })
 
   it('keeps the pictures that came back when one of several calls fails, and says how many failed', async () => {
     const png = await createSolidPng(8, 8, { r: 3, g: 3, b: 3 })
-    const sent = fakeGemini(call => call === 0 ? imageReply([png]) : Response.json({ error: { code: 'image_safety', message: 'blocked' } }, { status: 400 }))
+    const sent = fakeGemini(call => call === 0 ? imageReply([png]) : Response.json({ error: { status: 'image_safety', message: 'blocked' } }, { status: 400 }))
     const ctx = await activate()
     const { candidates } = await run(ctx, { params: { model: MODEL, prompt: 'x', n: 2 } })
     expect(sent).toHaveLength(2)
@@ -573,7 +576,7 @@ describe('gemini-nano-banana-3 · replies and errors', () => {
 
     vi.restoreAllMocks()
     sent = fakeGemini(() => Response.json({ error: { code: 'quota_exceeded', message: 'daily quota used up' } }, { status: 429 }))
-    await expect(callNanoBanana({ url: `${BASE}/interactions`, apiKey: KEY, body, retryDelayMs: 1 })).rejects.toThrow(/Gemini HTTP 429：quota_exceeded: daily quota used up/)
+    await expect(callNanoBanana({ url: `${BASE}/interactions`, apiKey: KEY, body, retryDelayMs: 1 })).rejects.toThrow(/Gemini HTTP 429：daily quota used up/)
     expect(sent).toHaveLength(1)
 
     vi.restoreAllMocks()

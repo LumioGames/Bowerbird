@@ -6,7 +6,7 @@ import { createTestContext } from '@bowerbird/plugin-sdk/testing'
 import { localizeMessage, localizeText, messageSource, type LocalizedMessage } from '@bowerbird/schema'
 import manifest from '../../package.json'
 import { LocalizedError, type CandidateFile, type JobContext } from '@bowerbird/plugin-sdk'
-import { createSolidPng } from '@bowerbird/pipeline-kit'
+import { createSolidPng, McpClientPool } from '@bowerbird/pipeline-kit'
 import plugin from '../server.js'
 
 const servers: http.Server[] = []
@@ -42,6 +42,64 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     ])
   })
 
+  it.each([['http-api', 'apiBase'], ['mcp-http', 'httpUrl']] as const)('rejects a login in %s before generation and diagnostics', async (transport, field) => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: {
+      transport, apiKey: 'fake-key', [field]: 'https://svc:假密码@gateway.invalid/v1'
+    } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
+    const inspect = vi.spyOn(McpClientPool.prototype, 'inspect').mockRejectedValue(new Error('unexpected handshake'))
+    await plugin.activate(ctx)
+    const run = (dryRun: boolean) => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test', dryRun },
+      { id: 'bad-url', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() })
+    for (const dryRun of [true, false]) {
+      const err = await run(dryRun).catch(e => e)
+      expect(err.message).toContain('账号密码')
+      expect(err.errorI18n.translations.en).toMatch(/username.*password/)
+      expect(JSON.stringify(err)).not.toMatch(/svc|假密码|gateway\.invalid/)
+    }
+    const report = await plugin.diagnose!(ctx)
+    expect(report.steps[0]).toMatchObject({ status: 'fail' })
+    expect(JSON.stringify(report)).not.toMatch(/svc|假密码|gateway\.invalid/)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it('only includes bounded MCP text blocks in tool failures', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'mcp-http', apiKey: 'fake:key42' } })
+    await plugin.activate(ctx)
+    vi.spyOn(McpClientPool.prototype, 'inspect').mockResolvedValue({ tools: [{ name: 'text_to_model' }], latencyMs: 1 })
+    const call = vi.spyOn(McpClientPool.prototype, 'callTool').mockResolvedValue({
+      isError: true, structuredContent: { message: 'raw-marker' },
+      content: [{ type: 'image', text: 'raw-marker' }, ...Array.from({ length: 6 }, () => ({
+        type: 'text', text: 'denied Bearer fake:key42 ' + 'x'.repeat(500) + 'raw-marker'
+      }))]
+    })
+    const run = () => ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test' },
+      { id: 'bad-mcp', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+    const err = await run()
+    for (const text of [err.message, err.errorI18n.translations.en]) {
+      expect(text).toContain('denied Bearer [redacted]')
+      expect(text).not.toMatch(/raw-marker|fake|key42/)
+      expect(text.length).toBeLessThanOrEqual(2000)
+    }
+    call.mockResolvedValueOnce({ isError: true, structuredContent: { message: 'raw-marker' }, content: [] })
+    expect(JSON.stringify(await run())).not.toContain('raw-marker')
+  })
+
+  it('reports only a status and a fixed sentence for unexpected Tripo responses', async () => {
+    const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'fake-key' } })
+    await plugin.activate(ctx)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    for (const status of [200, 502]) for (const body of ['raw-marker', '<html>raw-marker</html>', '{"msg":"raw-marker"}', '{"error":{"message":"raw-marker"}}']) {
+      fetch.mockResolvedValueOnce(new Response(body, { status }))
+      const err = await ctx.registered.creators[0]!.run({ inputs: [], params: { prompt: 'chest' }, actor: 'test' },
+        { id: 'bad-rest', signal: new AbortController().signal, progress: vi.fn(), register: vi.fn() }).catch(e => e)
+      expect(err.message).toContain(`HTTP ${status}`)
+      expect(err.errorI18n.translations.en).toContain('unexpected response format')
+      expect(JSON.stringify(err)).not.toContain('raw-marker')
+    }
+  })
+
   it('retains validation and Tripo REST failure details', async () => {
     const ctx = createTestContext({ pluginId: 'bowerbird.gen-model', settings: { transport: 'http-api', apiKey: 'test-key' } })
     await plugin.activate(ctx)
@@ -54,19 +112,19 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 403 }))
     const denied = await run('chest').catch(e => e)
     expect(denied).toBeInstanceOf(LocalizedError)
-    expect(denied.message).toBe('Tripo /generation/text-to-model 请求失败（HTTP 403）')
-    expect(denied.errorI18n.translations.en).toBe('The Tripo request to /generation/text-to-model failed (HTTP 403).')
-    const detail = '账户受限 {0} $&. Key test-key Bearer other /file?sig=hidden'
+    expect(denied.message).toBe('网关返回的格式不符合预期（HTTP 403）')
+    expect(denied.errorI18n.translations.en).toBe('The gateway returned an unexpected response format (HTTP 403).')
+    const detail = '账户受限 {0} $&. Key test-key Bearer other42 /file?sig=hidden'
     fetch.mockResolvedValueOnce(Response.json({ message: detail }, { status: 403 }))
       .mockResolvedValueOnce(Response.json({ code: 401, message: detail }))
       .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))
-      .mockResolvedValueOnce(Response.json({ data: { status: 'failed', error: { message: detail } } }))
-    for (const source of ['请求失败（HTTP 403）', '响应无效（401）', '任务无法继续（failed）']) {
+      .mockResolvedValueOnce(Response.json({ data: { status: 'failed', message: detail, error: { message: 'raw-marker' } } }))
+    for (const source of ['请求失败（HTTP 403）', '请求失败（HTTP 200）：401', '任务无法继续（failed）']) {
       const error = await run('chest').catch(e => e)
       expect(error.message).toContain(source)
       for (const text of [error.message, error.errorI18n.translations.en]) {
         expect(text).toContain('账户受限 {0} $&. Key [redacted] Bearer [redacted] /file?[redacted]')
-        expect(text).not.toContain('test-key')
+        expect(text).not.toMatch(/test-key|raw-marker/)
       }
     }
   })

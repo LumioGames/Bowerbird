@@ -10,7 +10,7 @@
  * Neither list says what a model can do, so image models are told apart by name: a guess, which is why the rest of
  * the list is returned too. A failure is reported as it is; nothing falls back to a built-in list.
  */
-import { redactGatewayText } from '@bowerbird/pipeline-kit'
+import { gatewayDetail, gatewayError, readGatewayJson, redactGatewayText, unexpectedGatewayResponse } from '@bowerbird/pipeline-kit'
 import type { ImageGatewayProfile } from './schema.js'
 
 /** Names that image models carry. Text, embedding, audio and video models do not match. */
@@ -45,6 +45,7 @@ export async function listGatewayModels(
   } catch {
     return { ok: false, message: '网关地址无效：需要 http:// 或 https:// 开头，且不带账号密码' }
   }
+  const host = redact(base.host)
   const f = opts.fetch ?? globalThis.fetch.bind(globalThis)
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 20_000)
   const ids: string[] = []
@@ -61,25 +62,16 @@ export async function listGatewayModels(
         headers: google ? { 'x-goog-api-key': apiKey } : { Authorization: 'Bearer ' + apiKey },
         signal
       })
-      const text = await res.text()
-      let json: {
-        models?: Array<{ name?: string }>
-        data?: Array<{ id?: string }>
-        nextPageToken?: string
-        error?: { message?: string; code?: string | number; status?: string; type?: string }
-      } | null = null
-      try { json = JSON.parse(text) } catch { /* reported below */ }
-      if (!res.ok) {
-        const err = json?.error
-        const label = [err?.type ?? err?.status, err?.code].filter(v => v !== undefined && v !== '').join(' ')
-        const detail = err?.message ? `${label ? `${label}: ` : ''}${err.message}` : text
-        return { ok: false, status: res.status, message: redact(`拉取模型清单失败：HTTP ${res.status}${detail ? `，${detail}` : ''}`) }
-      }
+      const json = await readGatewayJson(res, apiKey)
       const items = google ? json?.models : json?.data
-      if (!Array.isArray(items)) {
-        return { ok: false, status: res.status, message: `拉取模型清单失败：${base.host} 的回应里没有模型清单（${google ? 'models' : 'data'} 字段）` }
+      if (!res.ok || !Array.isArray(items)) {
+        const detail = gatewayDetail(google ? 'gemini' : 'openai', json, apiKey)
+        return { ok: false, status: res.status, message: detail
+          ? `拉取模型清单失败：HTTP ${res.status}，${detail}`
+          : unexpectedGatewayResponse(res.status).source }
       }
       for (const item of items) {
+        if (!item || typeof item !== 'object') continue
         const raw = google ? (item as { name?: string }).name : (item as { id?: string }).id
         const id = typeof raw === 'string' ? raw.trim().replace(/^models\//, '') : ''
         if (id && !ids.includes(id)) ids.push(id)
@@ -89,11 +81,11 @@ export async function listGatewayModels(
       if (page === MAX_PAGES - 1) cutShort = true
     }
   } catch (e) {
-    if (signal.aborted) return { ok: false, message: `拉取模型清单失败：${base.host} 在限定时间内没有回应` }
-    const cause = (e as { cause?: { code?: string; message?: string } }).cause
-    return { ok: false, message: redact(`拉取模型清单失败：无法连接 ${base.host}（${cause?.code ?? cause?.message ?? (e as Error).message}）`) }
+    if (signal.aborted) return { ok: false, message: `拉取模型清单失败：${host} 在限定时间内没有回应` }
+    const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause
+    return { ok: false, message: `拉取模型清单失败：无法连接 ${host}（${gatewayError(cause?.code ?? cause?.message ?? e, apiKey).message}）` }
   }
-  if (!ids.length) return { ok: false, message: `拉取模型清单失败：${base.host} 返回的清单是空的` }
+  if (!ids.length) return { ok: false, message: `拉取模型清单失败：${host} 返回的清单是空的` }
   const models = ids.filter(looksLikeImageModel)
   const others = ids.filter(id => !looksLikeImageModel(id))
   return {

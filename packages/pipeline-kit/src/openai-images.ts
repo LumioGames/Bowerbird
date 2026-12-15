@@ -9,10 +9,13 @@
  * - GIF size rules: positive multiples of 16 (no static min-pixel/ratio floor); `frame_count` 2..16, `frame_duration_ms` 20..2000
  * - 5-minute timeout, max concurrency 3, exponential backoff retry (2s/4s/8s) ONLY on 429 (non-quota) and 5xx
  */
-import { gatewayError, redactGatewayText } from './gateway-text.js'
+import {
+  boundedGatewayMessage, fetchGateway, gatewayDetail, gatewayError, gatewayObject, invalidGatewayUrl, isGatewayUrl,
+  readGatewayJson, redactGatewayText, unexpectedGatewayResponse
+} from './gateway-text.js'
 import fs from 'node:fs'
 import path from 'node:path'
-import { joinMessages, materializeMessage, type LocalizedMessage, type MessageTemplate } from '@bowerbird/schema'
+import type { LocalizedMessage } from '@bowerbird/schema'
 
 /** The host reads errorI18n structurally. The kit depends on schema only, without the plugin SDK. */
 export class GenerationError extends Error {
@@ -24,22 +27,20 @@ export class GenerationError extends Error {
   }
 }
 
-/** Keep the gateway's own explanation as data. Never include a whole JSON response or echo the API key. */
-export async function gatewayFailureMessage(summary: MessageTemplate, reply: unknown, key: string): Promise<LocalizedMessage> {
-  if (reply instanceof Response) {
-    const raw = await reply.text().catch(() => '')
-    try { reply = JSON.parse(raw) } catch { reply = raw }
+/** Moderation data is logged separately too. Do not copy arbitrary metadata or nested request objects. */
+function moderationDetails(value: unknown, key: string): Record<string, unknown> | undefined {
+  const raw = gatewayObject(value)
+  if (!raw) return
+  const details: Record<string, unknown> = {}
+  for (const field of ['reason', 'message', 'type', 'code', 'category', 'severity', 'flagged', 'blocked', 'categories', 'flagged_categories']) {
+    const entry = raw[field]
+    if (typeof entry === 'string') details[field] = redactGatewayText(entry, key)
+    else if (typeof entry === 'boolean' || typeof entry === 'number') details[field] = entry
+    else if (Array.isArray(entry)) {
+      details[field] = entry.slice(0, 16).flatMap(item => typeof item === 'string' ? [redactGatewayText(item, key)] : [])
+    }
   }
-  if (reply && typeof reply === 'object') {
-    const { message, msg, error } = reply as Record<string, unknown>
-    const reason = error && typeof error === 'object' && 'message' in error ? error.message : error
-    reply = [reason, message, msg].find(v => typeof v === 'string' && v.length > 0)
-  }
-  const message = typeof reply === 'string' && reply ? joinMessages([summary, reply]) : materializeMessage(summary)
-  return {
-    source: redactGatewayText(message.source, key),
-    translations: Object.fromEntries(Object.entries(message.translations).map(([locale, text]) => [locale, redactGatewayText(text, key)]))
-  }
+  return Object.keys(details).length ? details : undefined
 }
 
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1'
@@ -227,7 +228,7 @@ export function validateAndBuildFields(req: OpenAiImagesRequest): {
   fields: Record<string, unknown>
 } {
   const baseUrl = (req.baseUrl?.trim() || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '')
-  if (!/^https?:\/\/\S+$/.test(baseUrl)) throw new GenerationError(`baseUrl 必须以 http:// 或 https:// 开头：${baseUrl}`, `The base URL must start with http:// or https://. Received “${baseUrl}”.`)
+  if (!isGatewayUrl(baseUrl)) throw new GenerationError(invalidGatewayUrl)
   const model = req.model.trim()
   if (!model) throw new GenerationError('模型名称不能为空', 'Enter a model name.')
   const prompt = req.prompt.trim()
@@ -389,38 +390,38 @@ export async function callOpenAiImages(req: OpenAiImagesRequest): Promise<OpenAi
 
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const signal = req.signal ? AbortSignal.any([req.signal, timeoutSignal]) : timeoutSignal
-    const res = await f(url, { method: 'POST', headers, body, signal }).catch(e => { throw gatewayError(e, apiKey) })
+    const res = await fetchGateway(url, { method: 'POST', headers, body, signal }, apiKey, f)
     const rawId = res.headers.get('x-request-id')
     const headerId = rawId === null ? null : redactGatewayText(rawId, apiKey)
     const requestId = headerId ?? '(无)'
     const requestLabel = headerId === null ? 'no request ID' : `request ID ${headerId}`
-    const responseMessage = (source: string, en: string): LocalizedMessage => ({
-      source: redactGatewayText(source, apiKey),
-      translations: { en: redactGatewayText(en, apiKey) }
-    })
+    const responseMessage = (source: string, en: string) => boundedGatewayMessage({ source, translations: { en } })
+    const reply = await readGatewayJson(res, apiKey)
+    const errObj = gatewayObject(reply?.error)
 
-    if (res.ok) {
-      const json = await res.json().catch(e => { throw gatewayError(e, apiKey) }) as {
+    if (res.ok && !errObj) {
+      const json = reply as {
         data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>
         usage?: Record<string, unknown>
-      }
-      if (!json.data?.length) throw new OpenAiImagesError(responseMessage(
+      } | undefined
+      if (!Array.isArray(json?.data)) throw new OpenAiImagesError(unexpectedGatewayResponse(res.status), res.status, requestId)
+      if (!json.data.length) throw new OpenAiImagesError(responseMessage(
         `接口未返回图片（request id: ${requestId}）`, `The API returned no image (${requestLabel}).`
       ), res.status, requestId)
       const images: OpenAiImagesResult['images'] = []
       for (const [i, item] of json.data.entries()) {
-        if (item.b64_json) {
+        if (typeof item?.b64_json === 'string' && item.b64_json) {
           images.push({
             bytes: new Uint8Array(Buffer.from(item.b64_json, 'base64')),
             ...(item.revised_prompt ? { revisedPrompt: item.revised_prompt } : {})
           })
-        } else if (item.url) {
-          const dl = await f(item.url, { signal }).catch(e => { throw gatewayError(e, apiKey) })
+        } else if (typeof item?.url === 'string' && item.url) {
+          const dl = await fetchGateway(item.url, { signal }, apiKey, f)
           if (!dl.ok) throw new OpenAiImagesError(responseMessage(
             `下载第 ${i + 1} 张返回图失败（HTTP ${dl.status}）`, `Could not download image #${i + 1} (HTTP ${dl.status}).`
           ), dl.status, requestId)
           images.push({
-            bytes: new Uint8Array(await dl.arrayBuffer()),
+            bytes: new Uint8Array(await dl.arrayBuffer().catch(e => { throw gatewayError(e, apiKey) })),
             ...(item.revised_prompt ? { revisedPrompt: item.revised_prompt } : {})
           })
         } else {
@@ -432,26 +433,20 @@ export async function callOpenAiImages(req: OpenAiImagesRequest): Promise<OpenAi
       return { endpoint, requestId, images, ...(json.usage ? { usage: json.usage } : {}), retries: attempt }
     }
 
-    const text = await res.text()
-    let errObj: { type?: string; code?: string; message?: string; moderation_details?: unknown } = {}
-    try { errObj = (JSON.parse(text) as { error?: typeof errObj }).error ?? {} } catch { /* raw text */ }
-
-    const transient = (res.status === 429 && errObj.code !== 'insufficient_quota') || res.status >= 500
+    const transient = (res.status === 429 && errObj?.code !== 'insufficient_quota') || res.status >= 500
     if (transient && attempt < maxRetries) {
       await sleep(2000 * 2 ** attempt, req.signal)
       continue
     }
-    const detail = errObj.message ? `${errObj.type ?? ''} ${errObj.code ?? ''}: ${errObj.message}`.trim() : text
-    // Structured error fields can also be logged separately from the formatted message.
-    const moderation = errObj.moderation_details === undefined ? undefined
-      : JSON.parse(JSON.stringify(errObj.moderation_details), (name, value) =>
-        typeof value === 'string' ? redactGatewayText(value, apiKey, name) : value)
+    const detail = gatewayDetail('openai', reply, apiKey)
+    const moderation = moderationDetails(errObj?.moderation_details, apiKey)
+    if (!detail && !moderation) throw new OpenAiImagesError(unexpectedGatewayResponse(res.status), res.status, requestId)
     const mod = moderation ? ` | moderation_details: ${JSON.stringify(moderation)}` : ''
     throw new OpenAiImagesError(
       responseMessage(`HTTP ${res.status}（request id: ${requestId}）${detail}${mod}`, `HTTP ${res.status} (${requestLabel}). ${detail}${mod}`),
       res.status,
       requestId,
-      typeof errObj.code === 'string' ? redactGatewayText(errObj.code, apiKey) : errObj.code,
+      typeof errObj?.code === 'string' || typeof errObj?.code === 'number' ? redactGatewayText(String(errObj.code), apiKey) : undefined,
       moderation
     )
   }

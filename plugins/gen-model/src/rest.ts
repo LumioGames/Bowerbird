@@ -3,7 +3,10 @@ import path from 'node:path'
 import { LocalizedError } from '@bowerbird/plugin-sdk'
 import { materializeMessage } from '@bowerbird/schema'
 import { msg } from './messages.en.js'
-import { gatewayError, gatewayFailureMessage, normalizeImagePng } from '@bowerbird/pipeline-kit'
+import {
+  fetchGateway, gatewayDetail, gatewayObject, invalidGatewayUrl, isGatewayUrl, normalizeImagePng,
+  readGatewayJson, unexpectedGatewayResponse
+} from '@bowerbird/pipeline-kit'
 
 const DEFAULT_BASE = 'https://openapi.tripo3d.ai/v3'
 
@@ -12,18 +15,24 @@ export function tripoBase(configured?: string): string {
 }
 
 export class TripoRest {
-  constructor(private base: string, private key: string, private signal: AbortSignal) {}
+  constructor(private base: string, private key: string, private signal: AbortSignal) {
+    if (!isGatewayUrl(base)) throw new LocalizedError(invalidGatewayUrl)
+  }
 
   private async request(route: string, init?: RequestInit): Promise<Record<string, unknown>> {
-    const res = await fetch(this.base + route, {
+    const res = await fetchGateway(this.base + route, {
       ...init,
       headers: { Authorization: 'Bearer ' + this.key, ...init?.headers },
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(60_000)])
-    }).catch(e => { throw gatewayError(e, this.key) })
-    if (!res.ok) throw new LocalizedError(await gatewayFailureMessage(msg`Tripo ${route} 请求失败（HTTP ${res.status}）`, res, this.key))
-    const reply = await res.json().catch(e => { throw gatewayError(e, this.key) }) as { code?: number; data?: Record<string, unknown> }
-    if (reply.code || !reply.data) throw new LocalizedError(await gatewayFailureMessage(msg`Tripo ${route} 响应无效（${reply.code ?? 'data'}）`, reply, this.key))
-    return reply.data
+    }, this.key)
+    const reply = await readGatewayJson(res, this.key)
+    const data = gatewayObject(reply?.data)
+    if (res.ok && !reply?.code && data) return data
+    const detail = gatewayDetail('tripo', reply, this.key)
+    if (!detail) throw new LocalizedError(unexpectedGatewayResponse(res.status))
+    // A polling route contains an untrusted task ID. The fixed endpoint name is sufficient here.
+    const endpoint = route.startsWith('/tasks/') ? '/tasks' : route
+    throw new LocalizedError(materializeMessage(msg`Tripo ${endpoint} 请求失败（HTTP ${res.status}）：${detail}`))
   }
 
   async balance() {

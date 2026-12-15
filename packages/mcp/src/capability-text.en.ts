@@ -54,10 +54,10 @@ interface CapabilityText { title: string; summary: string; args: Record<string, 
 export const en: Record<string, CapabilityText> = {
   search: {
     title: 'Search',
-    summary: 'Search assets. Use text queries such as stage:runtime format:model tag:chest tris:<5000 folder:props/ name:chest_*.png review:approved is:issue editor:agent:me batch:<batch-id> red chest. Prefix a key with a minus sign to exclude matches. You can combine exclusions, for example -tag:discarded -folder:explore/ -format:doc. Exclusions work with tag stage format folder name review is by editor method. Use name: to match file names. Plain text matches anywhere in the name. With * or ?, the pattern must match the entire file name.',
+    summary: 'Search assets. Discarded assets are hidden by default. Use is:discarded to find only discarded assets. Use text queries such as stage:runtime format:model tag:chest tris:<5000 folder:props/ name:chest_*.png review:approved is:issue editor:agent:me batch:<batch-id> red chest. Prefix a key with a minus sign to exclude matches. You can combine exclusions, for example -tag:discarded -folder:explore/ -format:doc. Exclusions work with tag stage format folder name review is by editor method. Use name: to match file names. Plain text matches anywhere in the name. With * or ?, the pattern must match the entire file name.',
     args: {
       ...list('query', 'Query in text syntax.', 'Query term.'),
-      filter: 'Structured filter (JSON). Overrides conditions with the same keys in the text query. The name array uses name: syntax and every entry must match. Under not, stage format folder name review issue by modifiedBy method are arrays. A match for any value excludes the asset. Use tags.none to exclude tags.',
+      filter: 'Structured filter (JSON). Overrides conditions with the same keys in the text query. Set discarded to exclude (default), only (discarded assets only) or include (all assets). The name array uses name: syntax and every entry must match. Under not, stage format folder name review issue by modifiedBy method are arrays. A match for any value excludes the asset. Use tags.none to exclude tags.',
       ...filterLists,
       'filter.tags': 'Tag conditions.',
       ...list('filter.tags.all', 'Require every tag.', 'Required tag.'),
@@ -65,6 +65,7 @@ export const en: Record<string, CapabilityText> = {
       ...list('filter.tags.none', 'Exclude assets with any listed tag.', 'Excluded tag.'),
       'filter.folder': 'Library-relative folder, including subfolders by default.',
       'filter.folderExact': 'Match only this folder.',
+      'filter.discarded': 'exclude hides discarded assets by default, only finds discarded assets, and include shows both. An explicit ids list bypasses the default exclusion.',
       'filter.hasIssues': 'Whether the asset has errors or warnings.',
       'filter.tech': 'Comparisons by plugin-defined technical property.',
       'filter.tech.*': 'Conditions on this property.',
@@ -85,12 +86,12 @@ export const en: Record<string, CapabilityText> = {
   },
   get: {
     title: 'Asset details',
-    summary: 'Get technical information, provenance, relations in both directions, issues and an agent summary for one asset. Set image to true to include an overview image (MCP).',
+    summary: 'Get discard status, technical information, provenance, relations in both directions, issues and an agent summary for one asset. Set image to true to include an overview image (MCP).',
     args: { ref, image: 'Include the overview image (only MCP can display it).' }
   },
   trace: {
     title: 'Trace relations',
-    summary: 'Follow relations up to see where an asset came from or down to see what was made with it. By default, follow both source and reference relations. Each asset includes its provenance.',
+    summary: 'Follow relations up to see where an asset came from or down to see what was made with it. By default, follow both source and reference relations. Each asset includes its provenance and discard status.',
     args: { ref, direction: 'Direction (default up).', ...list('types', 'Relation types, repeated or comma-separated (default source,reference).', 'Relation type.'), depth: 'Maximum depth (default 5).' }
   },
   add: {
@@ -115,7 +116,7 @@ export const en: Record<string, CapabilityText> = {
   },
   apply: {
     title: 'Apply desired state',
-    summary: 'Specify the desired stage, tags, description, provenance, sources, references, four-view grid and custom fields. Only differences are written. Repeating the same manifest makes no extra writes. Individual entries can fail while others succeed. With dryRun, compare only and write nothing. If recording information for the first time without a stage, the reply explains which default was used and which stage was recorded. It also flags stages that differ from the folder default. The CLI reads a JSONL manifest (one entry per line) or a JSON array. Use - for standard input.',
+    summary: 'Specify the desired stage, tags, description, discard status, provenance, sources, references, four-view grid and custom fields. Only differences are written. Repeating the same manifest makes no extra writes. Set discarded to true to discard, false to undo, or { "note": "…" } to discard with a note. Individual entries can fail while others succeed. With dryRun, compare only and write nothing. If recording information for the first time without a stage, the reply explains which default was used and which stage was recorded. It also flags stages that differ from the folder default. The CLI reads a JSONL manifest (one entry per line) or a JSON array. Use - for standard input.',
     args: {
       file: 'JSONL or JSON manifest file. Use - for standard input.', dryRun,
       ...list('items', 'Manifest as a JSON array. Identify each asset by id or path.', 'Desired information for one asset.'),
@@ -125,6 +126,8 @@ export const en: Record<string, CapabilityText> = {
       ...list('items[].tags.add', 'Ensure these tags are present.', 'Tag to add.'),
       ...list('items[].tags.remove', 'Ensure these tags are absent.', 'Tag to remove.'),
       'items[].description': 'Asset description, or null to clear.', 'items[].review': review,
+      'items[].discarded': 'Use true to discard, false to undo, or { note } to discard with a note.',
+      'items[].discarded.note': 'Note on why the asset was discarded.',
       'items[].provenance': 'How the asset was made. Use null to clear.',
       'items[].provenance.method': 'Production method (ai-generate | manual | slice | render | export | convert | copy | other | <plugin-id>/<name>).',
       'items[].provenance.tool': 'Tool used.', 'items[].provenance.prompt': 'Generation prompt.',
@@ -179,14 +182,16 @@ export const en: Record<string, CapabilityText> = {
     args: {
       ...list('type', 'Repeatable issue type. Choices include ' + ISSUE_TYPES.join(' ') + '.', 'Issue type.'),
       ...list('level', 'Repeatable severity level. Choose from ' + ISSUE_LEVELS.join(' ') + '.', 'Severity level.'),
-      ref: 'Only show issues for this asset (GUID or path).'
+      ref: 'Only show issues for this asset (GUID or path).',
+      includeDiscarded: 'Include issues on discarded assets.'
     }
   },
   resolve: {
     title: 'Resolve issues',
-    summary: 'Apply an action to each issue by ID or to all issues of one type. For example, --type stale-upstream --action acknowledge marks all upstream changes as reviewed.',
+    summary: 'Apply an action to each issue by ID or to visible issues of one type. For example, --type stale-upstream --action acknowledge marks visible upstream changes as reviewed.',
     args: {
-      ...list('ids', 'Issue IDs listed by bb health.', 'Issue ID.'), type: 'All issues of this type.',
+      ...list('ids', 'Issue IDs listed by bb health.', 'Issue ID.'), type: 'Visible issues of this type.',
+      includeDiscarded: 'When resolving by type, also include issues on discarded assets.',
       action: 'Action such as acknowledge, ignore, remove-relation or confirm.', params: 'Action parameters as JSON.'
     }
   },
@@ -210,8 +215,14 @@ export const en: Record<string, CapabilityText> = {
     args: {}
   },
   rm: {
-    title: 'Move to trash', summary: 'Move assets (files and .bmeta) to the trash. Assets referenced by others require --force.',
-    args: { ...list('refs', 'Asset GUIDs or paths.', ref), force: 'Move assets to the trash even when referenced.' }
+    title: 'Move to trash', summary: 'Move assets (files and .bmeta) to the trash. Cleanup rewires sources, removes references and skips discarded assets still in use unless you specify --force.',
+    args: {
+      ...list('refs', 'Asset GUIDs or paths. Use --discarded --all to clean all discarded assets.', ref),
+      discarded: 'Clean discarded assets only. Optionally restrict the selection by GUID or path.',
+      all: 'With --discarded, clean all discarded assets. Cannot be combined with asset IDs or paths.',
+      dryRun: 'With --discarded, preview cleanup without writing anything.',
+      force: 'Move assets to the trash even when referenced.'
+    }
   },
   untrack: {
     title: 'Remove from library',

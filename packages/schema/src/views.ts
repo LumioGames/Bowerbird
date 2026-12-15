@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import { Actor, CompareMode, CreateDelivery, Guid, Hash, IsoTime, JobStatus, MediaKind, PipelineStage, ReviewStatus, Stage, ThumbVariant, ViewGrid } from './primitives.js'
-import { AutoInfo, FolderDefaults, LibrarySettings, Provenance, Review, VersionEntry } from './disk.js'
+import { AutoInfo, Discarded, FolderDefaults, LibrarySettings, Provenance, Review, VersionEntry } from './disk.js'
 import { IssueType, Query } from './query.js'
 import { LocalizedMessage } from './messages.js'
 
@@ -112,6 +112,9 @@ export const AssetSummary = z.object({
   stage: Stage,
   /** Effective review status. */
   review: ReviewStatus,
+  // Detail objects and legacy clients can also populate a shared summary cache.
+  // Search and lineage always send a boolean. Detail responses carry the stamp below.
+  discarded: z.union([z.boolean(), Discarded]).nullish(),
   tags: z.array(z.string()),
   autoTags: z.array(z.string()),
   /** First sentence of the description, human first. */
@@ -198,6 +201,7 @@ export const BundleFile = z.object({ path: z.string(), size: z.number(), entry: 
 export type BundleFile = z.infer<typeof BundleFile>
 
 export const AssetDetail = AssetSummary.extend({
+  discarded: Discarded.nullish(),
   hash: Hash,
   /** Human description in full, and the AI one. */
   descriptionFull: z.string().nullable(),
@@ -291,6 +295,7 @@ export const TagInfo = z.object({
   count: z.number().int(),
   /** Assets carrying it only as an unadopted AI tag. */
   aiCount: z.number().int(),
+  discardedCount: z.number().int().positive().optional(),
   group: z.string().optional(),
   color: z.string().optional(),
   aliases: z.array(z.string()).optional()
@@ -571,7 +576,7 @@ export const LibraryInfo = LibraryRef.extend({
   requiredPlugins: z.array(z.object({ id: z.string(), range: z.string(), installed: z.boolean(), enabled: z.boolean() })),
   stats: z.object({ assets: z.number().int(), bytes: z.number(), issues: z.number().int(), issueAssets: z.number().int() }),
   /** Counts of the built-in views. */
-  counts: z.object({ all: z.number().int(), untagged: z.number().int(), pending: z.number().int(), issues: z.number().int(), trash: z.number().int() }),
+  counts: z.object({ all: z.number().int(), untagged: z.number().int(), pending: z.number().int(), issues: z.number().int(), discarded: z.number().int().optional(), trash: z.number().int() }),
   /** The request comes from the machine the server runs on (ADR-023). */
   isLocal: z.boolean(),
   /** A version store plugin is enabled. */

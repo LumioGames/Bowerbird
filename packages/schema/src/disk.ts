@@ -44,6 +44,9 @@ export const Review = z.looseObject({
 })
 export type Review = z.infer<typeof Review>
 
+export const Discarded = z.looseObject({ by: Actor, at: IsoTime, note: z.string().optional() })
+export type Discarded = z.infer<typeof Discarded>
+
 /** One content version record; the old content itself is not kept by the kernel (ADR-007). */
 export const VersionEntry = z.looseObject({
   hash: Hash,
@@ -101,6 +104,7 @@ export const Bmeta = z.looseObject({
   auto: AutoInfo.optional(),
   relations: z.array(Relation).optional(),
   review: Review.optional(),
+  discarded: Discarded.optional(),
   versions: z.array(VersionEntry).optional(),
   auxiliary: z.boolean().optional(),
   bundle: z.boolean().optional(),
@@ -114,7 +118,7 @@ export type Bmeta = z.infer<typeof Bmeta>
 
 /** Output key order of a .bmeta (fixed, two-space indent). Unknown keys follow in their original order. */
 export const BMETA_KEY_ORDER = [
-  'bb', 'id', 'hash', 'stage', 'tags', 'description', 'fields', 'auto', 'relations', 'review', 'versions',
+  'bb', 'id', 'hash', 'stage', 'tags', 'description', 'fields', 'auto', 'relations', 'review', 'discarded', 'versions',
   'auxiliary', 'bundle', 'thumbnail', 'views', 'provenance', 'created', 'modified'
 ] as const
 

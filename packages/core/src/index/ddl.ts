@@ -6,7 +6,7 @@
  * Everything here is rebuildable from the library folder. Bump INDEX_SCHEMA_VERSION to force a rebuild.
  * Columns may be added (never renamed or removed) by the owning line; readers must not depend on additions.
  */
-export const INDEX_SCHEMA_VERSION = 2
+export const INDEX_SCHEMA_VERSION = 3
 
 /** Bit flags in `assets.flags` (search.md「结果」flags). */
 export const FLAG = { stale: 1, broken: 2, missing: 4, processing: 8, failed: 16 } as const
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS assets (
   review_status   TEXT,                       -- stored status
   bundle          INTEGER NOT NULL DEFAULT 0,
   auxiliary       INTEGER NOT NULL DEFAULT 0,
+  discarded       INTEGER NOT NULL DEFAULT 0,
   missing         INTEGER NOT NULL DEFAULT 0, -- file gone, sidecar kept (R7)
   sidecar         INTEGER NOT NULL DEFAULT 1, -- 1 = has a .bmeta; 0 = the library only sees the file (ADR-067)
   created_at      TEXT NOT NULL,

@@ -47,6 +47,8 @@ export function findProfileForModel(profiles: ImageGatewayProfile[], modelId: st
     ?? profiles[0]
 }
 
+export const DEFAULT_COUNT = 4
+
 export function buildDynamicImageSchema(
   query: DynamicParamQuery,
   profiles: ImageGatewayProfile[],
@@ -90,7 +92,7 @@ export function buildDynamicImageSchema(
       enum: [1, 2, 4],
       enumNames: ['×1', '×2', '×4'],
       'x-widget': 'segmented',
-      default: 1
+      default: DEFAULT_COUNT
     }
   }
 

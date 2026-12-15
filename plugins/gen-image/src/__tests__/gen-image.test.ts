@@ -169,6 +169,7 @@ describe('bowerbird.gen-image plugin', () => {
     expect('cfg' in p26).toBe(false)
 
     const s15Edit = await creator.getParams!({ modelId: 'gpt-image-1.5', inputKinds: ['image'], inputCount: 1 })
+    expect(p26.n?.default).toBe(4)
     const p15 = s15Edit.schema.properties as Record<string, Record<string, unknown>>
     expect(p15.quality!.enum).toEqual(['auto', 'low', 'medium', 'high'])
     expect('complexity' in p15).toBe(false)

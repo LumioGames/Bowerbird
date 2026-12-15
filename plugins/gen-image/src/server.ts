@@ -16,7 +16,7 @@ import {
 } from '@bowerbird/pipeline-kit'
 import { composeFullPrompt, IMAGE_KIND_PRESETS } from './presets.js'
 import {
-  buildDynamicImageSchema, findProfileForModel, isDiffusionModel, isGeminiModel, type ImageGatewayProfile
+  DEFAULT_COUNT, buildDynamicImageSchema, findProfileForModel, isDiffusionModel, isGeminiModel, type ImageGatewayProfile
 } from './schema.js'
 import { callNanoBanana, geminiNoImage, isNanoBanana3, nanoBananaMaskMargin, planNanoBanana } from './nano-banana.js'
 import { listGatewayModels } from './model-list.js'
@@ -28,20 +28,6 @@ const DEFAULT_PROFILES: ImageGatewayProfile[] = [
     protocol: 'openai-images',
     baseUrl: 'https://api.openai.com/v1',
     models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-1.5']
-  },
-  {
-    id: 'studio-gateway',
-    name: '团队聚合网关',
-    protocol: 'diffusion-http',
-    baseUrl: 'https://api.lumio.games/v1',
-    models: ['flux-1.1-pro']
-  },
-  {
-    id: 'google-gemini',
-    name: 'Google Gemini',
-    protocol: 'google-gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    models: ['gemini-nano-banana-3', 'gemini-2.5-flash-image']
   }
 ]
 
@@ -293,7 +279,7 @@ export default defineServerPlugin({
           if (!original || (isGem && !isNb3) || (mask && markup)) throw new LocalizedError(materializeMessage(msg`编辑需要一张底图和一个受支持的 PNG 图层`))
           baseSize = await validateEditLayer(original, editLayer.bytes)
         }
-        const count = Number(p.n ?? 1)
+        const count = Number(p.n ?? DEFAULT_COUNT)
         if (!Number.isInteger(count) || count < 1 || count > 4) throw new LocalizedError(materializeMessage(msg`候选数量必须为 1 到 4 的整数`))
         if (job.replaceAssetId && job.delivery !== 'pick' && count > 1) throw new LocalizedError(materializeMessage(msg`替换资产时只能生成一个输出`))
         if (isGem && !isNb3 && !isGatewayUrl(profile.baseUrl.trim())) throw new LocalizedError(invalidGatewayUrl)
@@ -322,7 +308,7 @@ export default defineServerPlugin({
         }
 
         const apiKey = gatewayKey(profile.apiKey)
-        const profileName = profiles === DEFAULT_PROFILES && profile.id === 'studio-gateway' ? msg`团队聚合网关` : profile.name
+        const profileName = profile.name
         if (!apiKey) throw new LocalizedError(materializeMessage(msg`网关「${profileName}」尚未配置 API Key，请前往「设置 → 插件」配置`))
 
         job.progress(0.15, materializeMessage(msg`正在调用 ${model}（${profileName}）…`))

@@ -321,7 +321,7 @@ curl -X POST 'http://127.0.0.1:7420/api/v1/plugins/bowerbird.version-lore/sync'
 说明：
 
 - **资产的写法**：GUID；资产库内的相对路径（`props/chest.glb`）；或以 `./`、`../`、`/` 开头的本机文件路径（必须在资产库文件夹里）。
-- 等待挑选的候选也可以作为创建输入。运行 `bb create` 时传入 `--input base=candidate://任务ID/候选ID`。挑选下游结果时会一并登记实际使用的上游候选并记录来源。
+- 等待挑选的候选也可以作为创建输入。运行 `bb create` 时传入 `--input base=candidate://任务ID/候选ID`。运行前会先把候选定稿，已定稿的直接复用，下游结果以该资产为来源。
 - **参数的写法**：可重复的参数可以写多次，也可以用逗号分隔；`--param 名=值` 里逗号后面跟着「名=」才算下一项，所以值里可以有逗号。JSON 参数可以写 `@文件` 从文件读。
 - **搜索的文本语法**与网页搜索框相同：`stage:` `format:` `tag:` `folder:` `name:` `review:` `is:issue` `is:stale` `is:missing` `tris:` `dur:` `width:>=1024` `belongs:` `when:today|week|month` `by:agent`（创建者）`editor:agent:me`（最后修改者）`method:` `batch:` 加上其余文字。`<`、`>`、`*`、`?` 在命令行里要加引号：
 

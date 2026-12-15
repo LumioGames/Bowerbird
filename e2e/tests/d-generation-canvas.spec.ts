@@ -190,7 +190,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await expect(insp.getByRole('button', { name: '生成', exact: true })).toBeDisabled()
     await insp.getByLabel('尺寸 (size)').selectOption('1024x1024')
 
-    // 6. Generate 2 candidates on the blank image node (delivery: pick)
+    // 6. Generate 4 candidates on the blank image node (delivery: pick)
     await insp.getByLabel('生成提示词').fill('风格化奇幻橡木宝箱概念设定图，中性灰底')
     await insp.getByLabel('生成提示词').press('Control+Enter')
 
@@ -202,6 +202,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     const genReq = openai.requests.find(r => r.url.includes('/images/generations'))
     expect(genReq).toBeTruthy()
     const parsedReq = JSON.parse(genReq!.body)
+    expect(parsedReq.n).toBe(4)
     expect(parsedReq.model).toBe('gpt-image-2.6-sunburst')
     expect(parsedReq.complexity).toBe('high')
     expect(parsedReq.input_fidelity).toBeUndefined()
@@ -235,7 +236,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     expect(Buffer.from(await (form.get('image') as File).arrayBuffer())).toEqual(makePng(244, 114, 182))
     expect((form.get('markup') as File).type).toBe('image/png')
     expect(form.has('input_fidelity')).toBe(false)
-    expect((await bb.api.search(bb.lib, {})).total).toBe(0)
+    expect((await bb.api.search(bb.lib, {})).total).toBe(1)
     // The provider returned blue everywhere. The unmarked corner must still match the pink second candidate.
     const output = await page.locator('[data-node-id] img').first().evaluate(async img => {
       const source = img as HTMLImageElement
@@ -250,7 +251,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     expect(output.corner).toEqual([244, 114, 182, 255])
     expect(output.center).toBeGreaterThan(182)
 
-    await insp.getByRole('button', { name: 'R1 (2)' }).click()
+    await insp.getByRole('button', { name: 'R1 (4)' }).click()
     const sourceNode = page.locator('[data-node-id]').first()
     await sourceNode.hover()
     await sourceNode.getByRole('button', { name: /输出端口/ }).click()
@@ -261,7 +262,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     const reference = await new Response(new Uint8Array(chain.raw), { headers: { 'Content-Type': chain.contentType } }).formData()
     expect(Buffer.from(await (reference.get('image') as File).arrayBuffer())).toEqual(makePng(244, 114, 182))
     expect(reference.has('markup')).toBe(false)
-    expect((await bb.api.search(bb.lib, {})).total).toBe(0)
+    expect((await bb.api.search(bb.lib, {})).total).toBe(1)
     const minimap = page.getByRole('group', { name: '画布缩略图' })
     await expect(minimap).toBeVisible()
     await page.getByRole('button', { name: '整理布局' }).click()
@@ -275,8 +276,9 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await expect(edge).toHaveCount(0)
     await page.keyboard.press('Control+z')
     await expect(edge).toHaveCount(1)
-    await sourceNode.getByRole('button', { name: '选用候选 #1' }).click()
+    await sourceNode.getByRole('button', { name: '定稿候选 #1' }).click()
 
+    await expect.poll(async () => (await bb.api.assets.get(bb.lib, (await bb.api.search(bb.lib, {})).items[0]!.id)).versions.length).toBe(2)
     // 8. Verify newly picked asset is registered in the library with provenance, and can be opened on its own canvas
     await expect.poll(async () => (await bb.api.search(bb.lib, {})).total, { timeout: 15_000 }).toBe(1)
     const searchRes = await bb.api.search(bb.lib, {})

@@ -84,6 +84,8 @@ function buildMcpConfig(ctx: PluginContext): McpTransportConfig {
   }
 }
 
+const DEFAULT_COUNT = 1
+
 function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSchema {
   const versions = ['v3.1-20260211', 'v3.0-20250812']
   return {
@@ -114,7 +116,7 @@ function buildModelSchema(ctx: PluginContext, fromModel = false): DynamicParamSc
           enum: [1, 2],
           enumNames: ['×1', '×2'],
           'x-widget': 'segmented',
-          default: 1
+          default: DEFAULT_COUNT
         },
         topology: {
           type: 'string',
@@ -228,7 +230,7 @@ export default defineServerPlugin({
         const retopo = p.retopo ?? ctx.settings.get<boolean>('retopo') ?? true
         const pbrBake = p.pbrBake ?? ctx.settings.get<boolean>('pbrBake') ?? true
         const autoRig = p.autoRig ?? ctx.settings.get<boolean>('autoRig') ?? false
-        const count = Number(p.n ?? 1)
+        const count = Number(p.n ?? DEFAULT_COUNT)
         if (!Number.isInteger(count) || count < 1 || count > 2) throw new LocalizedError(materializeMessage(msg`模型候选数量必须为 1 或 2`))
         if (retopo && (!['quad', 'tri'].includes(topology) || !Number.isInteger(maxTriangles) || maxTriangles < 500 || maxTriangles > 50000)) {
           throw new LocalizedError(materializeMessage(msg`请检查拓扑和面数上限`))

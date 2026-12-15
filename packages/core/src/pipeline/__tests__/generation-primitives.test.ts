@@ -1,3 +1,4 @@
+import { makeLib, cleanupTmp, ctx as user } from '../../service/__tests__/harness.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -88,7 +89,37 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     expect(fs.existsSync(candA)).toBe(true)
   })
 
-  it('resolves staged inputs by ID and registers only the selected ancestors once across overlapping picks', async () => {
+  it('keeps identity and records the creator, prompt and new provenance when finalizing another version', async () => {
+    const t = await makeLib({ realEngines: true })
+    try {
+      const pluginId = 'test.image'
+      const dir = path.join(t.svc.paths.tmpDir, pluginId)
+      fs.mkdirSync(dir, { recursive: true })
+      const tempPath = path.join(dir, 'new.png')
+      fs.writeFileSync(tempPath, 'new')
+      const creator: Creator = {
+        id: 'make', displayName: 'Paint', params: {}, inputs: [],
+        async run(_, job) {
+          await job.stageCandidates!([{ cid: 'one', label: 'one', mime: 'image/png', kind: 'image', tempPath,
+            registerDefaults: { stage: 'runtime', provenance: { method: 'test.image/make', prompt: 'new scene' } } }])
+        }
+      }
+      t.plugins.creators = () => [{ pluginId, pluginVersion: '1', pluginName: 'Image', creator }]
+      const asset = (await t.svc.register({ fields: { folder: '', provenance: { method: 'old' } },
+        file: { name: 'art.png', data: Buffer.from('old') } }, user)).asset!
+      const before = t.sidecar('art.png').versions!.length
+      const job = await t.svc.startCreate('test.image:make', { inputs: [], params: { prompt: 'new scene' }, delivery: 'pick' }, user)
+      await t.real!.idle()
+      const result = await t.svc.pickJobCandidates(job.id, { cids: ['one'], replaceAssetId: asset.id, discardOthers: false }, user)
+      expect(result.assets[0]).toMatchObject({ id: asset.id, stage: asset.stage })
+      const meta = t.sidecar('art.png')
+      expect(meta.versions).toHaveLength(before + 1)
+      expect(meta.versions!.at(-1)?.note).toBe('Paint · new scene')
+      expect(meta.provenance).toMatchObject({ method: 'test.image/make', prompt: 'new scene' })
+    } finally { await t.close(); cleanupTmp() }
+  })
+
+  it('finalizes inputs before running, previews without writes and reuses finalized assets', async () => {
     const db = openMemoryIndexDb()
     const base = tmp()
     const pluginId = 'bowerbird.gen-test'
@@ -97,8 +128,8 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     const creator: Creator = {
       id: 'make', displayName: 'Variants', params: {}, inputs: [], acceptsCandidates: true,
       async run(req, job) {
-        const source = req.sourceInputs?.[0]
-        if (source && 'candidate' in source) outputs.push(fs.readFileSync(source.candidate.path, 'utf8'))
+        if (req.dryRun) { job.progress(1, 'preview'); return }
+        if (req.inputs.length) outputs.push(req.inputs[0]!.asset.id)
         const dir = path.join(base, 'tmp', pluginId, job.id)
         fs.mkdirSync(dir, { recursive: true })
         await job.stageCandidates!(['first', 'second'].map(cid => {
@@ -114,14 +145,28 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     pipes.push(pipe)
     pipe.start()
     const ctx = { actor: 'user:studio', isLocal: true }
-    const parent = await pipe.startCreate(pluginId + ':make', { params: {}, inputs: [], delivery: 'pick' }, ctx)
+    const parent = await pipe.startCreate(pluginId + ':make', { params: {}, inputs: [], delivery: 'pick', folder: 'concepts' }, ctx)
     await pipe.idle()
-    const child = await pipe.startCreate(pluginId + ':make', { params: {}, delivery: 'pick',
-      inputs: [{ role: 'base', candidateRef: { jobId: parent.id, cid: 'second' } }] }, ctx)
-    await pipe.idle()
-    expect(outputs).toEqual(['second'])
-    await expect(pipe.discardCandidates!(parent.id)).rejects.toMatchObject({ code: 'conflict' })
+    const run = (cid: string, dryRun = false) => pipe.startCreate(pluginId + ':make', { params: {}, delivery: 'pick', dryRun,
+      inputs: [{ role: 'base', candidateRef: { jobId: parent.id, cid } }] }, ctx)
+    const preview = await run('second', true)
+    expect(preview.message).toContain('会先把候选 ' + parent.id + '/second 定稿')
+    expect(pipe.job(preview.id)).toBeFalsy()
     expect(deps.registered).toHaveLength(0)
+    await expect(run('missing')).rejects.toThrow('候选不存在：missing')
+    expect(outputs).toEqual([])
+    const child = await run('second')
+    await pipe.idle()
+    const sourceId = pipe.candidates!(parent.id).candidates[1]!.pickedAssetId!
+    expect(outputs).toEqual([sourceId])
+    await run('second')
+    await pipe.idle()
+    expect(outputs).toEqual([sourceId, sourceId])
+    expect(deps.registered).toHaveLength(1)
+    expect(deps.registered[0]!.req).toMatchObject({ folder: 'concepts', provenance: { method: pluginId + '/make' } })
+    // A legacy job may still name another candidate. Finalizing its output must leave that candidate alone.
+    db.prepare("UPDATE jobs SET params_json = json_insert(params_json, '$.inputs[#]', json(?)) WHERE id = ?")
+      .run(JSON.stringify({ role: 'other', candidateRef: { jobId: parent.id, cid: 'first' } }), child.id)
     const pick = () => pipe.pickCandidates!(child.id, { cids: ['first'], discardOthers: false }, ctx)
     const [first, again] = await Promise.all([pick(), pick()])
     expect(again.assets[0]!.id).toBe(first.assets[0]!.id)
@@ -129,6 +174,11 @@ describe('generation primitives: waiting-pick, candidates, checkpoint resume & c
     const ancestors = pipe.candidates!(parent.id).candidates
     expect(ancestors[0]!.pickedAssetId).toBeUndefined()
     expect(deps.registered[1]!.ctx.inputs).toEqual([{ role: 'base', id: ancestors[1]!.pickedAssetId }])
+    fs.unlinkSync(pipe.candidateFile!(parent.id, 'first').absPath)
+    await expect(run('first')).rejects.toThrow('候选文件不存在')
+    await pipe.discardCandidates!(parent.id)
+    await expect(run('first')).rejects.toThrow('该任务当前不处于等待挑选状态')
+    expect(outputs).toEqual([sourceId, sourceId])
   })
 
   it('resumes checkpointed external create jobs after restart without duplicating submission', async () => {

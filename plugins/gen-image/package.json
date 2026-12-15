@@ -57,20 +57,6 @@
                 "protocol": "openai-images",
                 "baseUrl": "https://api.openai.com/v1",
                 "models": ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare", "gpt-image-1.5"]
-              },
-              {
-                "id": "studio-gateway",
-                "name": "团队聚合网关",
-                "protocol": "diffusion-http",
-                "baseUrl": "https://api.lumio.games/v1",
-                "models": ["flux-1.1-pro"]
-              },
-              {
-                "id": "google-gemini",
-                "name": "Google Gemini",
-                "protocol": "google-gemini",
-                "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
-                "models": ["gemini-nano-banana-3", "gemini-2.5-flash-image"]
               }
             ]
           },
@@ -112,7 +98,6 @@
         "多网关游戏原画、四视图、无缝贴图与透明部件生成（OpenAI gpt-image-2.6 / 1.5、Nano Banana 3 / Gemini、Diffusion）": "Multi-gateway concept art, turnaround sheets, seamless textures and transparent sprites (OpenAI gpt-image-2.6 / 1.5, Nano Banana 3 / Gemini, Diffusion)",
         "生成图片": "Generate Image",
         "生图网关配置": "Image generation gateways",
-        "团队聚合网关": "Team gateway",
         "默认网关": "Default gateway",
         "默认模型": "Default model",
         "项目画风锚点": "Project style prompt",
@@ -214,12 +199,10 @@
         "精灵表 #{n}": "Sprite sheet #{n}",
         "方案": "Option",
         "方案 #{n}": "Option #{n}",
-        "正在调用 {model}（团队聚合网关）…": "Calling {model} (Team gateway)…",
         "正在调用 {model}（{profile}）…": "Calling {model} ({profile})…",
         "已收到 {count} 张图，正在体检并暂存…": "Checking and staging images ({count})…",
         "已生成 {count} 张候选，待画布挑选": "Candidates ready to pick on the canvas ({count})",
         "已生成并登记 {count} 张图片": "Generated images added to the library ({count})",
-        "网关「团队聚合网关」尚未配置 API Key，请前往「设置 → 插件」配置": "Set an API key for Team gateway in Settings → Plugins.",
         "网关「{profile}」尚未配置 API Key，请前往「设置 → 插件」配置": "Set an API key for “{profile}” in Settings → Plugins.",
         "找不到输入资产文件：{name}": "Could not find the input asset file “{name}”.",
         "输入图仅支持 png / jpg / webp：{name}": "Use a PNG, JPEG or WebP image for “{name}”.",

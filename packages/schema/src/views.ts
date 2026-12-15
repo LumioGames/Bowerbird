@@ -484,7 +484,7 @@ export const CanvasWorkspace = z.looseObject({
   focalAssetId: Guid.nullable().optional(),
   activeVersionId: z.string().optional(),
   updatedAt: IsoTime.optional(),
-  versions: z.array(z.record(z.string(), z.unknown())).default([])
+  versions: z.array(z.record(z.string(), z.unknown())).optional()
 })
 export type CanvasWorkspace = z.infer<typeof CanvasWorkspace>
 

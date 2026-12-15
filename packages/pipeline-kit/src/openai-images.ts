@@ -1,6 +1,6 @@
 /**
  * OpenAI Images API client (`POST /images/generations` & `POST /images/edits`) for GPT-Image 2.6 / 1.5 and
- * compatible gateways (e.g. `https://api.openai.com/v1`, `https://api.lumio.games/v1`).
+ * compatible gateways (e.g. `https://api.openai.com/v1`).
  *
  * Incorporates verified production rules from the official OpenAI docs and the image generation workflow of an in-house game project:
  * - Models: `gpt-image-2.6-sunburst` (base/detail), `gpt-image-2.6-flare` (fast), `gpt-image-1.5`

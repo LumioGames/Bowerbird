@@ -234,7 +234,7 @@ export const en: Record<string, CapabilityText> = {
     summary: 'Generate assets with a creator plugin. Omit the creator to list available creators. Supply one to start a run (supports --delivery auto|pick, --wait, --dry-run and --replace). Supply job to check progress or combine it with --pick to select candidates.',
     args: {
       creator: 'Creator ID (plugin-id:creator).', ...list('param', param, param), params,
-      ...list('input', 'Repeatable input in the form role=asset (GUID or path) or role=candidate://jobID/candidateID.', 'Input role and asset or candidate.'),
+      ...list('input', 'Repeatable input in the form role=asset (GUID or path) or role=candidate://jobID/candidateID. Candidates are finalized before the run.', 'Input role and asset or candidate.'),
       folder: 'Output folder.', delivery: 'Delivery mode. auto registers outputs immediately for review. pick stages candidates for selection.',
       replace: 'Replace the contents of an existing asset (GUID or path), preserving its GUID.',
       dryRun: 'Only validate parameters and return a redacted request preview. Do not call external services.',

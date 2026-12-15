@@ -28,6 +28,7 @@ describe('bowerbird.gen-model (Tripo3D MCP / REST) plugin', () => {
       .mockResolvedValueOnce(Response.json({ data: { task_id: 't' } }))
       .mockResolvedValueOnce(Response.json({ data: { status: 'running', progress: 50 } }))
       .mockResolvedValueOnce(Response.json({ data: { status: 'success', glb_base64: 'Z2xURg==' } }))
+    expect(creator.params).toMatchObject({ properties: { n: { default: 1 } } })
     await creator.run({ ...request, dryRun: true }, job)
     expect(gateway).not.toHaveBeenCalled()
     const preview = progress.mock.calls[0]![1]

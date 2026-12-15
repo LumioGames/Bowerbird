@@ -122,8 +122,8 @@ export async function runSource(
   const outcome = await pageSandbox(shell).run(input, { timeoutMs: seconds * 1000, signal })
   if (outcome.ok) return outcome
   const { error, steps, ms: duration } = outcome
-  const transient = error.code === SANDBOX_CODES.sandbox || error.code === SANDBOX_CODES.timeout ||
-    error.code === SANDBOX_CODES.worker || error.code === 'sandbox-unsafe'
+  // The run exhausted the source's time budget. Retrying with the same source and limit won't help.
+  const transient = error.code === SANDBOX_CODES.sandbox || error.code === SANDBOX_CODES.worker || error.code === 'sandbox-unsafe'
   const errorI18n = error.code === SANDBOX_CODES.sandbox ? hostMessage(error.message, ['sandbox.notLoaded', 'sandbox.noWorker', 'sandbox.restarted'])
     : error.code === SANDBOX_CODES.worker ? hostMessage(error.message, ['sandbox.worker', 'sandbox.badResult'])
     : error.code === 'sandbox-unsafe' ? unsafeMessage(error.message)

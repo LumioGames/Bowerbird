@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '../helpers/test'
 import { REPO, startBowerbird, type Bowerbird } from '../helpers/a-server'
-import { assetByPath, cell, inspector, libUrl, menuItem, openBrowse, openLibrary, sidebar, toolbar, viewRow, waitScanned } from '../helpers/a-app'
+import { assetByPath, cell, inspector, libUrl, menuItem, openBrowse, openLibrary, openUpload, sidebar, viewRow, waitScanned } from '../helpers/a-app'
 import { axeViolations } from '../helpers/axe'
 
 test.use({ hints: true })
@@ -52,9 +52,8 @@ const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getIt
 
 const BATCH = path.join(REPO, 'fixtures/upload-batch')
 async function uploadOne(page: Page, name: string) {
-  const chooser = page.waitForEvent('filechooser')
-  await toolbar(page).getByRole('button', { name: '上传' }).click()
-  await (await chooser).setFiles([{ name, mimeType: 'image/png', buffer: fs.readFileSync(path.join(BATCH, name)) }])
+  const chooser = await openUpload(page)
+  await chooser.setFiles([{ name, mimeType: 'image/png', buffer: fs.readFileSync(path.join(BATCH, name)) }])
   await page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '上传 1 个文件' }) }).getByRole('button', { name: '上传' }).click()
 }
 

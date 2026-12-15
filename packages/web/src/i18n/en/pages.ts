@@ -431,7 +431,7 @@ const en: Record<string, string> = {
   'iss.done.slotFixed': 'Invalid slot names removed',
   'iss.done.rewrite': 'Rewritten from the library’s copy; the unreadable file went to the trash',
   'iss.emptyTitle': 'No problems in the library',
-  'iss.emptyText': 'Scans can find new problems at any time; they show up here and under “Problems” in the sidebar.',
+  'iss.emptyText': 'New problems found during scans appear here and under “Integrity” in the sidebar.',
 
   'trash.title': 'Trash',
   'trash.keep': 'Kept {n} days, then removed',
@@ -734,7 +734,6 @@ const en: Record<string, string> = {
   'graph.legend.hideTip': 'Click to hide this relation type',
   'graph.legend.showTip': 'Click to draw this relation type',
   'set.p.optionalBuiltin': 'Optional built-in',
-  'detail.returnToCanvas': 'Back to creation canvas',
-  'detail.tab.canvas': 'Canvas'
+  'detail.createOnCanvas': 'Create on canvas'
 }
 export default en

@@ -1,8 +1,11 @@
 export default {
   // Canvas and branches
+  'canvas.deleteBoard': 'Delete canvas',
+  'canvas.deleteTitle': 'Delete canvas “{name}”?',
+  'canvas.deleteBoardHint': 'This permanently deletes the local canvas. Assets in the library are unaffected.',
+  'canvas.open': 'Open canvas',
   'canvas.name': 'Canvas name',
   'canvas.newBoard': 'New creation canvas',
-  'canvas.back': 'Back to library',
   'canvas.branches': 'Canvas branches',
   'canvas.fork': 'Create a branch from this version',
   'canvas.newBranch': 'New branch',
@@ -10,7 +13,6 @@ export default {
   'canvas.finalize': 'Finalize {version}',
   'canvas.pickBeforeFinalize': 'Pick a candidate and add it to the library before finalizing.',
   'canvas.finalized': 'Finalized {version} · Marked {name} as a runtime asset',
-  'canvas.classicGraph': 'Classic relation graph',
   'canvas.undo': 'Undo (⌘Z)',
   'canvas.toggleInspector': 'Toggle the parameters panel (I)',
   'canvas.parameters': 'Parameters',
@@ -111,7 +113,6 @@ export default {
   'canvas.added': 'Added to library',
   'canvas.replacedHistory': 'Saved as a new version and kept the version history',
   'canvas.addedLineage': 'Added to the library and saved lineage and provenance in .bmeta',
-  'canvas.openDetails': 'Open details',
   'canvas.rounds': 'Generation rounds',
   'canvas.roundCount': 'Total rounds: {count}',
   'canvas.roundLabel': '{label} ({count})',

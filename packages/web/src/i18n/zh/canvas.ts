@@ -1,8 +1,11 @@
 export default {
   // Canvas and branches
+  'canvas.deleteBoard': '删除画布',
+  'canvas.deleteTitle': '删除画布「{name}」？',
+  'canvas.deleteBoardHint': '只删除本机上的画布，已入库的资产不受影响。此操作无法撤销。',
+  'canvas.open': '打开画布',
   'canvas.name': '画布名称',
   'canvas.newBoard': '新建创作画布',
-  'canvas.back': '返回资产库',
   'canvas.branches': '创作分支',
   'canvas.fork': '拉出新分支',
   'canvas.newBranch': '新增分支',
@@ -10,7 +13,6 @@ export default {
   'canvas.finalize': '定稿 {version}',
   'canvas.pickBeforeFinalize': '请先在画布中挑选一张候选入库，再执行定稿',
   'canvas.finalized': '已定稿 {version} · {name} 标记为运行时资产',
-  'canvas.classicGraph': '传统关系图',
   'canvas.undo': '撤销 (⌘Z)',
   'canvas.toggleInspector': '切换右侧参数栏 (I)',
   'canvas.parameters': '参数',
@@ -111,7 +113,6 @@ export default {
   'canvas.added': '已选用入库',
   'canvas.replacedHistory': '已覆盖为新版本并保留旧版本历史',
   'canvas.addedLineage': '已选用入库，并写入血缘与出处 (.bmeta)',
-  'canvas.openDetails': '打开详情',
   'canvas.rounds': '生成轮次',
   'canvas.roundCount': '共 {count} 轮',
   'canvas.roundLabel': '{label} ({count})',

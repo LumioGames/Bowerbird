@@ -1,8 +1,11 @@
 export default {
   // Canvas and branches
+  'canvas.deleteBoard': '캔버스 삭제',
+  'canvas.deleteTitle': '‘{name}’ 캔버스를 삭제할까요?',
+  'canvas.deleteBoardHint': '이 컴퓨터의 캔버스만 삭제해요. 라이브러리에 등록한 에셋에는 영향이 없어요. 이 작업은 취소할 수 없어요.',
+  'canvas.open': '캔버스 열기',
   'canvas.name': '캔버스 이름',
   'canvas.newBoard': '새 캔버스',
-  'canvas.back': '라이브러리로 돌아가기',
   'canvas.branches': '캔버스 브랜치',
   'canvas.fork': '이 버전에서 브랜치 만들기',
   'canvas.newBranch': '새 브랜치',
@@ -10,7 +13,6 @@ export default {
   'canvas.finalize': '{version} 확정',
   'canvas.pickBeforeFinalize': '확정하기 전에 캔버스에서 후보 하나를 선택해 라이브러리에 추가하세요.',
   'canvas.finalized': '{version} 확정 · {name} 에셋을 런타임 자료로 지정했어요',
-  'canvas.classicGraph': '기존 관계 그래프',
   'canvas.undo': '실행 취소 (⌘Z)',
   'canvas.toggleInspector': '매개변수 패널 표시 전환 (I)',
   'canvas.parameters': '매개변수',
@@ -111,7 +113,6 @@ export default {
   'canvas.added': '선택한 후보를 라이브러리에 추가했어요',
   'canvas.replacedHistory': '이전 버전 기록을 유지하고 새 버전으로 저장했어요',
   'canvas.addedLineage': '라이브러리에 추가하고 파생 관계와 제작 정보를 .bmeta에 기록했어요',
-  'canvas.openDetails': '상세 정보 열기',
   'canvas.rounds': '생성 기록',
   'canvas.roundCount': '총 {count}회',
   'canvas.roundLabel': '{label} ({count}개)',

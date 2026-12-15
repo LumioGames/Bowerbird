@@ -442,7 +442,7 @@ const ko: Record<string, string> = {
   'iss.done.slotFixed': '잘못된 위치 이름을 지웠어요',
   'iss.done.rewrite': '라이브러리의 기록으로 다시 썼고, 읽을 수 없는 파일은 휴지통으로 옮겼어요',
   'iss.emptyTitle': '라이브러리에 문제가 없어요',
-  'iss.emptyText': '스캔하다가 새 문제를 찾으면 여기와 사이드바의 ‘문제 있음’에 표시돼요.',
+  'iss.emptyText': '스캔 중 새로 발견한 문제는 여기와 사이드바의 ‘무결성’에 표시돼요.',
 
   /* trash */
   'trash.title': '휴지통',
@@ -748,8 +748,7 @@ const ko: Record<string, string> = {
   'graph.legend.hideTip': '누르면 이 관계를 그리지 않아요',
   'graph.legend.showTip': '누르면 이 관계를 그려요',
   'set.p.optionalBuiltin': '선택 기본 내장',
-  'detail.returnToCanvas': '생성 캔버스로 돌아가기',
-  'detail.tab.canvas': '캔버스'
+  'detail.createOnCanvas': '캔버스에서 만들기'
 }
 
 export default ko

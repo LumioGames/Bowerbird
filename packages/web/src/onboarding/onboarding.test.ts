@@ -18,6 +18,7 @@ import { messages as docText } from '../../../../plugins/doc/src/web/i18n'
 import { translate } from '@bowerbird/plugin-sdk/web'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+const WORKSPACE_COPY = fs.readFileSync(path.resolve(here, '../../../../.spec/knowledge/features/onboarding.md'), 'utf8')
 const COPY = fs.readFileSync(path.resolve(here, '../../../../design/docs/copy.md'), 'utf8')
 /** copy.md「新手引导」only, up to the next section. */
 const ONBOARDING_COPY = (() => { const from = COPY.indexOf('## 新手引导'); const to = COPY.indexOf('\n## ', from + 1); return COPY.slice(from, to < 0 ? undefined : to) })()
@@ -155,10 +156,13 @@ describe('onboarding text', () => {
     for (const l of LOCALE_IDS) for (const k of keys) expect(DICTS[l][k], `${l} ${k}`).toBeTruthy()
   })
 
-  it('the Chinese is what copy.md says (新手引导)', () => {
+  it('the Chinese matches the onboarding and workspace copy (新手引导)', () => {
     expect(ONBOARDING_COPY.length).toBeGreaterThan(200)
     expect(ONBOARDING_COPY).not.toContain('## 创建插件')
-    for (const k of keys.filter(k => k !== 'ob.tour.count')) expect(ONBOARDING_COPY, k).toContain(DICTS['zh-CN'][k]!)
+    for (const k of keys.filter(k => k !== 'ob.tour.count')) {
+      const copy = (k === 'ob.tour.views.text' || k.startsWith('ob.page.canvas')) ? WORKSPACE_COPY : ONBOARDING_COPY
+      expect(copy, k).toContain(DICTS['zh-CN'][k]!)
+    }
   })
 
   it('every built-in format has its sentence in every language, as copy.md writes it in Chinese', () => {

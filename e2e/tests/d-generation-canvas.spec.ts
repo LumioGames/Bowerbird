@@ -110,7 +110,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await openai?.close()
   })
 
-  test('enables optional built-in plugins, configures gateway securely, generates on Day-0 canvas, inspects in Quick Look, picks into library, and opens asset detail canvas', async ({ page }) => {
+  test('enables optional built-in plugins, configures gateway securely, generates on Day-0 canvas, inspects in Quick Look, picks into library, and opens the asset workspace from the relation graph', async ({ page }) => {
     // 1. Verify optional built-ins start disabled (zero Phase 1 regression)
     const initialInfo = await bb.api.libraries.get(bb.lib)
     expect(initialInfo.hasCreators).toBe(false)
@@ -252,7 +252,7 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await expect(edge).toHaveCount(1)
     await sourceNode.getByRole('button', { name: '选用候选 #1' }).click()
 
-    // 8. Verify newly picked asset is registered in the library with provenance, and opens in Unified Lineage Canvas
+    // 8. Verify newly picked asset is registered in the library with provenance, and can be opened on its own canvas
     await expect.poll(async () => (await bb.api.search(bb.lib, {})).total, { timeout: 15_000 }).toBe(1)
     const searchRes = await bb.api.search(bb.lib, {})
     const createdId = searchRes.items[0]!.id
@@ -270,8 +270,16 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await expect(page.getByRole('button', { name: 'imported-concept.png 输出端口' })).toHaveCount(1)
     await expect.poll(async () => (await bb.api.search(bb.lib, {})).total).toBe(2)
 
-    // Open Asset Detail -> 「画布」 tab (formerly 「关系」)
-    await page.goto(`${bb.url}/libraries/${encodeURIComponent(bb.lib)}/asset/${encodeURIComponent(createdId)}?tab=rel`)
+    // ADR-133: View is the default and Relations always contains the graph.
+    const assetUrl = `${bb.url}/libraries/${encodeURIComponent(bb.lib)}/asset/${encodeURIComponent(createdId)}`
+    await page.goto(assetUrl)
+    await expect(page.getByRole('tab', { name: '查看', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('button', { name: '在画布里创作' })).toBeVisible()
+    await page.getByRole('tab', { name: /^关系/ }).click()
+    await expect(page).toHaveURL(assetUrl + '?tab=rel')
+    await expect(page.locator('.w2-rg__view')).toBeVisible()
+    await page.locator('.w2-rg__bar').getByRole('button', { name: '在画布里创作' }).click()
+    await expect(page).toHaveURL(`${bb.url}/libraries/${encodeURIComponent(bb.lib)}/canvas/asset-${createdId}`)
     await expect(page.getByTestId('creation-canvas')).toBeVisible()
     // Provenance prompt node + center asset node both restored!
     expect(await page.locator('[data-node-id]').count()).toBeGreaterThanOrEqual(2)
@@ -285,7 +293,9 @@ test.describe('Phase 2 · Optional Built-in Generation Plugins & Unified Creatio
     await expect(page.getByRole('switch', { name: '锁定遮罩外原图' })).toHaveAttribute('aria-checked', 'true')
     await page.getByRole('button', { name: '取消' }).click()
 
-    await page.getByRole('button', { name: '传统关系图' }).click()
+    await page.getByTestId('creation-canvas').getByRole('button', { name: '返回', exact: true }).click()
+    await expect(page).toHaveURL(assetUrl + '?tab=rel')
+    await expect(page.locator('.w2-rg__view')).toBeVisible()
     await expect(page.getByTestId('creation-canvas')).toHaveCount(0)
     await expect(shellInspector).toBeVisible()
 

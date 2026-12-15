@@ -730,6 +730,20 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const req = parse(JobsRetryRequest, body(request))
     await (await lib(request)).retryJobs(req, ctx)
   })
+  // The current LibraryService owns the draft store but only exposes get/put on its public contract.
+  // Keep the capability check here so older kernels return unsupported instead of a generic 500.
+  type CanvasCommands = { list(): Promise<import('@bowerbird/schema').CanvasSummary[]>; delete(id: string): Promise<void> }
+  const canvasCommands = async (request: FastifyRequest) => {
+    const svc = await lib(request) as LibraryService & { canvases?: CanvasCommands }
+    if (typeof svc.canvases?.list === 'function' && typeof svc.canvases.delete === 'function') return svc.canvases
+    const { CoreError } = await import('@bowerbird/core')
+    const { msg } = await import('@bowerbird/schema')
+    throw new CoreError('unsupported', msg`这个版本的内核还不支持列出和删除画布`)
+  }
+  on('canvasList', async request => ({ canvases: await (await canvasCommands(request)).list() }))
+  on('canvasDelete', async request => {
+    await (await canvasCommands(request)).delete(param(request, 'workspaceId'))
+  })
   on('canvasGet', async request => {
     const svc = await lib(request)
     if (!svc.canvas) throw new HttpError(501, 'unsupported', '这个版本的内核还不支持画布草稿')

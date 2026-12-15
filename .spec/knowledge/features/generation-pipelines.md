@@ -13,7 +13,7 @@ metadata:
 ## 背景 / 目标
 
 - 内核不认识任何 AI 服务或厂商，所有生成能力走标准 `Creator` 扩展点与内核唯一入库通道（ADR-003、ADR-016）。
-- 美术在资产详情的血缘画布中既能追溯上游，又能就地改提示词、切模型、多候选批产选优、局部编辑并定稿迭代新版本（ADR-108）。
+- 美术在独立的创作画布中沿血缘查看输入、编辑提示词、切换模型、生成多份候选和做局部编辑（ADR-133）。
 - 参数面板严格匹配各模型真实 API，杜绝为原生多模态模型虚构 `CFG / Seed / input_fidelity / 参考图 role`（ADR-105）。
 - 网页画布与 Agent（`bb_create`）共用一套接口与血缘记录，支持「直接入库待审（`auto`）」与「投递画布挑图（`pick`）」双闸门交付（ADR-106）。
 
@@ -65,12 +65,16 @@ metadata:
 - 文本、单图和多视图分别走对应生成接口。四视图按资产网格裁切，REST 上传正、侧、背三张图。模型输入可重拓扑或绑定人形骨骼；REST v3 支持直接上传本地模型文件，MCP 处理已有的远端任务 ID。
 - 生成可请求 Quad / Tri 拓扑、面数上限与 PBR 材质。启用人形绑骨后会追加独立处理任务。检查点分别保存每个候选的生成与绑骨任务 ID，重启后继续查询原任务。
 
-### 网页外壳一体化交互（ADR-108）
+### 网页创作入口与候选（ADR-133）
 
-- **资产库默认页**：静默视觉优先，顶栏提供「新建画布」与「上传」；右键按 `ioRoutes` 动态列出下游创建方式。
+网页里，声明了非空 `ioRoutes` 的创建方式都在画布上运行。右侧参数栏按所选创建方式、模型和输入取得动态表单，运行时使用 `delivery: 'pick'`，结果先留在候选池。命令行和 MCP 仍可以选择 `auto` 或 `pick`。
+
+- **从空白开始**。浏览页「新建」菜单和左栏「画布」里的「新建画布」打开空白工作区。从「新建」选生成图片、生成模型等方式时，新画布只有一个空节点，已选好创建方式并展开参数栏。
+- **从资产开始**。详情顶栏和关系图工具条上的「在画布里创作」打开该资产的画布。右键「用它生成」列出接受这个资产的带路由创建方式，选择后把资产接到新节点。两处都按单个资产的格式、四视图要求及文件是否缺失匹配。预填时优先选匹配的必填输入，其次取第一个匹配项。
+- **继续创作**。左栏列出已保存的画布，最近修改的排在前面。地址为 `/libraries/<库>/canvas/<标识>`。资产画布的标识是 `asset-<GUID>`，有草稿时恢复草稿，否则读取上下游各三层血缘和出处提示词建图。修改后自动保存到本机 `~/.bowerbird/libraries/<库>/canvases/`，不随资产库同步。顶栏可改名、删除和返回。
+- **没有路由的创建方式**。起粗模等方式直接列在菜单中，使用创建对话框或插件自己的页面。对话框任务登记资产后，提示条可打开产出。只有一个产出且使用者仍在发起页时，自动打开它。
 - **全局空格键 Quick Look**：资产库与画布候选共用同一预览器，`Space` 开关、`←/→` 切换、`Enter` 选用/打开、底部缩略图胶片条；图片支持 `RGB/R/G/B/A`（棋盘格透明底）、`3×3` 平铺、`png-inspect` 体检指标与红线批注；四视图支持四格拆解；模型候选可直接旋转、缩放并查看 PBR、线框、法线和 UV。面板展示可用的几何统计、请求拓扑和文件大小，支持下载和选用。
-- **一体化血缘画布**：资产详情顶栏精简为 `画布 | 审阅 | 版本` 与 `v1 | v2 | +` 版本切换器；左轨 44px 节点/素材/模板抽屉 + 中区无限画布（空节点上传/生成、多候选卡片、连线 `@图1/@图2` 或 `IP/CN` 权重胶囊、删除/复制/断线/`⌘Z` 撤销）+ 右侧 296px 动态检查器（`I` 折叠）。画布草稿保存在本机 `~/.bowerbird/libraries/<lib>/canvases/`，仅在「定稿」时写入资产库。
-- **画布出现的条件（ADR-131）**：资产库里有声明了 `ioRoutes` 的创建方式时，详情页第二个标签才是画布，顶栏「新建」菜单里才有「新建画布」。只有不带路由的创建方式时（例如建模插件的起粗模），第二个标签仍叫「关系」，显示原来的关系图；这些创建方式照常从「新建」菜单、右键菜单和命令行用。
+- **工作区**。左侧工具栏提供节点、素材和模板，中间是可平移缩放的画布，右侧参数栏用 `I` 开关。画布保留分支、候选轮次和当前选择。选用会登记资产或替换中心资产的内容，工具栏的「定稿」将分支结果的物料阶段改为运行时。
 - **画布只发当前表单里的参数（ADR-112）**：节点上存着各个模型表单里设过的参数，换模型时一个都不删，换回去设置还在（例外：换到 `gpt-image-1.5` 时，检查器会把它不支持的自定义尺寸、GIF、`xhigh` / `max` 直接改掉，换回去不复原）。提交生成时，画布向服务端要这次请求对应的表单（和检查器同一个查询、同一份缓存，30 秒内直接用缓存，重新要失败时也用缓存；局部编辑按一张输入图去问），只带表单声明的键，加上画布自己的 `model` 与 `grid`，再加上提交时现算的提示词、遮罩或标注图层、`compositeOutsideMask`、`denoise` 与 `refWeights`。检查器判断是否显示自定义尺寸、压缩质量、GIF 帧数，以及是否因透明背景与格式冲突而禁用生成时，也只看当前表单里有的尺寸、输出格式和背景；这三个附属输入框还要表单声明了 `customSize`、`outputCompression`、`frameCount` 才显示。表单取不到、缓存里也没有，或表单没有声明字段清单时不裁剪，节点整个发出；检查器这时显示的本地兜底表单不作为裁剪依据。
 
 ## 待解决
@@ -83,5 +87,5 @@ metadata:
 
 ## 相关
 
-- 决策：[ADR-016](../../decisions/ADR-016-creation-as-extension-point.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-105](../../decisions/ADR-105-creator-io-routes-and-dynamic-params.md)、[ADR-106](../../decisions/ADR-106-persistent-waiting-pick-and-candidates.md)、[ADR-107](../../decisions/ADR-107-external-job-checkpoint-and-resume.md)、[ADR-108](../../decisions/ADR-108-unified-lineage-creation-canvas.md)、[ADR-110](../../decisions/ADR-110-nano-banana-3-via-interactions.md)、[ADR-111](../../decisions/ADR-111-gateway-model-list.md)、[ADR-112](../../decisions/ADR-112-canvas-sends-only-declared-params.md)、[ADR-131](../../decisions/ADR-131-canvas-only-with-routed-creators.md)
+- 决策：[ADR-016](../../decisions/ADR-016-creation-as-extension-point.md)、[ADR-104](../../decisions/ADR-104-optional-builtin-plugins.md)、[ADR-105](../../decisions/ADR-105-creator-io-routes-and-dynamic-params.md)、[ADR-106](../../decisions/ADR-106-persistent-waiting-pick-and-candidates.md)、[ADR-107](../../decisions/ADR-107-external-job-checkpoint-and-resume.md)、[ADR-108](../../decisions/ADR-108-unified-lineage-creation-canvas.md)、[ADR-110](../../decisions/ADR-110-nano-banana-3-via-interactions.md)、[ADR-111](../../decisions/ADR-111-gateway-model-list.md)、[ADR-112](../../decisions/ADR-112-canvas-sends-only-declared-params.md)、[ADR-133](../../decisions/ADR-133-canvas-is-a-workspace-and-the-only-way-to-generate.md)
 - 关联文档：[`plugin-system.md`](plugin-system.md)、[`pipeline-and-cache.md`](pipeline-and-cache.md)、[`api-and-agent.md`](api-and-agent.md)、[`web-shell.md`](web-shell.md)

@@ -1,8 +1,11 @@
 export default {
   // Canvas and branches
+  'canvas.deleteBoard': 'キャンバスを削除',
+  'canvas.deleteTitle': 'キャンバス「{name}」を削除しますか？',
+  'canvas.deleteBoardHint': 'このマシンのキャンバスだけを削除します。ライブラリのアセットには影響しません。元に戻せません。',
+  'canvas.open': 'キャンバスを開く',
   'canvas.name': 'キャンバス名',
   'canvas.newBoard': '新規キャンバス',
-  'canvas.back': 'ライブラリに戻る',
   'canvas.branches': 'キャンバスのブランチ',
   'canvas.fork': 'このバージョンから分岐',
   'canvas.newBranch': '新規ブランチ',
@@ -10,7 +13,6 @@ export default {
   'canvas.finalize': '{version} を確定',
   'canvas.pickBeforeFinalize': '確定する前に、キャンバスで候補を 1 つ選んでライブラリに追加してください。',
   'canvas.finalized': '{version} を確定し、{name} をランタイム素材にしました',
-  'canvas.classicGraph': '従来の関係グラフ',
   'canvas.undo': '元に戻す (⌘Z)',
   'canvas.toggleInspector': 'パラメータパネルの表示を切り替え (I)',
   'canvas.parameters': 'パラメータ',
@@ -111,7 +113,6 @@ export default {
   'canvas.added': '採用してライブラリに追加しました',
   'canvas.replacedHistory': 'これまでの履歴を残して新しいバージョンとして保存しました',
   'canvas.addedLineage': 'ライブラリに追加し、派生関係と出所を .bmeta に記録しました',
-  'canvas.openDetails': '詳細を開く',
   'canvas.rounds': '生成履歴',
   'canvas.roundCount': '全 {count} 回',
   'canvas.roundLabel': '{label}（{count} 件）',

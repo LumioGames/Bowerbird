@@ -1,13 +1,13 @@
 /**
  * Unified Lineage Creation Canvas (ADR-108):
- * One consistent infinite studio canvas for BOTH Day-0 creation from scratch and asset detail lineage iteration.
+ * A workspace for both creation from scratch and asset lineage iteration (ADR-133).
  * Zero mock data: runs real `api.creators.run` (delivery: 'pick'), fetches `api.jobs.candidates`, picks via
  * `api.jobs.pick`, opens Global `Space` Quick Look, and persists local workspace drafts via `api.canvases.put`.
  */
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AssetDetail, CreateRunRequest, CreatorInfo, DynamicParamSchema, JobInfo, Lineage } from '@bowerbird/schema'
+import type { AssetDetail, CanvasListResponse, CreateRunRequest, CreatorInfo, DynamicParamSchema, JobInfo, Lineage } from '@bowerbird/schema'
 import { BUILTIN_RELATION_TYPES } from '@bowerbird/schema'
 import { Button } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
@@ -21,6 +21,9 @@ import { usePluginRegistry } from '../plugins/registry'
 import { CanvasMinimap } from './CanvasMinimap'
 import { Icon, kindIcon } from '../components/Icon'
 import { openQuickLook, type CandidateQuickLookItem } from '../overlays/quicklook'
+import { confirm } from '../overlays/dialogs'
+import { forkBranch, seedBoard } from './entry'
+import { openCanvas, type CanvasSeed } from './navigation'
 import { toast, toastError } from '../overlays/toast'
 import { pickAsset } from '../shell/picker'
 import { libPath } from '../shell/runtime'
@@ -33,6 +36,7 @@ import {
   currentCandidate,
   currentRound,
   inputKey,
+  blankNode,
   buildBlankBoard,
   buildBoardFromLineage,
   creatorSchemaQuery,
@@ -95,9 +99,9 @@ export function CreationCanvas({
   workspaceId,
   asset,
   lineage,
-  folder = '',
-  standalone = false,
-  onSwitchToGraph,
+  folder: initialFolder = '',
+  seed,
+  onBack,
   onOpenAsset
 }: {
   lib: string
@@ -105,8 +109,8 @@ export function CreationCanvas({
   asset?: AssetDetail
   lineage?: Lineage | null
   folder?: string
-  standalone?: boolean
-  onSwitchToGraph?: () => void
+  seed?: CanvasSeed
+  onBack?: () => void
   onOpenAsset?: (assetId: string) => void
 }) {
   const locale = useLocale()
@@ -119,17 +123,20 @@ export function CreationCanvas({
     queryFn: () => api.creators.list(lib),
     enabled: !!lib
   })
-  const creators: CreatorInfo[] = creatorsQ.data?.creators ?? []
+  const creators: CreatorInfo[] = React.useMemo(() => creatorsQ.data?.creators.filter(c => c.ioRoutes?.length) ?? [], [creatorsQ.data])
 
-  const initialBoard = React.useMemo<CanvasBoardState>(() => {
+  const [initialBoard] = React.useState<CanvasBoardState>(() => {
     if (asset) return buildBoardFromLineage(lib, asset, lineage)
     return buildBlankBoard('single')
-  }, [lib, asset?.id, lineage?.center])
+  })
 
   const [board, setBoard] = React.useState<CanvasBoardState>(initialBoard)
+  const [folder, setFolder] = React.useState(initialFolder)
   const draft = React.useRef<{ saved: CanvasBoardState } | null>(null)
   const pendingSave = React.useRef<(() => void) | null>(null)
   const [hydrated, setHydrated] = React.useState(false)
+  const [savedDraft, setSavedDraft] = React.useState(false)
+  const [deleting, setDeleting] = React.useState(false)
   const [loadError, setLoadError] = React.useState('')
   const [loadAttempt, setLoadAttempt] = React.useState(0)
   const [undoStack, setUndoStack] = React.useState<CanvasBoardState[]>([])
@@ -222,38 +229,51 @@ export function CreationCanvas({
           })))
         }
         if (cancelled) return
+        if (workspaceId.startsWith('asset-') && !asset && !ws) throw new Error(t('detail.loadFailed'))
+        if (seed && (asset || !ws)) loaded = seedBoard(lib, loaded, seed, asset)
+        // A sidebar link has no browse query. Asset workspaces always follow the asset's current folder.
+        setFolder(!asset && typeof ws?.folder === 'string' ? ws.folder : initialFolder)
+        setSavedDraft(!!ws)
         draft.current = { saved: loaded }
         setBoard(loaded)
         const active = loaded.versions.find(v => v.id === loaded.activeVersionId) ?? loaded.versions[0]!
-        setSelectedId(active.nodes.find(n => n.isCenter)?.id ?? active.nodes[0]?.id ?? null)
+        setSelectedId(active.nodes.find(n => n.id === seed?.nodeId)?.id ?? active.nodes.find(n => n.isCenter)?.id ?? active.nodes[0]?.id ?? null)
         setHydrated(true)
       } catch (e) {
         if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e))
       }
     })()
     return () => { cancelled = true }
-  }, [lib, workspaceId, initialBoard, loadAttempt, qc])
+  }, [lib, workspaceId, initialBoard, loadAttempt, qc, seed])
 
   // Debounced auto-save draft to ~/.bowerbird/libraries/<lib>/canvases/<workspaceId>.json
   React.useEffect(() => {
     const session = draft.current
-    if (!hydrated || !session || !lib || !workspaceId) return
+    if (!hydrated || !session || !lib || !workspaceId || deleting) return
     const key = JSON.stringify([lib, workspaceId])
     if (board === session.saved && !savingDrafts.has(key)) {
       pendingSave.current = null
       return
     }
     const save = () => {
-      if (pendingSave.current !== save) return
+      if (pendingSave.current !== save || draft.current !== session) return
       pendingSave.current = null
       const next = (savingDrafts.get(key) ?? Promise.resolve()).then(async () => {
         // Compare after earlier writes finish, and only at flush time (never on every keystroke or drag).
         if (JSON.stringify(board) === JSON.stringify(session.saved)) return
-        await api.canvases.put(lib, workspaceId, {
-          id: workspaceId, title: board.title, focalAssetId: asset?.id ?? null, activeVersionId: board.activeVersionId,
+        const { workspace } = await api.canvases.put(lib, workspaceId, {
+          id: workspaceId, title: board.title, focalAssetId: asset?.id ?? null, activeVersionId: board.activeVersionId, folder,
           versions: board.versions as unknown as Record<string, unknown>[]
         })
         session.saved = board
+        if (draft.current === session) setSavedDraft(true)
+        // The server already returned the save time. Avoid reading every draft again on each edit.
+        const queryKey = qk.canvases(lib)
+        const list = qc.getQueryData<CanvasListResponse>(queryKey)
+        if (list && workspace?.updatedAt && !qc.isFetching({ queryKey })) {
+          const row = { id: workspaceId, title: board.title.trim() ? board.title : workspaceId, updatedAt: workspace.updatedAt }
+          qc.setQueryData<CanvasListResponse>(queryKey, { canvases: [row, ...list.canvases.filter(c => c.id !== workspaceId)] })
+        } else void qc.invalidateQueries({ queryKey })
       }).catch(toastError)
       savingDrafts.set(key, next)
       void next.then(() => { if (savingDrafts.get(key) === next) savingDrafts.delete(key) })
@@ -261,12 +281,34 @@ export function CreationCanvas({
     pendingSave.current = save
     const timer = setTimeout(save, 600)
     return () => clearTimeout(timer)
-  }, [board, hydrated, lib, workspaceId, asset?.id])
+  }, [board, hydrated, lib, workspaceId, asset?.id, folder, deleting, qc])
+
+  const back = onBack ?? (() => navigate(libPath(lib)))
+  const deleteBoard = async () => {
+    if (!await confirm({ title: t('canvas.deleteTitle', { name: board.title }), body: t('canvas.deleteBoardHint'),
+      confirmLabel: t('canvas.deleteBoard'), danger: true })) return
+    // Cancel the debounce and wait for any in-flight write before deleting. Unmount must not recreate it.
+    pendingSave.current = null
+    setDeleting(true)
+    const key = JSON.stringify([lib, workspaceId])
+    const session = draft.current
+    const removal = (savingDrafts.get(key) ?? Promise.resolve()).then(async () => {
+      await api.canvases.remove(lib, workspaceId)
+      void qc.invalidateQueries({ queryKey: qk.canvases(lib) })
+      if (session && draft.current === session) {
+        draft.current = null
+        back()
+      }
+    }).catch(error => { setDeleting(false); toastError(error) })
+    savingDrafts.set(key, removal)
+    await removal
+    if (savingDrafts.get(key) === removal) savingDrafts.delete(key)
+  }
 
   React.useEffect(() => {
     const flush = () => pendingSave.current?.()
     window.addEventListener('pagehide', flush)
-    return () => { window.removeEventListener('pagehide', flush); flush() }
+    return () => { window.removeEventListener('pagehide', flush); flush(); draft.current = null }
   }, [lib, workspaceId])
 
   const activeBranch: CanvasVersionBranch = React.useMemo(() => {
@@ -392,30 +434,13 @@ export function CreationCanvas({
         }
       }
     }
-    const titleMap: Record<CanvasNodeKind, string> = {
-      prompt: t('rel.prompt'),
-      image: t('canvas.blankImage'),
-      model: t('canvas.blankModel'),
-      video: t('canvas.blankVideo'),
-      audio: t('canvas.blankAudio'),
-      doc: t('canvas.designDoc')
-    }
-    const defaultParams = kind === 'model'
-      ? { model: 'v3.1-20260211', topology: 'quad', maxTriangles: 5000, retopo: true, pbrBake: true, n: 1 }
-      : kind === 'image'
-        ? { model: 'gpt-image-2.6-sunburst', quality: 'high', complexity: 'high', size: '1024x1024', n: 2, background: 'auto', outputFormat: 'png' }
-        : undefined
+    const base = blankNode(kind, cx, cy)
     const newNode: CanvasNode = {
-      id: uid(kind),
-      kind,
-      title: opts?.title ?? titleMap[kind],
-      x: cx,
-      y: cy,
-      w: size.w,
-      h: size.h,
+      ...base,
+      title: opts?.title ?? base.title,
       prompt: opts?.prompt ?? '',
       creatorId: nodeCreator({ kind }, creators)?.id,
-      params: { ...(defaultParams ?? {}), ...(opts?.params ?? {}) }
+      params: { ...base.params, ...opts?.params }
     }
     mutateBranch(b => ({
       ...b,
@@ -468,6 +493,12 @@ export function CreationCanvas({
     const y = (r.height - bh * scale) / 2 - minY * scale
     setVp({ x, y, scale })
   }, [])
+  React.useLayoutEffect(() => {
+    if (!hydrated || !seed) return
+    const node = nodes.find(n => n.id === seed.nodeId)
+    if (node) revealNode(node)
+  }, [hydrated, seed, revealNode])
+
   const fitView = React.useCallback(() => fitNodes(nodes), [nodes, fitNodes])
   const autoLayout = () => {
     const arranged = arrangeNodes(nodes, edges)
@@ -515,14 +546,8 @@ export function CreationCanvas({
 
   // Fork a new version branch (v1 -> v2 -> v3)
   const createBranch = () => {
-    const nextNum = Math.max(0, ...board.versions.map(v => Number(/^v(\d+)$/.exec(v.id)?.[1]) || 0)) + 1
-    const id = `v${nextNum}`
-    const clone: CanvasVersionBranch = {
-      id,
-      label: id,
-      nodes: activeBranch.nodes.map(n => ({ ...n, params: n.params ? { ...n.params } : undefined })),
-      edges: activeBranch.edges.map(e => ({ ...e }))
-    }
+    const clone = forkBranch(board, activeBranch)
+    const id = clone.id
     commitBoard(prev => ({ ...prev, activeVersionId: id, versions: [...prev.versions, clone] }), true)
     toast({ title: t('canvas.branched', { from: activeBranch.label, to: id }) })
   }
@@ -753,7 +778,7 @@ export function CreationCanvas({
       toast({
         kind: 'success',
         title: replaceAssetId ? t('canvas.replacedHistory') : t('canvas.addedLineage'),
-        ...(createdId && !replaceAssetId ? { action: { label: t('canvas.openDetails'), onClick: () => navigate(libPath(lib, `/asset/${encodeURIComponent(createdId)}?tab=rel`)) } } : {})
+        ...(createdId && !replaceAssetId ? { action: { label: t('canvas.open'), onClick: () => openCanvas(navigate, lib, { workspaceId: `asset-${createdId}` }) } } : {})
       })
       return createdId
     } catch (e) {
@@ -998,6 +1023,7 @@ export function CreationCanvas({
 
   if (!hydrated) return (
     <div className="grid h-full place-content-center gap-3 p-6 text-sm text-ink-2" role={loadError ? 'alert' : 'status'}>
+      <Button variant="ghost" onClick={back}>{t('common.back')}</Button>
       {loadError || t('common.loading')}
       {loadError && <Button onClick={() => setLoadAttempt(n => n + 1)}>{t('common.retry')}</Button>}
     </div>
@@ -1006,11 +1032,9 @@ export function CreationCanvas({
     <div className="bb-cv-root" data-testid="creation-canvas" data-finalized={finalized || undefined}>
       {/* Top Studio Bar */}
       <div className="bb-cv-topbar">
-        {standalone && (
-          <Button variant="ghost" size="icon-sm" aria-label={t('canvas.back')} onClick={() => navigate(libPath(lib))}>
-            <Icon name="chevron-left" />
-          </Button>
-        )}
+        <Button variant="ghost" size="icon-sm" aria-label={t('common.back')} onClick={back}>
+          <Icon name="chevron-left" />
+        </Button>
         <Icon name="waypoints" size={16} className="text-accent-ink" />
         <input
           aria-label={t('canvas.name')}
@@ -1043,9 +1067,9 @@ export function CreationCanvas({
 
         <span className="flex-1" />
 
-        {onSwitchToGraph && (
-          <Button size="sm" variant="ghost" onClick={onSwitchToGraph}>
-            <Icon name="network" size={12} />{t('canvas.classicGraph')}
+        {savedDraft && (
+          <Button size="icon-sm" variant="ghost" disabled={deleting} title={t('canvas.deleteBoard')} aria-label={t('canvas.deleteBoard')} onClick={() => void deleteBoard()}>
+            <Icon name="trash-2" size={12} />
           </Button>
         )}
         <Button size="sm" variant="ghost" title={t('canvas.undo')} disabled={!undoStack.length} onClick={undo}>
@@ -1063,6 +1087,7 @@ export function CreationCanvas({
           <button
             type="button"
             className={`bb-cv-rail-btn ${railTab === 'nodes' ? 'bb-cv-rail-btn--active' : ''}`}
+            data-onboard="canvas.newNode"
             title={t('canvas.newNodeHint')}
             aria-label={t('canvas.newNode')}
             onClick={() => setRailTab(t => t === 'nodes' ? null : 'nodes')}

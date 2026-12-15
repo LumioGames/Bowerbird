@@ -1,5 +1,5 @@
 import type { AssetDetail, AssetSummary } from '@bowerbird/schema'
-import { api } from '../lib/api'
+import { api, serverMessage } from '../lib/api'
 import { discardCount } from '../lib/discard-count'
 import { invalidateFor } from '../lib/events'
 import { toast, toastError } from '../overlays/toast'
@@ -39,7 +39,7 @@ export async function setDiscarded(ids: string[], mark: boolean) {
   try {
     const { results } = await api.assets.apply(lib, { items: ids.map(id => ({ id, discarded: mark })) })
     const failed = results.find(r => r.error)
-    if (failed?.error) toast({ kind: 'error', title: failed.error.message })
+    if (failed?.error) toast({ kind: 'error', title: serverMessage(failed.error) })
     const changed = results.filter(r => r.changed && !r.error && r.id)
     if (!changed.length) return
     const done = changed.map(r => r.id!)
@@ -56,7 +56,7 @@ export async function setDiscarded(ids: string[], mark: boolean) {
         const result = await api.assets.apply(lib, { items })
         refresh(result.results.flatMap(r => r.changed && r.id ? [r.id] : []), !mark)
         const error = result.results.find(r => r.error)?.error
-        if (error) throw new Error(error.message)
+        if (error) throw new Error(serverMessage(error))
       }
     })
   } catch (e) { toastError(e) }

@@ -5,6 +5,7 @@ import type { CompareSide } from '@bowerbird/plugin-sdk/web'
 import { cn } from '@bowerbird/plugin-sdk/web'
 import { api } from '../lib/api'
 import { t, useLocale } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { useLibrary, useLibraryId } from '../lib/library'
 import { Icon } from '../components/Icon'
 import { AssetThumb } from '../components/AssetThumb'
@@ -151,7 +152,7 @@ export function ComparePage() {
     ? <Btn size="sm" icon="undo-2" onClick={() => void restoreAsking(lib, a.asset, a.versions, restorable[0]!.version.n, afterRestore)}>{t('cmp.restoreN', { n: restorable[0]!.version.n })}</Btn>
     : restorable.length > 1
       ? <Menu trigger={<Btn size="sm" icon="undo-2">{t('ver.restore')}<Icon name="chevron-down" size={12} /></Btn>}
-          items={restorable.map(s => ({ icon: 'undo-2', label: t('cmp.restoreN', { n: s.version.n }), kbd: s.version.note, onSelect: () => void restoreAsking(lib, a.asset, a.versions, s.version.n, afterRestore) }))} />
+          items={restorable.map(s => ({ icon: 'undo-2', label: t('cmp.restoreN', { n: s.version.n }), kbd: storedMessage(s.version, 'note'), onSelect: () => void restoreAsking(lib, a.asset, a.versions, s.version.n, afterRestore) }))} />
       : null
 
   const modelImage = (a.asset.format === 'model' && b.asset.format === 'image') || (a.asset.format === 'image' && b.asset.format === 'model')
@@ -208,7 +209,7 @@ export function ComparePage() {
               <div key={i} className="w2-ct__h">
                 <i className="w2-cpk__k">{i ? 'B' : 'A'}</i><b>{s.asset.name}</b>
                 {s.versions.length > 1 && <span className={cn('w2-cpk__v', s.current && 'w2-cpk__v--now')}>v{s.version.n}{s.current ? ` · ${t('ver.current')}` : ''}</span>}
-                <small>{s.versions.length > 1 && s.version.note ? `${s.version.note} · ` : ''}<Mono>{who(s.version.by)}</Mono> · {at(s.version.at)}</small>
+                <small>{s.versions.length > 1 && <VersionNote version={s.version} />}<Mono>{who(s.version.by)}</Mono> · {at(s.version.at)}</small>
               </div>
             ))}
             {rows.map(r => (
@@ -225,6 +226,11 @@ export function ComparePage() {
   )
 }
 
+function VersionNote({ version }: { version: VersionView }) {
+  const note = storedMessage(version, 'note')
+  return note ? `${note} · ` : null
+}
+
 /**
  * One side's picker (components.md 对比页顶栏): thumbnail, name, issue / stage / review marks, version; the menu
  * offers its versions (those without content are disabled:「未保存」), related assets, or「其他资产…」(the picker).
@@ -236,7 +242,7 @@ function SidePicker({ lib, side, other, onPick, compact }: { lib: string; side: 
     if (side.versions.length > 1) {
       out.push({ kind: 'label', label: t('cmp.versions') })
       for (const v of side.versions.slice().reverse()) {
-        out.push({ label: `v${v.n} · ${v.note ?? ''}`, check: v.n === side.version.n, kbd: v.hasContent || v.current ? at(v.at) : t('cmp.unsaved'), disabled: !v.hasContent && !v.current, onSelect: () => onPick(a.id, v.current ? null : String(v.n)) })
+        out.push({ label: `v${v.n} · ${storedMessage(v, 'note') ?? ''}`, check: v.n === side.version.n, kbd: v.hasContent || v.current ? at(v.at) : t('cmp.unsaved'), disabled: !v.hasContent && !v.current, onSelect: () => onPick(a.id, v.current ? null : String(v.n)) })
       }
       out.push({ kind: 'sep' })
     }

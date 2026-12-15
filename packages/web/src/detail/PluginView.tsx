@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { AssetDetail } from '@bowerbird/schema'
-import { api } from '../lib/api'
+import { api, errorText } from '../lib/api'
 import { t } from '../lib/i18n'
 import { EmptyState } from '../components/EmptyState'
 import { PluginSlot } from '../plugins/registry'
@@ -44,7 +44,7 @@ export function PluginView<P extends object>({ pluginId, component, props, lib, 
 export function PluginFailure({ pluginId, error, lib, assets, onRetry }: { pluginId: string; error: Error; lib: string; assets: Array<Pick<AssetDetail, 'id' | 'name'>>; onRetry(): void }) {
   return (
     <div className="flex h-full items-center justify-center" role="alert">
-      <EmptyState icon="circle-alert" title={t('viewer.error.title')} body={`${pluginId} · ${error.message}`}
+      <EmptyState icon="circle-alert" title={t('viewer.error.title')} body={`${pluginId} · ${errorText(error, pluginId)}`}
         action={<>
           {assets.map((a, i) => (
             <Btn key={a.id} variant={i === 0 ? 'primary' : undefined} icon="download" onClick={() => downloadOriginal(lib, a)}>

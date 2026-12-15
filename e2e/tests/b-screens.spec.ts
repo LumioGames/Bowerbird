@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { test, expect, type Page } from '../helpers/test'
+import { test, expect, type Locator, type Page } from '../helpers/test'
 import { startBB, idOf, libPath } from '../helpers/b-server'
 import { browseFolder, cell } from '../helpers/b-ui'
 import { startPrototype } from '../helpers/prototype'
@@ -35,53 +35,106 @@ test.afterAll(async () => {
 
 /** `scope`: where the text and roles are compared — the prototype keeps the browse page under its pages, detail view
  *  and compare view, so those are compared region to region (whole window otherwise). */
-interface Scenario { id: string; title: string; app(page: Page): Promise<void>; proto(page: Page): Promise<void>; scope?: { app: string; proto: string } }
+interface Scenario {
+  id: string
+  title: string
+  app(page: Page): Promise<void>
+  proto(page: Page): Promise<void>
+  scope?: { app: string; proto: string }
+  /** Run on both sides, inside the region being compared, before even the screenshot. */
+  ready?(root: Locator): Promise<void>
+}
 const PAGE_SCOPE = { app: 'section:has(> header.bb-chrome)', proto: '#page' }
 const DETAIL_SCOPE = { app: '.w2-detail', proto: '#dbar, #detail' }
 const P = (page: Page, js: string) => page.evaluate(js)
 const glb = () => ids['props/chest/chest.glb']!
 const protoCell = (page: Page) => page.locator(`#content [data-id="${glb()}"]`).first()
 
+async function modelReady(root: Locator) {
+  await expect(root.getByRole('slider', { name: '时间轴', exact: true })).toBeVisible({ timeout: 30_000 })
+  // The closed panel stays mounted (inert in the app). Its preset list and tuning controls load separately.
+  await expect(root.getByText('阴天', { exact: true })).toBeAttached()
+  await expect(root.locator('[role="radiogroup"][aria-label="背景"]')).toBeAttached()
+  // Both viewers draw the axes and size labels on the first rendered frame.
+  await expect(root.locator('svg [data-view="x"]')).toBeVisible({ timeout: 30_000 })
+}
+
+// A right click also selects the asset. The menu/dialog can hide the inspector from the role tree.
+async function inspectorReady(root: Locator) {
+  await expect(root.locator('aside[aria-label="检查器"]')).toContainText('1 段 · open')
+}
+
 const SCENARIOS: Scenario[] = [
   { id: 'browse', title: '浏览页（props/chest）',
+    ready: async root => {
+      const inspector = root.locator('aside[aria-label="检查器"]')
+      await expect(inspector).toContainText(/\d+ 个 · [\d.]+ [KMG]?B/)
+      await expect(inspector.locator('dt:text-is("最近修改") + dd')).toContainText('·')
+      await expect(inspector.locator('dt:text-is("有问题") + dd')).toHaveText(/\d+/)
+    },
     app: async page => { await browseFolder(page, bb, 'props/chest') },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`) } },
-  { id: 'inspector', title: '选中 chest.glb 的检查器',
+  { id: 'inspector', title: '选中 chest.glb 的检查器', ready: inspectorReady,
     app: async page => { await browseFolder(page, bb, 'props/chest'); await cell(page, 'chest.glb').click() },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`); await protoCell(page).click() } },
-  { id: 'detail', scope: DETAIL_SCOPE, title: 'chest.glb 详情 · 查看',
+  { id: 'detail', scope: DETAIL_SCOPE, title: 'chest.glb 详情 · 查看', ready: modelReady,
     app: async page => { await browseFolder(page, bb, 'props/chest'); await cell(page, 'chest.glb').dblclick(); await expect(page.locator('.w2-dh b')).toHaveText('chest.glb') },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`); await P(page, `App.openDetail('${glb()}', 'view')`) } },
   { id: 'graph', scope: DETAIL_SCOPE, title: 'chest.glb 关系图',
+    ready: async root => {
+      await expect(root.locator('.w2-gn--center, .gn--center')).toContainText('chest.glb')
+      await expect(root.locator('.w2-rg__world, .rg__world')).toHaveCSS('opacity', '1')
+    },
     app: async page => { await browseFolder(page, bb, 'props/chest'); await cell(page, 'chest.glb').dblclick(); await page.getByRole('tab', { name: /^关系/ }).click(); await expect(page.locator('.w2-rg')).toBeVisible() },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`); await P(page, `App.openDetail('${glb()}', 'rel')`) } },
   { id: 'compare-sheet', scope: { app: '.w2-compare', proto: '#compare' }, title: '对比 · 模型与四视图',
-    app: async page => { await page.goto(libPath(bb, `/compare?a=${glb()}&b=${ids['props/chest/chest_turnaround.png']}`)); await expect(page.locator('.w2-cpk')).toHaveCount(2) },
+    // compare.js initially measures a square (1.00), then rebuilds after trimming the image.
+    ready: async root => {
+      await expect(root).toContainText(/宽高比\s*四视图\s*1\.3\d\s*模型\s*\d+\.\d{2}/, { timeout: 30_000 })
+    },
+    app: async page => {
+      await page.goto(libPath(bb, `/compare?a=${glb()}&b=${ids['props/chest/chest_turnaround.png']}`))
+      await expect(page.locator('.w2-cpk')).toHaveCount(2)
+      await expect(page.locator('.w2-compare').getByText('工作室', { exact: true })).toBeVisible()
+    },
     proto: async page => { await P(page, `App.compare({ id: '${glb()}' }, { id: '${ids['props/chest/chest_turnaround.png']}' })`) } },
   { id: 'review', scope: PAGE_SCOPE, title: '校验队列',
+    ready: async root => {
+      await modelReady(root)
+      await expect(root.locator('.w2-rq__ups, .rq__ups')).toContainText('chest_high.blend')
+    },
     // the prototype's queue starts at the selected asset (chest.glb): start the product's there too
     app: async page => { await page.goto(libPath(bb, `/review?start=${glb()}`)); await expect(page.locator('.w2-rq__head b')).toHaveText('chest.glb') },
     proto: async page => { await P(page, `App.openPage('review')`) } },
   { id: 'integrity', scope: PAGE_SCOPE, title: '完整性',
-    app: async page => { await page.goto(libPath(bb, '/issues')); await expect(page.locator('.w2-it__row').first()).toBeVisible() },
+    app: async page => {
+      await page.goto(libPath(bb, '/issues'))
+      // The issue row can arrive before the trash lookup that enables its restore action.
+      await expect(page.getByRole('button', { name: '从回收站恢复 potion_basecolor.png', exact: true })).toBeEnabled()
+    },
     proto: async page => { await P(page, `App.openPage('integrity')`) } },
   { id: 'trash', scope: PAGE_SCOPE, title: '回收站',
     app: async page => { await page.goto(libPath(bb, '/trash')); await expect(page.locator('[data-trash]').first()).toBeVisible() },
     proto: async page => { await P(page, `App.openPage('trash')`) } },
   { id: 'settings', scope: PAGE_SCOPE, title: '设置 · 资产库',
-    app: async page => { await page.goto(libPath(bb, '/settings/library')); await expect(page.locator('.w2-st__body h2')).toBeVisible() },
+    app: async page => {
+      await page.goto(libPath(bb, '/settings/library'))
+      await expect(page.locator('.w2-st__nav')).toContainText('3D 模型')
+      await expect(page.locator('[data-row="cache"] .w2-st__val')).toHaveText(/[\d.]+ [KMG]?B/)
+    },
     proto: async page => { await P(page, `App.openSettings()`) } },
   { id: 'tags', scope: PAGE_SCOPE, title: '标签',
     app: async page => { await page.goto(libPath(bb, '/tags')); await expect(page.locator('.w2-tg__r').first()).toBeVisible() },
     proto: async page => { await P(page, `App.openPage('tags')`) } },
-  { id: 'context-menu', title: 'chest.glb 的右键菜单',
+  { id: 'context-menu', title: 'chest.glb 的右键菜单', ready: inspectorReady,
     app: async page => { await browseFolder(page, bb, 'props/chest'); await cell(page, 'chest.glb').click({ button: 'right' }); await expect(page.getByRole('menu')).toBeVisible() },
     proto: async page => { await P(page, `App.go({ type: 'folder', id: 'props/chest' })`); await protoCell(page).click({ button: 'right' }); await page.getByRole('menu').last().waitFor({ timeout: 10_000 }) } },
-  { id: 'delete-confirm', title: '移入回收站的确认框',
+  { id: 'delete-confirm', title: '移入回收站的确认框', ready: inspectorReady,
     app: async page => {
       await browseFolder(page, bb, 'props/chest'); await cell(page, 'chest.glb').click({ button: 'right' })
       await page.getByRole('menu').last().getByRole('menuitem', { name: /^移入回收站/ }).click()
       await expect(page.getByRole('alertdialog')).toBeVisible()
+      await expect(page.locator('[role="menu"]')).toHaveCount(0)
     },
     proto: async page => {
       await P(page, `App.go({ type: 'folder', id: 'props/chest' })`); await protoCell(page).click({ button: 'right' })
@@ -119,6 +172,30 @@ async function prepare(page: Page, theme: string, w: number, h: number) {
   await page.emulateMedia({ colorScheme: theme as 'dark' | 'light' })
 }
 
+async function openPrototype(page: Page, sc: Scenario, theme: string) {
+  const open = async () => {
+    await page.goto(proto.url)
+    await page.waitForFunction(() => (window as unknown as { App?: { S?: { state?: string } } }).App?.S?.state === 'ready')
+    await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
+    await sc.proto(page)
+  }
+  await open()
+  // When Three.js or WebGL is unavailable, model.js mounts a still synchronously. It never
+  // upgrades in place. Only this explicit fallback warrants a fresh document before sampling.
+  const fallback = page.locator('#detail .vw__stage > .mv, #page .rq__view .vw__stage > .mv, #compare .cal__m > .bb-empty')
+  if (await fallback.count()) {
+    await page.goto('about:blank')
+    await open()
+    expect(await fallback.count(), '原型无法启动 3D 查看器，请检查 Three.js r128 和 WebGL').toBe(0)
+  }
+}
+
+async function takeShot(page: Page, sc: Scenario, side: 'app' | 'proto', tag: string) {
+  const scope = sc.scope?.[side] ?? 'body'
+  await sc.ready?.(page.locator(scope))
+  await page.screenshot({ path: path.join(OUT, `${tag}-${side}.png`), animations: 'disabled' })
+}
+
 /**
  * One test for all scenarios (a failed test would restart the worker and lose the report): each scenario is a step
  * with soft assertions, so every pair is captured and every difference is listed before the test fails.
@@ -134,18 +211,12 @@ test('正式版与原型：结构与文字一致（12 个场景 · 深色 / 浅�
       for (const theme of THEMES) for (const [w, h] of SIZES) {
         const tag = `${sc.id}-${theme}-${w}x${h}`
         await prepare(page, theme, w, h)
-        await page.goto(proto.url)
-        // the prototype boots in its loading state for ~0.5 s (app.js App.boot): wait until it is ready
-        await page.waitForFunction(() => (window as unknown as { App?: { S?: { state?: string } } }).App?.S?.state === 'ready')
-        await page.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme)
-        await sc.proto(page)
-        await page.waitForTimeout(1200)
-        await page.screenshot({ path: path.join(OUT, `${tag}-proto.png`) })
+        await openPrototype(page, sc, theme)
+        await takeShot(page, sc, 'proto', tag)
         if (theme === 'dark' && w === 1440) protoCap = await capture(page, sc.scope?.proto)
         await page.goto('about:blank')
         await sc.app(page)
-        await page.waitForTimeout(1200)
-        await page.screenshot({ path: path.join(OUT, `${tag}-app.png`) })
+        await takeShot(page, sc, 'app', tag)
         if (theme === 'dark' && w === 1440) appCap = await capture(page, sc.scope?.app)
         r.shots.push({ theme, size: `${w}×${h}`, app: `${tag}-app.png`, proto: `${tag}-proto.png` })
       }

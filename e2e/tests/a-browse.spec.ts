@@ -114,7 +114,7 @@ test.describe('星落镇', () => {
     await expect(chips(page)).toHaveCount(0)
     await expect(p.getByRole('button', { name: /^运行时/ })).toHaveAttribute('aria-pressed', 'false')
 
-    await p.getByRole('button', { name: '有问题' }).click()
+    await p.getByRole('button', { name: '有完整性问题' }).click()
     await expect(toolbar(page).getByText('is:')).toBeVisible()
     await p.getByRole('button', { name: '清空' }).click()
     await expect(chips(page)).toHaveCount(0)

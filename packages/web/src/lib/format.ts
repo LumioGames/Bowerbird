@@ -1,10 +1,10 @@
 import type { ReviewStatus, Stage } from '@bowerbird/schema'
-import { getLocale, t } from './i18n'
+import { t } from './i18n'
 
 /** Display helpers shared by the shell. Numbers ≥ 4 digits get thousands separators (design-system README「文案」). */
 export function fmtInt(n: number): string { return n.toLocaleString('en-US') }
 export function fmtNewAssets(n: number): string {
-  return t(new Intl.PluralRules(getLocale()).select(n) === 'one' ? 'grid.newAsset' : 'grid.newAssets', { n })
+  return t('grid.newAssets', { n })
 }
 export function fmtSize(b: number): string {
   if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB'
@@ -42,5 +42,5 @@ export function reviewLabel(r: ReviewStatus): string { return t('review.' + r) }
 export function stem(name: string): string { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name }
 /** Upper-case extension for the list column: `chest.glb` → `GLB`. */
 export function extOf(name: string): string { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1).toUpperCase() : '' }
-/** Pluralless「{n} 个资产」or the one name. */
+/** Count「{n} 个资产」or the one name. */
 export function namesOrCount(names: string[]): string { return names.length === 1 ? names[0]! : t('common.nAssets', { n: names.length }) }

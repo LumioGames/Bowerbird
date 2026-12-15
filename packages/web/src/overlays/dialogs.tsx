@@ -5,7 +5,7 @@ import {
   Button, cn, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle
 } from '@bowerbird/plugin-sdk/web'
 import { Icon } from '../components/Icon'
-import { t } from '../lib/i18n'
+import { t, useLocale } from '../lib/i18n'
 
 /**
  * Centered dialogs (copy.md 原则): confirm-type = alertdialog, click outside = cancel; forms and pickers = dialog,
@@ -47,6 +47,7 @@ let confirmImpl: (opts: ConfirmOptions) => Promise<boolean> = async opts =>
 export function setConfirmImpl(fn: (opts: ConfirmOptions) => Promise<boolean>): void { confirmImpl = fn }
 
 export function DialogHost() {
+  useLocale()
   const [stack, setStack] = React.useState<Array<{ id: number; render: DialogRender; resolve: (v: unknown) => void }>>([])
   React.useEffect(() => {
     let n = 0

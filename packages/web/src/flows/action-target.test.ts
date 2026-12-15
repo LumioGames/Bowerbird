@@ -34,7 +34,7 @@ it('picks once before the form and opens the target on completion', async () => 
   expect(mocks.toast).not.toHaveBeenCalled()
   emitLibraryEvent('job.updated', { id: 'job', status: 'done', message: 'OK' })
   const toast = mocks.toast.mock.calls[0]![0]
-  expect(toast.action.label).toBe('打开')
+  expect(toast.action.label()).toBe('打开')
   toast.action.onClick()
   expect(mocks.navigate).toHaveBeenCalledWith('/libraries/lib/asset/dest', expect.anything())
 })
@@ -50,7 +50,7 @@ it.each([599, 600])('shows start only if still running at 600 ms (finished at %i
     emitLibraryEvent('job.updated', { id: 'job', status: 'done', message: 'OK' })
     vi.advanceTimersByTime(1000)
     expect(mocks.toast).toHaveBeenCalledTimes(ms === 600 ? 2 : 1)
-    expect(mocks.toast.mock.lastCall![0].action.label).toBe('打开')
+    expect(mocks.toast.mock.lastCall![0].action.label()).toBe('打开')
   } finally { vi.useRealTimers() }
 })
 
@@ -67,7 +67,8 @@ it('shows the reason instead of an open button on failure', async () => {
   mocks.run.mockResolvedValue({ id: 'failed', status: 'failed', error: 'Changed' })
   await runPluginAction({ ...action, params: {} }, ['a'])
   expect(mocks.form).not.toHaveBeenCalled()
-  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({ kind: 'error', title: 'Changed' })
+  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({ kind: 'error', title: expect.any(Function) })
+  expect(mocks.toast.mock.calls[0]![0].title()).toBe('Changed')
 })
 
 it.each([['en', 'New scene'], ['zh-CN', '新场景']] as const)('prefills creator string defaults in %s', async (locale, name) => {

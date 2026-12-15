@@ -1,7 +1,8 @@
 import { toast as sonner } from 'sonner'
+import { createElement, type ReactNode } from 'react'
 import type { ToastOptions } from '@bowerbird/plugin-sdk/web'
 import { pushUndo, runUndo, type UndoEntry } from '../lib/undo'
-import { t } from '../lib/i18n'
+import { t, useLocale } from '../lib/i18n'
 import { errorText } from '../lib/api'
 
 /**
@@ -13,14 +14,30 @@ import { errorText } from '../lib/api'
 export const TOAST_MS = 4000
 export const UNDO_TOAST_MS = 8000
 
+// A toast may outlive a locale change. Keep the original job in the callback and read it while rendering.
+type ShellToast = ToastOptions | (Omit<ToastOptions, 'title' | 'action'> & {
+  title: () => string
+  action?: { label: () => string; onClick: () => void }
+  undo?: never
+})
+
+function ToastText({ read }: { read: () => string }) {
+  useLocale()
+  return read()
+}
+
+function toastText(text: string | (() => string)): ReactNode {
+  return typeof text === 'function' ? createElement(ToastText, { read: text }) : text
+}
+
 export interface ToastPlan {
   duration: number
-  action?: { label: string; onClick: () => void }
+  action?: { label: ReactNode; onClick: () => void }
   undo?: UndoEntry
 }
 
 /** Pure part, for tests: how long the toast stays and what its button does. */
-export function planToast(opts: ToastOptions, dismiss: () => void): ToastPlan {
+export function planToast(opts: ShellToast, dismiss: () => void): ToastPlan {
   const duration = opts.durationMs ?? (opts.undo ? UNDO_TOAST_MS : TOAST_MS)
   if (opts.undo) {
     let done = false
@@ -31,16 +48,16 @@ export function planToast(opts: ToastOptions, dismiss: () => void): ToastPlan {
     }
     return { duration, undo: entry, action: { label: t('common.undo'), onClick: () => { runUndo(entry).catch(e => toastError(e)) } } }
   }
-  return opts.action ? { duration, action: { label: opts.action.label, onClick: opts.action.onClick } } : { duration }
+  return opts.action ? { duration, action: { label: toastText(opts.action.label), onClick: opts.action.onClick } } : { duration }
 }
 
 let seq = 0
-export function toast(opts: ToastOptions): void {
+export function toast(opts: ShellToast): void {
   const id = `bb-${++seq}`
   const plan = planToast(opts, () => sonner.dismiss(id))
   if (plan.undo) pushUndo(plan.undo)
   const fn = opts.kind === 'error' ? sonner.error : opts.kind === 'warning' ? sonner.warning : opts.kind === 'success' ? sonner.success : sonner
-  fn(opts.title, { id, description: opts.description, duration: plan.duration, action: plan.action })
+  fn(toastText(opts.title), { id, description: opts.description, duration: plan.duration, action: plan.action })
 }
 
 /** Shorthand for an error from a failed request. */

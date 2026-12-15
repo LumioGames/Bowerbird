@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import type { AssetDetail, RelationView } from '@bowerbird/schema'
 import { api } from '../lib/api'
 import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { Banner } from '../components/Banner'
 import { toast } from '../overlays/toast'
 import { useLibrary } from '../lib/library'
@@ -59,7 +60,7 @@ export function StaleBanner({ lib, asset }: { lib: string; asset: AssetDetail })
           : <><Btn size="sm" disabled title={t('stale.needPlugin')}>{t('stale.compare')}</Btn><span className="w2-banner__hint">{t('stale.needPlugin')}</span></>}
       </>}>
       <b>{upName}</b>{' '}v{rel.staleFrom ?? '?'} → v{toV ?? '?'}
-      {last && <> · {last.note ?? ''} · <Mono>{who(last.by)}</Mono> · {at(last.at)}</>}
+      {last && <> · {storedMessage(last, 'note')} · <Mono>{who(last.by)}</Mono> · {at(last.at)}</>}
     </Banner>
   )
 }

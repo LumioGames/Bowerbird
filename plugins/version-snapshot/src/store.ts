@@ -330,6 +330,13 @@ export class SnapshotStore implements VersionStore {
         history.path = p
         if (added) history.points.unshift({ ...point, hash })
         const trimmed = history.points.splice(this.keep)
+        // Points are newest first. A synced history may arrive before its objects.
+        for (let i = trimmed.length - 1; i >= 0; i--) {
+          if ((await stat(this.object(trimmed[i]!.hash)))?.isFile()) {
+            history.points.push(...trimmed.splice(i, 1))
+            break
+          }
+        }
         await this.writeHistory(dest, history, trimmed)
         this.collecting?.changed.add(dest)
         return added

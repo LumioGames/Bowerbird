@@ -37,7 +37,7 @@ test.describe('左栏', () => {
     await expect(viewRow(page, 'trash')).toContainText(`回收站${info.counts.trash}`)
     await expect(viewRow(page, 'issues')).toContainText(`完整性${info.stats.issueAssets}`)
     // the inspector's overview of 全部 counts the same way (any level, 提示 included)
-    await expect(inspector(page).locator('dt', { hasText: /^有问题$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(String(info.stats.issueAssets))
+    await expect(inspector(page).locator('dt', { hasText: /^完整性问题$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(String(info.stats.issueAssets))
     expect(info.counts.all).toBe(72)
     expect(info.counts.trash).toBe(4)
 

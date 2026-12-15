@@ -1,13 +1,14 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { localizeMessage, BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput, type JobInfo } from '@bowerbird/schema'
+import { BowerbirdApiError, type ActionInfo, type AssetSummary, type CreatorInfo, type CreatorInput, type JobInfo } from '@bowerbird/schema'
 import { Button, Input, Switch, Textarea, ToggleGroup, ToggleGroupItem } from '@bowerbird/plugin-sdk/web'
 import { useLocation, useNavigate } from 'react-router'
 import { openAssetDetail } from '../detail/nav'
 import { onLibraryEvent } from '../lib/events'
 import { api } from '../lib/api'
 import { qk } from '../lib/keys'
-import { getLocale, t } from '../lib/i18n'
+import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { toast, toastError } from '../overlays/toast'
 import { FormDialog, openDialog } from '../overlays/dialogs'
 import { pickAsset } from '../shell/picker'
@@ -88,7 +89,7 @@ export function useDialogCreatorResults(lib: string) {
     const outputs = job.outputs
     const open = () => openAssetDetail(navigate, lib, outputs[0]!, { list: outputs })
     if (outputs.length === 1 && current.current === origin) return open()
-    toast({ kind: 'success', title: outputs.length === 1 ? t('cr.completedOne') : t('cr.completed', { n: outputs.length }),
+    toast({ kind: 'success', title: t('cr.completed', { n: outputs.length }),
       action: { label: t('common.open'), onClick: open } })
   }, [lib, navigate, pending])
 
@@ -261,10 +262,10 @@ async function startAction(a: ActionInfo, ids: readonly string[], target?: strin
         finished = true
         clearTimeout(timer)
         off()
-        if (j.status === 'failed') toast({ kind: 'error', title: localizeMessage(j.errorI18n ?? j.error ?? a.title, getLocale()) })
+        if (j.status === 'failed') toast({ kind: 'error', title: () => storedMessage(j, 'error', a.pluginId) ?? pluginText(a.pluginId, a.title) })
         if (j.status === 'done') toast({
-          kind: 'success', title: j.messageI18n ? localizeMessage(j.messageI18n, getLocale()) : pluginText(a.pluginId, j.message ?? a.title),
-          action: { label: t('common.open'), onClick: () => openAssetDetail(navigate, lib, target) }
+          kind: 'success', title: () => storedMessage(j, 'message', a.pluginId) ?? pluginText(a.pluginId, a.title),
+          action: { label: () => t('common.open'), onClick: () => openAssetDetail(navigate, lib, target) }
         })
       }
       const off = onLibraryEvent((type, data) => { if (type === 'job.updated') finish(data as JobInfo) })

@@ -7,6 +7,7 @@ import { useLibraryId, rememberLibrary } from '../lib/library'
 import { api, BowerbirdApiError } from '../lib/api'
 import { qk } from '../lib/keys'
 import { t } from '../lib/i18n'
+import { storedMessage } from '../lib/stored-message'
 import { useLibraryEvents, onLibraryEvent } from '../lib/events'
 import { useResolvedTheme } from '../lib/theme'
 import { getPrefs, setPrefs, usePrefs } from '../lib/prefs'
@@ -158,11 +159,19 @@ function Frame({ lib }: { lib: string }) {
       if (seen.has(key)) return
       if (j.action && j.pluginId) {
         seen.add(key)
-        const qs = new URLSearchParams(j.action.params ?? {}).toString()
-        toast({ title: pluginText(j.pluginId, j.message ?? j.creatorName ?? ''), action: { label: pluginText(j.pluginId, j.action.label), onClick: () => navigate(libPath(lib, `/plugins/${encodeURIComponent(j.pluginId!)}/${encodeURIComponent(j.action!.page)}${qs ? '?' + qs : ''}`)) } })
+        const { action, pluginId } = j
+        const qs = new URLSearchParams(action.params ?? {}).toString()
+        toast({
+          title: () => storedMessage(j, 'message') ?? storedMessage(j, 'creatorName') ?? '',
+          action: { label: () => pluginText(pluginId, action.label), onClick: () => navigate(libPath(lib, `/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(action.page)}${qs ? '?' + qs : ''}`)) }
+        })
       } else if (j.status === 'failed') {
         seen.add(key)
-        toast({ title: `${pluginText(j.pluginId, j.creatorName) ?? j.pluginId ?? ''}：${pluginText(j.pluginId, j.error) ?? ''}`, kind: 'error', action: { label: t('common.view'), onClick: () => navigate(libPath(lib, '/settings/tasks')) } })
+        toast({
+          kind: 'error',
+          title: () => [storedMessage(j, 'creatorName') ?? j.pluginId, storedMessage(j, 'error')].filter(Boolean).join(' · '),
+          action: { label: () => t('common.view'), onClick: () => navigate(libPath(lib, '/settings/tasks')) }
+        })
       } else if (j.status === 'done' && j.outputs.length) {
         seen.add(key)
         void qc.invalidateQueries({ queryKey: ['lib', lib, 'browse'] })

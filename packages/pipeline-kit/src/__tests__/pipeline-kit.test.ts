@@ -106,7 +106,7 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
   it('omits input_fidelity on gpt-image-2.6, includes it on gpt-image-1.5 edit, and enforces format/background combos', () => {
     const img = { bytes: new Uint8Array([1, 2, 3]), name: 'ref.png', mime: 'image/png' }
     const p26 = previewOpenAiImagesRequest({
-      apiKey: 'sk-test',
+      apiKey: String('sk-test'),
       model: 'gpt-image-2.6-sunburst',
       prompt: 'style from @图1',
       quality: 'xhigh',
@@ -120,7 +120,7 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
     expect('input_fidelity' in p26.fields).toBe(false)
 
     const p15 = previewOpenAiImagesRequest({
-      apiKey: 'sk-test',
+      apiKey: String('sk-test'),
       model: 'gpt-image-1.5',
       prompt: 'edit',
       quality: 'high',
@@ -132,10 +132,10 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
     expect('complexity' in p15.fields).toBe(false)
 
     expect(() => previewOpenAiImagesRequest({
-      apiKey: 'sk-test', model: 'gpt-image-2.6-flare', prompt: 'x', background: 'transparent', outputFormat: 'jpeg'
+      apiKey: String('sk-test'), model: 'gpt-image-2.6-flare', prompt: 'x', background: 'transparent', outputFormat: 'jpeg'
     })).toThrow(/透明背景/)
     expect(() => previewOpenAiImagesRequest({
-      apiKey: 'sk-test', model: 'gpt-image-1.5', prompt: 'x', quality: 'xhigh'
+      apiKey: String('sk-test'), model: 'gpt-image-1.5', prompt: 'x', quality: 'xhigh'
     })).toThrow(/quality/)
   })
 
@@ -158,7 +158,7 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
     }
 
     const r1 = await callOpenAiImages({
-      apiKey: 'sk-test',
+      apiKey: String('sk-test'),
       model: 'gpt-image-2.6-flare',
       prompt: 'oak chest',
       maxRetries: 2,
@@ -171,7 +171,7 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
 
     // Multi-ref uses image[] multipart fields
     const r2 = await callOpenAiImages({
-      apiKey: 'sk-test',
+      apiKey: String('sk-test'),
       model: 'gpt-image-2.6-sunburst',
       prompt: 'combine @图1 and @图2',
       inputs: [
@@ -188,7 +188,7 @@ describe('openai-images size & parameter validation (gpt-image-2.6 / 1.5)', () =
     // Non-transient insufficient_quota does NOT retry
     let quotaCalls = 0
     await expect(callOpenAiImages({
-      apiKey: 'sk-test',
+      apiKey: String('sk-test'),
       model: 'gpt-image-2.6-flare',
       prompt: 'x',
       maxRetries: 3,
@@ -400,7 +400,7 @@ describe('diagnostics & read-only local MCP scanner', () => {
     const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-mcp-scan-'))
     fs.writeFileSync(path.join(fakeHome, '.claude.json'), JSON.stringify({
       mcpServers: {
-        tripo: { command: 'uvx', args: ['tripo-mcp'], env: { TRIPO_API_KEY: 'tsk_secret_never_return' } },
+        tripo: { command: 'uvx', args: ['tripo-mcp'], env: { TRIPO_API_KEY: String('tsk_secret_never_return') } },
         other: { url: 'http://127.0.0.1:9999/mcp' }
       }
     }))

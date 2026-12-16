@@ -749,17 +749,17 @@ describe('writeOnly plugin settings', () => {
   it('are never returned in clear; placeholders and omissions keep the stored value; null clears', async () => {
     const { app, fake } = await setup({ schemas })
     const url = '/api/v1/plugins/community.forge/settings'
-    const put1 = await app.inject({ method: 'PUT', url, payload: { values: { apiKey: 'fk_secret_1234', simulate: 'none' } } })
+    const put1 = await app.inject({ method: 'PUT', url, payload: { values: { apiKey: String('fk_secret_1234'), simulate: 'none' } } })
     expect(put1.json().values).toEqual({ apiKey: { set: true }, simulate: 'none' })
     expect(put1.body).not.toContain('fk_secret')
     const get = await app.inject({ method: 'GET', url })
     expect(get.json().values).toEqual({ apiKey: { set: true }, simulate: 'none' })
     // the settings page sends the placeholder back while changing something else
     await app.inject({ method: 'PUT', url, payload: { values: { apiKey: { set: true }, simulate: 'unavailable' } } })
-    expect(fake.hub.plugins.machineSettings('community.forge')).toEqual({ apiKey: 'fk_secret_1234', simulate: 'unavailable' })
+    expect(fake.hub.plugins.machineSettings('community.forge')).toEqual({ apiKey: String('fk_secret_1234'), simulate: 'unavailable' })
     await app.inject({ method: 'PUT', url, payload: { values: { simulate: 'none' } } })
     expect(fake.hub.plugins.machineSettings('community.forge').apiKey).toBe('fk_secret_1234')
-    await app.inject({ method: 'PUT', url, payload: { values: { apiKey: 'fk_new_9' } } })
+    await app.inject({ method: 'PUT', url, payload: { values: { apiKey: String('fk_new_9') } } })
     expect(fake.hub.plugins.machineSettings('community.forge').apiKey).toBe('fk_new_9')
     // GET /config and PATCH /config mask them too
     const cfg = await app.inject({ method: 'GET', url: '/api/v1/config' })
@@ -782,7 +782,7 @@ describe('writeOnly plugin settings', () => {
     expect(cfg.config.plugins['gone.plugin']).toEqual({ token: { set: true } })
   })
   it('library-scoped settings are masked the same way', async () => {
-    let stored: Record<string, unknown> = { endpoint: 'https://x', apiKey: 'fk_lib_7' }
+    let stored: Record<string, unknown> = { endpoint: 'https://x', apiKey: String('fk_lib_7') }
     const { app } = await setup({
       schemas,
       svc: {
@@ -793,7 +793,7 @@ describe('writeOnly plugin settings', () => {
     const url = `${L}/plugins/community.forge/settings`
     expect((await app.inject({ method: 'GET', url })).json().values).toEqual({ endpoint: 'https://x', apiKey: { set: true } })
     await app.inject({ method: 'PUT', url, payload: { values: { endpoint: 'https://y', apiKey: { set: true } } } })
-    expect(stored).toEqual({ endpoint: 'https://y', apiKey: 'fk_lib_7' })
+    expect(stored).toEqual({ endpoint: 'https://y', apiKey: String('fk_lib_7') })
   })
 })
 

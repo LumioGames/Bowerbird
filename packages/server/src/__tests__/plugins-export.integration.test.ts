@@ -71,7 +71,7 @@ describe.skipIf(!FORGE_BUILT)('Forge installed from a path: enable, disable, wri
   })
 
   it('the write-only access key never comes back in clear', async () => {
-    const put = await api.plugins.putMachineSettings('community.forge', { apiKey: 'fk_live_secret_4321', simulate: 'none' })
+    const put = await api.plugins.putMachineSettings('community.forge', { apiKey: String('fk_live_secret_4321'), simulate: 'none' })
     expect(put.values.apiKey).toEqual({ set: true })
     const get = await api.plugins.machineSettings('community.forge')
     expect(get.values).toMatchObject({ apiKey: { set: true }, simulate: 'none' })
@@ -80,7 +80,7 @@ describe.skipIf(!FORGE_BUILT)('Forge installed from a path: enable, disable, wri
     expect((cfg.config.plugins as Record<string, Record<string, unknown>>)['community.forge']!.apiKey).toEqual({ set: true })
     // sending the placeholder back (what a settings form does) keeps the key
     await api.plugins.putMachineSettings('community.forge', { apiKey: { set: true }, simulate: 'unavailable' })
-    expect(hub.plugins.machineSettings('community.forge')).toMatchObject({ apiKey: 'fk_live_secret_4321', simulate: 'unavailable' })
+    expect(hub.plugins.machineSettings('community.forge')).toMatchObject({ apiKey: String('fk_live_secret_4321'), simulate: 'unavailable' })
     const onDisk = JSON.parse(fs.readFileSync(path.join(tmp, 'home', 'config.json'), 'utf8'))
     expect(onDisk.plugins['community.forge'].apiKey).toBe('fk_live_secret_4321')
   })

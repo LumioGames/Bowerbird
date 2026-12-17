@@ -141,13 +141,15 @@ test('改名后回到别的资产的关系图（不刷新页面）：节点和�
   const chest = await openDetail(page, bb, 'props/chest/chest.glb', 'rel')
   const orm = await idOf(bb, 'props/chest/chest_orm.png')
   await expect(node(page, 'chest_orm.png')).toBeVisible()
-  await page.getByRole('button', { name: 'chest', exact: true }).click()
-  await cell(page, 'chest_orm.png').click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /^改名/ }).click()
-  await page.keyboard.type('chest_orm_1k')
-  await page.keyboard.press('Enter')
-  await expect(toast(page, '已改名为 chest_orm_1k.png')).toBeVisible()
   try {
+    await page.getByRole('button', { name: 'chest', exact: true }).click()
+    await cell(page, 'chest_orm.png').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: /^改名/ }).click()
+    // 改名 opens the inspector's name box, which commits on blur: type only once it has the focus
+    await expect(page.getByRole('complementary', { name: '检查器' }).getByRole('textbox', { name: '名称' })).toBeFocused()
+    await page.keyboard.type('chest_orm_1k')
+    await page.keyboard.press('Enter')
+    await expect(toast(page, '已改名为 chest_orm_1k.png')).toBeVisible()
     await page.goBack()
     await expect(page.locator('.w2-dh b')).toHaveText('chest.glb')
     await expect(node(page, 'chest_orm_1k.png')).toBeVisible()
@@ -155,7 +157,8 @@ test('改名后回到别的资产的关系图（不刷新页面）：节点和�
     await clickEdge(page, `uses|${chest}|${orm}|chest_orm.png`)
     await expect(panel(page)).toContainText('chest.glb 引用 chest_orm_1k.png')
   } finally {
-    await bb.api.assets.move(bb.lib, orm, { name: 'chest_orm.png' })
+    // the later tests of this file use chest_orm.png: put the name back whatever happened
+    if ((await bb.api.assets.get(bb.lib, orm)).name !== 'chest_orm.png') await bb.api.assets.move(bb.lib, orm, { name: 'chest_orm.png' })
   }
 })
 

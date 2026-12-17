@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '../helpers/test'
 import { startBB, idOf, openDetail, libPath } from '../helpers/b-server'
-import { dialog, toast } from '../helpers/b-ui'
+import { cell, dialog, toast } from '../helpers/b-ui'
 import type { Bowerbird } from '../helpers/server'
 
 /** pages.md「关系页签」(graph.js): every state. */
@@ -137,27 +137,25 @@ test('关系面板：位置名「基础色 · chest_basecolor.png」、更换对
 })
 
 test('改名后回到别的资产的关系图（不刷新页面）：节点和关系面板都是新名字', async ({ page }) => {
+  // as recorded (11f): the graph was seen, the texture is renamed from the grid, then back to the graph
   const chest = await openDetail(page, bb, 'props/chest/chest.glb', 'rel')
-  const normal = await idOf(bb, 'props/chest/chest_normal.png')
-  await expect(node(page, 'chest_normal.png')).toBeVisible()
-  // open the texture from the graph and rename it in the inspector
-  await node(page, 'chest_normal.png').click()
-  await expect(page.locator('.w2-dh b')).toHaveText('chest_normal.png')
-  const insp = page.getByRole('complementary', { name: '检查器' })
-  await insp.getByTitle('改名', { exact: true }).dblclick()
-  const name = insp.getByRole('textbox', { name: '名称' })
-  await name.fill('chest_normal_v2.png')
-  await name.press('Enter')
-  await expect(toast(page, '已改名为 chest_normal_v2.png')).toBeVisible()
+  const orm = await idOf(bb, 'props/chest/chest_orm.png')
+  await expect(node(page, 'chest_orm.png')).toBeVisible()
+  await page.getByRole('button', { name: 'chest', exact: true }).click()
+  await cell(page, 'chest_orm.png').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /^改名/ }).click()
+  await page.keyboard.type('chest_orm_1k')
+  await page.keyboard.press('Enter')
+  await expect(toast(page, '已改名为 chest_orm_1k.png')).toBeVisible()
   try {
     await page.goBack()
     await expect(page.locator('.w2-dh b')).toHaveText('chest.glb')
-    await expect(node(page, 'chest_normal_v2.png')).toBeVisible()
-    await expect(node(page, 'chest_normal.png')).toHaveCount(0)
-    await clickEdge(page, `uses|${chest}|${normal}|chest_normal.png`)
-    await expect(panel(page)).toContainText('chest.glb 引用 chest_normal_v2.png')
+    await expect(node(page, 'chest_orm_1k.png')).toBeVisible()
+    await expect(node(page, 'chest_orm.png')).toHaveCount(0)
+    await clickEdge(page, `uses|${chest}|${orm}|chest_orm.png`)
+    await expect(panel(page)).toContainText('chest.glb 引用 chest_orm_1k.png')
   } finally {
-    await bb.api.assets.move(bb.lib, normal, { name: 'chest_normal.png' })
+    await bb.api.assets.move(bb.lib, orm, { name: 'chest_orm.png' })
   }
 })
 

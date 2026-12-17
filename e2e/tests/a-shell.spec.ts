@@ -81,6 +81,8 @@ test.describe('左栏', () => {
     const items = page.getByRole('menu').getByRole('menuitem')
     await expect(items).toHaveText(['文件夹信息', '新建子文件夹…', '改名…', '把这个文件夹作为一个资产…', '只扫描这个文件夹', '移入回收站…'])
     await expect(items.last()).toHaveAttribute('data-variant', 'danger')
+    // frosted glass: the built stylesheet keeps the standard backdrop-filter, the one Chromium draws
+    expect(await page.getByRole('menu').evaluate(el => getComputedStyle(el).backdropFilter)).toMatch(/blur\(/)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
     // top-level folders cannot become one asset

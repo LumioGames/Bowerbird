@@ -119,9 +119,13 @@ test('关系面板：位置名「基础色 · chest_basecolor.png」、更换对
   const t = toast(page, '基础色 换成了 chest_basecolor_dark.png')
   await expect(t).toBeVisible()
   await expect(node(page, 'chest_basecolor_dark.png')).toBeVisible()
+  // the open panel goes with the relation to its new counterpart (it does not go blank)
+  await expect(p).toContainText('chest.glb 引用 chest_basecolor_dark.png')
+  await expect(p).toContainText(/位置\s*基础色 · chest_basecolor\.png/)
   await t.getByRole('button', { name: '撤销' }).click()
   await expect(node(page, 'chest_basecolor.png')).toBeVisible()
   await expect(node(page, 'chest_basecolor_dark.png')).toHaveCount(0)
+  await expect(p).toContainText('chest.glb 引用 chest_basecolor.png')
   // 删除这条关系 + 撤销
   await clickEdge(page, `uses|${chest}|${base}|chest_basecolor.png`)
   await panel(page).getByRole('button', { name: '删除这条关系' }).click()

@@ -31,8 +31,9 @@ export function slotLabel(rel: Pick<RelRef, 'note' | 'noteI18n' | 'slot' | 'type
 /**
  * 更换对方…: pick the new asset with the shell picker → confirm「更换 {位置} 的对方」(位置 {slot} · 现在是 {对方}) →
  * replace → toast「{位置} 换成了 {新对方}」with undo. The type and the slot stay (a model shows the new texture).
+ * `onMoved` hears where the relation's other side went (and, on undo, came back), so an open panel can follow it.
  */
-export async function swapRelation(qc: QueryClient, lib: string, rel: RelRef, current: { name: string | null }): Promise<boolean> {
+export async function swapRelation(qc: QueryClient, lib: string, rel: RelRef, current: { name: string | null }, onMoved?: (from: string, to: string) => void): Promise<boolean> {
   const label = slotLabel(rel)
   const picked: AssetSummary | null = await pickAsset({ title: t('rel.swapTitle', { slot: label }), exclude: [rel.from, rel.to], confirmLabel: t('rel.swapConfirm') })
   if (!picked) return false
@@ -45,12 +46,14 @@ export async function swapRelation(qc: QueryClient, lib: string, rel: RelRef, cu
   try {
     await api.relations.replace(lib, rel.from, { type: rel.type, to: rel.to, slot: rel.slot, newTo: picked.id })
     refresh(qc, lib, rel.from, rel.to, picked.id)
+    onMoved?.(rel.to, picked.id)
     toast({
       kind: 'success',
       title: t('rel.swapped', { slot: label, name: picked.name }),
       undo: guardedUndo(async () => {
         await api.relations.replace(lib, rel.from, { type: rel.type, to: picked.id, slot: rel.slot, newTo: rel.to })
         refresh(qc, lib, rel.from, rel.to, picked.id)
+        onMoved?.(picked.id, rel.to)
       })
     })
     return true

@@ -78,7 +78,7 @@ export function matchRelation(list: RelationView[] | undefined, rel: RelRef): Re
   return list?.find(r => r.type === rel.type && r.to === rel.to && (r.slot ?? '') === (rel.slot ?? ''))
 }
 
-export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose }: { lib: string; edge: GEdge; names: Map<string, string>; methodNames: ReadonlyMap<string, string>; onOpen(id: string): void; onClose(): void }) {
+export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose, onMoved }: { lib: string; edge: GEdge; names: Map<string, string>; methodNames: ReadonlyMap<string, string>; onOpen(id: string): void; onClose(): void; onMoved?(rel: RelRef, from: string, to: string): void }) {
   const qc = useQueryClient()
   const rel = edge.rel
   const fromQ = useAsset(lib, rel?.from)
@@ -97,7 +97,7 @@ export function EdgePanel({ lib, edge, names, methodNames, onOpen, onClose }: { 
   const head = <h5><Icon name={TYPE_ICON[rel.type] ?? 'link'} />{t(`w2.rel.type.${k}`)}{note ? ` · ${note}` : ''}</h5>
   const sent = <p className="w2-rg-p__sent">{t(`rel.sentRich.${k}`, { a: '\u0001', b: '\u0002' }).split(/(\u0001|\u0002)/).map((s, i) => s === '\u0001' ? <b key={i}>{fromName}</b> : s === '\u0002' ? <b key={i}>{toName}</b> : s)}</p>
   const slot = rel.slot ? <KV rows={[[t('rel.slot'), <>{note ? `${note} · ` : ''}<Mono>{rel.slot}</Mono></>]]} /> : null
-  const swap = () => void swapRelation(qc, lib, rel, { name: rv?.target?.name ?? null })
+  const swap = () => void swapRelation(qc, lib, rel, { name: rv?.target?.name ?? null }, (from, to) => onMoved?.(rel, from, to))
   const del = async () => { if (await removeRelation(qc, lib, rel)) onClose() }
 
   if (edge.broken) {

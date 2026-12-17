@@ -109,7 +109,8 @@ export const METHOD_KEYS: Record<string, string> = {
 
 type Tr = (key: string, p?: Record<string, string | number>) => string
 
-const edgeKey = (type: string, from: string, to: string, slot?: string) => `${type}|${from}|${to}|${slot ?? ''}`
+/** The key of the edge drawn for one relation (as stored on its initiator `from`). */
+export const edgeKey = (type: string, from: string, to: string, slot?: string) => `${type}|${from}|${to}|${slot ?? ''}`
 
 export function methodLabel(method: string, tr: Tr, names?: ReadonlyMap<string, string>): string {
   return names?.get(method) ?? (METHOD_KEYS[method] ? tr(METHOD_KEYS[method]!) : method)

@@ -98,6 +98,18 @@ describe('events: cache invalidation', () => {
     invalidateFor(qc, 'L', 'scan.progress', { running: false, phase: 'done', done: 9, total: 9 })
     expect(keys()).toEqual(expect.arrayContaining(['info', 'folders', 'views', 'vocabulary', 'browse', 'browse-facets']))
   })
+
+  it('a rename or move from anywhere (Agent, scan) refreshes the other assets\' details and graphs too: they show its name', () => {
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    const keys = () => spy.mock.calls.map(c => ((c[0] as { queryKey: unknown[] }).queryKey.slice(2)).join('/'))
+    invalidateFor(qc, 'L', 'asset.updated', { id: 'a', fields: ['path'] })
+    expect(keys()).toEqual(expect.arrayContaining(['asset', 'folders']))
+    spy.mockClear()
+    invalidateFor(qc, 'L', 'asset.updated', { id: 'a', fields: ['tags'] })
+    expect(keys()).toContain('asset/a')
+    expect(keys()).not.toContain('asset')
+  })
 })
 
 const key = (k: string, o: Partial<{ meta: boolean; ctrl: boolean; alt: boolean; shift: boolean; code: string }> = {}) =>

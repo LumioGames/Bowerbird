@@ -132,6 +132,31 @@ test('关系面板：位置名「基础色 · chest_basecolor.png」、更换对
   await expect(node(page, 'chest_basecolor.png')).toBeVisible()
 })
 
+test('改名后回到别的资产的关系图（不刷新页面）：节点和关系面板都是新名字', async ({ page }) => {
+  const chest = await openDetail(page, bb, 'props/chest/chest.glb', 'rel')
+  const normal = await idOf(bb, 'props/chest/chest_normal.png')
+  await expect(node(page, 'chest_normal.png')).toBeVisible()
+  // open the texture from the graph and rename it in the inspector
+  await node(page, 'chest_normal.png').click()
+  await expect(page.locator('.w2-dh b')).toHaveText('chest_normal.png')
+  const insp = page.getByRole('complementary', { name: '检查器' })
+  await insp.getByTitle('改名', { exact: true }).dblclick()
+  const name = insp.getByRole('textbox', { name: '名称' })
+  await name.fill('chest_normal_v2.png')
+  await name.press('Enter')
+  await expect(toast(page, '已改名为 chest_normal_v2.png')).toBeVisible()
+  try {
+    await page.goBack()
+    await expect(page.locator('.w2-dh b')).toHaveText('chest.glb')
+    await expect(node(page, 'chest_normal_v2.png')).toBeVisible()
+    await expect(node(page, 'chest_normal.png')).toHaveCount(0)
+    await clickEdge(page, `uses|${chest}|${normal}|chest_normal.png`)
+    await expect(panel(page)).toContainText('chest.glb 引用 chest_normal_v2.png')
+  } finally {
+    await bb.api.assets.move(bb.lib, normal, { name: 'chest_normal.png' })
+  }
+})
+
 test('从完整性页「重新指定…」进来时直接打开那条关系', async ({ page }) => {
   await page.goto(libPath(bb, '/issues'))
   const row = page.locator('.w2-it__row').filter({ hasText: 'potion.glb' }).first()

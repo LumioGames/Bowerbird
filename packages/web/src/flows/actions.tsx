@@ -12,7 +12,7 @@ import { browseContext, libPath, rt } from '../shell/runtime'
 import { openAssetDetail } from '../detail/nav'
 import { openReplaceContent } from '../detail/ReplaceContent'
 import { detailTabId } from '../plugins/shell-api'
-import { findSummaries, findSummary, optimistic, patchAssets, putSummaries, removeAssets } from './cache'
+import { findSummaries, findSummary, invalidateShowing, optimistic, patchAssets, putSummaries, removeAssets } from './cache'
 import { markOwn } from './own'
 import { restoreAllAsking } from './restore'
 import { AssetThumb } from '../components/AssetThumb'
@@ -253,8 +253,8 @@ export async function renameAsset(id: string, name: string): Promise<boolean> {
   if (name === old) return true
   try {
     const d = await optimistic(() => patchAssets(qc, lib, [id], x => ({ ...x, name, path: x.path.slice(0, x.path.length - x.name.length) + name })), () => api.assets.move(lib, id, { name }))
-    qc.setQueryData(['lib', lib, 'asset', id], d); putSummaries(qc, lib, [d])
-    toast({ title: t('act.renamed', { name }), undo: async () => { const b = await api.assets.move(lib, id, { name: old }).catch(toastError); if (b) { qc.setQueryData(['lib', lib, 'asset', id], b); putSummaries(qc, lib, [b]) } } })
+    qc.setQueryData(['lib', lib, 'asset', id], d); putSummaries(qc, lib, [d]); invalidateShowing(qc, lib, id)
+    toast({ title: t('act.renamed', { name }), undo: async () => { const b = await api.assets.move(lib, id, { name: old }).catch(toastError); if (b) { qc.setQueryData(['lib', lib, 'asset', id], b); putSummaries(qc, lib, [b]); invalidateShowing(qc, lib, id) } } })
     return true
   } catch (e) { toastError(e); return false }
 }

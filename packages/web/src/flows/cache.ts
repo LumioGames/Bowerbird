@@ -1,5 +1,5 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
-import { toAssetSummary, type AssetDetail, type AssetSummary, type SearchResponse } from '@bowerbird/schema'
+import { toAssetSummary, type AssetDetail, type AssetSummary, type Lineage, type SearchResponse } from '@bowerbird/schema'
 
 /**
  * Optimistic updates (web-shell.md「前端状态」: writes update at once, roll back with a toast on failure).
@@ -72,6 +72,23 @@ export function putSummaries(qc: QueryClient, lib: string, fresh: readonly (Asse
     if (!d!.pages.some(p => p.items.some(a => byId.has(a.id)))) continue
     qc.setQueryData<Pages>(key, { ...d!, pages: d!.pages.map(p => ({ ...p, items: p.items.map(a => { const f = byId.get(a.id); return f ? toSummary(f, a) : a }) })) })
   }
+}
+
+/** Whether a cached asset detail (its relations) or lineage (its nodes) shows the asset `id`. */
+function shows(data: unknown, id: string): boolean {
+  if (!data || typeof data !== 'object') return false
+  const d = data as Partial<AssetDetail & Lineage>
+  if (d.relations) return [...d.relations.outgoing, ...d.relations.incoming].some(r => r.from === id || r.to === id || r.target?.id === id)
+  if (Array.isArray(d.nodes)) return d.nodes.some(n => n.id === id)
+  return false
+}
+
+/**
+ * After an asset's name or place changed, read again the other assets' details and graphs that show it (their
+ * relation lists and lineage nodes carry its name). Its own detail is left alone: the caller just put the fresh one.
+ */
+export function invalidateShowing(qc: QueryClient, lib: string, id: string): void {
+  void qc.invalidateQueries({ queryKey: ['lib', lib, 'asset'], predicate: q => !(q.queryKey.length === 4 && q.queryKey[3] === id) && shows(q.state.data, id) })
 }
 
 /** Take the summary fields from a detail (keeps the hit snippet / score of the row it replaces). */

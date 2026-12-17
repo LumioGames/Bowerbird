@@ -20,7 +20,7 @@ export const fakeApi = {
   views: { list: fn() },
   search: fn(),
   assets: {
-    register: fn(), get: fn(), review: fn(), versions: fn(), lineage: fn(), restoreVersion: fn(), replaceContent: fn(), acceptTags: fn(), dismissTags: fn(), remove: fn(), batch: fn(), patch: fn(), apply: fn(), untrack: fn(),
+    register: fn(), get: fn(), review: fn(), versions: fn(), lineage: fn(), restoreVersion: fn(), replaceContent: fn(), acceptTags: fn(), dismissTags: fn(), remove: fn(), batch: fn(), patch: fn(), apply: fn(), untrack: fn(), move: fn(),
     fileUrl: (l: string, id: string, d = false) => `/api/v1/libraries/${l}/assets/${id}/file${d ? '?download=1' : ''}`,
     versionFileUrl: (l: string, id: string, h: string) => `/api/v1/libraries/${l}/assets/${id}/versions/${h}/file`,
     slotUrl: (l: string, id: string, s: string) => `/api/v1/libraries/${l}/assets/${id}/slots/${s}`,

@@ -41,8 +41,19 @@ function OneAsset({ lib, id }: { lib: string; id: string }) {
   return <SingleInspector asset={q.data} />
 }
 
+/** Kinds of cached data `findSummaries` reads rows from: a change to any of them in this library reads the rows again. */
+const ROW_SOURCES = new Set(['browse', 'search', 'asset'])
+
 function ManyAssets({ lib, ids }: { lib: string; ids: string[] }) {
   const qc = useQueryClient()
+  // Batch edits patch the cached rows (flows/cache.ts) without touching this component: follow the cache.
+  const [, reread] = React.useReducer((n: number) => n + 1, 0)
+  React.useEffect(() => qc.getQueryCache().subscribe(e => {
+    if (e.type !== 'removed' && !(e.type === 'updated' && e.action.type === 'success')) return
+    const key = e.query.queryKey, [root, at, kind] = key
+    // of an asset only its detail holds a row (not its lineage or versions)
+    if (root === 'lib' && at === lib && ROW_SOURCES.has(kind as string) && (kind !== 'asset' || key.length === 4)) reread()
+  }), [qc, lib])
   const cached = findSummaries(qc, lib, ids)
   const missing = ids.filter(id => !cached.some(a => a.id === id))
   const extra = useQuery({ queryKey: ['lib', lib, 'insp-batch', missing], queryFn: () => Promise.all(missing.slice(0, 200).map(id => api.assets.get(lib, id))), enabled: missing.length > 0 })

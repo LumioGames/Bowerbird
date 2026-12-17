@@ -1,6 +1,6 @@
 import { toSummary } from '../flows/cache'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('../lib/api', async original => ({ ...await original<typeof import('../lib/api')>(), api: (await import('../pages/shared/test/fake')).fakeApi }))
 vi.mock('../overlays/toast', () => ({ toast: vi.fn() }))
@@ -19,6 +19,7 @@ import { ShellContext, type ShellApi } from '@bowerbird/plugin-sdk/web'
 import { createShellApi } from '../plugins/shell-api'
 import { setLocale } from '../lib/i18n'
 import { resetGraphTypes } from '../graph/RelationGraph'
+import { setPickAssetImpl } from '../shell/picker'
 
 const A = detail({ id: gid(1), name: 'chest.glb', format: 'model' })
 const B = detail({ id: gid(2), name: 'chest_basecolor.png' })
@@ -314,6 +315,30 @@ describe('detail tabs and canvas entry (ADR-133)', () => {
     open('?tab=rel')
     await screen.findByRole('button', { name: '建立关系…' })
     expect(screen.queryByRole('button', { name: '在画布里创作' })).toBeNull()
+  })
+})
+
+describe('relation panel: 更换对方…', () => {
+  afterEach(() => { setPickAssetImpl(async () => null) })
+
+  it('after the swap the open panel shows the relation with its new counterpart instead of going blank', async () => {
+    const was = relation({ type: 'uses', from: A.id, to: B.id, slot: 'chest_basecolor.png', note: '基础色', target: toSummary(B) })
+    let model = { ...A, relations: { outgoing: [was], incoming: [] } }
+    fakeApi.assets.get.mockImplementation(async (_l: string, id: string) => (id === A.id ? model : [B, C].find(x => x.id === id)))
+    fakeApi.relations.replace.mockImplementation(async () => {
+      model = { ...A, relations: { outgoing: [{ ...was, to: C.id, target: toSummary(C) }], incoming: [] } }
+      return {}
+    })
+    setPickAssetImpl(async () => toSummary(C))
+    renderRoutes(routes, [{ pathname: `/libraries/lib1/asset/${A.id}`, search: `?tab=rel&relType=uses&relTo=${B.id}&relSlot=chest_basecolor.png`, state: { from, trail: [] } }])
+    const panel = await screen.findByRole('complementary', { name: '关系详情' })
+    expect(panel.textContent).toContain('chest_basecolor.png')
+
+    fireEvent.click(within(panel).getByRole('button', { name: '更换对方…' }))
+    fireEvent.click(await screen.findByRole('button', { name: '更换' }))
+    await waitFor(() => expect(fakeApi.relations.replace).toHaveBeenCalledOnce())
+    await waitFor(() => expect(screen.getByRole('complementary', { name: '关系详情' }).textContent).toContain('chest_icon.png'))
+    expect(screen.getByRole('complementary', { name: '关系详情' }).textContent).toContain('基础色')
   })
 })
 

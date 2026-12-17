@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '../helpers/test'
 import { startBB, idOf, openDetail, libPath } from '../helpers/b-server'
-import { dialog, toast } from '../helpers/b-ui'
+import { cell, dialog, toast } from '../helpers/b-ui'
 import type { Bowerbird } from '../helpers/server'
 
 /** pages.md「关系页签」(graph.js): every state. */
@@ -119,9 +119,13 @@ test('关系面板：位置名「基础色 · chest_basecolor.png」、更换对
   const t = toast(page, '基础色 换成了 chest_basecolor_dark.png')
   await expect(t).toBeVisible()
   await expect(node(page, 'chest_basecolor_dark.png')).toBeVisible()
+  // the open panel goes with the relation to its new counterpart (it does not go blank)
+  await expect(p).toContainText('chest.glb 引用 chest_basecolor_dark.png')
+  await expect(p).toContainText(/位置\s*基础色 · chest_basecolor\.png/)
   await t.getByRole('button', { name: '撤销' }).click()
   await expect(node(page, 'chest_basecolor.png')).toBeVisible()
   await expect(node(page, 'chest_basecolor_dark.png')).toHaveCount(0)
+  await expect(p).toContainText('chest.glb 引用 chest_basecolor.png')
   // 删除这条关系 + 撤销
   await clickEdge(page, `uses|${chest}|${base}|chest_basecolor.png`)
   await panel(page).getByRole('button', { name: '删除这条关系' }).click()
@@ -130,6 +134,32 @@ test('关系面板：位置名「基础色 · chest_basecolor.png」、更换对
   await expect(node(page, 'chest_basecolor.png')).toHaveCount(0)
   await d.getByRole('button', { name: '撤销' }).click()
   await expect(node(page, 'chest_basecolor.png')).toBeVisible()
+})
+
+test('改名后回到别的资产的关系图（不刷新页面）：节点和关系面板都是新名字', async ({ page }) => {
+  // as recorded (11f): the graph was seen, the texture is renamed from the grid, then back to the graph
+  const chest = await openDetail(page, bb, 'props/chest/chest.glb', 'rel')
+  const orm = await idOf(bb, 'props/chest/chest_orm.png')
+  await expect(node(page, 'chest_orm.png')).toBeVisible()
+  try {
+    await page.getByRole('button', { name: 'chest', exact: true }).click()
+    await cell(page, 'chest_orm.png').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: /^改名/ }).click()
+    // 改名 opens a name box (the grid's or the inspector's) that commits on blur: type only once one has the focus
+    await expect(page.locator('input[aria-label="名称"]:focus')).toHaveCount(1)
+    await page.keyboard.type('chest_orm_1k')
+    await page.keyboard.press('Enter')
+    await expect(toast(page, '已改名为 chest_orm_1k.png')).toBeVisible()
+    await page.goBack()
+    await expect(page.locator('.w2-dh b')).toHaveText('chest.glb')
+    await expect(node(page, 'chest_orm_1k.png')).toBeVisible()
+    await expect(node(page, 'chest_orm.png')).toHaveCount(0)
+    await clickEdge(page, `uses|${chest}|${orm}|chest_orm.png`)
+    await expect(panel(page)).toContainText('chest.glb 引用 chest_orm_1k.png')
+  } finally {
+    // the later tests of this file use chest_orm.png: put the name back whatever happened
+    if ((await bb.api.assets.get(bb.lib, orm)).name !== 'chest_orm.png') await bb.api.assets.move(bb.lib, orm, { name: 'chest_orm.png' })
+  }
 })
 
 test('从完整性页「重新指定…」进来时直接打开那条关系', async ({ page }) => {

@@ -92,13 +92,14 @@
 
 /* Radii keep the design-system names (tokens.css defines --radius-xs … --radius-full, overriding Tailwind's defaults). */
 
-/* Shadows, blur and motion as utilities that read the themed variables directly. */
+/* Shadows, blur and motion as utilities that read the themed variables directly. The -webkit- form of backdrop-filter
+   comes first: Lightning CSS (the build's optimizer) keeps only the last of the two, and the standard one is what Chromium draws. */
 @utility shadow-raise { box-shadow: var(--shadow-raise); }
 @utility shadow-popover { box-shadow: var(--shadow-popover); }
 @utility shadow-dialog { box-shadow: var(--shadow-dialog); }
 @utility shadow-drag { box-shadow: var(--shadow-drag); }
-@utility backdrop-chrome { backdrop-filter: blur(var(--blur-chrome)) saturate(1.6); -webkit-backdrop-filter: blur(var(--blur-chrome)) saturate(1.6); }
-@utility backdrop-popover { backdrop-filter: blur(var(--blur-popover)) saturate(1.8); -webkit-backdrop-filter: blur(var(--blur-popover)) saturate(1.8); }
+@utility backdrop-chrome { -webkit-backdrop-filter: blur(var(--blur-chrome)) saturate(1.6); backdrop-filter: blur(var(--blur-chrome)) saturate(1.6); }
+@utility backdrop-popover { -webkit-backdrop-filter: blur(var(--blur-popover)) saturate(1.8); backdrop-filter: blur(var(--blur-popover)) saturate(1.8); }
 @utility duration-press { transition-duration: var(--duration-press); }
 @utility duration-fade { transition-duration: var(--duration-fade); }
 @utility duration-arrive { transition-duration: var(--duration-arrive); }
@@ -121,7 +122,7 @@
   *, *::before, *::after { transition-duration: var(--duration-fade) !important; transition-timing-function: ease !important; animation-duration: var(--duration-fade) !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .bb-material { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--surface-raised) !important; }
+  .bb-material { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--surface-raised) !important; }
 }
 
 /*

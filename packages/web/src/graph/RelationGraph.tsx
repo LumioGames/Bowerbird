@@ -21,7 +21,7 @@ import { overlayOpen, typing } from '../pages/shared/bridge'
 import { useLineage, usePlugins } from '../pages/shared/queries'
 import { comparePath } from '../detail/banners'
 import {
-  buildGraph, chainTypes, cyclePath, DEFAULT_GRAPH_TYPES, fitView, mergeLineage, methodLabel, minZoom, nextReference, readingOrder, ZOOM_MAX, ZOOM_THUMBS,
+  buildGraph, chainTypes, cyclePath, DEFAULT_GRAPH_TYPES, edgeKey, fitView, mergeLineage, methodLabel, minZoom, nextReference, readingOrder, ZOOM_MAX, ZOOM_THUMBS,
   type GEdge, type GNode, type Graph, type GraphOpts, type GraphTypes, type RelRef
 } from './build'
 import { EdgePanel, ProvenanceBody } from './panels'
@@ -30,7 +30,8 @@ import { openRelationDialog } from './RelationDialog'
 import { linkMenu, type PointAt } from './link-menu'
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
-type Panel = { edge: string } | { rec: Provenance; of: string } | null
+/** An open relation panel names its edge; `was` is the edge it showed before 更换对方…, shown until the graph has the new one. */
+type Panel = { edge: string; was?: string } | { rec: Provenance; of: string } | null
 interface View { z: number; tx: number; ty: number }
 interface LinkDrag { from: GNode; x: number; y: number; over: string | null }
 
@@ -194,6 +195,15 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
       if (right > limit) { setAnim(true); setView(v => ({ ...v, tx: v.tx - (right - limit) })) }
     }
   }
+
+  /* 更换对方…: the relation keeps its type and slot, only its other side changes — an open panel goes with it */
+  const follow = (rel: RelRef, from: string, to: string) => {
+    const was = edgeKey(rel.type, rel.from, from, rel.slot)
+    setPanel(p => (p && 'edge' in p && p.edge === was ? { edge: edgeKey(rel.type, rel.from, to, rel.slot), was } : p))
+  }
+  const panelEdge = panel && 'edge' in panel && G ? G.edges.find(x => x.key === panel.edge) ?? G.edges.find(x => x.key === panel.was) : undefined
+  /* a relation gone from the graph (removed or changed elsewhere) takes its panel with it instead of leaving it empty */
+  React.useEffect(() => { if (panel && 'edge' in panel && G && !panelEdge) setPanel(null) }, [panel, G, panelEdge])
 
   const zoomBy = (f: number) => {
     if (!viewReady) return
@@ -530,7 +540,7 @@ export function RelationGraph({ lib, asset, creators, onOpenAsset, focusRel }: {
             <Btn size="sm" variant="ghost" iconOnly icon="x" className="w2-rg-p__x" aria-label={t('w2.common.close')} onClick={() => setPanel(null)} />
             {'rec' in panel
               ? <><h5><Icon name={panel.rec.method === 'ai-generate' ? 'sparkles' : 'activity'} />{t('rec.title')}</h5><ProvenanceBody lib={lib} rec={panel.rec} of={panel.of} names={names} methodNames={methodNames} onOpen={onOpenAsset} /></>
-              : (() => { const e = G.edges.find(x => x.key === panel.edge); return e ? <EdgePanel key={e.key} lib={lib} edge={e} names={names} methodNames={methodNames} onOpen={onOpenAsset} onClose={() => setPanel(null)} /> : null })()}
+              : panelEdge ? <EdgePanel key={panelEdge.key} lib={lib} edge={panelEdge} names={names} methodNames={methodNames} onOpen={onOpenAsset} onClose={() => setPanel(null)} onMoved={follow} /> : null}
           </aside>
         )}
         {menu && <PointMenu at={menu} items={menu.items} onClose={() => setMenu(null)} />}

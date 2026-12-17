@@ -81,6 +81,8 @@ test.describe('左栏', () => {
     const items = page.getByRole('menu').getByRole('menuitem')
     await expect(items).toHaveText(['文件夹信息', '新建子文件夹…', '改名…', '把这个文件夹作为一个资产…', '只扫描这个文件夹', '移入回收站…'])
     await expect(items.last()).toHaveAttribute('data-variant', 'danger')
+    // frosted glass: the built stylesheet keeps the standard backdrop-filter, the one Chromium draws
+    expect(await page.getByRole('menu').evaluate(el => getComputedStyle(el).backdropFilter)).toMatch(/blur\(/)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
     // top-level folders cannot become one asset
@@ -326,7 +328,14 @@ test.describe('检查器', () => {
     await expect(insp.getByText('已选 3 个')).toBeVisible()
     await expect(insp.getByRole('button', { name: /^物料阶段/ })).toBeVisible()
     await expect(insp.getByRole('button', { name: /^校验状态/ })).toBeVisible()
-    await expect(insp.getByRole('textbox', { name: '给全部选中的资产添加标签' })).toBeVisible()
+    const addAll = insp.getByRole('textbox', { name: '给全部选中的资产添加标签' })
+    await expect(addAll).toBeVisible()
+    // a batch edit shows in the inspector straight away, like in the grid
+    await addAll.fill('批量')
+    await addAll.press('Enter')
+    await expect(insp.getByText('批量', { exact: true })).toBeVisible()
+    await insp.getByRole('button', { name: '参考', exact: true }).click()
+    await expect(insp.getByRole('button', { name: '参考', exact: true })).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('选中的资产已不在当前视图时标明「已不在这个视图里」', async ({ page }) => {

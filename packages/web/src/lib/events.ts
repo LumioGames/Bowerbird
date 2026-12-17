@@ -63,7 +63,8 @@ export function invalidateFor(qc: Invalidator, lib: string, type: EventType, dat
         p(['search']); p(['info']); facets()
         break
       }
-      p(['asset', data?.id]); p(['search']); p(['info']); p(['jobs']); staleBrowse(); facets(); if (data?.fields?.includes('tags')) { p(['tags']); p(['vocabulary']) } if (data?.fields?.includes('path')) p(['folders']); break
+      // a new name or place shows in other assets' relation lists and graphs too: those are read again with its own
+      p(data?.fields?.includes('path') ? ['asset'] : ['asset', data?.id]); p(['search']); p(['info']); p(['jobs']); staleBrowse(); facets(); if (data?.fields?.includes('tags')) { p(['tags']); p(['vocabulary']) } if (data?.fields?.includes('path')) p(['folders']); break
     // the pipeline does not announce finished stages as job.updated: thumbnails and updates move the 后台处理 count
     case 'asset.thumbnail': p(['search']); p(['asset', data?.id]); p(['jobs']); staleBrowse(); break
     case 'relation.updated': p(['asset', data?.from]); if (data?.to) p(['asset', data.to]); p(['search']); staleBrowse(); break

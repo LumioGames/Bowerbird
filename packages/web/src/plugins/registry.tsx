@@ -133,10 +133,20 @@ export function PluginRegistryProvider({ plugins, loader = loadWebPlugin, childr
   return <PluginRegistryContext.Provider value={reg}>{children}</PluginRegistryContext.Provider>
 }
 
+/**
+ * The current content's address, keyed by its fingerprint: once the content changes (a new version, a restored one) the
+ * page asks for the new bytes instead of reusing the image or file it already holds for that address. The server
+ * ignores `v`.
+ */
+function currentFileUrl(lib: string, asset: Pick<AssetDetail, 'id' | 'hash'>): string {
+  const url = api.assets.fileUrl(lib, asset.id)
+  return asset.hash ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(asset.hash)}` : url
+}
+
 /** FileSource over the HTTP API (current content or a version), resolving slots through relations (ADR-018). */
 export function createFileSource(lib: string, asset: AssetDetail, versionHash?: string | null): FileSource {
   const current = !versionHash || versionHash === asset.hash
-  const url = current ? api.assets.fileUrl(lib, asset.id) : api.assets.versionFileUrl(lib, asset.id, versionHash!)
+  const url = current ? currentFileUrl(lib, asset) : api.assets.versionFileUrl(lib, asset.id, versionHash!)
   const slots = new Set(asset.relations.outgoing.filter(r => r.slot && !r.broken).map(r => r.slot!))
   const get = async (u: string, signal?: AbortSignal) => { const res = await fetch(u, { signal }); if (!res.ok) throw new Error(`${res.status} ${u}`); return res.arrayBuffer() }
   const n = current ? asset.versions.length : asset.versions.findIndex(v => v.hash === versionHash) + 1

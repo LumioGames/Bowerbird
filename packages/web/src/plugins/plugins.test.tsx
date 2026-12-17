@@ -139,13 +139,25 @@ const detail = (o: Partial<AssetDetail> = {}): AssetDetail => ({
 describe('FileSource: slot names resolve through the .bmeta relations (ADR-018)', () => {
   it('a slot filled by a relation reads the related asset; an unfilled or broken one is null', async () => {
     const s = createFileSource('xingluo', detail())
-    expect(s.url).toBe('/api/v1/libraries/xingluo/assets/0192f3a4-7c1e-7b52-9d06-4e8a51c0d201/file')
+    expect(s.url).toBe('/api/v1/libraries/xingluo/assets/0192f3a4-7c1e-7b52-9d06-4e8a51c0d201/file?v=sha256%3A22')
     expect(s.version).toBeNull()
     expect(s.slotUrl('chest_basecolor.png')).toBe('/api/v1/libraries/xingluo/assets/0192f3a4-7c1e-7b52-9d06-4e8a51c0d201/slots/chest_basecolor.png')
     expect(s.slotUrl('chest_normal.png')).toBeNull()
     expect(s.slotUrl('chest_orm.png')).toBeNull()
     expect(await s.fetchSlot('chest_orm.png')).toBeNull()
     expect(s.bundleUrl('img/coin.png')).toBe('/api/v1/libraries/xingluo/assets/0192f3a4-7c1e-7b52-9d06-4e8a51c0d201/bundle/img/coin.png')
+  })
+
+  it('the current content\'s address changes with its content (a restored version is not taken from the browser\'s cache)', async () => {
+    const before = createFileSource('xingluo', detail())
+    const restored = createFileSource('xingluo', detail({ hash: 'sha256:33', versions: [...detail().versions, { hash: 'sha256:33', size: 1, at: '', by: 'user:lin' }] }))
+    expect(restored.url).toBe('/api/v1/libraries/xingluo/assets/0192f3a4-7c1e-7b52-9d06-4e8a51c0d201/file?v=sha256%3A33')
+    expect(restored.url).not.toBe(before.url)
+    expect(restored.version).toBeNull()
+    const fetched: string[] = []
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async u => { fetched.push(String(u)); return new Response(new ArrayBuffer(1)) })
+    try { await restored.fetch() } finally { spy.mockRestore() }
+    expect(fetched).toEqual([restored.url])
   })
 
   it('a past version reads that version and says which', () => {

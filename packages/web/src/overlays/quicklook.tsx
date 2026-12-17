@@ -673,7 +673,7 @@ function QuickLookBody({
 
   if (!a) return <div className="grid flex-1 place-items-center text-ink-3"><Icon name="loader" className="bb-spin" /></div>
   const isImage = a.format === 'image'
-  const fileUrl = lib ? api.assets.fileUrl(lib, id) : (a.thumbnail ?? '')
+  const fileUrl = lib ? (source?.url ?? api.assets.fileUrl(lib, id)) : (a.thumbnail ?? '')
   const inspectingImage = isImage && (channel !== 'RGB' || tiling || split)
 
   return (

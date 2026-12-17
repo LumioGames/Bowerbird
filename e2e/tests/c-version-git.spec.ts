@@ -211,3 +211,33 @@ test('恢复旧版本：成为新的一版，文件写回，仓库里没有多�
   expect(fs.existsSync(path.join(art, '.gitattributes'))).toBe(false)
   expect(fs.existsSync(path.join(game, '.gitattributes'))).toBe(false)
 })
+
+test('恢复图片的旧版本：不刷新页面，当前版本的预览就是恢复的内容；刷新后也是', async ({ page }) => {
+  /** Centre pixel of the picture the versions tab shows. */
+  const colour = () => preview(page).locator('img').first().evaluate(async (img: HTMLImageElement) => {
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.naturalWidth; c.height = img.naturalHeight
+    const x = c.getContext('2d')!
+    x.drawImage(img, 0, 0)
+    return [...x.getImageData(c.width >> 1, c.height >> 1, 1, 1).data.slice(0, 3)]
+  })
+  await openVersions(page, ids.icon, 'boat_icon.png')
+  await expect(rows(page).nth(0)).toContainText('当前')
+  await expect.poll(colour).toEqual([40, 80, 200])
+  await rows(page).nth(1).click()
+  await expect.poll(colour).toEqual([200, 40, 40])
+  await preview(page).getByRole('button', { name: '恢复为当前版本…' }).click()
+  await dialog(page).getByRole('button', { name: '恢复为当前版本' }).click()
+  await expect(toast(page, 'boat_icon.png 已恢复为 v1 的内容，记为 v3')).toBeVisible()
+  await expect(rows(page)).toHaveCount(3)
+  // the page already showed the current picture once (blue): it must not show that one again
+  await rows(page).nth(0).click()
+  await expect(rows(page).nth(0)).toContainText('当前')
+  await expect.poll(colour).toEqual([200, 40, 40])
+
+  await page.reload()
+  await expect(page.locator('.w2-vt__plug')).toHaveText('Git LFS')
+  await rows(page).nth(0).click()
+  await expect.poll(colour).toEqual([200, 40, 40])
+})

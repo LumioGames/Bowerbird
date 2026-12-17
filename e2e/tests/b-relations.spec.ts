@@ -145,8 +145,8 @@ test('改名后回到别的资产的关系图（不刷新页面）：节点和�
     await page.getByRole('button', { name: 'chest', exact: true }).click()
     await cell(page, 'chest_orm.png').click({ button: 'right' })
     await page.getByRole('menuitem', { name: /^改名/ }).click()
-    // 改名 opens the inspector's name box, which commits on blur: type only once it has the focus
-    await expect(page.getByRole('complementary', { name: '检查器' }).getByRole('textbox', { name: '名称' })).toBeFocused()
+    // 改名 opens a name box (the grid's or the inspector's) that commits on blur: type only once one has the focus
+    await expect(page.locator('input[aria-label="名称"]:focus')).toHaveCount(1)
     await page.keyboard.type('chest_orm_1k')
     await page.keyboard.press('Enter')
     await expect(toast(page, '已改名为 chest_orm_1k.png')).toBeVisible()

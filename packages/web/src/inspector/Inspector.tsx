@@ -50,8 +50,9 @@ function ManyAssets({ lib, ids }: { lib: string; ids: string[] }) {
   const [, reread] = React.useReducer((n: number) => n + 1, 0)
   React.useEffect(() => qc.getQueryCache().subscribe(e => {
     if (e.type !== 'removed' && !(e.type === 'updated' && e.action.type === 'success')) return
-    const [root, at, kind] = e.query.queryKey
-    if (root === 'lib' && at === lib && ROW_SOURCES.has(kind as string)) reread()
+    const key = e.query.queryKey, [root, at, kind] = key
+    // of an asset only its detail holds a row (not its lineage or versions)
+    if (root === 'lib' && at === lib && ROW_SOURCES.has(kind as string) && (kind !== 'asset' || key.length === 4)) reread()
   }), [qc, lib])
   const cached = findSummaries(qc, lib, ids)
   const missing = ids.filter(id => !cached.some(a => a.id === id))

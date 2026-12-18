@@ -6,6 +6,8 @@
 
 [English](README.en.md) · [使用说明](docs/usage.md) · [插件开发](docs/plugin-development.md) · [设计文档](.spec/knowledge/features/overview.md) · [更新记录](CHANGELOG.md)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lumiogames-bowerbird-fea2826a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lumiogames-bowerbird-fea2826a)
+
 [![npm version](https://img.shields.io/npm/v/bowerbird?style=flat-square)](https://www.npmjs.com/package/bowerbird) [![Bowerbird MCP server](https://glama.ai/mcp/servers/LumioGames/Bowerbird/badges/score.svg)](https://glama.ai/mcp/servers/LumioGames/Bowerbird)
 
 </div>

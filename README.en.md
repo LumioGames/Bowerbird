@@ -6,6 +6,8 @@ A web-based game asset manager, source-available. A folder on disk is the librar
 
 [中文](README.md) · [Usage (zh)](docs/usage.md) · [Plugin development (zh)](docs/plugin-development.md) · [Design docs (zh)](.spec/knowledge/features/overview.md) · [Changelog](CHANGELOG.md)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lumiogames-bowerbird-fea2826a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lumiogames-bowerbird-fea2826a)
+
 [![npm version](https://img.shields.io/npm/v/bowerbird?style=flat-square)](https://www.npmjs.com/package/bowerbird) [![Bowerbird MCP server](https://glama.ai/mcp/servers/LumioGames/Bowerbird/badges/score.svg)](https://glama.ai/mcp/servers/LumioGames/Bowerbird)
 
 </div>

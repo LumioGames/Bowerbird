@@ -70,8 +70,8 @@ importers:
         specifier: 19.3.2
         version: 19.3.2
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       react:
         specifier: 19.2.9
         version: 19.2.9
@@ -227,8 +227,8 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       motion:
         specifier: 14.14.0
         version: 14.14.0(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -273,8 +273,8 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       motion:
         specifier: 14.14.0
         version: 14.14.0(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -362,8 +362,8 @@ importers:
         specifier: 3.14.28
         version: 3.14.28(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       motion:
         specifier: 14.14.0
         version: 14.14.0(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
@@ -460,8 +460,8 @@ importers:
         specifier: 19.3.2
         version: 19.3.2
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       react:
         specifier: 19.2.9
         version: 19.2.9
@@ -491,8 +491,8 @@ importers:
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.2)
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       markdown-it:
         specifier: 14.3.3
         version: 14.3.3
@@ -549,8 +549,8 @@ importers:
         specifier: 2.1.2
         version: 2.1.2
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       react:
         specifier: 19.2.9
         version: 19.2.9
@@ -720,8 +720,8 @@ importers:
         specifier: 19.3.2
         version: 19.3.2
       lucide-react:
-        specifier: 1.80.0
-        version: 1.80.0(@types/react@19.3.2)(react@19.2.9)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.2)(react@19.2.9)
       react:
         specifier: 19.2.9
         version: 19.2.9
@@ -740,6 +740,10 @@ packages:
     resolution: {integrity: sha512-h/kfksv4F0cVIDlKpT4700OehdRgpvuVskuQ2nb7/JmtWUXpe9ftHAPtwyXGvVSsa6SJ64A9ER7Zrzc/sIvC4w==}
     peerDependencies:
       playwright-core: '>= 1.0.0'
+
+  '@babel/code-frame@7.29.17':
+    resolution: {integrity: sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==}
+    engines: {node: '>=6.9.0'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -783,6 +787,10 @@ packages:
     resolution: {integrity: sha512-C2FuapQ2Kh1OnVHAoLi5rD3GBJ8COb9Q609T6HEpLqaBAo560PDP5OxBE5dCI/h951MBO/+bCUYU5SZ+8ZlV+w==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-validator-identifier@7.29.17':
+    resolution: {integrity: sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-validator-identifier@7.29.7':
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
@@ -814,6 +822,10 @@ packages:
 
   '@babel/runtime@7.29.15':
     resolution: {integrity: sha512-304gsbbGVmQc+cNGHzwHBlqepYdWLKj3VXCQBGt/EGcV7PUPfKI7kAUNW1FZEOCwlQiLvQjg1JEaAlRQ616h+Q==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/runtime@7.29.17':
+    resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
     engines: {node: '>=6.9.0'}
 
   '@babel/template@7.29.7':
@@ -3122,8 +3134,8 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-react@1.80.0:
-    resolution: {integrity: sha512-f9cQkUMFp2ZrOek9FucpRqQVI67gT09clXcHs3yCvdhJnsK4RW4og/rqoC0YAHd6FV/GPkeiIR3Rdxr2pPRwHA==}
+  lucide-react@1.89.0:
+    resolution: {integrity: sha512-yBHSg1Axuap6ebaiCNd88ZRE8hEIGyRYiX/4WdXf4bTT5kx/OkDyoILBpB1HaNuA5YvrZXH3A42aeK85mAxV9A==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -3945,6 +3957,12 @@ snapshots:
       axe-core: 4.11.4
       playwright-core: 1.57.0
 
+  '@babel/code-frame@7.29.17':
+    dependencies:
+      '@babel/helper-validator-identifier': 7.29.17
+      js-tokens: 4.0.0
+      picocolors: 1.1.1
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -4011,6 +4029,8 @@ snapshots:
 
   '@babel/helper-string-parser@7.29.15': {}
 
+  '@babel/helper-validator-identifier@7.29.17': {}
+
   '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/helper-validator-option@7.29.7': {}
@@ -4035,6 +4055,8 @@ snapshots:
       '@babel/helper-plugin-utils': 7.29.7
 
   '@babel/runtime@7.29.15': {}
+
+  '@babel/runtime@7.29.17': {}
 
   '@babel/template@7.29.7':
     dependencies:
@@ -5373,8 +5395,8 @@ snapshots:
 
   '@testing-library/dom@10.4.2':
     dependencies:
-      '@babel/code-frame': 7.29.7
-      '@babel/runtime': 7.29.15
+      '@babel/code-frame': 7.29.17
+      '@babel/runtime': 7.29.17
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16
@@ -6210,7 +6232,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-react@1.80.0(@types/react@19.3.2)(react@19.2.9):
+  lucide-react@1.89.0(@types/react@19.3.2)(react@19.2.9):
     dependencies:
       react: 19.2.9
     optionalDependencies:

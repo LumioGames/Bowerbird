@@ -237,7 +237,7 @@
     "@bowerbird/plugin-build": "workspace:*",
     "@bowerbird/schema": "workspace:*",
     "@types/react": "19.3.2",
-    "lucide-react": "1.80.0",
+    "lucide-react": "1.89.0",
     "react": "19.2.9",
     "react-dom": "19.2.9"
   }

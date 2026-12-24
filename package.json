@@ -22,7 +22,7 @@
     "test:bench": "vitest run --project bench --no-file-parallelism"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.11.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.57.0",
     "@types/node": "22.20.7",
     "esbuild": "0.28.2",

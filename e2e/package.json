@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Playwright end-to-end tests against `bb serve` on a copy of fixtures/xingluo",
   "dependencies": {
-    "@axe-core/playwright": "4.11.3",
+    "@axe-core/playwright": "4.14.1",
     "@bowerbird/schema": "workspace:*",
     "@playwright/test": "1.57.0"
   },
